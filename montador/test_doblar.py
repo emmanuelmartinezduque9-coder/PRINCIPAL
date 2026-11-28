@@ -101,20 +101,32 @@ class Mezcla(unittest.TestCase):
         f = np.fft.rfftfreq(len(salida), 1 / RATE)
         self.assertLess(espectro[np.abs(f - 500) < 3].max(), espectro[np.abs(f - 700) < 3].max() / 50)
 
-    def test_con_ventanas_la_voz_doblada_solo_suena_en_el_dialogo(self):
-        # Vídeo 83: el servicio de doblaje metió voz donde no había diálogo; fuera de las ventanas no entra.
+    def test_con_ventanas_fuera_suena_el_original_identico_y_dentro_solo_cambia_la_voz(self):
+        # Orden del 29/11/2026: la canción, idéntica a la original fuera del diálogo; dentro, música + voz doblada.
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
             carpeta = d / 'stems'
             carpeta.mkdir()
-            for nombre in ('speech', 'music', 'sfx'):
-                tono(carpeta / f'{nombre}.wav', 300, 6.0, volumen=0.0001)
-            tono(d / 'doblaje.wav', 900, 6.0)
-            self.assertEqual(doblar.main(['mezclar', str(carpeta), str(d / 'doblaje.wav'), str(d / 'm.m4a'), '--ventanas', '1:2']), 0)
+            tono(carpeta / 'mix.wav', 440, 6.0, volumen=0.3)        # «la canción original»
+            tono(carpeta / 'music.wav', 220, 6.0, volumen=0.1)      # lo que el separador da como música
+            tono(carpeta / 'sfx.wav', 220, 6.0, volumen=0.0001)
+            tono(carpeta / 'speech.wav', 300, 6.0, volumen=0.1)
+            tono(d / 'doblaje.wav', 900, 6.0, volumen=0.2)
+            self.assertEqual(doblar.main(['mezclar', str(carpeta), str(d / 'doblaje.wav'), str(d / 'm.m4a'), '--ventanas', '2:3']), 0)
             x = leer(d / 'm.m4a')[:, 0]
-            nivel = lambda a, b: float(np.sqrt(np.mean(x[int(a * RATE):int(b * RATE)] ** 2)))
-            self.assertGreater(nivel(1.0, 2.0), 0.1)   # en la ventana, la voz doblada
-            self.assertLess(nivel(3.5, 5.5), 0.01)     # fuera (más allá del margen), nada
+            o = leer(carpeta / 'mix.wav')[:, 0]
+            nivel = lambda v, a, b: float(np.sqrt(np.mean(v[int(a * RATE):int(b * RATE)] ** 2)))
+            # Fuera: mismo volumen que el original (±0,3 dB) y misma forma de onda (correlación casi 1).
+            for a, b in ((0.2, 1.5), (4.0, 5.8)):
+                self.assertAlmostEqual(20 * np.log10(nivel(x, a, b) / nivel(o, a, b)), 0, delta=0.3)
+                seg = slice(int(a * RATE), int(b * RATE))
+                self.assertGreater(np.corrcoef(x[seg], o[seg])[0, 1], 0.99)
+            # Dentro: ya no está el original (440 Hz) y sí la voz doblada (900 Hz).
+            seg = x[int(2.3 * RATE):int(2.7 * RATE)]
+            espectro = np.abs(np.fft.rfft(seg))
+            frec = np.fft.rfftfreq(len(seg), 1 / RATE)
+            banda = lambda c: espectro[(frec > c - 15) & (frec < c + 15)].max()
+            self.assertGreater(banda(900), 5 * banda(440))
 
     def test_un_doblaje_de_otra_duracion_no_se_mezcla(self):
         tono(self.dir / 'corta.wav', 700, 2)

@@ -248,11 +248,12 @@ const deps = (over: Partial<MontajeDeps> = {}): MontajeDeps => ({
 });
 
 /** Un vídeo con su clip terminado y el audio de su referencia guardado («Audio original»). */
+/** Con «Traducción» marcada salvo que la prueba diga otra cosa (desde el 29/11/2026 solo se traduce marcándola). */
 async function videoWithAudio(over: Partial<typeof schema.videos.$inferInsert> = {}): Promise<Video> {
   const product = await makeProduct(dueno, { name: "EisWerk" });
   const video = await createVideo(dueno, product.id);
   const db = getDb();
-  if (Object.keys(over).length > 0) await db.update(schema.videos).set(over).where(eq(schema.videos.id, video.id));
+  await db.update(schema.videos).set({ dubDialogue: true, ...over }).where(eq(schema.videos.id, video.id));
   const [gen] = await db
     .insert(schema.generations)
     .values({ videoId: video.id, kind: "clip", round: 1, status: "done", userId: dueno.id, request: {}, count: 1, quotedCredits: 10 })
@@ -283,13 +284,17 @@ describe("caché de numba", () => {
 });
 
 describe("la opción", () => {
-  it("por defecto se dobla (regla fija del dueño); solo no si se apaga en la tarjeta", async () => {
-    const video = await videoWithAudio();
-    expect((await videoView(dueno, video.id)).dubDialogue).toBe(true);
-    await updateVideoChoices(dueno, video.id, { dubDialogue: false });
+  it("«Traducción» va apagada por defecto y solo se traduce si se marca (orden del dueño, 29/11/2026)", async () => {
+    const video = await videoWithAudio({ dubDialogue: null });
     expect((await videoView(dueno, video.id)).dubDialogue).toBe(false);
-    await updateVideoChoices(dueno, video.id, { dubDialogue: null });
+    await updateVideoChoices(dueno, video.id, { dubDialogue: true });
     expect((await videoView(dueno, video.id)).dubDialogue).toBe(true);
+    await updateVideoChoices(dueno, video.id, { dubDialogue: null });
+    expect((await videoView(dueno, video.id)).dubDialogue).toBe(false);
+    // Sin marcar, el montaje va con el audio original intacto y no se gasta nada.
+    const { row } = await mount(video.id);
+    expect(row.notes).toContain(`audio:${ORIGINAL.toString()}`);
+    expect(dubCalls()).toEqual([]);
     await expect(updateVideoChoices(dueno, video.id, { dubDialogue: "sí" })).rejects.toMatchObject({ status: 400 });
   });
 });
@@ -436,14 +441,16 @@ describe("que no quede nada en el idioma original", () => {
     expect(dub.raw).toMatchObject({ comprobado: true, quedan: [], reparaciones: [{ desde: 11.5, hasta: 13.2 }] });
   });
 
-  it("si la traducción no tiene sentido, se vuelve a doblar ese trozo (lote 11, vídeo 64)", async () => {
+  it("si la traducción no tiene sentido, esa frase no se dobla: se queda el original, sin pedir otra (orden del 29/11/2026)", async () => {
     const video = await videoWithAudio({ dubDialogue: true });
     const bad = Buffer.from("MALA-TRADUCCION-INGLES");
     await getDb().update(schema.videoReferenceAudio).set({ data: bad, size: bad.length }).where(eq(schema.videoReferenceAudio.videoId, video.id));
     const { outcome, row } = await mount(video.id);
     expect(outcome).toBe("done");
-    expect(dubCalls()).toHaveLength(2); // el vídeo entero y el trozo
-    expect(row.notes).toContain("Vuelto a doblar: «Three, two, one» (0.5–1.8 s, la traducción no tenía sentido)");
+    expect(dubCalls()).toHaveLength(1); // solo el vídeo entero
+    expect(row.notes).toContain("Sin doblar (la traducción no quedaba bien; se queda el original): «Three, two, one»");
+    // Era la única frase: la edición va con el audio original intacto.
+    expect(row.notes).toContain(`audio:${bad.toString()}`);
   });
 
   it("una vez al arrancar, los vídeos con un doblaje sin comprobar vuelven a montarse", async () => {
@@ -536,13 +543,13 @@ describe("una canción no se traduce nunca (orden del 24/11/2026)", () => {
     expect(dubCalls()).toHaveLength(1);
   });
 
-  it("con «Doblar el diálogo» encendido a propósito en la tarjeta se dobla sin clasificar (orden del dueño)", async () => {
+  it("con «Traducción» marcada, una canción sigue sin traducirse: siempre se decide habla o canto (orden del 29/11/2026)", async () => {
     const video = await withAudio(Buffer.from("MUSICA-CANTO"), { dubDialogue: true });
     const { row, spec } = await mount(video.id);
-    expect(spec.dubForced).toBe(true);
-    expect(row.notes).toContain("audio:MEZCLA-ALEMANA");
-    expect(speech.calls).toBe(0);
-    expect(dubCalls()).toHaveLength(1);
+    expect(spec.dubForced).toBe(false);
+    expect(row.notes).toContain("audio:MUSICA-CANTO");
+    expect(speech.calls).toBeGreaterThan(0);
+    expect(dubCalls()).toHaveLength(0);
   });
 
   it("solo canción en la música (voz muda): no se dobla", async () => {

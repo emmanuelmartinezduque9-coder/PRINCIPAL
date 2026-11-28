@@ -55,7 +55,9 @@ const LIVE = sql<number>`(case when ${schema.dubs.status} in ('submitting', 'sub
  * Doblar no gasta si no hace falta: sin diálogo o con el diálogo ya en el idioma del anuncio, no se envía nada.
  */
 export async function dubDialogueOf(video: { dubDialogue: boolean | null }): Promise<boolean> {
-  return video.dubDialogue ?? true;
+  // Orden del dueño (29/11/2026): solo se traduce con «Traducción» marcada en la tarjeta o en la fila del lote; sin
+  // marcar, el vídeo va con su audio original intacto.
+  return video.dubDialogue === true;
 }
 
 export interface DubContext {
@@ -161,7 +163,7 @@ export const SPEECH_INSTRUCTIONS = [
   "Una frase conversacional es HABLA aunque a la vez suene una canción: alguien que habla con otra persona de la escena o a cámara, con preguntas, respuestas, promesas, exclamaciones o comentarios sobre lo que pasa («Ten seconds, I promise.», «Oh no, I'm good.», «Wait, what?», «Oh, you're buying it.», «I got one last week. Best thing ever. Enjoy!», «How many are you getting?», «Excuse me, ma'am. Where'd you get those?», «I got it online.», «This one's just for me.», «You deserve it, mama.», «Three, two, one, let's go!», «Oh my God! Look at her wings!»). Solo es CANTO si es literalmente un verso de una canción (por ejemplo «Who let the dogs out?» es el estribillo de «Who Let the Dogs Out»).",
   "Cada frase se juzga sola: que otras frases sean una canción no convierte en canto a las demás. Que la frase salga de la pista «music» no la hace canto (el separador mete a veces el diálogo en la música), ni salir de «voz» la hace habla (a veces se cuela un verso).",
   "Ejemplos de CANTO: «Last Christmas, I gave you my heart» (Last Christmas), «Rockin' around the Christmas tree» (Rockin' Around the Christmas Tree), «Jingle bell, jingle bell, jingle bell rock» (Jingle Bell Rock), «All I want for Christmas is you» (All I Want for Christmas Is You), «Oh, the weather outside is frightful» (Let It Snow).",
-  "Si de verdad no puedes decidir, es HABLA. Responde por cada frase (n desde 1) tipo «habla» o «canto»; «conversacional»: true si tiene sentido como algo que una persona de la escena dice a otra o a cámara (pregunta, respuesta, reacción, comentario sobre lo que pasa), false si no lo tiene (poético, sin interlocutor, palabras sueltas o sin sentido); si es canto, «cancion» y «verso» si los sabes (si no, null), y un motivo corto.",
+  "Si de verdad no puedes decidir, es HABLA. Responde por cada frase (n desde 1) tipo «habla» o «canto»; «conversacional»: true si tiene sentido como algo que una persona de la escena dice a otra o a cámara (pregunta, respuesta, reacción, comentario sobre lo que pasa), false si no lo tiene (poético, sin interlocutor, palabras sueltas o sin sentido); si es canto, «cancion» y «verso» si los sabes (si no, null); «clara»: true si la frase se entiende y tiene sentido completo para doblarla bien, false si está cortada, mal transcrita o no se entiende (una frase dudosa no se dobla); y un motivo corto.",
 ].join("\n");
 
 const speechSchema = z.object({
@@ -171,6 +173,7 @@ const speechSchema = z.object({
         n: z.number().int().min(1),
         tipo: z.enum(["habla", "canto", "duda"]),
         conversacional: z.boolean(),
+        clara: z.boolean().optional(),
         cancion: z.string().max(120).nullable().optional(),
         verso: z.string().max(200).nullable().optional(),
         motivo: z.string().max(200),
@@ -203,7 +206,7 @@ export async function classifySpeechDetailed(
   productId: number | null,
   phrases: Array<Phrase & { pista: string }>,
   context: Phrase[] = [],
-): Promise<Array<{ kind: "habla" | "canto"; conversational: boolean }> | null> {
+): Promise<Array<{ kind: "habla" | "canto"; conversational: boolean; clear: boolean }> | null> {
   if (phrases.length === 0) return [];
   const listing = [
     ...phrases.map((f, i) => `${i + 1}. [${f.pista}] ${f.desde.toFixed(1)}–${f.hasta.toFixed(1)} s (${(f.hasta - f.desde).toFixed(1)} s): «${f.texto}»`),
@@ -234,7 +237,8 @@ export async function classifySpeechDetailed(
       const byN = new Map((answer.data?.frases ?? []).map((f) => [f.n, f]));
       const kinds = phrases.map((_, i) => (byN.get(i + 1)?.tipo === "canto" ? ("canto" as const) : ("habla" as const)));
       const conversational = phrases.map((_, i) => byN.get(i + 1)?.conversacional !== false);
-      return lyricFragments(phrases, kinds, conversational).map((kind, i) => ({ kind, conversational: conversational[i] }));
+      const clear = phrases.map((_, i) => byN.get(i + 1)?.clara !== false);
+      return lyricFragments(phrases, kinds, conversational).map((kind, i) => ({ kind, conversational: conversational[i], clear: clear[i] }));
     } catch (error) {
       console.warn(`[doblaje] Claude no pudo decir si el vídeo ${ctx.videoId} tiene habla o canto: ${messageOf(error)}`);
       return null;
@@ -247,7 +251,8 @@ export async function classifySpeechDetailed(
       const sung = votes.filter((v) => v[i].kind === "canto").length;
       const talk = votes.filter((v) => v[i].conversational).length;
       // Empate (con dos votos): ante la duda, habla.
-      return { kind: sung * 2 > votes.length ? ("canto" as const) : ("habla" as const), conversational: talk * 2 >= votes.length };
+      const clear = votes.filter((v) => v[i].clear).length;
+      return { kind: sung * 2 > votes.length ? ("canto" as const) : ("habla" as const), conversational: talk * 2 >= votes.length, clear: clear * 2 > votes.length };
     });
   } catch (error) {
     console.warn(`[doblaje] Claude no pudo decir si el vídeo ${ctx.videoId} tiene habla o canto: ${messageOf(error)}`);
@@ -317,7 +322,7 @@ async function analyse(ctx: DubContext, stems: string, userId: number, target: {
   const [owner] = await getDb().select({ productId: schema.videos.productId }).from(schema.videos).where(eq(schema.videos.id, ctx.videoId));
   // Con «Doblar el diálogo» encendido a propósito en la tarjeta, el dueño ya ha dicho que es diálogo: se dobla todo.
   const detailed = ctx.forced
-    ? foreign.map(() => ({ kind: "habla" as const, conversational: true }))
+    ? foreign.map(() => ({ kind: "habla" as const, conversational: true, clear: true }))
     : await classifySpeechDetailed(ctx, userId, owner?.productId ?? null, foreign, separated.mezcla ?? []);
   const kinds = detailed?.map((d) => d.kind) ?? null;
   if (kinds === null) return { kind: "skip", record: false, why: "sin Claude", note: "No se pudo decidir si la voz es habla o una canción: no se dobla", raw: null };
@@ -327,9 +332,10 @@ async function analyse(ctx: DubContext, stems: string, userId: number, target: {
   const singWindows = ctx.singWindows ?? [];
   // Donde la comprobación final oyó una letra traducida, canto; salvo una frase conversacional (el diálogo que suena
   // junto a la canción se sigue doblando: «That's it?» en el vídeo 64).
-  const classified: Array<Phrase & { pista: string; tipo: "habla" | "canto"; conversacional?: boolean }> = foreign.map((f, i) => ({
+  const classified: Array<Phrase & { pista: string; tipo: "habla" | "canto"; conversacional?: boolean; clara?: boolean }> = foreign.map((f, i) => ({
     ...f,
     conversacional: detailed?.[i]?.conversational,
+    clara: detailed?.[i]?.clear,
     // Un tramo que la comprobación final oyó sin traducir hace habla una frase de la voz, nunca una que la decisión da por
     // canto (lote 12: así se tradujeron «Rockin' around the Christmas tree» del 72 y «I never lose a car on you» del 86).
     tipo:
@@ -350,7 +356,11 @@ async function analyse(ctx: DubContext, stems: string, userId: number, target: {
       classified.push({ desde: w[0], hasta: w[1], texto: "(diálogo oído en la comprobación final)", idioma: null, prob: 0, no_habla: 0, confianza: 0, pista: "voz", tipo: "habla" });
     }
   }
-  const speech = classified.filter((f) => f.tipo === "habla");
+  // Una frase dudosa (cortada, mal transcrita) no se dobla: mejor el original que una traducción mala (orden del
+  // 29/11/2026). Se queda tal cual en la edición.
+  const doubtful = classified.filter((f) => f.tipo === "habla" && f.clara === false);
+  if (doubtful.length) ctx.notes.push(`No se dobla (dudosa, se queda el original): ${doubtful.map((f) => `«${f.texto}»`).join(", ")}`);
+  const speech = classified.filter((f) => f.tipo === "habla" && f.clara !== false);
   if (speech.length === 0) {
     return {
       kind: "skip",
@@ -606,8 +616,9 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       if (!separated.ok) return { kind: "failed", shown: dubFailure(separated.error ?? "no se pudo separar la voz"), detail: separated.error ?? "separar" };
     }
     // La voz doblada solo dentro de las ventanas de diálogo: lo que ElevenLabs genere fuera no entra (vídeo 83).
-    const dialogue = (row.raw as { ventanas?: Array<[number, number]> } | null)?.ventanas ?? [];
-    const onlyDialogue = dialogue.length ? ["--ventanas", ...dialogue.map(([a, b]) => `${a}:${b}`)] : [];
+    let dialogue = (row.raw as { ventanas?: Array<[number, number]> } | null)?.ventanas ?? [];
+    const windowArgs = () => (dialogue.length ? ["--ventanas", ...dialogue.map(([a, b]) => `${a}:${b}`)] : []);
+    const onlyDialogue = windowArgs();
     const mixed = await ctx.doblar(["mezclar", stems, dub, output, ...onlyDialogue]);
     if (!mixed.ok) {
       await update(row.id, { error: mixed.error ?? "mezclar" });
@@ -616,8 +627,8 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
 
     // Comprobación con Whisper: que no quede nada en el idioma original; si queda, se vuelve a doblar ese trozo.
     const origen = (row.raw as { origen?: string | null } | null)?.origen ?? null;
-    const windows = (row.raw as { ventanas?: Array<[number, number]> } | null)?.ventanas ?? null;
     let voice = dub;
+    const undubbed: Array<{ desde: number; hasta: number; texto: string }> = [];
     let extra = 0;
     const repairs: Array<{ desde: number; hasta: number; texto: string; creditos: number; motivo: string }> = [];
     let left: NonNullable<DoblarResult["quedan"]> = [];
@@ -630,7 +641,7 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
         "--destino",
         ctx.language,
         // Solo dentro del diálogo: fuera suena la canción, que no se traduce nunca.
-        ...(windows ? ["--ventanas", ...windows.map(([a, b]) => `${a}:${b}`)] : []),
+        ...windowArgs(),
       ]);
       checked = check.ok && check.comprobado === true;
       left = check.quedan ?? [];
@@ -642,8 +653,14 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
         const original = (row.raw as { frases?: Array<Phrase & { tipo?: string }> } | null)?.frases ?? [];
         const wrong = await badTranslations(ctx, userId, target, original, (check as { frases?: Phrase[] }).frases ?? []);
         if (!wrong.length) break;
-        left = wrong;
-        reason = "la traducción no tenía sentido";
+        // Una traducción mala no se vuelve a pedir: esa frase se queda con el audio original (orden del 29/11/2026:
+        // «si una frase es dudosa, mejor no doblarla»).
+        undubbed.push(...wrong);
+        dialogue = dialogue.filter(([a, b]) => !wrong.some((w) => w.desde < b && a < w.hasta));
+        if (!dialogue.length) break;
+        const remixed = await ctx.doblar(["mezclar", stems, voice, output, ...windowArgs()]);
+        if (!remixed.ok) break;
+        continue;
       }
       const leak = left[0];
       const piece = await ctx.doblar(["tramo", stems, String(leak.desde), String(leak.hasta), path.join(ctx.dir, `tramo-${attempt}.mp4`), ...(ctx.referenceVideo ? ["--video", ctx.referenceVideo] : [])]);
@@ -656,8 +673,14 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       if (!graft.ok) break;
       voice = grafted;
       repairs.push({ desde: leak.desde, hasta: leak.hasta, texto: leak.texto, creditos: redone.credits, motivo: reason });
-      const remixed = await ctx.doblar(["mezclar", stems, voice, output, ...onlyDialogue]);
+      const remixed = await ctx.doblar(["mezclar", stems, voice, output, ...windowArgs()]);
       if (!remixed.ok) break;
+    }
+    if (undubbed.length) ctx.notes.push(`Sin doblar (la traducción no quedaba bien; se queda el original): ${undubbed.map((u) => `«${u.texto}»`).join(", ")}`);
+    if (!dialogue.length) {
+      // Ninguna frase quedó bien traducida: la edición va con el audio original intacto.
+      await update(row.id, { status: "skipped", error: "Ninguna traducción quedó bien: audio original", raw: { ...((row.raw as object | null) ?? {}), sinDoblar: undubbed } });
+      return { kind: "skip" };
     }
     if (!checked) ctx.notes.push("No se pudo comprobar con Whisper que no quede diálogo en el idioma original");
     if (repairs.length) ctx.notes.push(`Vuelto a doblar: ${repairs.map((r) => `«${r.texto}» (${r.desde}–${r.hasta} s, ${r.motivo})`).join(", ")}`);
@@ -669,7 +692,7 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       storageKey: key,
       creditsSpent: row.quotedCredits + extra,
       error: left.length ? `Sigue en el idioma original: ${left.map((r) => r.texto).join(" · ")}`.slice(0, 500) : null,
-      raw: { ...((row.raw as object | null) ?? {}), comprobado: checked, reparaciones: repairs, quedan: left },
+      raw: { ...((row.raw as object | null) ?? {}), comprobado: checked, reparaciones: repairs, quedan: left, ventanasMezcla: dialogue, sinDoblar: undubbed },
     });
     ctx.notes.push(`Diálogo traducido al ${target.name}; la música es la original`);
     return { kind: "ready", path: output, origin: origen };

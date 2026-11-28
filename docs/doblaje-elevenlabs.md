@@ -29,3 +29,18 @@ car on you» del 86). Ahora:
 3. **Letra traducida** en el vídeo montado: no se dobla otra vez. `doblar.py restaurar` pone el audio ORIGINAL en esos
    tramos del doblaje guardado (con fundidos), el tramo queda en `cantar` y el vídeo se vuelve a montar. Máximo
    `MAX_RESTORES`; si aun así sigue, el montaje se para con el motivo, nunca «hecho» con letra traducida.
+
+## «Traducción» y la canción intacta (29/11/2026)
+
+Emmanuel: en las ediciones traducidas se bajaba la canción, se quitaba la voz de quien canta y las traducciones quedaban
+mal. Orden:
+
+1. Botón **«Traducción»** en la tarjeta y en cada fila del lote (`videos.dub_dialogue`), apagado por defecto
+   (`dubDialogueOf` = `=== true`). Idioma: el del producto. Marcado ya no fuerza nada: siempre se decide habla o canto.
+2. **Mezcla nueva** (`doblar.py mezclar --ventanas`): fuera de las ventanas de diálogo, `mix.wav` (el original) tal cual,
+   sin separador ni limitador; dentro de cada ventana (0,12 s antes, 0,2 s después, fundidos de 60 ms), música + efectos
+   de BandIt (la voz cantada va en la música) + la voz doblada; el recorte suave solo donde hay doblaje. Prueba:
+   `test_con_ventanas_fuera_suena_el_original_identico_y_dentro_solo_cambia_la_voz` (fuera: ±0,3 dB y correlación > 0,99).
+3. **Traducción**: Claude marca cada frase de habla como «clara» o no; una dudosa no se dobla. Tras doblar, si una frase
+   no dice lo mismo o no suena natural, se quita de la mezcla (vuelve el original) en vez de pedir otra; si ninguna queda
+   bien, la edición va con el audio original.

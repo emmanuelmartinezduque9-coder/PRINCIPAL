@@ -1,5 +1,7 @@
 "use client";
 
+import { translationHint } from "@/lib/translation-language";
+
 import { useQueryClient } from "@tanstack/react-query";
 import { Layers } from "lucide-react";
 import { useEffect, useId, useRef, useState } from "react";
@@ -167,9 +169,8 @@ function SavedHookSeconds({ value, onSave, disabled }: { value: number; onSave: 
 }
 
 /**
- * «Doblar el diálogo» (solo con «Audio original»), discreto: va SIEMPRE por defecto (regla fija del dueño,
- * 24/11/2026; si la referencia no tiene diálogo o ya está en el idioma del anuncio, no se gasta nada). Solo
- * se apaga si el dueño lo apaga aquí.
+ * «Traducción» (solo con «Audio original»): apagada por defecto. Solo se traduce
+ * cuando el dueño la marca (orden del 29/11/2026).
  */
 function DubDialogueSwitch({ view }: { view: VideoViewJson }) {
   const client = useQueryClient();
@@ -192,9 +193,9 @@ function DubDialogueSwitch({ view }: { view: VideoViewJson }) {
     }
   }
   return (
-    <label htmlFor={id} className={cn("flex h-8 shrink-0 items-center gap-1.5 text-xs text-muted-foreground", mine && "cursor-pointer")}>
+    <label htmlFor={id} className={cn("flex min-h-10 shrink-0 items-center gap-2 rounded-md border bg-muted/30 px-3 text-sm font-medium", mine && "cursor-pointer")}>
       <Switch id={id} checked={view.dubDialogue} disabled={!mine || saving} onCheckedChange={(next) => void change(next)} />
-      Doblar el diálogo
+      Traducción <span className="text-xs font-normal text-muted-foreground">· {translationHint(view.translationLanguage)}</span>
     </label>
   );
 }

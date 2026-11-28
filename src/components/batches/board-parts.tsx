@@ -18,6 +18,7 @@ import { EditReferenceButton, EditReferenceField } from "./edit-reference";
 import { Indications } from "./indications";
 import type { BatchRowJson, BatchViewJson } from "./labels";
 import { OwnerRedo } from "./owner-redo";
+import { translationHint } from "@/lib/translation-language";
 import { Switch } from "@/components/ui/switch";
 
 type GroupJson = BatchViewJson["groups"][number];
@@ -277,5 +278,39 @@ export function FrameCountPicker({ batchId, value, editable }: { batchId: number
         disabled={!editable || saving}
       />
     </div>
+  );
+}
+
+/** Traduce solo cuando el dueño lo marca (orden del 29/11/2026). */
+export function RowTranslation({ batchId, row }: { batchId: number; row: BatchRowJson }) {
+  const client = useQueryClient();
+  const id = useId();
+  const [saving, setSaving] = useState(false);
+  async function change(next: boolean) {
+    setSaving(true);
+    const key = ["batch", batchId];
+    await client.cancelQueries({ queryKey: key });
+    client.setQueryData<BatchViewJson>(key, (view) => view ? {
+      ...view, rows: view.rows.map((item) => item.id === row.id ? { ...item, dubDialogue: next } : item),
+    } : view);
+    try {
+      await api(`/api/videos/${row.id}`, { method: "PUT", body: JSON.stringify({ dubDialogue: next }) });
+    } catch (error) {
+      client.setQueryData<BatchViewJson>(key, (view) => view ? {
+        ...view, rows: view.rows.map((item) => item.id === row.id ? { ...item, dubDialogue: row.dubDialogue } : item),
+      } : view);
+      toast.error(error instanceof Error ? error.message : "No se pudo guardar la traducción.");
+    } finally {
+      setSaving(false);
+      void client.invalidateQueries({ queryKey: key });
+      void client.invalidateQueries({ queryKey: ["video", row.id] });
+    }
+  }
+  if (row.song) return null;
+  return (
+    <label htmlFor={id} className="mt-2 flex min-h-10 w-fit items-center gap-2 rounded-md border bg-muted/30 px-3 text-sm font-medium">
+      <Switch id={id} checked={row.dubDialogue} disabled={!row.mine || saving} onCheckedChange={(next) => void change(next)} />
+      Traducción <span className="text-xs font-normal text-muted-foreground">· {translationHint(row.translationLanguage)}</span>
+    </label>
   );
 }

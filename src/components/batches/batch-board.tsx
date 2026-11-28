@@ -32,7 +32,7 @@ import { formatUsd } from "@/lib/money";
 import { cn } from "@/lib/utils";
 import { AutoAction, AutoStepper, PauseBanner, SendBatchButton } from "./auto-send";
 import type { VariantJson } from "./batch-fields";
-import { FrameCountPicker, GroupHeader, RowActions } from "./board-parts";
+import { FrameCountPicker, GroupHeader, RowActions, RowTranslation } from "./board-parts";
 import { checkLink, EditReferenceField, rowSupportsEditReference } from "./edit-reference";
 import {
   editState,
@@ -783,6 +783,7 @@ export function BatchBoard({ batchId }: { batchId: number }) {
                               <LinkSource url={row.link.url} />
                             </div>
                           ) : null}
+                          <RowTranslation batchId={batchId} row={row} />
                           {row.note ? <div className="mt-0.5 line-clamp-2 text-xs whitespace-pre-line text-muted-foreground">{row.note}</div> : null}
                           {problem && linkDown ? (
                             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
