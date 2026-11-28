@@ -1,0 +1,89 @@
+import fs from "node:fs/promises";
+import path from "node:path";
+import { getElevenLabs, type ElevenLabsPort } from "@/connectors/elevenlabs";
+import { runProgram } from "@/server/media/programs";
+import type { DoblarResult } from "@/server/videos/doblaje";
+
+/**
+ * Las frases habladas de «Desde cero» (orden de Emmanuel, 29/11/2026): lo que las personas dicen en la idea va hablado en
+ * el idioma del anuncio, sincronizado con su toma y mezclado sobre la canción elegida. Nunca el audio de la referencia
+ * y nunca créditos de Higgsfield para voz aparte.
+ *
+ * 1. Si el clip de Seedance de esa toma trae la frase con su audio nativo (lleva la boca sincronizada), se separa SOLO
+ *    la voz (`doblar.py separar`, sin la música ni los ruidos que invente Seedance) y se usa si Whisper oye palabras en
+ *    el idioma del anuncio.
+ * 2. Si no, la frase se dice con ElevenLabs (texto a voz multilingüe) al principio de su toma.
+ */
+
+export interface SpokenPart {
+  /** El clip descargado de la toma (con su audio nativo, si Seedance lo generó). */
+  file: string;
+  /** Dónde empieza la toma en el vídeo montado, en milisegundos. */
+  offsetMs: number;
+  durationMs: number;
+  speech: { text: string; gender: "hombre" | "mujer" };
+}
+
+const ffmpeg = (args: string[]) => runProgram("ffmpeg", ["-v", "error", "-nostdin", "-y", ...args], { timeoutMs: 5 * 60_000 });
+
+/** La pista con todas las voces a su tiempo (WAV), o `null` si no hay ninguna; apunta en `notes` de dónde salió cada una. */
+export async function buildVoiceTrack(input: {
+  parts: SpokenPart[];
+  totalMs: number;
+  language: string;
+  dir: string;
+  doblar: (args: string[]) => Promise<DoblarResult>;
+  userId: number;
+  notes: string[];
+  elevenlabs?: ElevenLabsPort;
+}): Promise<string | null> {
+  const voices: Array<{ file: string; offsetMs: number }> = [];
+  for (const [i, part] of input.parts.entries()) {
+    const own = await nativeVoice(part, i, input);
+    if (own) {
+      voices.push({ file: own, offsetMs: part.offsetMs });
+      input.notes.push(`Desde cero: «${part.speech.text}» con la voz de Seedance`);
+      continue;
+    }
+    try {
+      const mp3 = path.join(input.dir, `voz-${i}.mp3`);
+      await fs.writeFile(mp3, await (input.elevenlabs ?? getElevenLabs()).speech(input.userId, part.speech));
+      voices.push({ file: mp3, offsetMs: part.offsetMs + 200 });
+      input.notes.push(`Desde cero: «${part.speech.text}» con ElevenLabs (la voz de Seedance no salió clara)`);
+    } catch (error) {
+      input.notes.push(`Desde cero: no se pudo decir «${part.speech.text}» (${error instanceof Error ? error.message : "ElevenLabs"})`);
+    }
+  }
+  if (voices.length === 0) return null;
+  const out = path.join(input.dir, "voces.wav");
+  const filters = voices.map((v, i) => `[${i}:a]aresample=48000,aformat=channel_layouts=stereo,adelay=${v.offsetMs}|${v.offsetMs}[v${i}]`);
+  const mix = `${filters.join(";")};${voices.map((_, i) => `[v${i}]`).join("")}amix=inputs=${voices.length}:normalize=0,apad,atrim=0:${(input.totalMs / 1000).toFixed(3)}[out]`;
+  const ran = await ffmpeg([...voices.flatMap((v) => ["-i", v.file]), "-filter_complex", mix, "-map", "[out]", out]);
+  return ran.code === 0 ? out : null;
+}
+
+/** La voz nativa de Seedance de una toma, solo la voz y solo si se entiende en el idioma del anuncio; si no, `null`. */
+async function nativeVoice(part: SpokenPart, i: number, input: { dir: string; language: string; doblar: (args: string[]) => Promise<DoblarResult> }): Promise<string | null> {
+  const audio = path.join(input.dir, `toma-${i}-audio.wav`);
+  // Hasta 1,5 s más que la toma: una frase puede acabar justo después del corte.
+  const cut = await ffmpeg(["-i", part.file, "-vn", "-t", ((part.durationMs + 1500) / 1000).toFixed(3), "-ac", "2", "-ar", "48000", audio]);
+  if (cut.code !== 0) return null;
+  const sep = path.join(input.dir, `toma-${i}-separar`);
+  const parts = await input.doblar(["separar", audio, sep, "--destino", input.language]).catch(() => ({ ok: false }) as DoblarResult);
+  const voice = (parts as { voz?: { hay?: boolean; idioma?: string | null } | null }).voz;
+  if (!parts.ok || !voice?.hay || (voice.idioma && voice.idioma !== input.language)) return null;
+  return path.join(sep, "speech.wav");
+}
+
+/** Mezcla las voces sobre el vídeo montado: la canción baja mientras alguien habla (sidechain) y vuelve después. */
+export async function mixVoices(video: string, voices: string, dir: string): Promise<boolean> {
+  const out = path.join(dir, "salida-con-voces.mp4");
+  const ran = await ffmpeg([
+    "-i", video, "-i", voices,
+    "-filter_complex", "[1:a]volume=1.6,asplit=2[sc][vo];[0:a][sc]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=300[duck];[duck][vo]amix=inputs=2:normalize=0[a]",
+    "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out,
+  ]);
+  if (ran.code !== 0) return false;
+  await fs.rename(out, video);
+  return true;
+}

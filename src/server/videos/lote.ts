@@ -526,6 +526,17 @@ async function askRow(user: AuthUser, row: Row, photos: PhotoInfo[], linkFailed:
   if (video.kind === "adaptacion_concepto" && !video.adaptation?.trim()) {
     questions.push({ key: "sys:adaptacion", kind: "adaptacion", text: "¿Qué adaptación quieres?", options: [], freeText: true, href: null });
   }
+  // «Desde cero» sin canción (orden de Emmanuel, 29/11/2026): nunca suena la referencia; la elige él.
+  if (video.kind === "desde_cero" && video.songId === null && context.productKind !== "cancion") {
+    questions.push({
+      key: "sys:cancion",
+      kind: "cancion",
+      text: "¿Qué canción?",
+      options: context.songs.map((song) => ({ value: `${SONG_PREFIX}${song.id}`, label: song.label })),
+      freeText: false,
+      href: null,
+    });
+  }
   // «Desde cero» sin la idea: es lo único que no se puede decidir solo.
   if (video.kind === "desde_cero" && !video.adaptation?.trim()) {
     questions.push({ key: "sys:adaptacion", kind: "adaptacion", text: "¿Cuál es tu idea para este vídeo, de principio a fin?", options: [], freeText: true, href: null });
@@ -1259,6 +1270,8 @@ async function autoAnswer(user: AuthUser, batch: Batch, rows: Row[], asks: Map<n
       if (question.kind === "avatar") value = values.includes("automatico") ? "automatico" : "sin_sustitucion";
       else if (question.kind === "biblioteca" || question.kind === "modelo") value = values.find((v) => v !== SKIP) ?? null;
       else if (question.kind === "variante") value = NO_VARIANT;
+      // La canción de «Desde cero» la decide él: nunca se responde sola.
+      else if (question.kind === "cancion" && row.video.kind === "desde_cero") continue;
       else if (question.kind === "cancion") value = ORIGINAL_AUDIO;
       else if (question.kind === "desglose" && values.includes(RETRY)) {
         const failedHere = row.analyses.filter((a) => a.status === "failed" && a.referenceMediaId === row.video.referenceMediaId);

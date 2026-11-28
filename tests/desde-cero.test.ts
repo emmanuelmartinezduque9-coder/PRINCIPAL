@@ -3,6 +3,7 @@ import { SEEDANCE } from "@/lib/clip-models";
 import { briefOf, checkKindInput, isVideoKind } from "@/server/videos/brief";
 import { desdeCeroInstructions, desdeCeroSchema, resolvePlaceholders, shotKind, parseShotKind, toAnalysis } from "@/server/videos/desde-cero";
 import { MARKETS } from "@/server/videos/localization";
+import { PHONE_LOOK, withPinterestRoles } from "@/server/videos/pinterest";
 import type { ManifestItem } from "@/server/videos/manifest";
 import { normalizeShots, shotClipSeconds, shotsOf } from "@/server/videos/tomas";
 
@@ -37,6 +38,8 @@ const shot = (startS: number, extra: Record<string, unknown> = {}) => ({
   search: "tienda de bicicletas en Alemania",
   imagePrompt: "Photo of {ARTICLE}.",
   videoPrompt: "{START} then the hand lifts {ARTICLE}.",
+  speech: "",
+  speakers: [] as string[],
   ...extra,
 });
 
@@ -78,7 +81,7 @@ describe("Desde cero: el desglose", () => {
   const answer = desdeCeroSchema.parse({
     conceptLogic: "La revelación con la manta engancha.",
     shots: [
-      shot(0, { peopleIds: ["p1", "p2"], packagingVisible: true }),
+      shot(0, { peopleIds: ["p1", "p2"], packagingVisible: true, speech: "Eins, zwei, drei – mal sehen, wie es aussieht!", speakers: ["p1", "p2", "nadie"] }),
       shot(3, { peopleIds: [] }),
       shot(6, { peopleIds: ["p1"], workingVisible: true }),
     ],
@@ -101,6 +104,9 @@ describe("Desde cero: el desglose", () => {
       ["p2", true, [1]],
     ]);
     expect(analysis.risks).toEqual([]);
+    // La frase va ya en el idioma del anuncio, con quién la dice (solo personas que existen).
+    expect((analysis.places![0] as { speech?: string; speakers?: string[] }).speech).toBe("Eins, zwei, drei – mal sehen, wie es aussieht!");
+    expect((analysis.places![0] as { speakers?: string[] }).speakers).toEqual(["p1", "p2"]);
     expect(analysis.questions).toEqual([]);
     expect(shotsOf(analysis as unknown as Record<string, unknown>, 9_000)).toHaveLength(3);
   });
@@ -112,6 +118,8 @@ describe("Desde cero: el desglose", () => {
     expect(text).toContain("nunca una cara inventada");
     expect(text).toContain("{PERSON:<id>}");
     expect(text).not.toMatch(/Higgsfield|créditos/);
+    expect(text).toContain("TRADUCIDO al idioma del anuncio");
+    expect(text).toContain("iPhone 17 Pro Max");
   });
 });
 
@@ -140,5 +148,16 @@ describe("Desde cero: tomas largas", () => {
     const shots = normalizeShots([shot(0), shot(20)], 30_000);
     expect(shots.map((s) => [s.startS, s.endS])).toEqual([[0, 10], [10, 20], [20, 30]]);
     expect(shots.every((s) => (s.endS - s.startS) * 1000 <= 15_000)).toBe(true);
+  });
+});
+
+describe("Imagen con aspecto de iPhone 17 Pro Max (29/11/2026)", () => {
+  it("toda imagen con fotos de Pinterest pide colores fieles, balance neutro y el sitio de la foto", () => {
+    const manifest = [{ index: 1, tag: "image 1", source: { kind: "reference_frame" }, role: "composicion" }, { index: 2, tag: "image 2", source: { kind: "pinterest", sha256: "a" }, role: "pinterest" }] as unknown as ManifestItem[];
+    const text = withPinterestRoles("Base prompt.", manifest);
+    expect(text).toContain(PHONE_LOOK);
+    expect(text).toContain("The place IS the place in image 2");
+    expect(PHONE_LOOK).toMatch(/neutral white balance/);
+    expect(PHONE_LOOK).toMatch(/no yellow/);
   });
 });

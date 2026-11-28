@@ -130,7 +130,7 @@ export function withPinterestRoles(prompt: string, manifest: ManifestItem[]): st
   const tags = manifest.filter((item) => item.source.kind === "pinterest").map((item) => item.tag);
   if (tags.length === 0) return prompt;
   const which = tags.length === 1 ? `${tags[0]} is a real everyday phone photo` : `${list(tags)} are real everyday phone photos`;
-  return `${prompt.trimEnd()}\n\n${which} of this kind of place, chosen and approved by the owner as references (from Pinterest). The background is REPLACED by ${tags.length === 1 ? "that place" : "the place in those photos"}: the walls, windows, furniture, materials, decoration and lived-in details of the new picture come from ${tags.length === 1 ? "it" : "them"}, not from image 1, and the result must not look like the room of image 1. Its observed practical lighting is the authority for the light of the whole scene, with the natural look of a vertical phone photo. From image 1 keep ONLY the framing, camera distance, angle, pose, hands, the objects the action needs and the action itself, the person's identity only from the avatar reference and the product only from its own references. Do not copy any person, face, text, logo, watermark or screen content from ${tags.length === 1 ? "that photo" : "those photos"}.`;
+  return `${prompt.trimEnd()}\n\n${PLACE_IS_REFERENCE(list(tags))} ${PHONE_LOOK}\n\n${which} of this kind of place, chosen and approved by the owner as references (from Pinterest). The background is REPLACED by ${tags.length === 1 ? "that place" : "the place in those photos"}: the walls, windows, furniture, materials, decoration and lived-in details of the new picture come from ${tags.length === 1 ? "it" : "them"}, not from image 1, and the result must not look like the room of image 1. Its observed practical lighting is the authority for the light of the whole scene, with the natural look of a vertical phone photo. From image 1 keep ONLY the framing, camera distance, angle, pose, hands, the objects the action needs and the action itself, the person's identity only from the avatar reference and the product only from its own references. Do not copy any person, face, text, logo, watermark or screen content from ${tags.length === 1 ? "that photo" : "those photos"}.`;
 }
 
 // ───────────────────────── Guardar y leer fotos ─────────────────────────
@@ -866,6 +866,15 @@ export const NEGATIVE_PARAGRAPH =
   "NEGATIVE: no source captions, watermarks, interface, extra fingers, fused hands, floating objects, pasted edges, redesigned products, mixed identities, isolated portrait light or artificial background blur, no white or black bands, borders or empty strips at any edge.";
 export const FORMAT_PARAGRAPH =
   "Vertical 9:16 mobile frame. No captions, subtitles, emojis, overlays, play controls or interface. Only authentic physical package or storefront print belongs in the scene.";
+/**
+ * Aspecto de foto de iPhone 17 Pro Max (orden de Emmanuel, 29/11/2026, tras el vídeo 110: colores apagados, amarillentos
+ * y con aspecto de IA). Va en toda imagen inicial, de todos los tipos.
+ */
+export const PHONE_LOOK =
+  "Image look: a real photo straight from an iPhone 17 Pro Max main camera at 1x with Apple's natural processing: neutral white balance (whites stay white; no yellow, orange or artificial warm cast unless a visible light source really is that colour), vivid, saturated but true-to-life colours, clean natural HDR with detail in both highlights and shadows, crisp edge-to-edge sharpness, low noise, real skin with pores and fine texture, never plastic or waxy. No muted, washed-out, sepia, hazy or filtered colours and no render or AI look.";
+/** El sitio es el de la foto de Pinterest, no una versión inventada (misma orden). */
+export const PLACE_IS_REFERENCE = (tags: string) =>
+  `The place IS the place in ${tags}: reproduce that same space with its same style, layout, materials, colours, cleanliness and atmosphere, as attractive as in the photo; never a different, plainer, uglier or yellowed version of it.`;
 /** Marcas de los números de las dos fotos en el prompt guardado (se sustituyen al pedir la imagen). */
 export const ROOM_TAG = "{ROOM}";
 export const REALISM_TAG = "{REALISM}";
@@ -1048,7 +1057,8 @@ async function composeFramePrompt(
     `${written.lighting.trim()} ${LIGHTING_POLICY}`,
     ...(refs.length > 1 ? [realismParagraph(`image ${REALISM_TAG}`)] : []),
     NEGATIVE_PARAGRAPH,
-    FORMAT_PARAGRAPH,
+    // Mismo párrafo que el formato: el método aprobado tiene ocho párrafos.
+    `${FORMAT_PARAGRAPH} ${PHONE_LOOK}`,
   ];
   return {
     prompt: paragraphs.join("\n\n"),

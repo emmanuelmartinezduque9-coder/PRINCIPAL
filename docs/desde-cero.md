@@ -42,3 +42,15 @@ de referencia **solo para el ritmo y la edición**. Lo que pide tiene que salir 
 - Si Higgsfield bloquea un clip, se repite esa toma con el prompt saneado (sin rehacer el desglose).
 
 Código: `src/server/videos/desde-cero.ts`, `src/server/videos/tomas.ts`; pruebas en `tests/desde-cero.test.ts`.
+
+## Cambios del 29/11/2026 (Emmanuel, tras ver el vídeo 110)
+
+- **Nunca el audio de la referencia.** La canción la elige él de la biblioteca en la tarjeta; si falta, el lote para con
+  una sola pregunta, «¿Qué canción?» (nunca se responde sola), y el vídeo suelto se para antes de montar.
+- **Frases habladas.** Lo que dicen las personas en su idea va traducido al idioma del anuncio (`speech` de cada toma).
+  Esa toma se genera con el audio nativo de Seedance 2.5 (boca sincronizada); al montar se separa solo la voz y se usa si
+  Whisper la oye en el idioma del anuncio; si no, la frase la dice ElevenLabs (texto a voz). Se mezcla sobre la canción,
+  que baja mientras hablan (`voces-desde-cero.ts`). Nunca créditos de Higgsfield para una voz aparte.
+- **Imágenes con aspecto de iPhone 17 Pro Max** para todos los tipos (`PHONE_LOOK` en `pinterest.ts`): balance de blancos
+  neutro, colores vivos y fieles, HDR limpio, nítida, sin dominante amarilla ni piel de plástico; y el sitio ES el de la
+  foto de Pinterest (`PLACE_IS_REFERENCE`), no una versión inventada.
