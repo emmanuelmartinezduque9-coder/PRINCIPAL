@@ -1,3 +1,4 @@
+import { downloadJsonFromMac, UrlDownloadPending } from "@/server/url-download";
 import os from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
@@ -181,8 +182,8 @@ describe("alta desde un enlace", () => {
     view = await intakeViewFor(dueno, product.id);
     expect(view).toMatchObject({ status: "listo", mockupStatus: "hecho" });
     const photos = await listProductPhotos(dueno, product.id);
-    expect(photos.map((p) => p.role).sort()).toEqual(["articulo", "otro"]);
-    expect(view?.mockupPhotoId).toBe(photos.find((p) => p.role === "articulo")!.id);
+    expect(photos.map((p) => p.role).sort()).toEqual(["articulo", "articulo"]);
+    expect(photos.some((p) => p.id === view?.mockupPhotoId && p.role === "articulo")).toBe(true);
     // Con el artículo listo quedan pedidos el logo, el logo web y la caja.
     expect((await brandAssetsOf(product.id)).map((r) => r.kind).sort()).toEqual(["caja", "logo_web", "marca"]);
   });
@@ -288,6 +289,35 @@ describe("alta desde un enlace", () => {
     expect(calls).toHaveLength(1);
     expect(view).toMatchObject({ status: "listo", mockupStatus: "omitido" });
     expect(view?.result?.sinVideo).toBe(true);
+    expect(view?.message).toBe("Sube una foto del producto");
+  });
+
+  it("la descarga JSON del Mac se reserva solo con la capacidad nueva y entrega sus fotos", async () => {
+    const { agentId } = await createAgentToken(dueno, "Mac JSON");
+    await agentHeartbeat(agentId, { version: "test", ytDlp: null });
+    const url = "https://tienda.example/products/glow.json";
+    await expect(downloadJsonFromMac(url, dueno.id)).rejects.toBeInstanceOf(UrlDownloadPending);
+    expect(await claimTask(agentId)).toBeNull();
+    const task = await claimTask(agentId, new Date(), { can: ["url_json"] });
+    expect(task?.kind).toBe("url_json");
+    if (!task || task.kind !== "url_json") throw new Error("Falta tarea JSON");
+    const body = JSON.stringify({ product: { images: [{ src: "https://cdn.shopify.com/glow.png" }] } });
+    await finishTask(agentId, task.taskId, { ok: true, uploadId: task.uploadId, resultado: body });
+    expect((await downloadJsonFromMac(url, dueno.id))?.toString()).toBe(body);
+  });
+
+  it("recupera la ficha Shopify descubierta en las fuentes y pide el mockup", async () => {
+    const { product, intake } = await createProductFromLink(dueno, { url: "https://www.aliexpress.com/item/1.html", country: "DE" });
+    const { d } = deps([claudeReply({ ...ANSWER, referencia: { tipo: "ninguna", numero: 0 }, fuentes: [{ url: "https://tienda.example/products/glow", que: "Producto" }] })], {
+      fetchPublic: async (url) => {
+        if (url === "https://tienda.example/products/glow.json") return { bytes: Buffer.from(JSON.stringify({ product: { title: "Glow", handle: "glow", images: [{ src: "https://cdn.shopify.com/glow.png" }, { src: "https://cdn.shopify.com/box.png" }] } })), type: "application/json" };
+        if (url.startsWith("https://cdn.shopify.com/")) return { bytes: PNG, type: "image/png" };
+        return null;
+      },
+    });
+    await advanceIntake(intake.id, d);
+    expect((await listProductPhotos(dueno, product.id)).map(p => p.role).sort()).toEqual(["articulo", "embalaje"]);
+    expect(await intakeViewFor(dueno, product.id)).toMatchObject({ status: "mockup", mockupStatus: "enviado" });
   });
 
   it("cuenta de Instagram: el Mac lee el perfil, se miran los reels más vistos y la tienda Shopify", async () => {

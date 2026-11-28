@@ -636,7 +636,7 @@ describe("enlaces del montaje en la nube", () => {
 
   it("el programa del Mac pide siempre `enlace_medio` y ya no monta", () => {
     const source = fsSync.readFileSync(path.resolve(__dirname, "..", "agente-mac", "agente.mjs"), "utf8");
-    expect(source).toContain('config.puede = ["enlace_medio", "perfil", "pinterest", "datos", "movil"]');
+    expect(source).toContain('config.puede = ["enlace_medio", "perfil", "pinterest", "datos", "movil", "url_json"]');
     expect(source).not.toMatch(/montaje"|checkMontaje|montar_auto/);
   });
 

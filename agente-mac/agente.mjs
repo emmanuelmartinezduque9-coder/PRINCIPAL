@@ -127,7 +127,7 @@ async function waitForTools() {
 // Desde 1.6.0 busca en Pinterest las referencias de las imágenes cuando Pinterest no deja a la nube.
 // Desde 1.7.0 busca datos de mercado reales (Amazon, anuncios de Meta, TikTok, YouTube) para
 // «Buscar nicho / ángulo / audiencia».
-config.puede = ["enlace_medio", "perfil", "pinterest", "datos", "movil"];
+config.puede = ["enlace_medio", "perfil", "pinterest", "datos", "movil", "url_json"];
 void phoneScreens(config, deps, call);
 log("Listo para traer enlaces (también los que pide el montaje en la nube).");
 
