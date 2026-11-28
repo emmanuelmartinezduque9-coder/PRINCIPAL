@@ -67,8 +67,23 @@ async function generationsOf(videoId: number): Promise<{ frames: Generation[]; c
  * Solo las generaciones únicas del vídeo: los sufijos históricos no bloquean el avance.
  */
 async function placesOf(video: Video): Promise<Array<{ index: number; video: Video; frames: Generation[]; clips: Generation[]; upscales: Generation[] }>> {
+  // «Desde cero» (`desde-cero.ts`): una imagen, un clip y un Topaz por toma.
+  if (video.kind === "desde_cero") {
+    const { currentShots, shotVideo, shotKind } = await import("@/server/videos/desde-cero");
+    const shots = await currentShots(video);
+    if (shots) {
+      const rows = await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, video.id)).orderBy(asc(schema.generations.id));
+      return shots.map((_, index) => {
+        const of = (base: "frame" | "clip" | "upscale") => rows.filter((g) => g.kind === shotKind(base, index));
+        return { index, video: shotVideo(video, shots, index), frames: of("frame"), clips: of("clip"), upscales: of("upscale") };
+      });
+    }
+  }
   return [{ index: 0, video, ...(await generationsOf(video.id)) }];
 }
+
+/** El tipo de generación de un sitio o toma (`frame` en el primero, `frame:N` en los demás). */
+const kindAt = (base: "frame" | "clip" | "upscale", index: number): GenerationKind => (index === 0 ? base : `${base}:${index}`) as GenerationKind;
 
 /** Un fallo se queda parado hasta «Seguir» (cada intento cuesta): por eso la fecha de corte es el principio de los tiempos. */
 const NEVER = new Date(0);
@@ -184,7 +199,7 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
   // 3. Imagen inicial única (salvo compatibilidad): se pide sola y espera la aprobación visual.
   for (const place of places) {
     const frame = frameStageOf(place.video, place.frames);
-    if (frame === "need") return busy ? undefined : requestAuto(user, video, "frame", deps);
+    if (frame === "need") return busy ? undefined : requestAuto(user, video, kindAt("frame", place.index), deps);
     if (frame === "failed" || frame === "maxed") return stop(video.id, frameStopReason(frame, place.frames));
   }
   if (places.some((place) => frameStageOf(place.video, place.frames) !== "approved")) return;
@@ -192,7 +207,7 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
   // 4. Clips por entorno, en cuanto el frame está aprobado.
   for (const place of places) {
     const clip = clipStageOf(place.clips);
-    if (clip === "need") return busy ? undefined : requestAuto(user, video, "clip", deps);
+    if (clip === "need") return busy ? undefined : requestAuto(user, video, kindAt("clip", place.index), deps);
     if (clip === "failed" || clip === "maxed") return stop(video.id, clipStopReason(clip, place.clips));
   }
   if (places.some((place) => clipStageOf(place.clips) !== "done")) return;
@@ -204,7 +219,7 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
     const lastUpscale = place.upscales.at(-1);
     if (lastUpscale && ["intent", "submitting", "submitted", "unknown"].includes(lastUpscale.status)) return;
     const failedUpscales = place.upscales.filter((g) => g.status === "failed" || g.status === "not_sent").length;
-    if (lastUpscale?.status !== "done" && failedUpscales < 3) return busy ? undefined : requestAuto(user, video, "upscale", deps);
+    if (lastUpscale?.status !== "done" && failedUpscales < 3) return busy ? undefined : requestAuto(user, video, kindAt("upscale", place.index), deps);
   }
 
   // 6. Montaje, en cuanto el clip está subido (una vez: «Volver a montar» es cosa de la persona).

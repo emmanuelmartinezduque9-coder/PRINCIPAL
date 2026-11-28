@@ -121,7 +121,7 @@ function StartPanel({ view, onGoToReference }: { view: VideoViewJson; onGoToRefe
   const reference = video.referenceStatus === "ready" && !view.referenceOutdated;
   const person = !["elegido", "biblioteca"].includes(video.avatarMode) || imageManifest.some((item) => item.role === "avatar");
   const article = imageManifest.some((item) => item.role === "articulo");
-  const adapting = video.kind === "adaptacion_concepto";
+  const adapting = video.kind === "adaptacion_concepto" || video.kind === "desde_cero";
   const adaptation = !adapting || !!video.adaptation?.trim();
   const ready = reference && person && article && adaptation;
 
@@ -145,7 +145,7 @@ function StartPanel({ view, onGoToReference }: { view: VideoViewJson; onGoToRefe
         <Requirement ok={reference} icon={Film} label="Vídeo de referencia" />
         <Requirement ok={person} icon={UserRound} label="Avatar, «Sin sustitución» o «No aparece nadie»" />
         <Requirement ok={article} icon={Package} label="Foto del artículo" />
-        {adapting ? <Requirement ok={adaptation} icon={Shuffle} label="Qué adaptación quieres" /> : null}
+        {adapting ? <Requirement ok={adaptation} icon={video.kind === "desde_cero" ? Sparkles : Shuffle} label={video.kind === "desde_cero" ? "Tu idea (de principio a fin)" : "Qué adaptación quieres"} /> : null}
       </ul>
       {mine ? (
         ready ? (

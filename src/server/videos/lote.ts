@@ -20,6 +20,8 @@ import { PINTEREST_PENDING } from "@/server/videos/pinterest";
 import { expectsEffectPass } from "@/server/videos/efecto";
 // Registra el constructor de la imagen inicial (`frame`) en las generaciones.
 import { approveFrame, rejectFrame } from "@/server/videos/frame";
+import { tramoKind } from "@/server/videos/tramos";
+import { shotClipSeconds, shotsOf } from "@/server/videos/tomas";
 import { baseKindOf, type BaseGenerationKind, BLOCKED, JOB_NOT_FOUND, MAX_REGENERATIONS, TIMED_OUT, upscaleEstimate, quoteGeneration, rejectRound, SYSTEM_REJECT_PREFIX, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
 import { clipModelProblem, getVideoFor, setVideoSong, referenceOutdated, REFERENCE_OUTDATED, staleness, updateVideoChoices, withProductNotes, type Video } from "@/server/videos/videos";
 import { CLIP_MODEL_LABEL, CLIP_MODELS, resolveClipModel, SEEDANCE, sourceProblem } from "@/lib/clip-models";
@@ -99,6 +101,13 @@ export type BatchPause = NonNullable<Batch["pause"]>;
 
 interface Row {
   video: Video;
+  /**
+   * «Desde cero» (`desde-cero.ts`): una fila por toma, con el vídeo visto desde esa toma y sus generaciones
+   * (`frame:N`…). En los demás tipos, `undefined`.
+   */
+  parts?: Row[];
+  /** La toma de esta fila (0 en la del vídeo). */
+  tramo?: number;
   frames: Generation[];
   clips: Generation[];
   /** La subida a 1080p con Topaz del clip hecho. */
@@ -140,11 +149,31 @@ async function rowsOf(user: AuthUser, batch: Batch, options: { withSkipped?: boo
   for (const video of visible) {
     const own = analyses.filter((a) => a.videoId === video.id);
     const ofKind = (kind: string) => gens.filter((g) => g.videoId === video.id && g.kind === kind);
-    const row: Row = { video, frames: ofKind("frame"), clips: ofKind("clip"), upscales: ofKind("upscale"), analyses: own };
+    const row: Row = { video, tramo: 0, frames: ofKind("frame"), clips: ofKind("clip"), upscales: ofKind("upscale"), analyses: own };
+    const done = video.kind === "desde_cero" ? own.find((a) => a.status === "done") : undefined;
+    const shots = done ? shotsOf((done.result as Record<string, unknown> | null) ?? null, video.segmentDurationMs) : null;
+    if (shots) {
+      const { shotVideo } = await import("@/server/videos/desde-cero");
+      row.parts = shots.map((_, index) => ({
+        video: shotVideo(video, shots, index),
+        tramo: index,
+        frames: ofKind(tramoKind("frame", index)),
+        clips: ofKind(tramoKind("clip", index)),
+        upscales: ofKind(tramoKind("upscale", index)),
+        analyses: own,
+      }));
+    }
     rowsOut.push(row);
   }
   return rowsOut;
 }
+
+/** Las filas que se generan de un vídeo: la suya o, en «Desde cero», una por toma. */
+const partsOf = (row: Row): Row[] => row.parts ?? [row];
+
+/** El peor estado de varias tomas (el vídeo está como su toma más atrasada). */
+const STAGE_ORDER: Stage[] = ["maxed", "failed", "need", "busy", "done", "approved"];
+const worstStage = (stages: Stage[]): Stage => stages.reduce((a, b) => (STAGE_ORDER.indexOf(b) < STAGE_ORDER.indexOf(a) ? b : a));
 
 const ACTIVE_ANALYSIS = ["queued", "running", "paused"];
 const BUSY_GENERATION = ["intent", "submitting", "submitted", "unknown"];
@@ -206,14 +235,14 @@ function retryable(list: readonly Generation[]): boolean {
     // Una imagen bloqueada por el filtro se repite sola (sin coste) hasta `MAX_BLOCKED_RETRIES`
     // veces: su prompt con sala se rehace sin nombres de marca (24/11/2026, Sephora). El clip lo
     // repite `sanitizeAfterBlock` con el prompt reescrito.
-    if (last.kind !== "frame") return false;
+    if (baseKindOf(last.kind) !== "frame") return false;
     return list.filter((g) => g.status === "failed" && g.error === BLOCKED).length <= MAX_BLOCKED_RETRIES;
   }
   return list.filter((g) => SPENT.includes(g.status) && !g.ownerOverride).length < 1 + MAX_REGENERATIONS;
 }
 
 const partFrameStage = (row: Row, batch: Batch) => stageOf(row.frames, row.video.approvedFrameResultId !== null, retryAfterOf(batch));
-const frameStage = (row: Row, batch: Batch): Stage => partFrameStage(row, batch);
+const frameStage = (row: Row, batch: Batch): Stage => worstStage(partsOf(row).map((part) => partFrameStage(part, batch)));
 
 /** Intentos de Topaz por clip antes de montar con el de 480p (con aviso). */
 export const MAX_UPSCALE_ATTEMPTS = 3;
@@ -224,7 +253,9 @@ export const MAX_UPSCALE_ATTEMPTS = 3;
  * 480p y un aviso). `done` también si el clip no se hizo aquí (nada que subir).
  */
 export type UpscaleStage = "need" | "busy" | "done" | "given_up" | "waiting";
-const upscaleStage = (row: Row, batch: Batch): UpscaleStage => partUpscaleStage(row, batch);
+const UPSCALE_ORDER: UpscaleStage[] = ["waiting", "need", "busy", "given_up", "done"];
+const upscaleStage = (row: Row, batch: Batch): UpscaleStage =>
+  partsOf(row).map((part) => partUpscaleStage(part, batch)).reduce((a, b) => (UPSCALE_ORDER.indexOf(b) < UPSCALE_ORDER.indexOf(a) ? b : a));
 function partUpscaleStage(row: Row, batch: Batch): UpscaleStage {
   if (partClipStage(row, batch) !== "done") return "waiting";
   // Solo cuenta la subida del clip actual: un clip rehecho (p. ej. pasado de Object Swap a Motion Transfer, lote 10)
@@ -249,7 +280,8 @@ const modelOf = (g: Generation) => (g.request as { model?: string } | null)?.mod
  * usa ahora: los de un modelo anterior no cuentan para sus reintentos.
  */
 const blockedClips = (row: Row) => {
-  const current = resolveClipModel(row.video.clipModel, row.video.segmentDurationMs);
+  // «Desde cero» genera siempre con Seedance, aunque la columna guarde otro modelo.
+  const current = row.video.kind === "desde_cero" ? SEEDANCE : resolveClipModel(row.video.clipModel, row.video.segmentDurationMs);
   return row.clips.filter((g) => g.status === "failed" && g.error === BLOCKED && modelOf(g) === current).length;
 };
 
@@ -260,13 +292,14 @@ const blockedClips = (row: Row) => {
 export const MAX_BLOCKED_RETRIES = 2;
 
 /** Un clip bloqueado con reintentos libres vuelve a pedirse (con el prompt saneado) en vez de parar el lote. */
-const clipStage = (row: Row, batch: Batch): Stage => partClipStage(row, batch);
+const clipStage = (row: Row, batch: Batch): Stage => worstStage(partsOf(row).map((part) => partClipStage(part, batch)));
 const partClipStage = (row: Row, batch: Batch): Stage => {
   const stage = stageOf(row.clips, false, retryAfterOf(batch));
   const last = row.clips.at(-1);
   if (stage !== "failed" || !last || last.error !== BLOCKED) return stage;
   // Bloqueado con la imagen aprobada aún sin rehacer: primero se rehace la imagen (`sanitizeAfterBlock`).
-  const frameHandled = row.video.ownerAnswers.some((answer) => answer.key === `sys:imagen-bloqueada-${row.video.approvedFrameResultId ?? 0}`);
+  // En «Desde cero» la toma se repite con el prompt saneado por su constructor (`desde-cero.ts`).
+  const frameHandled = row.video.kind === "desde_cero" || row.video.ownerAnswers.some((answer) => answer.key === `sys:imagen-bloqueada-${row.video.approvedFrameResultId ?? 0}`);
   return !frameHandled || blockedClips(row) <= MAX_BLOCKED_RETRIES ? "need" : stage;
 };
 
@@ -289,6 +322,8 @@ const BLOCKED_NOTES = [
  * desglose) y rehace el desglose. `true` mientras el prompt saneado no esté listo (se espera).
  */
 async function sanitizeAfterBlock(user: AuthUser, row: Row): Promise<boolean> {
+  // «Desde cero»: el reintento lleva el prompt saneado de la toma (`desde-cero.ts`), sin rehacer el desglose.
+  if (row.video.kind === "desde_cero") return false;
   const last = row.clips.at(-1);
   if (!last || last.status !== "failed" || last.error !== BLOCKED) return false;
   const [latest] = row.analyses;
@@ -490,6 +525,10 @@ async function askRow(user: AuthUser, row: Row, photos: PhotoInfo[], linkFailed:
   // La música no se pregunta: «Audio original» en la tarjeta es una elección (el audio de la referencia).
   if (video.kind === "adaptacion_concepto" && !video.adaptation?.trim()) {
     questions.push({ key: "sys:adaptacion", kind: "adaptacion", text: "¿Qué adaptación quieres?", options: [], freeText: true, href: null });
+  }
+  // «Desde cero» sin la idea: es lo único que no se puede decidir solo.
+  if (video.kind === "desde_cero" && !video.adaptation?.trim()) {
+    questions.push({ key: "sys:adaptacion", kind: "adaptacion", text: "¿Cuál es tu idea para este vídeo, de principio a fin?", options: [], freeText: true, href: null });
   }
   // El modelo elegido no admite este tramo (p. ej. Object Swap con menos de 4 s): no se cambia solo
   // (Codex: «no sustituirlo; dejar pendiente y consultar»), se pregunta con qué modelo se hace.
@@ -758,6 +797,15 @@ async function quoteRows(user: AuthUser, rows: Row[], deps: GenDeps): Promise<Ba
     try {
       const frame = await quoteGeneration(user, row.video.id, "frame", deps);
       balance = frame.balance;
+      // «Desde cero»: una imagen, un clip de Seedance y un Topaz por toma.
+      if (row.parts) {
+        let clips = 0;
+        for (const part of row.parts) {
+          const seconds = shotClipSeconds(part.video.segmentDurationMs ?? 4_000);
+          clips += (await estimateClipCredits(user, { ...row.video, clipModel: SEEDANCE, segmentDurationMs: seconds * 1000 }, deps)) + upscaleEstimate(seconds);
+        }
+        return { videoId: row.video.id, frame: frame.credits * row.parts.length, clip: clips, error: null };
+      }
       // El clip y su subida a 1080p con Topaz (que Higgsfield no presupuesta: va la previsión).
       const clipOnly = await estimateClipCredits(user, row.video, deps);
       const clip = clipOnly + upscaleEstimate(Math.round((row.video.segmentDurationMs ?? 15_000) / 1000));
@@ -868,7 +916,7 @@ async function committedCredits(batch: Batch): Promise<number> {
       and(
         eq(schema.videos.batchId, batch.id),
         eq(schema.generations.ownerOverride, false),
-        inArray(schema.generations.kind, ["frame", "clip", "upscale"]),
+        or(inArray(schema.generations.kind, ["frame", "clip", "upscale"]), eq(schema.videos.kind, "desde_cero")),
         ne(schema.generations.status, "not_sent"),
         // Un bloqueo del filtro de Higgsfield se devuelve (comprobado en sus movimientos, 23/11/2026).
         sql`not (${schema.generations.status} = 'failed' and ${schema.generations.error} is not distinct from ${BLOCKED})`,
@@ -1307,9 +1355,12 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
   };
   let skipped = false;
   for (const row of rows) {
-    const frame = partFrameStage(row, batch);
-    if (await skipFor(row, "frame", frame)) skipped = true;
-    else if (frame === "approved" && (await skipFor(row, "clip", partClipStage(row, batch)))) skipped = true;
+    for (const part of partsOf(row)) {
+      const frame = partFrameStage(part, batch);
+      if (await skipFor(part, "frame", frame)) skipped = true;
+      else if (frame === "approved" && (await skipFor(part, "clip", partClipStage(part, batch)))) skipped = true;
+      if (skipped) break;
+    }
     if (skipped) break;
   }
   if (skipped) rows = await rowsOf(user, batch);
@@ -1336,30 +1387,32 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
 
   await startFinishedEdits(user, rows, batch);
 
-  const all = (row: Row) => row.frames.concat(row.clips, row.upscales);
+  const all = (row: Row) => partsOf(row).flatMap((part) => part.frames.concat(part.clips, part.upscales));
   const busy = () => rows.filter((row) => all(row).some((g) => BUSY_GENERATION.includes(g.status))).length;
   let slots = AUTO_PARALLEL - busy();
   // Primero las imágenes que faltan; después los clips de las imágenes ya aprobadas; después la
   // subida a 1080p de los clips hechos (orden de Codex: Topaz antes del montaje y del doblaje).
-  // Cada vídeo pide únicamente frame, clip y upscale.
+  // Cada vídeo pide frame, clip y upscale; en «Desde cero», los de cada toma (de una en una por vídeo). Sus clips
+  // esperan a que estén aprobadas las imágenes de todas sus tomas (la única parada: mirar las imágenes).
   for (const kind of ["frame", "clip", "upscale"] as const) {
     for (let r = 0; r < rows.length; r++) {
       const row = rows[r];
-      const part = row;
-      if (slots <= 0) return;
-      if (row.video.ownerRedo) continue;
-      const wants = (s: Stage, list: Generation[]) => s === "need" || (s === "failed" && retryable(list));
-      if (kind === "frame" && (!wants(partFrameStage(part, batch), part.frames) || waitingAnalysis.has(row.video.id))) continue;
-      if (kind === "clip" && (frameStage(row, batch) !== "approved" || !wants(partClipStage(part, batch), part.clips))) continue;
-      if (kind === "upscale" && partUpscaleStage(part, batch) !== "need") continue;
-      if (all(row).some((g) => BUSY_GENERATION.includes(g.status))) continue;
-      // Un clip bloqueado por el filtro se repite con el prompt reescrito (cuando el desglose esté listo).
-      if (kind === "clip" && (await sanitizeAfterBlock(user, part))) continue;
-      if (await requestFor(user, batch, rows, part, kind, deps)) {
-        slots -= 1;
-        // Lo recién apuntado cuenta para el presupuesto y para los huecos de la siguiente fila.
-        rows = await rowsOf(user, batch);
-        continue;
+      for (const part of partsOf(row)) {
+        if (slots <= 0) return;
+        if (row.video.ownerRedo) break;
+        const wants = (s: Stage, list: Generation[]) => s === "need" || (s === "failed" && retryable(list));
+        if (kind === "frame" && (!wants(partFrameStage(part, batch), part.frames) || waitingAnalysis.has(row.video.id))) continue;
+        if (kind === "clip" && (frameStage(row, batch) !== "approved" || !wants(partClipStage(part, batch), part.clips))) continue;
+        if (kind === "upscale" && partUpscaleStage(part, batch) !== "need") continue;
+        if (all(row).some((g) => BUSY_GENERATION.includes(g.status))) break;
+        // Un clip bloqueado por el filtro se repite con el prompt reescrito (cuando el desglose esté listo).
+        if (kind === "clip" && (await sanitizeAfterBlock(user, part))) continue;
+        if (await requestFor(user, batch, rows, part, tramoKind(kind, part.tramo ?? 0), deps)) {
+          slots -= 1;
+          // Lo recién apuntado cuenta para el presupuesto y para los huecos de la siguiente fila.
+          rows = await rowsOf(user, batch);
+          break;
+        }
       }
     }
   }
@@ -1374,7 +1427,7 @@ export async function approveAllFrames(user: AuthUser, batchId: number): Promise
   const batch = await ownBatch(user, batchId);
   const rows = await rowsOf(user, batch);
   let approved = 0;
-  for (const part of rows) {
+  for (const part of rows.flatMap(partsOf)) {
     const row = part;
     if (partFrameStage(row, batch) !== "done") continue;
     const last = row.frames.at(-1)!;
@@ -1386,7 +1439,7 @@ export async function approveAllFrames(user: AuthUser, batchId: number): Promise
       .limit(1);
     if (!result) continue;
     try {
-      await approveFrame(user, row.video.id, result.id, "frame");
+      await approveFrame(user, row.video.id, result.id, tramoKind("frame", row.tramo ?? 0));
       approved += 1;
     } catch (error) {
       if (!(error instanceof HttpError)) throw error;

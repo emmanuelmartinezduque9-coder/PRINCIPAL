@@ -4,6 +4,22 @@ import { HttpError } from "@/server/http";
 import { usesPlaces, type AnalysisPlace } from "@/server/videos/analysis";
 import type { GenerationKind } from "@/server/videos/generations";
 import type { Video } from "@/server/videos/videos";
+import { shotsOf, type ShotPlace } from "@/server/videos/tomas";
+
+/** Una toma de «Desde cero» vista como sitio (para Pinterest y la revisión de imágenes). */
+export function shotAsTramo(shot: ShotPlace, index: number): Tramo {
+  return {
+    index,
+    startMs: Math.round(shot.startS * 1000),
+    endMs: Math.round(shot.endS * 1000),
+    place: shot.search ? `${shot.place} (${shot.search})` : shot.place,
+    action: shot.description ? `${shot.action}. ${shot.description}` : shot.action,
+    keepObjects: shot.keepObjects ?? [],
+    ownerEnvironment: false,
+    imagePrompt: shot.imagePrompt,
+    videoPrompt: shot.videoPrompt,
+  };
+}
 
 /**
  * Orden de Emmanuel, 25/11/2026: un frame, un clip con la fuente entera y un Topaz.
@@ -82,20 +98,29 @@ export async function tramosOf(
   result?: Record<string, unknown> | null,
 ): Promise<Tramo[] | null> {
   if (!video.segmentDurationMs) return null;
+  if (video.kind === "desde_cero") {
+    const shots = shotsOf(result === undefined ? await latestResult(video.id) : result, video.segmentDurationMs);
+    return shots?.map(shotAsTramo) ?? null;
+  }
   if (!usesPlaces(video.kind as Parameters<typeof usesPlaces>[0])) return null;
   const found = result === undefined ? await latestResult(video.id) : result;
   return clipPlaces(found?.places as AnalysisPlace[] | null, video.segmentDurationMs, found?.shots as Array<{ startS: number }> | undefined);
 }
 
 /** Los sitios de un desglose ya leído (para `pinterest.ts`, que tiene el suyo). */
-export function placeOf(result: Record<string, unknown> | null, segmentMs: number | null, index: number): Tramo | null {
+export function placeOf(result: Record<string, unknown> | null, segmentMs: number | null, index: number, kind?: string): Tramo | null {
   if (!segmentMs) return null;
+  if (kind === "desde_cero") {
+    const shot = shotsOf(result, segmentMs)?.[index];
+    return shot ? shotAsTramo(shot, index) : null;
+  }
   return clipPlaces(result?.places as AnalysisPlace[] | null, segmentMs, result?.shots as Array<{ startS: number }> | undefined)?.[index] ?? null;
 }
 
 /** Solo se generan los tipos únicos; los sufijos antiguos son referencias de entorno. */
 export async function videoForKind(video: Video, kind: GenerationKind): Promise<Video> {
-  if (kind.includes(":")) throw new HttpError(409, "Este vídeo lleva una sola imagen");
+  if (kind.includes(":") && video.kind !== "desde_cero") throw new HttpError(409, "Este vídeo lleva una sola imagen");
+  if (video.kind === "desde_cero") return video;
   if (kind !== "frame") return video;
   const first = (await tramosOf(video))?.[0];
   return first ? { ...video, environmentPhotoId: first.ownerEnvironment ? video.environmentPhotoId : null } : video;
@@ -113,13 +138,27 @@ export interface PlaceFrameView {
 
 /** Las aperturas de los sitios extra de un vídeo, para la pantalla (vacío con un solo sitio). */
 export async function placeFrameViews(video: Video, viewerId: number): Promise<PlaceFrameView[]> {
-  void video;
-  void viewerId;
-  return [];
+  // Solo «Desde cero» enseña varias imágenes: la de cada toma (la primera es la de siempre).
+  if (video.kind !== "desde_cero") return [];
+  const result = await latestResult(video.id);
+  const shots = shotsOf(result, video.segmentDurationMs);
+  if (!shots || shots.length < 2) return [];
+  const { generationView } = await import("@/server/videos/generations");
+  const { shotVideo } = await import("@/server/videos/desde-cero");
+  return Promise.all(
+    shots.slice(1).map(async (shot, i) => ({
+      tramo: i + 1,
+      place: shot.description ?? shot.place,
+      startMs: Math.round(shot.startS * 1000),
+      referenceFrameIndex: 0,
+      frame: await generationView(shotVideo(video, shots, i + 1), tramoKind("frame", i + 1), viewerId),
+    })),
+  );
 }
 
 /** El sitio pedido por la pantalla (`tramo` del cuerpo): 0 si no viene, `NaN` si no vale. */
 export function tramoParam(value: unknown): number {
   if (value === undefined || value === null) return 0;
-  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value < MAX_TRAMOS ? value : Number.NaN;
+  // «Desde cero» lleva hasta 8 tomas (más si alguna larga se parte) (`desde-cero.ts`, MAX_SHOTS).
+  return typeof value === "number" && Number.isInteger(value) && value >= 0 && value < Math.max(MAX_TRAMOS, 16) ? value : Number.NaN;
 }

@@ -84,6 +84,7 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
   const brief = briefOf(await withProductNotes(video));
   const variants = product.kind === "cancion" ? [] : await listVariants(user, video.productId);
   const refs = await manifestRefsFor(user, video, { forAnalysis: true });
+  if (brief.kind === "desde_cero") return askDesdeCero(deps, ctx, callKey, user, video, extra, { product, brief, variants, refs });
   const content = await buildContent(user, video, brief, product, refs, variants);
   const answer = await (deps.gateway ?? getGateway()).call({
     tier: "medium",
@@ -97,6 +98,41 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
     schema: analysisSchema,
   });
   return { ...answer, brief };
+}
+
+/**
+ * «Desde cero» (`desde-cero.ts`): la idea del dueño repartida en tomas sobre el ritmo de la referencia, con su propia
+ * forma de respuesta; se guarda con la forma de siempre (`toAnalysis`).
+ */
+async function askDesdeCero(
+  deps: { gateway?: LlmGateway },
+  ctx: JobContext,
+  callKey: string,
+  user: AuthUser,
+  video: Video,
+  extra: LlmContent,
+  input: { product: Product; brief: Brief; variants: VariantInfo[]; refs: ManifestRefs },
+) {
+  const { desdeCeroContent, desdeCeroInstructions, desdeCeroSchema, toAnalysis } = await import("@/server/videos/desde-cero");
+  const frames = await getDb()
+    .select({ timeMs: schema.videoFrames.timeMs, mime: schema.videoFrames.mime, data: schema.videoFrames.data })
+    .from(schema.videoFrames)
+    .where(eq(schema.videoFrames.videoId, video.id))
+    .orderBy(asc(schema.videoFrames.index));
+  const content = await desdeCeroContent(user, video, input.brief, input.product, input.refs, input.variants, frames.map((f) => ({ ...f, data: Buffer.from(f.data) })), ownerNotes(input.brief));
+  const answer = await (deps.gateway ?? getGateway()).call({
+    tier: "medium",
+    stepKey: callKey,
+    userId: ctx.userId,
+    productId: ctx.productId,
+    rules: await loadRules([RULE_SLUGS.imagen, RULE_SLUGS.video, RULE_SLUGS.localizacion]),
+    instructions: desdeCeroInstructions(input.brief, marketOf(input.product)) + (await preferencesFor("desglose", { videoId: video.id })).text,
+    content: Array.isArray(extra) && extra.length > 0 ? [...(content as Exclude<LlmContent, string>), ...(extra as Exclude<LlmContent, string>)] : content,
+    maxTokens: MAX_TOKENS,
+    schema: desdeCeroSchema,
+  });
+  const data = toAnalysis(answer.data!, video.segmentDurationMs ?? 0, video.cutsMs ?? []);
+  return { ...answer, data, brief: input.brief };
 }
 
 /**
@@ -151,6 +187,7 @@ const ACTIVE = ["queued", "running", "paused"];
 const NO_REFERENCE = "Sube primero el vídeo de referencia.";
 const NO_AVATAR = "Elige un avatar, «Sin sustitución» o «No aparece nadie».";
 const NO_ADAPTATION = "Escribe qué adaptación quieres.";
+const NO_IDEA = "Escribe tu idea para el vídeo, de principio a fin.";
 const NO_ARTICLE = "Añade al menos una foto del artículo.";
 const BUSY = "Ya hay un desglose en marcha.";
 const BUSY_PAUSED = "El desglose está en pausa (tope de gasto).";
@@ -752,6 +789,7 @@ export async function missingForAnalysis(user: AuthUser, video: Video, brief: Br
   const product = await getProductFor(user, video.productId);
   if (product.kind !== "cancion" && !manifest.some((item) => item.role === "articulo")) return NO_ARTICLE;
   if (brief.kind === "adaptacion_concepto" && brief.adaptation === null) return NO_ADAPTATION;
+  if (brief.kind === "desde_cero" && brief.adaptation === null) return NO_IDEA;
   // El modelo elegido no admite el tramo: se pregunta antes de gastar en la imagen.
   return clipModelProblem(video);
 }
@@ -871,7 +909,7 @@ export async function autoAnalyzePending(): Promise<number> {
         sql`(exists (select 1 from products p where p.id = ${schema.videos.productId} and p.kind = 'cancion') or exists (select 1 from product_photos p where p.product_id = ${schema.videos.productId} and p.role = 'articulo'))`,
         sql`(${schema.videos.avatarMode} <> 'elegido' or exists (select 1 from product_photos p where p.id = ${schema.videos.avatarPhotoId} and p.product_id = ${schema.videos.productId} and p.role = 'avatar'))`,
         sql`(${schema.videos.avatarMode} <> 'biblioteca' or ${schema.videos.avatarLibraryId} is not null)`,
-        sql`(${schema.videos.kind} <> 'adaptacion_concepto' or nullif(trim(${schema.videos.adaptation}), '') is not null)`,
+        sql`(${schema.videos.kind} not in ('adaptacion_concepto', 'desde_cero') or nullif(trim(${schema.videos.adaptation}), '') is not null)`,
         // `referenceOutdated`: la referencia se preparó con el tramo que el vídeo usa ahora.
         sql`${schema.videos.segmentDurationMs} = least(${schema.videos.referenceDurationMs}, case when ${schema.videos.kind} = 'solo_gancho' then ${schema.videos.hookSeconds} * 1000 else ${MAX_SEGMENT_MS} end)`,
       ),
@@ -912,7 +950,10 @@ export async function analysisExtras(
   const extras: Pick<Analysis, "autoAvatar" | "autoAvatars" | "questions"> = {};
   const questions: AnalysisQuestion[] = [];
   let autoAvatarId: number | null = null;
-  if (brief.avatarMode === "automatico") {
+  // «Desde cero»: la idea manda sobre «quién sale»; si sale gente, cada persona lleva una persona REAL (biblioteca o
+  // Pinterest), como con «Automático».
+  const fromScratchCast = brief.kind === "desde_cero" && (result.people?.length ?? 0) > 0 && (brief.avatarMode === "nadie" || brief.avatarMode === "sin_sustitucion");
+  if (brief.avatarMode === "automatico" || fromScratchCast) {
     const avatars = await activeAvatarSummaries();
     const target = avatarTarget({
       // Las respuestas del dueño a «Preguntas del lote» cuentan como indicaciones del vídeo.

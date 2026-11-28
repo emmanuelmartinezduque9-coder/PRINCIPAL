@@ -1,0 +1,572 @@
+import { and, asc, desc, eq } from "drizzle-orm";
+import { z } from "zod";
+import type { HfMediaRef, HfUpscaleRequest, HfVideoRequest } from "@/connectors/higgsfield";
+import { getDb, schema } from "@/db/client";
+import { imagePart, textPart, type LlmContent } from "@/llm/content";
+import { SEEDANCE } from "@/lib/clip-models";
+import type { AutoPersonAvatar, ReferencePerson } from "@/lib/video-people";
+import type { AuthUser } from "@/server/auth";
+import { readAvatarImage } from "@/server/avatars";
+import { ensureMedia } from "@/server/higgsfield";
+import { HttpError } from "@/server/http";
+import { makeThumbnail } from "@/server/media/ffmpeg";
+import { readProductPhoto, type PhotoInfo } from "@/server/photos";
+import type { Product } from "@/server/products";
+import type { VariantInfo } from "@/server/variants";
+import type { Analysis } from "@/server/videos/analysis";
+import type { Brief } from "@/server/videos/brief";
+import type { GenDeps, GenerationKind } from "@/server/videos/generations";
+import { localizationGuide, type Market } from "@/server/videos/localization";
+import type { ManifestItem, ManifestRefs } from "@/server/videos/manifest";
+import { learnedSuffix } from "@/server/videos/mejoras/corrections";
+import { readPinterestImage, readyPinterestRefs, requirePinterestRefs } from "@/server/videos/pinterest";
+import { checkImagePrompt, checkVideoPrompt, PROMPT_BLACKLIST, PROMPT_ERROR } from "@/server/videos/prompt-check";
+import type { Video } from "@/server/videos/videos";
+import { MAX_SHOTS, normalizeShots, shotClipSeconds, shotsOf, type ShotPlace } from "@/server/videos/tomas";
+
+export { MAX_SHOTS, MIN_SHOT_MS, normalizeShots, shotClipSeconds, shotsOf, type ShotPlace } from "@/server/videos/tomas";
+
+/**
+ * «Desde cero» (orden de Emmanuel, 28/11/2026): el dueño escribe su idea entera en la tarjeta («Tu idea», columna
+ * `adaptation`) y sube un vídeo de referencia que SOLO aporta el ritmo y la edición: cuántos planos, cuánto dura cada
+ * uno, dónde caen los cortes (y con ellos el drop de la canción), la canción y el estilo de los rótulos. Nada de lo que
+ * se ve en la referencia pasa al vídeo.
+ *
+ * El flujo, sin botones (la única parada es mirar las imágenes):
+ * 1. El desglose (`desdeCeroAsk`) reparte la idea en tomas sobre los cortes de la referencia y escribe, por toma, qué
+ *    buscar en Pinterest, el prompt de la imagen (Nano Banana) y el del clip (Seedance 2.5). Se guarda con la forma de
+ *    siempre: las tomas en `places` (con sus prompts) y la primera también en `imagePrompt` / `videoPrompt`.
+ * 2. Cada toma N busca sus fotos de Pinterest (`video_pinterest_refs.tramo = N`) y genera su imagen (`frame` en la
+ *    primera, `frame:N` en las demás), UNA por intento, con las personas reales que le tocan (avatares de la
+ *    biblioteca o reales de Pinterest, `assignPeople`), el producto exacto y su caja.
+ * 3. Con todas las imágenes aprobadas, cada toma pide su clip con Seedance 2.5 (`clip` / `clip:N`) desde su imagen
+ *    aprobada y su Topaz (`upscale` / `upscale:N`).
+ * 4. El montaje empalma las tomas con la duración de cada una (`splicePlan`) y monta encima la edición de la
+ *    referencia (sus cortes, su canción sin la voz y sus rótulos, con el texto de esta idea).
+ *
+ * Las generaciones usan los constructores de este módulo (`buildDesdeCeroRequest`); el núcleo del dinero
+ * (presupuesto, envío único, seguimiento, aprobar y rechazar) es el de siempre (`generations.ts`).
+ */
+
+export const DESDE_CERO = "desde_cero";
+export const isDesdeCero = (video: { kind: string }) => video.kind === DESDE_CERO;
+
+const NO_FRAME = "Aprueba primero la imagen de esta toma.";
+const NO_SHOT = "Esa toma ya no existe: el desglose cambió.";
+const NO_ANALYSIS = "Haz primero el desglose.";
+
+// ───────────────────────── Forma del desglose ─────────────────────────
+
+const seconds = z.number().min(0);
+const filled = z.string().min(1);
+
+const shotSchema = z.object({
+  startS: seconds.describe("Inicio de la toma en el vídeo, en segundos (sobre los cortes de la referencia)."),
+  endS: seconds.describe("Fin de la toma, en segundos."),
+  description: filled.describe("Qué se ve y qué pasa en esta toma, en español, en una o dos frases."),
+  place: filled.describe("El sitio de la toma, en inglés y localizado al país («bike shop in Germany at night»)."),
+  action: filled.describe("La acción de la toma, en español."),
+  keepObjects: z.array(z.string()).describe("Objetos que exige la acción, en inglés."),
+  peopleIds: z.array(z.string()).describe("Ids de las personas de people que salen en esta toma (vacío si no sale nadie o solo unas manos sin cara)."),
+  productVisible: z.boolean().describe("Si se ve el producto."),
+  packagingVisible: z.boolean().describe("Si se ve la caja o el embalaje del producto."),
+  workingVisible: z.boolean().describe("Si se ve el producto funcionando (su luz, su efecto)."),
+  search: filled.describe("Qué foto real buscar en Pinterest para el sitio de esta toma, en español (sitio, país, luz, época)."),
+  imagePrompt: filled.describe("Prompt de la imagen de esta toma, en inglés, con los marcadores {…}."),
+  videoPrompt: filled.describe("Prompt del clip de esta toma para Seedance 2.5, en inglés, con los marcadores {…}."),
+});
+
+const personSchema = z.object({
+  id: filled.describe("Id corto y estable («p1», «p2»)."),
+  gender: z.enum(["mujer", "hombre"]),
+  approxAge: z.number().int().min(1).max(100),
+  notes: filled.describe("Cómo es y qué ropa lleva, en español, según el público del producto (p. ej. «ciclista atlético, ropa de ciclismo ajustada»)."),
+});
+
+export const desdeCeroSchema = z.object({
+  conceptLogic: filled.describe("Por qué funciona la idea, en una frase, en español."),
+  shots: z.array(shotSchema).min(1).max(MAX_SHOTS),
+  people: z.array(personSchema).max(4),
+  angleAudience: z
+    .object({ gender: z.enum(["mujer", "hombre"]).nullable(), approxAge: z.number().int().min(0).max(120).nullable(), label: z.string() })
+    .nullable(),
+  localization: z
+    .array(z.object({ kind: z.enum(["lugar", "tienda", "moneda", "bandera", "calle", "matricula", "rotulo", "marca", "otro"]), original: filled.max(200), target: filled.max(200) }))
+    .max(30),
+  editTexts: z.object({ main: filled.max(200), cta: filled.max(200) }),
+});
+export type DesdeCeroAnswer = z.infer<typeof desdeCeroSchema>;
+
+/**
+ * Convierte la respuesta de Claude en un desglose con la forma de siempre (`Analysis`): las tomas en `places` y en
+ * `shots`, la primera en `imagePrompt` / `videoPrompt`, y las personas con sus apariciones (para `assignPeople`).
+ */
+export function toAnalysis(answer: DesdeCeroAnswer, segmentMs: number, cutsMs: number[]): Analysis {
+  const shots = normalizeShots(answer.shots.map((s) => ({ ...s })), segmentMs, cutsMs);
+  const ids = new Set(answer.people.map((p) => p.id));
+  const people: ReferencePerson[] = answer.people.map((person) => {
+    const appearances = shots
+      .map((shot, i) => ({ startS: shot.startS, endS: shot.endS, shot: i + 1, inShot: shot.peopleIds.includes(person.id) }))
+      .filter((a) => a.inShot)
+      .map(({ startS, endS, shot }) => ({ startS, endS: Math.max(endS, startS + 0.1), shot }));
+    return {
+      id: person.id,
+      gender: person.gender,
+      approxAge: person.approxAge,
+      notes: person.notes,
+      opening: shots[0]?.peopleIds.includes(person.id) ?? false,
+      appearances: appearances.length > 0 ? appearances : [{ startS: 0, endS: segmentMs / 1000, shot: 1 }],
+    };
+  });
+  const places: ShotPlace[] = shots.map((shot) => ({
+    startS: shot.startS,
+    endS: shot.endS,
+    place: shot.place,
+    action: shot.action,
+    keepObjects: shot.keepObjects,
+    ownerEnvironment: false,
+    imagePrompt: shot.imagePrompt,
+    videoPrompt: shot.videoPrompt,
+    description: shot.description,
+    peopleIds: shot.peopleIds.filter((id) => ids.has(id)),
+    productVisible: shot.productVisible,
+    packagingVisible: shot.packagingVisible,
+    workingVisible: shot.workingVisible,
+    search: shot.search,
+  }));
+  const main = people[0];
+  return {
+    conceptLogic: answer.conceptLogic,
+    shots: shots.map((shot) => ({ startS: shot.startS, endS: shot.endS, seen: shot.description, action: shot.action, onScreenText: "" })),
+    adaptation: [],
+    risks: [],
+    frameUse: "start_image",
+    imagePrompt: places[0].imagePrompt,
+    videoPrompt: places[0].videoPrompt,
+    places,
+    people,
+    personaRef: main ? { present: true, gender: main.gender, approxAge: main.approxAge, notes: main.notes } : { present: false, gender: "desconocido", approxAge: null, notes: "" },
+    angleAudience: answer.angleAudience,
+    localization: answer.localization,
+    editTexts: answer.editTexts,
+    questions: [],
+  };
+}
+
+// ───────────────────────── Instrucciones del desglose ─────────────────────────
+
+const secondsText = (ms: number) => `${(ms / 1000).toFixed(2).replace(".", ",")} s`;
+
+export const PLACEHOLDERS = `Marcadores (los resuelve la aplicación con el número real de cada foto adjunta; escríbelos EXACTOS, con llaves):
+- {PERSON:<id>}: la foto real de la persona <id> de people (su cara y su cuerpo reales; la ropa la describes tú). En la imagen se convierte en «image N»; en el clip, en «@ImageN».
+- {ARTICLE}: la foto principal del producto; {ARTICLES}: todas sus fotos.
+- {PACKAGING}: la caja o el embalaje del producto.
+- {WORKING}: el producto funcionando (su luz, su efecto).
+- {PLACE}: las fotos reales de Pinterest del sitio de la toma (solo en imagePrompt).
+- {START}: la imagen aprobada de esta toma, que es el primer fotograma del clip (solo en videoPrompt).
+No escribas «image 3», «@Image2» ni ningún número: solo los marcadores. Un marcador cuya foto no exista se quita con su frase.`;
+
+/** Instrucciones del desglose de «Desde cero». */
+export function desdeCeroInstructions(brief: Brief, market: Market): string {
+  return `Tipo de vídeo: DESDE CERO. El dueño ha escrito su idea entera en <adaptacion> (dentro de <indicaciones_del_encargo>): es el guion del vídeo y se cumple TAL CUAL, toma a toma, sin quitar, añadir ni cambiar nada de lo que pide (personas, sitio, acción, orden, número de tomas, momento del día). El vídeo de referencia NO se copia: solo aporta el ritmo y la edición (cuántos planos, cuánto dura cada uno, dónde caen los cortes y con ellos el drop de la canción, y el estilo de los rótulos). Nada de lo que se ve en sus fotogramas (personas, producto, sitio, objetos, textos) pasa a nuestro vídeo.
+
+Aplica las reglas que se entregan arriba («Imágenes con Nano Banana», «Vídeo con Seedance 2.5» y «Localización por país»), con esta diferencia: aquí NO hay «image 1» de composición ni @Video1. Cada imagen se crea desde cero con fotos reales (personas, producto, Pinterest) y cada clip sale de su imagen aprobada como primer fotograma.
+
+Devuelve, con la forma pedida:
+1. conceptLogic: por qué funciona la idea, en una frase.
+2. shots: las tomas de la idea, en su orden. Repártelas sobre el ritmo de la referencia: cada toma empieza en un corte de plano de la referencia (los tienes en segundos), la primera en 0 y la última acaba al final del tramo. Si la idea tiene menos tomas que la referencia planos, una toma ocupa varios planos seguidos (elige los cortes que mejor encajen con su duración natural); si tiene más, parte los planos más largos. Ninguna toma dura menos de 0,8 s. Respeta el número de tomas que pide la idea (p. ej. «tres tomas de noche: carretera, bosque y ciudad» son tres tomas). Por toma:
+   - description (qué se ve), place (en inglés y localizado: ${market.countryEs}), action, keepObjects;
+   - peopleIds: quién sale de people (vacío si no sale nadie o si es una toma en primera persona donde solo se ven manos: entonces describe las manos y la ropa de las mangas en el prompt);
+   - productVisible / packagingVisible / workingVisible: si se ve el producto, su caja o el producto funcionando;
+   - search: qué foto real buscar en Pinterest para el SITIO de esa toma (p. ej. «interior de una tienda de bicicletas en Alemania, iluminación de tienda, cajas en estanterías»; «carretera comarcal alemana de noche»; «sendero de bosque alemán de noche»; «calle de una ciudad alemana de noche con farolas»). Solo el sitio: nunca personas;
+   - imagePrompt: el prompt de la imagen de la toma (Nano Banana), en inglés, en prosa y párrafos corridos, de 2.500 a 4.500 caracteres. Es una foto vertical real de iPhone (cámara principal a 1x, luz real del sitio, texturas y piel reales, sin aspecto de estudio ni de render). Describe la escena completa en su estado inicial: el encuadre y el ángulo (primera persona si la toma lo es), quién está y dónde, qué hace con las manos, la ropa (según el público del producto: deportistas con ropa técnica, etc.), el producto exacto ({ARTICLE}/{ARTICLES}) con su forma, color, piezas y escala reales en la mano, la caja ({PACKAGING}) solo si se ve, el producto funcionando ({WORKING}) si se ve, y el sitio a partir de {PLACE} localizado a ${market.countryEs}. Si la toma pide muchas unidades (p. ej. «muchas cajas del producto»), di cuántas y cómo están colocadas: todas son la caja exacta de {PACKAGING}. Si algo está tapado (una manta encima de las cajas), en la imagen sigue TAPADO: la imagen es el primer fotograma, antes de la acción. Cada persona se cita por su marcador {PERSON:id}, con su cara exacta de esa foto. Sin texto sobreimpreso; ningún cuadro ni póster con caras;
+   - videoPrompt: el prompt del clip de la toma para Seedance 2.5, en inglés, en párrafos (nunca títulos en mayúsculas), de menos de 2.500 caracteres. {START} es el primer fotograma: no vuelvas a describir lo que ya se ve; describe la acción física completa y su resultado visible, el movimiento de cámara (uno) y el estado final. Si la toma dura menos de 4 s, el clip dura 4 s pero solo se usan sus primeros segundos: la acción entera ocurre en esos segundos, empieza ya en marcha, y el resto solo mantiene el final. Una acción por toma; si hay una cuenta atrás o un gesto coordinado (p. ej. «1, 2, 3» y quitan la manta), escríbelo con sus tiempos. Cita al producto ({ARTICLE}), la caja ({PACKAGING}) y a cada persona ({PERSON:id}) con sus marcadores. El clip es mudo: nada de diálogo, música, subtítulos ni texto en pantalla.
+3. people: las personas distintas que salen con cara, con id, gender (mujer u hombre), approxAge y notes (cómo son y qué ropa llevan). Elígelas según el público del producto y lo que pide la idea (p. ej. ciclistas → personas atléticas con ropa de ciclismo). La aplicación pone una persona REAL para cada una (nunca una cara inventada); tú no describes su cara, solo su complexión, su ropa y su papel. En las tomas en primera persona no hace falta persona.
+4. angleAudience: el público que pide la idea, si pide uno; si no, null.
+5. localization: lo que haya que adaptar al país (lugar, tienda, moneda, carteles, matrículas…), como {kind, original, target}; lista vacía si no hay nada.
+6. editTexts: los dos rótulos del montaje en el idioma del anuncio: main, el gancho de esta idea (corto, como mucho unos 45 caracteres, con uno o dos emojis) y cta, «Kommentiere „{Produkt}“, wenn du auch eine willst!» más un emoji (en italiano, su equivalente). Si el dueño fija un texto o un rótulo en su idea o en sus cambios (entre comillas o diciendo que es el texto), va TAL CUAL en main.
+
+${PLACEHOLDERS}
+
+Cómo se nombra el producto en los prompts: nunca por su marca; por su papel («the exact selected product») y con palabras genéricas («the small rechargeable bike light»). Nunca escribas ninguna de estas palabras: ${PROMPT_BLACKLIST.join(", ")}.
+
+Localización
+${localizationGuide(market)}
+
+Las explicaciones van en español; los prompts, en inglés.${brief.answers === null ? "" : " Las respuestas del dueño van en <respuestas_del_dueno>: aplícalas."}`;
+}
+
+/** El contenido del desglose: ficha, idea, ritmo de la referencia (cortes y fotogramas) y fotos del producto. */
+export async function desdeCeroContent(
+  user: AuthUser,
+  video: Video,
+  brief: Brief,
+  product: Product,
+  refs: ManifestRefs,
+  variants: VariantInfo[],
+  frames: Array<{ timeMs: number; mime: string; data: Buffer }>,
+  notes: string | null,
+): Promise<LlmContent> {
+  void brief;
+  const chosen = variants.find((variant) => variant.id === video.variantId);
+  const cuts = video.cutsMs ?? [];
+  const content: Exclude<LlmContent, string> = [
+    textPart(
+      [
+        `Producto: ${product.name}`,
+        `Qué hace: ${product.summary}`,
+        `Idioma del anuncio: ${product.language}`,
+        `Países: ${product.countries.join(", ")}`,
+        ...(chosen ? [`Variante de este vídeo: ${chosen.name} (sus fotos son las que valen: color, acabado y forma).`] : []),
+      ].join("\n"),
+    ),
+    ...(notes === null ? [] : [textPart(notes)]),
+    textPart(
+      [
+        `Ritmo de la referencia (solo el ritmo; no se copia nada de lo que se ve):`,
+        `Duración del tramo: ${secondsText(video.segmentDurationMs ?? 0)}.`,
+        `Cortes de plano: ${cuts.length > 0 ? cuts.map(secondsText).join(", ") : "ninguno (es un solo plano: reparte las tomas a un ritmo natural)"}.`,
+        `Planos de la referencia: ${planLengths(cuts, video.segmentDurationMs ?? 0)}.`,
+      ].join("\n"),
+    ),
+  ];
+  const sample = frames.length <= 12 ? frames : Array.from({ length: 12 }, (_, i) => frames[Math.round((i * (frames.length - 1)) / 11)]);
+  for (const frame of sample) {
+    const jpeg = await makeThumbnail(frame.data, "image", 512).catch(() => null);
+    if (jpeg) content.push(textPart(`Fotograma de la referencia (solo para ver el ritmo y el estilo de los rótulos) — ${secondsText(frame.timeMs)}`), imagePart(jpeg, "image/jpeg"));
+  }
+  const roles: Array<[PhotoInfo["role"], string]> = [["articulo", "{ARTICLE}/{ARTICLES} — el producto"], ["embalaje", "{PACKAGING} — su caja"], ["funcionamiento", "{WORKING} — funcionando"]];
+  for (const [role, label] of roles) {
+    for (const photo of photosFor(refs, role).slice(0, role === "articulo" ? 3 : 1)) {
+      const { data } = await readProductPhoto(user, photo);
+      const jpeg = await makeThumbnail(data, "image", 768).catch(() => null);
+      if (jpeg) content.push(textPart(`Foto del producto: ${label}`), imagePart(jpeg, "image/jpeg"));
+    }
+  }
+  return content;
+}
+
+function planLengths(cutsMs: number[], segmentMs: number): string {
+  const edges = [0, ...cutsMs.filter((c) => c > 0 && c < segmentMs), segmentMs];
+  return edges.slice(1).map((end, i) => `${i + 1}) ${secondsText(edges[i])}–${secondsText(end)}`).join("; ");
+}
+
+/** Las fotos del producto de un papel, con la variante elegida si la hay (sus fotos de artículo y su caja). */
+function photosFor(refs: ManifestRefs, role: PhotoInfo["role"]): number[] {
+  if (refs.variant && role === "articulo") return refs.variant.articlePhotoIds.filter((id) => refs.photos.some((p) => p.id === id)).slice(0, 4);
+  if (refs.variant && role === "embalaje" && refs.variant.packagingPhotoId !== null) return [refs.variant.packagingPhotoId];
+  return refs.photos.filter((p) => p.role === role).map((p) => p.id).slice(0, role === "articulo" ? 4 : 2);
+}
+
+// ───────────────────────── El vídeo visto desde una toma ─────────────────────────
+
+/** El vídeo visto desde una de sus tomas (solo en memoria), como `TramoVideo` en `tramos.ts`. */
+export type ShotVideo = Video & { tramo?: { index: number; startMs: number; endMs: number; place: string; base: Video }; shot?: ShotPlace };
+
+/** El vídeo visto desde la toma `index`: sus prompts, su duración y lo aprobado de esa toma. */
+export function shotVideo(video: Video, shots: ShotPlace[], index: number): ShotVideo {
+  const shot = shots[index];
+  if (!shot) throw new HttpError(409, NO_SHOT);
+  const approvals = video.tramoApprovals ?? {};
+  const startMs = Math.round(shot.startS * 1000);
+  const endMs = Math.round(shot.endS * 1000);
+  return {
+    ...video,
+    segmentDurationMs: endMs - startMs,
+    imagePrompt: shot.imagePrompt,
+    videoPrompt: shot.videoPrompt,
+    environmentPhotoId: null,
+    approvedFrameResultId: index === 0 ? video.approvedFrameResultId : (approvals[`frame:${index}`] ?? null),
+    approvedClipResultId: index === 0 ? video.approvedClipResultId : (approvals[`clip:${index}`] ?? null),
+    tramo: { index, startMs, endMs, place: shot.place, base: video },
+    shot,
+  };
+}
+
+/** El tipo de generación de una toma: `frame` en la primera, `frame:N` en las demás. */
+export function shotKind(base: "frame" | "clip" | "upscale", index: number): GenerationKind {
+  return (index === 0 ? base : `${base}:${index}`) as GenerationKind;
+}
+
+/** El tipo y la toma de un tipo de generación (`clip:2` → clip, 2). */
+export function parseShotKind(kind: string): { base: "frame" | "clip" | "upscale"; index: number } {
+  const [base, index] = kind.split(":");
+  return { base: base as "frame" | "clip" | "upscale", index: index === undefined ? 0 : Number(index) };
+}
+
+/** El último desglose hecho del vídeo y sus tomas (o 409). */
+async function shotsNow(video: Video): Promise<{ shots: ShotPlace[]; result: Record<string, unknown>; analysis: { staleReason: string | null } }> {
+  const { latestDoneAnalysis } = await import("@/server/videos/videos");
+  const done = await latestDoneAnalysis(video);
+  if (!done || done.staleReason !== null) throw new HttpError(409, NO_ANALYSIS);
+  const result = (done.result as Record<string, unknown> | null) ?? {};
+  const shots = shotsOf(result, video.segmentDurationMs);
+  if (!shots) throw new HttpError(409, NO_ANALYSIS);
+  return { shots, result, analysis: done };
+}
+
+/** Las tomas del último desglose hecho del vídeo, o `null` (sin desglose, o de otro tipo). */
+export async function currentShots(video: Pick<Video, "id" | "kind" | "segmentDurationMs">): Promise<ShotPlace[] | null> {
+  if (!isDesdeCero(video)) return null;
+  const [done] = await getDb()
+    .select({ result: schema.videoAnalyses.result })
+    .from(schema.videoAnalyses)
+    .where(and(eq(schema.videoAnalyses.videoId, video.id), eq(schema.videoAnalyses.status, "done")))
+    .orderBy(desc(schema.videoAnalyses.version))
+    .limit(1);
+  return shotsOf((done?.result as Record<string, unknown> | null) ?? null, video.segmentDurationMs);
+}
+
+// ───────────────────────── Referencias de cada toma ─────────────────────────
+
+interface Ref {
+  source: ManifestItem["source"];
+  role: ManifestItem["role"];
+  personId?: string;
+}
+
+/** Las fotos de una toma, en orden: personas, producto, caja, funcionando y (solo la imagen) Pinterest. */
+function shotRefs(shot: ShotPlace, refs: ManifestRefs, video: Video, pinterest: string[], forClip: boolean): Ref[] {
+  const out: Ref[] = [];
+  const cast = refs.people ?? [];
+  const assigned: AutoPersonAvatar[] = refs.autoAvatars ?? [];
+  for (const id of shot.peopleIds ?? []) {
+    const person = cast.find((p) => p.id === id);
+    if (!person) continue;
+    // La primera persona con «elegido»: la foto del dueño. Las demás, el avatar real que eligió la aplicación.
+    if (video.avatarMode === "elegido" && video.avatarPhotoId !== null && cast[0]?.id === id) {
+      out.push({ source: { kind: "photo", photoId: video.avatarPhotoId }, role: "avatar", personId: id });
+      continue;
+    }
+    if (video.avatarMode === "biblioteca" && video.avatarLibraryId !== null && cast[0]?.id === id) {
+      out.push({ source: { kind: "avatar", avatarId: video.avatarLibraryId }, role: "avatar", personId: id });
+      continue;
+    }
+    const avatarId = assigned.find((a) => a.personId === id)?.avatarId;
+    out.push(avatarId ? { source: { kind: "avatar", avatarId }, role: "avatar", personId: id } : { source: { kind: "avatar_pending" }, role: "avatar", personId: id });
+  }
+  const showsProduct = shot.productVisible !== false || shot.workingVisible === true;
+  if (showsProduct) for (const photoId of photosFor(refs, "articulo")) out.push({ source: { kind: "photo", photoId }, role: "articulo" });
+  if (shot.packagingVisible) for (const photoId of photosFor(refs, "embalaje").slice(0, forClip ? 1 : 2)) out.push({ source: { kind: "photo", photoId }, role: "embalaje" });
+  if (shot.workingVisible) for (const photoId of photosFor(refs, "funcionamiento").slice(0, 1)) out.push({ source: { kind: "photo", photoId }, role: "funcionamiento" });
+  if (!forClip) for (const sha256 of pinterest) out.push({ source: { kind: "pinterest", sha256 }, role: "pinterest" });
+  return out;
+}
+
+const join = (tags: string[]) => (tags.length <= 1 ? (tags[0] ?? "") : `${tags.slice(0, -1).join(", ")} and ${tags.at(-1)}`);
+
+/**
+ * Cambia los marcadores por las etiquetas reales. Lo que cite un marcador sin foto se quita con su frase (nunca se
+ * manda «image ?»), y un marcador desconocido también.
+ */
+export function resolvePlaceholders(prompt: string, manifest: ManifestItem[], personTag: Map<string, string>): string {
+  const byRole = (role: ManifestItem["role"]) => manifest.filter((m) => m.role === role).map((m) => m.tag);
+  const missing = "\u0000";
+  const one = (tags: string[]) => tags[0] ?? missing;
+  const all = (tags: string[]) => (tags.length ? join(tags) : missing);
+  const text = prompt
+    .replace(/\{PERSON:([^}\s]+)\}/g, (_, id: string) => personTag.get(id) ?? missing)
+    .replaceAll("{ARTICLES}", all(byRole("articulo")))
+    .replaceAll("{ARTICLE}", one(byRole("articulo")))
+    .replaceAll("{PACKAGING}", one(byRole("embalaje")))
+    .replaceAll("{WORKING}", one(byRole("funcionamiento")))
+    .replaceAll("{PLACE}", all(byRole("pinterest")))
+    .replaceAll("{START}", one(byRole("imagen_aprobada")))
+    .replace(/\{[A-Z_]+(?::[^}]*)?\}/g, missing);
+  if (!text.includes(missing)) return text;
+  return text
+    .split(/\n\s*\n/)
+    .map((paragraph) => paragraph.split(/(?<=[.!?])\s+/).filter((sentence) => !sentence.includes(missing)).join(" ").trim())
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/** La frase que da su papel a cada foto adjunta (va siempre: así cada etiqueta tiene su trabajo). */
+function rolesParagraph(manifest: ManifestItem[], cast: ReferencePerson[], clip: boolean): string {
+  const lines: string[] = [];
+  for (const item of manifest.filter((m) => m.role === "avatar")) {
+    const person = item.person ? cast.find((p) => p.id === item.person!.id) : undefined;
+    lines.push(`${item.tag} is the real ${person ? `${person.gender === "mujer" ? "woman" : "man"} (${person.id})` : "person"}: keep exactly that face, hair, skin and build${clip ? " in every frame" : ""}; only the outfit described here changes. Do not invent another face.`);
+  }
+  const articles = manifest.filter((m) => m.role === "articulo").map((m) => m.tag);
+  if (articles.length) lines.push(`${join(articles)} ${articles.length === 1 ? "is" : "are"} the exact selected product: retain its geometry, parts, colours, markings, materials and realistic scale in the hand; it never bends, melts or changes size.`);
+  const packaging = manifest.filter((m) => m.role === "embalaje").map((m) => m.tag);
+  if (packaging.length) lines.push(`${join(packaging)} ${packaging.length === 1 ? "is" : "are"} its exact retail packaging: every box shown is exactly this box, same print, colours and proportions.`);
+  const working = manifest.filter((m) => m.role === "funcionamiento").map((m) => m.tag);
+  if (working.length) lines.push(`${join(working)} shows the exact selected product working: its light or effect looks exactly like that.`);
+  const pins = manifest.filter((m) => m.role === "pinterest").map((m) => m.tag);
+  if (pins.length) lines.push(`${join(pins)} ${pins.length === 1 ? "is a real everyday phone photo" : "are real everyday phone photos"} of this kind of place (from Pinterest): the setting, materials, furniture and practical light come from ${pins.length === 1 ? "it" : "them"}, localized to the target country. Do not copy any person, face, text, logo, watermark or screen content from ${pins.length === 1 ? "that photo" : "those photos"}.`);
+  const start = manifest.find((m) => m.role === "imagen_aprobada");
+  if (start) lines.push(`${start.tag} is the first frame of this shot: the people, the product and the place are already in it and stay the same.`);
+  return lines.join(" ");
+}
+
+// ───────────────────────── Peticiones ─────────────────────────
+
+const EXTENSIONS: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+
+async function mediaOf(user: AuthUser, video: Video, source: ManifestItem["source"], deps: GenDeps): Promise<string> {
+  if (source.kind === "photo") {
+    const photo = await readProductPhoto(user, source.photoId);
+    return ensureMedia(video.createdBy, { bytes: photo.data, filename: `foto-${source.photoId}.${EXTENSIONS[photo.mime] ?? "jpg"}`, contentType: photo.mime, type: "image" }, deps);
+  }
+  if (source.kind === "avatar") {
+    const avatar = await readAvatarImage(source.avatarId);
+    return ensureMedia(video.createdBy, { bytes: avatar.data, filename: `avatar-${source.avatarId}.${EXTENSIONS[avatar.mime] ?? "jpg"}`, contentType: avatar.mime, type: "image" }, deps);
+  }
+  if (source.kind === "pinterest") {
+    const image = await readPinterestImage(source.sha256);
+    return ensureMedia(video.createdBy, { bytes: image.data, filename: `pinterest-${source.sha256.slice(0, 16)}.jpg`, contentType: image.mime, type: "image" }, deps);
+  }
+  throw new Error(`Referencia de «Desde cero» no esperada: ${source.kind}.`);
+}
+
+/** El `jobId` del resultado aprobado de un tipo de generación de este vídeo, o `null`. */
+async function approvedJobId(videoId: number, kind: GenerationKind, resultId: number | null): Promise<string | null> {
+  if (resultId === null) return null;
+  const [found] = await getDb()
+    .select({ jobId: schema.generationResults.jobId })
+    .from(schema.generationResults)
+    .innerJoin(schema.generations, eq(schema.generations.id, schema.generationResults.generationId))
+    .where(and(eq(schema.generationResults.id, resultId), eq(schema.generationResults.ok, true), eq(schema.generations.videoId, videoId), eq(schema.generations.kind, kind)));
+  return found?.jobId ?? null;
+}
+
+/** El motivo del último rechazo de un tipo (una corrección del dueño o del sistema), o `null`. */
+async function lastReject(videoId: number, kind: GenerationKind): Promise<{ reason: string | null; blocked: boolean }> {
+  const [last] = await getDb()
+    .select({ reason: schema.generations.rejectReason, error: schema.generations.error, status: schema.generations.status })
+    .from(schema.generations)
+    .where(and(eq(schema.generations.videoId, videoId), eq(schema.generations.kind, kind)))
+    .orderBy(desc(schema.generations.id))
+    .limit(1);
+  const { BLOCKED } = await import("@/server/videos/generations");
+  return { reason: last?.reason ?? null, blocked: last?.status === "failed" && last.error === BLOCKED };
+}
+
+const SANITIZE =
+  "Higgsfield blocked the previous attempt with its content filter: no brand names, logos, characters or famous people anywhere in the scene; keep the people, the action and our product.";
+
+/**
+ * La petición de una generación de «Desde cero» para la toma de `kind`: su imagen (Nano Banana, una por intento), su
+ * clip (Seedance 2.5 desde su imagen aprobada) o su Topaz.
+ */
+export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: GenerationKind, deps: GenDeps) {
+  const { base, index } = parseShotKind(kind);
+  const { shots, result } = await shotsNow(video);
+  const seen = shotVideo(video, shots, index);
+  const shot = seen.shot!;
+  const { manifestRefsFor } = await import("@/server/videos/videos");
+  const refs = await manifestRefsFor(user, video);
+  const cast = (result.people as ReferencePerson[] | undefined) ?? [];
+  refs.people = cast;
+  refs.autoAvatars = (result.autoAvatars as AutoPersonAvatar[] | undefined) ?? [];
+  const snapshot = { kind: video.kind, adaptation: video.adaptation, note: video.note, variantId: video.variantId, avatarMode: video.avatarMode, referenceMediaId: video.referenceMediaId };
+
+  if (base === "upscale") {
+    const clip = await finishedShotClip(video, index);
+    if (!clip) throw new HttpError(409, "Todavía no hay clip que subir a 1080p.");
+    const request: HfUpscaleRequest & { estimateSeconds: number } = {
+      model: "topaz_video",
+      prompt: "",
+      resolution: "1080p",
+      aspectRatio: "auto",
+      enhancement: { model: "thd-3", astra_params: null, params: null },
+      frameInterpolation: null,
+      medias: [{ role: "video_references", value: clip.jobId }],
+      estimateSeconds: shotClipSeconds(seen.segmentDurationMs!),
+    };
+    return { request, count: 1 };
+  }
+
+  if (base === "frame") {
+    // Regla fija del dueño: toda imagen inicial lleva fotos reales de Pinterest (también al regenerar).
+    await requirePinterestRefs(video.id, index);
+    const pinterest = await readyPinterestRefs(video.id, index);
+    const list = shotRefs(shot, refs, video, pinterest, false);
+    const manifest: ManifestItem[] = list.map((ref, i) => ({ index: i + 1, tag: `image ${i + 1}`, source: ref.source, role: ref.role, ...(ref.personId ? { person: cast.find((p) => p.id === ref.personId) } : {}) }) as ManifestItem);
+    if (manifest.some((m) => m.source.kind === "avatar_pending")) throw new HttpError(409, "Aún no está elegida la persona real de esta toma.");
+    const personTag = new Map(manifest.filter((m) => m.person).map((m) => [m.person!.id, m.tag]));
+    const { reason } = await lastReject(video.id, kind);
+    const correction = reason ? `\n\nCorrection from the owner for this new image (it overrides everything else): ${reason.replace(/^Corrección automática: (del dueño: )?/, "")}` : "";
+    const { NO_PEOPLE_PICTURES } = await import("@/server/videos/frame");
+    const prompt = `${resolvePlaceholders(shot.imagePrompt, manifest, personTag).trim()}\n\n${rolesParagraph(manifest, cast, false)} Vertical 9:16 photo taken with an iPhone main camera at 1x, natural light of the place, real skin and textures, no text overlays. ${NO_PEOPLE_PICTURES}${correction}${await learnedSuffix("frame", video.productId)}`;
+    const errors = checkImagePrompt(prompt, manifest).filter((issue) => issue.level === "error");
+    if (errors.length > 0) throw new HttpError(400, errors.map((issue) => issue.message).join(" "), PROMPT_ERROR);
+    const { getImageModel } = await import("@/server/videos/frame");
+    const medias: HfMediaRef[] = [];
+    for (const item of manifest) medias.push({ role: "image_references", value: await mediaOf(user, video, item.source, deps) });
+    // Regla fija del dueño (27/11/2026): UNA imagen por intento.
+    return { request: { model: await getImageModel(), prompt, aspectRatio: "9:16" as const, resolution: "2k" as const, medias }, count: 1, snapshot };
+  }
+
+  // Clip con Seedance 2.5 desde la imagen aprobada de la toma.
+  const frameKind = shotKind("frame", index);
+  const startJob = await approvedJobId(video.id, frameKind, seen.approvedFrameResultId);
+  if (!startJob) throw new HttpError(409, NO_FRAME);
+  const list = shotRefs(shot, refs, video, [], true);
+  const manifest: ManifestItem[] = [
+    { index: 1, tag: "@Image1", source: { kind: "approved_frame" }, role: "imagen_aprobada" },
+    ...list.map((ref, i) => ({ index: i + 2, tag: `@Image${i + 2}`, source: ref.source, role: ref.role, ...(ref.personId ? { person: cast.find((p) => p.id === ref.personId) } : {}) }) as ManifestItem),
+  ];
+  if (manifest.some((m) => m.source.kind === "avatar_pending")) throw new HttpError(409, "Aún no está elegida la persona real de esta toma.");
+  const personTag = new Map(manifest.filter((m) => m.person).map((m) => [m.person!.id, m.tag]));
+  const durationMs = seen.segmentDurationMs!;
+  const clipSeconds = shotClipSeconds(durationMs);
+  const used = durationMs / 1000;
+  const timing = clipSeconds * 1000 > durationMs + 400
+    ? ` Only the first ${used.toFixed(1)} s of this clip are used in the edit: the whole action happens within those ${used.toFixed(1)} seconds, starting already in motion; after that the shot only holds the final state.`
+    : "";
+  const { reason, blocked } = await lastReject(video.id, kind);
+  const extra = [reason ? `Owner correction for this new clip: ${reason.replace(/^Corrección automática: (del dueño: )?/, "")}` : "", blocked ? SANITIZE : ""].filter(Boolean).join(" ");
+  const prompt = `${rolesParagraph(manifest, cast, true)}\n\n${resolvePlaceholders(shot.videoPrompt, manifest, personTag).trim()}${timing}\n\nRealistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music.${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}`;
+  const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
+  if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
+  const medias: HfMediaRef[] = [{ role: "start_image", value: startJob }];
+  for (const item of manifest.slice(1)) medias.push({ role: "image_references", value: await mediaOf(user, video, item.source, deps) });
+  const request: HfVideoRequest = {
+    model: SEEDANCE,
+    mode: "omni_reference",
+    prompt,
+    aspectRatio: "9:16",
+    duration: clipSeconds,
+    resolution: video.clipResolution as HfVideoRequest["resolution"],
+    generateAudio: false,
+    bitrateMode: "high",
+    medias,
+  };
+  return { request, count: 1, snapshot: { ...snapshot, clipResolution: video.clipResolution } };
+}
+
+/** El clip hecho de una toma (el aprobado o el último bueno), o `null`. */
+export async function finishedShotClip(video: Video, index: number): Promise<{ jobId: string; url: string | null } | null> {
+  const kind = shotKind("clip", index);
+  const approved = index === 0 ? video.approvedClipResultId : (video.tramoApprovals?.[`clip:${index}`] ?? null);
+  const rows = await getDb()
+    .select({ id: schema.generationResults.id, jobId: schema.generationResults.jobId, url: schema.generationResults.url })
+    .from(schema.generationResults)
+    .innerJoin(schema.generations, eq(schema.generations.id, schema.generationResults.generationId))
+    .where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.kind, kind), eq(schema.generations.status, "done"), eq(schema.generationResults.ok, true)))
+    .orderBy(desc(schema.generations.id), asc(schema.generationResults.index));
+  return rows.find((row) => row.id === approved) ?? rows[0] ?? null;
+}
+
+/** Para el montaje: cada toma con lo que dura (el clip de cada una se corta a eso al empalmar). */
+export async function splicePlan(video: Video): Promise<Array<{ index: number; durationMs: number }> | null> {
+  const shots = await currentShots(video);
+  return shots?.map((shot, index) => ({ index, durationMs: Math.round((shot.endS - shot.startS) * 1000) })) ?? null;
+}
+
+/**
+ * Lo que el montaje necesita saber de la idea para escribir los rótulos sobre la edición de la referencia: el texto de
+ * cada rótulo es nuevo (de esta idea y de la toma que se ve), no el de la referencia.
+ */
+export async function captionContext(video: Video): Promise<{ indications: string; scene: string } | null> {
+  const shots = await currentShots(video);
+  if (!shots) return null;
+  const timeline = shots.map((shot, i) => `Toma ${i + 1} (${shot.startS.toFixed(1)}–${shot.endS.toFixed(1)} s): ${shot.description ?? shot.action}`).join(" ");
+  return {
+    indications: `Este vídeo es «Desde cero»: la referencia SOLO da el ritmo, el momento y el estilo de los rótulos (cuántos, cuándo cambian, mayúsculas, emojis y saltos de línea). El TEXTO de cada rótulo se escribe nuevo para nuestra idea y para la toma que se ve en ese momento; nunca se copia lo que dice la referencia si habla de otra cosa. Los textos que el dueño fija en su idea (entre comillas o diciendo que es el texto) van tal cual. Idea del dueño: «${video.adaptation ?? ""}».${video.note ? ` Cambios del dueño: «${video.note}».` : ""}`,
+    scene: timeline,
+  };
+}

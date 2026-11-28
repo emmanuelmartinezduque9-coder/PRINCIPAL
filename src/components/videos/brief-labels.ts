@@ -11,11 +11,12 @@ export const DEFAULT_HOOK_SECONDS = 4;
 /** Cuerpos que puede llevar un vídeo «Solo gancho» o «Adaptación» (`MAX_VIDEO_BODIES` en el servidor). */
 export const MAX_VIDEO_BODIES = 10;
 
-export const KINDS: readonly VideoKind[] = ["replicar", "adaptacion_concepto", "solo_gancho"];
+export const KINDS: readonly VideoKind[] = ["replicar", "adaptacion_concepto", "desde_cero", "solo_gancho"];
 
 export const KIND_LABELS: Record<VideoKind, { long: string; short: string; icon: LucideIcon }> = {
   replicar: { long: "Replicar vídeo", short: "Replicar", icon: Copy },
   adaptacion_concepto: { long: "Adaptación de concepto", short: "Adaptación", icon: Shuffle },
+  desde_cero: { long: "Desde cero", short: "Cero", icon: Sparkles },
   solo_gancho: { long: "Solo gancho", short: "Gancho", icon: FishingHook },
 };
 
@@ -27,6 +28,6 @@ export const AVATAR_MODE_LABELS: Record<AvatarMode, { label: string; icon: Lucid
   nadie: { label: "No aparece nadie", icon: UserRoundX },
 };
 
-export const kindOf = (value: string): VideoKind => (value === "adaptacion_concepto" || value === "solo_gancho" ? value : "replicar");
+export const kindOf = (value: string): VideoKind => (value === "desde_cero" || value === "adaptacion_concepto" || value === "solo_gancho" ? value : "replicar");
 export const avatarModeOf = (value: string): AvatarMode =>
   value === "sin_sustitucion" || value === "nadie" || value === "biblioteca" || value === "automatico" ? value : "elegido";

@@ -470,9 +470,9 @@ function RowCard({
               onChange={(choice) => onChange({ avatar: choice })}
             />
             <MusicPicker value={row.song} onChange={(song) => onChange({ song })} className="max-w-40" />
-            <span title={CLIP_MODEL_HINT[ownClipModel(row)]}>
+            {row.kind === "desde_cero" ? <span className="text-sm text-muted-foreground">Clips con Seedance 2.5</span> : <span title={CLIP_MODEL_HINT[ownClipModel(row)]}>
               <ClipModelSelect compact label={`Modelo de ${name}`} value={ownClipModel(row)} onChange={(clipModel) => clipModel && onChange({ clipModel })} />
-            </span>
+            </span>}
             <span className="mx-1 h-5 w-px bg-border" aria-hidden />
             <ReferenceImagesButton count={row.refs?.length ?? 0} inherited={groupRefs.length} open={imagesOpen} onOpenChange={setImagesOpen} />
             {editReference ? <EditReferenceButton value={row.editReference} inherited={groupEditReference} open={refOpen} onOpenChange={setRefOpen} /> : null}
@@ -510,16 +510,21 @@ function RowCard({
           </div>
         </div>
         {row.source.type === "missing" ? <RedropZone name={name} onFile={onRedrop} disabled={busy} /> : null}
-        {row.kind === "adaptacion_concepto" ? (
-          <Textarea
-            aria-label="Qué adaptación quieres"
-            placeholder="Qué adaptación quieres"
-            value={row.adaptation}
-            maxLength={MAX_ADAPTATION}
-            rows={2}
-            onChange={(event) => onChange({ adaptation: event.target.value })}
-            className={cn("min-h-16 resize-y", row.adaptation.trim() === "" && "border-kind-adapt/40")}
-          />
+        {(row.kind === "adaptacion_concepto" || row.kind === "desde_cero") ? (
+          <div className="flex flex-col gap-1.5">
+            {row.kind === "desde_cero" ? <label htmlFor={`idea-${row.key}`} className="text-sm font-medium">Tu idea (de principio a fin)</label> : null}
+            <Textarea
+              id={`idea-${row.key}`}
+              aria-label={row.kind === "desde_cero" ? "Tu idea (de principio a fin)" : "Qué adaptación quieres"}
+              placeholder={row.kind === "desde_cero" ? "Escribe el vídeo toma a toma: quién sale, dónde, qué hace y en qué orden. Los rótulos que quieras fijos, entre comillas." : "Qué adaptación quieres"}
+              value={row.adaptation}
+              maxLength={MAX_ADAPTATION}
+              rows={2}
+              onChange={(event) => onChange({ adaptation: event.target.value })}
+              className={cn("min-h-16 resize-y", row.adaptation.trim() === "" && (row.kind === "desde_cero" ? "border-brand/40" : "border-kind-adapt/40"))}
+            />
+            {row.kind === "desde_cero" ? <p className="text-xs text-muted-foreground">El vídeo de referencia solo marca el ritmo y la edición (planos, cortes, canción y rótulos).</p> : null}
+          </div>
         ) : null}
         {(row.kind === "solo_gancho" || row.kind === "adaptacion_concepto") && productId !== null ? (
           <div className="flex flex-wrap items-start gap-x-4 gap-y-3">
@@ -827,7 +832,7 @@ export function NewBatch() {
   const complete = filled.every(
     (group) =>
       group.productId !== null &&
-      group.rows.every((row) => avatarOf(group, row) !== null && (row.kind !== "adaptacion_concepto" || row.adaptation.trim() !== "")),
+      group.rows.every((row) => avatarOf(group, row) !== null && (!["adaptacion_concepto", "desde_cero"].includes(row.kind) || row.adaptation.trim() !== "")),
   );
   const automaticName = autoBatchName(new Date(), filled.map((group) => productOf(group.productId)?.name ?? ""));
   const canCreate = rowCount > 0 && complete && !anyTooBig && !anyMissing && !busy;
@@ -871,7 +876,7 @@ export function NewBatch() {
                 ...avatarBody(avatar!),
                 variantId: row.variant,
                 kind: row.kind,
-                adaptation: row.kind === "adaptacion_concepto" ? row.adaptation.trim() : null,
+                adaptation: ["adaptacion_concepto", "desde_cero"].includes(row.kind) ? row.adaptation.trim() : null,
                 ...(row.kind === "solo_gancho" ? { hookSeconds: row.hookSeconds } : {}),
                 ...(["solo_gancho", "adaptacion_concepto"].includes(row.kind) ? { bodyClipIds: row.bodies, bodyClipTrims: Object.fromEntries(Object.entries(row.bodyClipTrims ?? {}).filter(([id]) => row.bodies.includes(Number(id)))) } : {}),
                 note: row.note.trim() || null,

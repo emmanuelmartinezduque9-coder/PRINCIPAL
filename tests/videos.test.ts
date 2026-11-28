@@ -118,7 +118,7 @@ describe("vídeos de un producto", () => {
     // Una adaptación con un tipo que no es adaptación es un 400 y no se guarda nada.
     await expect(updateVideoChoices(ana, videoDeAna.id, { adaptation: "Otra idea" })).rejects.toMatchObject({
       status: 400,
-      message: "«Qué adaptación quieres» solo va con «Adaptación de concepto».",
+      message: "«Qué adaptación quieres» solo va con «Adaptación de concepto» o «Desde cero».",
     });
     const adaptado = await updateVideoChoices(ana, videoDeAna.id, { kind: "adaptacion_concepto", adaptation: "  Que el pelo salga liso  ", note: " Más\nluz " });
     expect(adaptado).toMatchObject({ kind: "adaptacion_concepto", adaptation: "Que el pelo salga liso", note: "Más\nluz" });
@@ -134,7 +134,7 @@ describe("vídeos de un producto", () => {
       [{ adaptation: "x".repeat(12_001) }, "«Qué adaptación quieres» no puede tener más de 12.000 caracteres."],
       [{ note: "x".repeat(6_001) }, "«Cambios específicos» no puede tener más de 6.000 caracteres."],
       [{ note: ["x"] }, "Valor no válido."],
-      [{ kind: "replicar", adaptation: "x" }, "«Qué adaptación quieres» solo va con «Adaptación de concepto»."],
+      [{ kind: "replicar", adaptation: "x" }, "«Qué adaptación quieres» solo va con «Adaptación de concepto» o «Desde cero»."],
     ];
     for (const [input, message] of bad) {
       await expect(updateVideoChoices(ana, videoDeAna.id, { title: "No se guarda", ...input })).rejects.toMatchObject({ status: 400, message });

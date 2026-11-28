@@ -8,7 +8,8 @@ const isId = (value: unknown): value is number => Number.isSafeInteger(value) &&
  * Crea un vídeo en el lote: `{ productId, avatarPhotoId | null, avatarLibraryId?, avatarMode, variantId?, kind?, adaptation?, hookSeconds?, bodyClipIds?, note?, linkUrl?, songId?, editReferenceUrl?, clipModel? }`
  * → `{ video }`. `avatarMode`: `elegido` (con `avatarPhotoId`) | `biblioteca` (con `avatarLibraryId`)
  * | `automatico` | `sin_sustitucion` | `nadie`; `variantId`: una variante del producto o `null`; `kind`: `replicar` (por
- * defecto) | `adaptacion_concepto` | `solo_gancho` (con `hookSeconds`, 2–8, y `bodyClipIds`, los
+ * defecto) | `adaptacion_concepto` | `desde_cero` (idea completa en `adaptation`, hasta 12.000 caracteres;
+ * referencia solo para ritmo y edición, clips con Seedance 2.5, sin cuerpos ni gancho) | `solo_gancho` (con `hookSeconds`, 2–8, y `bodyClipIds`, los
  * cuerpos de ese producto en orden). `adaptacion_concepto` también acepta `bodyClipIds`. Con `linkUrl`, la referencia es ese enlace pegado: lo trae el
  * Mac de quien lo pide. `songId`: la «Música» (id de una canción o `null`, audio original).
  * `editReferenceUrl`: la «Referencia de edición» (un enlace admitido o `null`; solo se guarda).

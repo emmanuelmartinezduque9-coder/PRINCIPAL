@@ -404,9 +404,10 @@ export async function downloadableClipUrl(video: Video): Promise<string | null> 
 }
 
 /** Como `downloadableClipUrl`, con el trabajo de Higgsfield (para buscar su copia en el almacén propio). */
-export async function downloadableClip(video: Video): Promise<{ url: string; jobId: string } | null> {
-  const kind = "clip";
-  const approvedId = video.approvedClipResultId;
+export async function downloadableClip(video: Video, index = 0): Promise<{ url: string; jobId: string } | null> {
+  // `index`: la toma de un vídeo «Desde cero» (`clip:N`); 0 es la de siempre.
+  const kind = index === 0 ? "clip" : `clip:${index}`;
+  const approvedId = index === 0 ? video.approvedClipResultId : (video.tramoApprovals?.[kind] ?? null);
   const results = await getDb()
     .select({ id: schema.generationResults.id, url: schema.generationResults.url, jobId: schema.generationResults.jobId })
     .from(schema.generationResults)
@@ -425,11 +426,11 @@ export async function downloadableClip(video: Video): Promise<{ url: string; job
   if (!chosen?.url) return null;
   // El montaje y la descarga van con el clip subido a 1080p con Topaz, si ya está (orden de Emmanuel,
   // 24/11/2026); si Topaz no pudo, con el de 480p.
-  return (await upscaledOf(video, chosen.jobId)) ?? { url: chosen.url, jobId: chosen.jobId };
+  return (await upscaledOf(video, chosen.jobId, index)) ?? { url: chosen.url, jobId: chosen.jobId };
 }
 
 /** La subida a 1080p (Topaz) terminada de ese clip, o `null`. */
-async function upscaledOf(video: Video, clipJobId: string): Promise<{ url: string; jobId: string } | null> {
+async function upscaledOf(video: Video, clipJobId: string, index = 0): Promise<{ url: string; jobId: string } | null> {
   const rows = await getDb()
     .select({ url: schema.generationResults.url, jobId: schema.generationResults.jobId, request: schema.generations.request })
     .from(schema.generationResults)
@@ -437,7 +438,7 @@ async function upscaledOf(video: Video, clipJobId: string): Promise<{ url: strin
     .where(
       and(
         eq(schema.generations.videoId, video.id),
-        eq(schema.generations.kind, "upscale"),
+        eq(schema.generations.kind, index === 0 ? "upscale" : `upscale:${index}`),
         eq(schema.generations.status, "done"),
         eq(schema.generationResults.ok, true),
       ),

@@ -1,0 +1,44 @@
+# «Desde cero»: vídeos creados desde la idea del dueño (28/11/2026)
+
+Encargo de Emmanuel: empezar a testear productos con vídeos hechos desde cero. Él escribe su idea entera y pone un vídeo
+de referencia **solo para el ritmo y la edición**. Lo que pide tiene que salir tal cual y al primer intento.
+
+## Qué recibe la tarjeta
+
+- **Tipo «Desde cero»** (`videos.kind = 'desde_cero'`, migración 0071), en la tarjeta y en cada fila del lote (el tipo
+  se sigue eligiendo por tarjeta, nunca por grupo: orden del 24/11/2026).
+- **«Tu idea (de principio a fin)»**: la misma columna que «Qué adaptación quieres» (`adaptation`, 12.000 caracteres).
+  Los rótulos que quiera fijos, entre comillas en la idea o en «Cambios específicos».
+- **Vídeo de referencia**: de él solo se usan los cortes, la duración de cada plano, la canción (sin la voz) y el
+  momento y estilo de los rótulos. Nada de lo que se ve pasa al vídeo.
+- Los clips van siempre con **Seedance 2.5** (`briefOf` lo fija; el selector de modelo no sale).
+
+## El flujo (sin botones; la única parada es mirar las imágenes)
+
+1. **Desglose** (`desdeCeroAsk` en `analysis.ts` → `desde-cero.ts`): Claude reparte la idea en tomas sobre los cortes de
+   la referencia (cada inicio se ajusta al corte más cercano, `normalizeShots`) y escribe por toma: qué se ve, el sitio,
+   quién sale, si se ve el producto, su caja o su luz, qué buscar en Pinterest y los prompts de imagen (Nano Banana) y de
+   clip (Seedance) con marcadores (`{PERSON:p1}`, `{ARTICLE}`, `{PACKAGING}`, `{WORKING}`, `{PLACE}`, `{START}`) que la
+   aplicación cambia por el número real de cada foto. Se guarda con la forma de siempre: las tomas en `places`.
+2. **Personas reales**: cada persona de la idea lleva una persona real (biblioteca o Pinterest, `assignPeople`), elegida
+   por sexo, edad y público; nunca una cara inventada. Con «No aparece nadie» o «Sin sustitución», la idea manda.
+3. **Pinterest por toma** (`video_pinterest_refs.tramo = N`): fotos reales de iPhone, verticales y orgánicas del sitio
+   de cada toma, localizadas al país; sin el fotograma de la referencia como composición.
+4. **Imagen por toma** (`frame`, `frame:N`): una por intento, con las personas de esa toma, el producto exacto y su
+   caja si se ve, y las fotos de Pinterest. El dueño las aprueba (o «Aprobar todas»).
+5. **Clip por toma** (`clip`, `clip:N`) con Seedance 2.5 desde su imagen aprobada (`start_image`), al menos 4 s; si la
+   toma es más corta, el prompt pide que la acción ocurra en sus primeros segundos. Después su Topaz (`upscale:N`).
+6. **Montaje**: las tomas se empalman con la duración de su plano (`spliceClips`, lo de más se corta), así que los
+   cortes y el drop caen donde en la referencia. Suena la música de la referencia sin su voz (`doblar.py separar`, nunca
+   se dobla) y los rótulos siguen el ritmo y el estilo de la referencia con texto escrito para esta idea
+   (`captionContext`). Rótulos en el recuadro fijo, como siempre.
+
+## Por qué así
+
+- Es la maquinaria por sitios que existía hasta el 25/11/2026 (una imagen y un clip por sitio, empalmados), recuperada
+  **solo** para este tipo: la orden de «un frame y un clip por vídeo» sigue igual para replicar, adaptar y gancho.
+- Las generaciones `frame:N`/`clip:N`/`upscale:N` usan el núcleo de siempre (presupuesto, envío único, seguimiento,
+  rondas y aprobaciones en `videos.tramo_approvals`); solo cambia quién construye la petición (`buildDesdeCeroRequest`).
+- Si Higgsfield bloquea un clip, se repite esa toma con el prompt saneado (sin rehacer el desglose).
+
+Código: `src/server/videos/desde-cero.ts`, `src/server/videos/tomas.ts`; pruebas en `tests/desde-cero.test.ts`.

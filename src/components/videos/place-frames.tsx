@@ -30,6 +30,7 @@ export const placePending = (place: PlaceJson) =>
  */
 export function PlaceFrames({
   videoId,
+  kind,
   title,
   updatedAt,
   mine,
@@ -38,6 +39,7 @@ export function PlaceFrames({
   onZoom,
 }: {
   videoId: number;
+  kind: VideoViewJson["video"]["kind"];
   title: string;
   updatedAt: string;
   mine: boolean;
@@ -70,7 +72,7 @@ export function PlaceFrames({
           <div key={place.tramo} className="flex flex-col gap-2 border-t pt-3">
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-sm font-medium">
-                Sitio {place.tramo + 1} · desde {(place.startMs / 1000).toFixed(1).replace(".", ",")} s
+                {kind === "desde_cero" ? "Toma" : "Sitio"} {place.tramo + 1} · desde {(place.startMs / 1000).toFixed(1).replace(".", ",")} s
               </p>
               <span className="text-sm text-muted-foreground">{place.place}</span>
               {approved !== null ? (
@@ -100,13 +102,16 @@ export function PlaceFrames({
             </div>
             {rejected ? <p className="text-sm text-muted-foreground">{current?.rejectReason}</p> : null}
             <div className="flex gap-3 overflow-x-auto pb-1">
-              <figure className="flex w-40 shrink-0 flex-col gap-1.5">
-                <div className="relative aspect-[9/16] overflow-hidden rounded-lg bg-muted ring-1 ring-foreground/10">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img src={frameUrl(videoId, place.referenceFrameIndex, updatedAt)} alt="" loading="lazy" className="absolute inset-0 size-full object-cover" />
-                </div>
-                <figcaption className="text-xs text-muted-foreground">Referencia de este sitio</figcaption>
-              </figure>
+              {/* En «Desde cero» la referencia solo marca el ritmo: su fotograma no es la base de la toma. */}
+              {kind === "desde_cero" ? null : (
+                <figure className="flex w-40 shrink-0 flex-col gap-1.5">
+                  <div className="relative aspect-[9/16] overflow-hidden rounded-lg bg-muted ring-1 ring-foreground/10">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img src={frameUrl(videoId, place.referenceFrameIndex, updatedAt)} alt="" loading="lazy" className="absolute inset-0 size-full object-cover" />
+                  </div>
+                  <figcaption className="text-xs text-muted-foreground">Referencia de este sitio</figcaption>
+                </figure>
+              )}
               {(current?.status === "done" ? current.results : []).map((result, index) => (
                 <div key={result.id} className="flex w-40 shrink-0 flex-col gap-1.5">
                   <div
@@ -120,7 +125,7 @@ export function PlaceFrames({
                       <button
                         type="button"
                         onClick={() => onZoom?.(result)}
-                        aria-label={`Ampliar la apertura ${index + 1} del sitio ${place.tramo + 1} de ${title}`}
+                        aria-label={`Ampliar la apertura ${index + 1} de ${kind === "desde_cero" ? "la toma" : "el sitio"} ${place.tramo + 1} de ${title}`}
                         className="absolute inset-0 cursor-zoom-in outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
                       >
                         <ResultImage sources={previewsOf(result)} />

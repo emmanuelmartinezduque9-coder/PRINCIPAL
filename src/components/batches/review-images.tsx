@@ -177,6 +177,7 @@ function ReviewItem({
         })}
       </div>
       <PlaceFrames
+        kind={row.kind}
         videoId={row.id}
         title={row.title}
         updatedAt={row.updatedAt}

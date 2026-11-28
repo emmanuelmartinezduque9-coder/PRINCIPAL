@@ -242,7 +242,7 @@ const CLIP_RELEASES_FRAME = ["not_sent", "failed"];
  * clip: o el clip se apunta antes y esto lo ve, o el cambio de imagen va antes y el clip ve en su
  * instantánea que la imagen aprobada cambió.
  */
-const noClipOf = (kind: GenerationKind): GenerationGuard => async (tx, video) => {
+const noClipOf = (kind: GenerationKind, frameKind: GenerationKind = "frame"): GenerationGuard => async (tx, video) => {
   const [clip] = await tx
     .select({ id: schema.generations.id })
     .from(schema.generations)
@@ -253,7 +253,7 @@ const noClipOf = (kind: GenerationKind): GenerationGuard => async (tx, video) =>
         notInArray(schema.generations.status, CLIP_RELEASES_FRAME),
         isNull(schema.generations.rejectReason),
         // Una apertura rehecha a mano ya no queda atada a clips de aperturas anteriores.
-        gt(schema.generations.id, sql`(select coalesce(max(f.id), 0) from generations f where f.video_id = ${video.id} and f.kind = 'frame')`),
+        gt(schema.generations.id, sql`(select coalesce(max(f.id), 0) from generations f where f.video_id = ${video.id} and f.kind = ${frameKind})`),
       ),
     )
     .limit(1);
@@ -261,18 +261,29 @@ const noClipOf = (kind: GenerationKind): GenerationGuard => async (tx, video) =>
 };
 
 /** Aprueba una candidata de la única apertura del vídeo. */
+/** El clip que sale de una imagen (`frame:2` → `clip:2`). */
+const clipKindOf = (frameKind: GenerationKind): GenerationKind => frameKind.replace(/^frame/, "clip") as GenerationKind;
+
+/** Solo «Desde cero» lleva una imagen por toma (`frame:N`); los demás, una sola. */
+async function requireKindFor(videoId: number, kind: GenerationKind): Promise<void> {
+  if (kind === "frame") return;
+  const [video] = await getDb().select({ kind: schema.videos.kind }).from(schema.videos).where(eq(schema.videos.id, videoId));
+  if (video?.kind !== "desde_cero") throw new HttpError(409, "Este vídeo lleva una sola imagen");
+}
+
 export async function approveFrame(user: AuthUser, videoId: number, resultId: number, kind: GenerationKind = "frame"): Promise<void> {
-  if (kind !== "frame") throw new HttpError(409, "Este vídeo lleva una sola imagen");
-  await approveResult(user, videoId, kind, resultId, { guard: noClipOf("clip") });
+  await requireKindFor(videoId, kind);
+  await approveResult(user, videoId, kind, resultId, { guard: noClipOf(clipKindOf(kind), kind) });
+  if (kind !== "frame") return;
   // Lo que él aprueba alimenta el banco de referencias (su entorno puesto a mano, si lo llevaba).
   await addApprovedToBank(user, videoId).catch((error) => console.error(`[imagen] No se pudo añadir al banco la referencia del vídeo ${videoId}:`, error));
 }
 
 /** Rechaza la última ronda de la única imagen inicial con un motivo de una línea. */
 export async function rejectFrame(user: AuthUser, videoId: number, reason: string, kind: GenerationKind = "frame"): Promise<void> {
-  if (kind !== "frame") throw new HttpError(409, "Este vídeo lleva una sola imagen");
-  await rejectRound(user, videoId, kind, reason, { guard: noClipOf("clip") });
-  const tramo = 0;
+  await requireKindFor(videoId, kind);
+  await rejectRound(user, videoId, kind, reason, { guard: noClipOf(clipKindOf(kind), kind) });
+  const tramo = Number(kind.split(":")[1] ?? 0);
   // Un rechazo del dueño (no un paso automático) rehace la referencia y el prompt con sala con su
   // motivo como corrección (ver `lastOwnerRejection` en `pinterest.ts`).
   if (!reason.startsWith("Corrección automática:") || reason.startsWith("Corrección automática: del dueño: ")) {

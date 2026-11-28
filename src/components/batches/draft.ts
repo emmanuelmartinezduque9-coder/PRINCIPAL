@@ -11,7 +11,7 @@ import { isReferenceImage, MAX_REFERENCE_IMAGES, type ReferenceImage } from "@/l
  * `tests/batch-draft.test.ts`).
  */
 
-const KINDS: readonly string[] = ["replicar", "adaptacion_concepto", "solo_gancho"];
+const KINDS: readonly string[] = ["replicar", "adaptacion_concepto", "desde_cero", "solo_gancho"];
 
 /** Como `AvatarChoice`: id de foto, `bib-<id>` (biblioteca), «automatico», «nadie» o «sin_sustitucion». */
 export type DraftAvatar = number | "nadie" | "sin_sustitucion" | "automatico" | `bib-${number}`;

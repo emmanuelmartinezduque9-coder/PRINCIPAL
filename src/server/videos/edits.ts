@@ -71,7 +71,16 @@ export interface EditSpec {
     jobId: string | null;
     url: string;
     trim?: { fromS: number; toS: number };
+    /**
+     * «Desde cero» (`desde-cero.ts`): el clip de cada toma, en orden, con lo que dura en el vídeo. El montaje los
+     * empalma (cortando lo que Seedance generó de más) y ese empalme es el clip. `jobId` y `url` son los de la primera.
+     */
+    parts?: Array<{ jobId: string | null; url: string; durationMs: number }>;
   }>;
+  /**
+   * «Desde cero»: de la referencia solo suena la música (y los efectos), nunca su voz; no se dobla nada.
+   */
+  musicOnly?: boolean;
   /** Con «Solo gancho», lo que dura de verdad el gancho (el clip generado puede ser más largo). */
   hookMs: number | null;
   /** La canción de la biblioteca (con su drop). `null`: audio original. */
@@ -191,6 +200,18 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
       if (!servableClipUrl(body.videoUrl)) throw new HttpError(409, BODY_NOT_SERVABLE);
       clips.push({ role: "body", bodyId: body.id, jobId: body.jobId, url: body.videoUrl, ...(video.bodyClipTrims?.[body.id] ? { trim: video.bodyClipTrims[body.id] } : {}) });
     }
+  } else if (video.kind === "desde_cero") {
+    // Una toma tras otra, cada una con lo que dura (todas hechas).
+    const { splicePlan } = await import("@/server/videos/desde-cero");
+    const plan = await splicePlan(video);
+    if (!plan) throw new HttpError(409, NO_CLIP);
+    const parts: NonNullable<EditSpec["clips"][number]["parts"]> = [];
+    for (const part of plan) {
+      const found = await downloadableClip(video, part.index);
+      if (!found) throw new HttpError(409, NO_CLIP);
+      parts.push({ jobId: found.jobId, url: found.url, durationMs: part.durationMs });
+    }
+    clips.push({ role: "clip", jobId: clip.jobId, url: clip.url, parts });
   } else {
     clips.push({ role: "clip", jobId: clip.jobId, url: clip.url });
   }
@@ -230,8 +251,10 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
         : video.referenceSource === "link" && video.referenceUrl
           ? { source: "enlace", url: video.referenceUrl }
           : null,
-    dubDialogue: personalized ? false : await dubDialogueOf(video),
-    dubForced: !personalized && video.dubDialogue === true,
+    // «Desde cero»: la referencia solo pone la música; su voz no suena ni se dobla.
+    dubDialogue: personalized || video.kind === "desde_cero" ? false : await dubDialogueOf(video),
+    dubForced: !personalized && video.kind !== "desde_cero" && video.dubDialogue === true,
+    ...(video.kind === "desde_cero" ? { musicOnly: true } : {}),
   };
 }
 

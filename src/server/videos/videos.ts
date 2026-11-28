@@ -59,7 +59,9 @@ export function checkClipModel(value: unknown): ClipModelChoice {
 }
 
 /** Por qué el tramo de la referencia no sirve para el modelo del clip (la pregunta para el dueño), o `null`. */
-export function clipModelProblem(video: Pick<Video, "clipModel" | "segmentDurationMs">): string | null {
+export function clipModelProblem(video: Pick<Video, "clipModel" | "segmentDurationMs"> & { kind?: string }): string | null {
+  // «Desde cero» va siempre con Seedance 2.5, que admite cualquier duración.
+  if (video.kind === "desde_cero") return null;
   const model = resolveClipModel(video.clipModel, video.segmentDurationMs);
   return model === SEEDANCE || video.segmentDurationMs === null ? null : sourceProblem(model, video.segmentDurationMs);
 }

@@ -218,6 +218,7 @@ export function StepFrame({ view, onGoToClip }: { view: VideoViewJson; onGoToCli
         {hasResults ? <Candidates view={view} generation={frame} canAct={canAct} /> : <Placeholder running={running} count={view.frameCount} />}
         {/* Con varios sitios en la referencia, la apertura de cada sitio se revisa aquí mismo (regla del 24/11/2026). */}
         <PlaceFrames
+          kind={video.kind}
           videoId={video.id}
           title={video.title}
           updatedAt={video.updatedAt}

@@ -600,7 +600,7 @@ export function KindSegmented({
       {KINDS.map((kind) => {
         const { short, long, icon: Icon } = KIND_LABELS[kind];
         const item = (
-          <ToggleGroupItem key={kind} value={kind} aria-label={long} className={cn(compact && "px-2")}>
+          <ToggleGroupItem key={kind} value={kind} aria-label={long} className={cn(compact && "px-2", value === kind && kind === "desde_cero" && "bg-brand/12 text-brand")}>
             <Icon className={cn(value === kind && (kind === "adaptacion_concepto" ? "text-kind-adapt" : kind === "solo_gancho" ? "text-kind-hook" : "text-brand"))} />
             {compact ? null : short}
           </ToggleGroupItem>

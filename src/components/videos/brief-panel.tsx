@@ -81,6 +81,8 @@ function SavedText({
   rows,
   readOnly,
   dictate,
+  placeholder,
+  help,
 }: {
   value: string | null;
   onSave: (text: string | null) => Promise<boolean>;
@@ -89,6 +91,8 @@ function SavedText({
   rows: number;
   readOnly?: boolean;
   dictate?: boolean;
+  placeholder?: string;
+  help?: string;
 }) {
   const id = useId();
   const [draft, setDraft] = useState<string | null>(null);
@@ -108,6 +112,8 @@ function SavedText({
       </div>
       <Textarea
         id={id}
+        placeholder={placeholder}
+        aria-describedby={help ? `${id}-help` : undefined}
         value={shown}
         maxLength={max}
         rows={rows}
@@ -118,6 +124,7 @@ function SavedText({
         }}
         className="max-h-96 resize-y"
       />
+      {help ? <p id={`${id}-help`} className="text-xs text-muted-foreground">{help}</p> : null}
       {shown.length > max * 0.9 ? (
         <span className="self-end text-xs text-muted-foreground tabular-nums">
           {shown.length.toLocaleString("es-ES")}/{max.toLocaleString("es-ES")}
@@ -203,7 +210,9 @@ export function BriefPanel({ view }: { view: VideoViewJson }) {
   const save = useSaveBrief(video.id);
   const saveSong = useSaveSong(video.id);
   const kind = kindOf(video.kind);
+  const fromScratch = kind === "desde_cero";
   const adapting = kind === "adaptacion_concepto";
+  const usesIdea = adapting || fromScratch;
   const hookOnly = kind === "solo_gancho";
 
   return (
@@ -221,13 +230,13 @@ export function BriefPanel({ view }: { view: VideoViewJson }) {
         />
         {hookOnly ? <SavedHookSeconds value={video.hookSeconds} onSave={(hookSeconds) => save({ hookSeconds })} disabled={!mine} /> : null}
         <MusicPicker value={view.song} onChange={(song) => void saveSong(song)} readOnly={!view.songEditable} className="max-w-64 shrink-0" />
-        <div className="shrink-0" title={clipModelHint(video.clipModel, view.clipModel)}>
+        {fromScratch ? <span className="text-sm text-muted-foreground">Clips con Seedance 2.5</span> : <div className="shrink-0" title={clipModelHint(video.clipModel, view.clipModel)}>
           {mine ? (
             <ClipModelSelect compact value={video.clipModel} onChange={(clipModel) => clipModel && void save({ clipModel })} />
           ) : (
             <span className="text-sm text-muted-foreground">{CLIP_MODEL_LABEL[video.clipModel as ClipModelChoice] ?? video.clipModel}</span>
           )}
-        </div>
+        </div>}
         {view.song ? null : <DubDialogueSwitch view={view} />}
         {productNotes ? (
           <p className="flex min-w-0 items-start gap-2 text-sm text-muted-foreground" title={productNotes}>
@@ -236,21 +245,23 @@ export function BriefPanel({ view }: { view: VideoViewJson }) {
           </p>
         ) : null}
       </div>
-      {view.clipModelProblem ? <p className="text-sm text-destructive">{view.clipModelProblem}</p> : null}
+      {!fromScratch && view.clipModelProblem ? <p className="text-sm text-destructive">{view.clipModelProblem}</p> : null}
       {(hookOnly || adapting) && (mine || view.bodies.length > 0) ? (
         <div className="flex flex-col gap-2">
           <span className="text-sm font-medium">Cuerpos</span>
           <BodyPicker productId={video.productId} value={video.bodyClipIds} trims={video.bodyClipTrims} onTrimsChange={(bodyClipTrims) => void save({ bodyClipTrims })} onChange={(bodyClipIds) => void save({ bodyClipIds })} readOnly={!mine} />
         </div>
       ) : null}
-      {mine || video.note || adapting ? (
-        <div className={cn("grid gap-4", adapting && "lg:grid-cols-2")}>
+      {mine || video.note || usesIdea ? (
+        <div className={cn("grid gap-4", usesIdea && "lg:grid-cols-2")}>
           {mine || video.note ? (
-            <SavedText label="Cambios específicos" max={MAX_NOTE} rows={adapting ? 5 : 3} value={video.note} onSave={(note) => save({ note })} readOnly={!mine} dictate />
+            <SavedText label="Cambios específicos" max={MAX_NOTE} rows={usesIdea ? 5 : 3} value={video.note} onSave={(note) => save({ note })} readOnly={!mine} dictate />
           ) : null}
-          {adapting ? (
+          {usesIdea ? (
             <SavedText
-              label="Qué adaptación quieres"
+              label={fromScratch ? "Tu idea (de principio a fin)" : "Qué adaptación quieres"}
+              placeholder={fromScratch ? "Escribe el vídeo toma a toma: quién sale, dónde, qué hace y en qué orden. Los rótulos que quieras fijos, entre comillas." : undefined}
+              help={fromScratch ? "El vídeo de referencia solo marca el ritmo y la edición (planos, cortes, canción y rótulos)." : undefined}
               max={MAX_ADAPTATION}
               rows={5}
               value={video.adaptation}

@@ -1,4 +1,4 @@
-import { resolveClipModel, type ClipModel } from "@/lib/clip-models";
+import { resolveClipModel, SEEDANCE, type ClipModel } from "@/lib/clip-models";
 import { HttpError } from "@/server/http";
 
 /**
@@ -9,7 +9,13 @@ import { HttpError } from "@/server/http";
  * si cambian después, ya no vale (`analysisStaleness`), igual que si cambia la referencia.
  */
 
-export const VIDEO_KINDS = ["replicar", "adaptacion_concepto", "solo_gancho"] as const;
+/**
+ * `desde_cero` (28/11/2026): un vídeo creado desde la idea del dueño, escrita de principio a fin en
+ * «Tu idea» (`adaptation`). La referencia solo aporta el ritmo y la edición (planos, cortes, canción y
+ * rótulos). Cada toma lleva su imagen y su clip con Seedance 2.5 y se empalman antes del montaje
+ * (`desde-cero.ts`).
+ */
+export const VIDEO_KINDS = ["replicar", "adaptacion_concepto", "solo_gancho", "desde_cero"] as const;
 export type VideoKind = (typeof VIDEO_KINDS)[number];
 
 export const AVATAR_MODES = ["elegido", "biblioteca", "automatico", "sin_sustitucion", "nadie"] as const;
@@ -31,7 +37,10 @@ const BAD_VALUE = "Valor no válido.";
 /** Miles con punto, como se escriben en España (también los de cuatro cifras: 4.000). */
 const thousands = (n: number) => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ".");
 const ADAPTATION_TOO_LONG = `«Qué adaptación quieres» no puede tener más de ${thousands(MAX_ADAPTATION)} caracteres.`;
-const ADAPTATION_ONLY = "«Qué adaptación quieres» solo va con «Adaptación de concepto».";
+const ADAPTATION_ONLY = "«Qué adaptación quieres» solo va con «Adaptación de concepto» o «Desde cero».";
+
+/** ¿El tipo usa el texto de `adaptation`? «Qué adaptación quieres» o, con «Desde cero», «Tu idea». */
+export const usesAdaptation = (kind: string) => kind === "adaptacion_concepto" || kind === "desde_cero";
 const NOTE_TOO_LONG = `«Cambios específicos» no puede tener más de ${thousands(MAX_NOTE)} caracteres.`;
 const BAD_HOOK_SECONDS = `El gancho dura entre ${MIN_HOOK_SECONDS} y ${MAX_HOOK_SECONDS} segundos.`;
 const PRODUCT_NOTES_TOO_LONG = `Las indicaciones no pueden tener más de ${thousands(MAX_PRODUCT_NOTES)} caracteres.`;
@@ -96,11 +105,12 @@ export function briefOf(video: BriefSource): Brief {
     avatarLibraryId: video.avatarMode === "biblioteca" ? (video.avatarLibraryId ?? null) : null,
     variantId: video.variantId ?? null,
     note: video.note,
-    adaptation: video.kind === "adaptacion_concepto" ? video.adaptation : null,
+    adaptation: usesAdaptation(video.kind) ? video.adaptation : null,
     hookSeconds: video.kind === "solo_gancho" ? video.hookSeconds : null,
     productNotes: video.productNotes,
     answers: video.answers,
-    clipModel: resolveClipModel(video.clipModel, video.segmentDurationMs),
+    // «Desde cero» va siempre con Seedance 2.5 (una imagen y un clip por toma).
+    clipModel: video.kind === "desde_cero" ? SEEDANCE : resolveClipModel(video.clipModel, video.segmentDurationMs),
   };
 }
 
@@ -205,7 +215,7 @@ export function checkKindInput(
     if (input.adaptation !== null && typeof input.adaptation !== "string") throw new HttpError(400, BAD_VALUE);
     const adaptation = (input.adaptation ?? "").trim();
     if (adaptation.length > MAX_ADAPTATION) throw new HttpError(400, ADAPTATION_TOO_LONG);
-    if (adaptation && (changes.kind ?? current.kind) !== "adaptacion_concepto") throw new HttpError(400, ADAPTATION_ONLY);
+    if (adaptation && !usesAdaptation(changes.kind ?? current.kind)) throw new HttpError(400, ADAPTATION_ONLY);
     changes.adaptation = adaptation || null;
   }
   return changes;

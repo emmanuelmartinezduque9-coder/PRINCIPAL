@@ -639,7 +639,7 @@ async function pickFromBank(
   const manual = await manualReferences(run.videoId);
   const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, run.videoId));
   const [analysis] = await getDb().select({ result: schema.videoAnalyses.result }).from(schema.videoAnalyses).where(eq(schema.videoAnalyses.id, run.analysisId));
-  const place = placeOf(analysis?.result as Record<string, unknown> | null, video.segmentDurationMs, run.tramo);
+  const place = placeOf(analysis?.result as Record<string, unknown> | null, video.segmentDurationMs, run.tramo, video.kind);
   const manualRoom = (place === null ? run.tramo === 0 : place.ownerEnvironment) ? manual.find((ref) => ref.role === "fondo") : undefined;
   const manualRealism = manual.find((ref) => ref.role === "realismo" || ref.role === "ambiente");
   const userRef = (sha256: string, reason: string): PinterestRef => ({ sha256, query: "a mano", pinId: "a mano", sourceUrl: "subida-a-mano", reason });
@@ -721,7 +721,9 @@ async function finishWithRefs(
   userSelected: boolean,
   store: string | null = null,
 ): Promise<void> {
-  if (run.tramo > 0) {
+  const [owner] = await getDb().select({ kind: schema.videos.kind }).from(schema.videos).where(eq(schema.videos.id, run.videoId));
+  // Los sitios extra y «Desde cero» (cada toma escribe su propio prompt) no reescriben el prompt con la sala.
+  if (run.tramo > 0 || owner?.kind === "desde_cero") {
     await setRun(run.id, { status: "ready", refs, error: null, framePrompt: null, basePromptSha: null });
     return;
   }
@@ -1159,7 +1161,7 @@ async function runPinterestOnce(runId: number, deps: PinterestDeps): Promise<voi
   const [analysis] = await getDb().select().from(schema.videoAnalyses).where(eq(schema.videoAnalyses.id, run.analysisId));
   if (!video || !analysis) return;
   // El sitio de esta búsqueda (regla del 24/11/2026: cada sitio de la referencia busca su entorno).
-  const place = placeOf(analysis.result as Record<string, unknown> | null, video.segmentDurationMs, run.tramo);
+  const place = placeOf(analysis.result as Record<string, unknown> | null, video.segmentDurationMs, run.tramo, video.kind);
   const manualCovers = video.environmentPhotoId !== null && (place === null ? run.tramo === 0 : place.ownerEnvironment);
   if (manualCovers) {
     // El dueño puso una referencia de entorno a mano: no se busca (y no se adjunta nada de Pinterest).
@@ -1181,7 +1183,8 @@ async function runPinterestOnce(runId: number, deps: PinterestDeps): Promise<voi
     .where(and(eq(schema.videoFrames.videoId, video.id), gte(schema.videoFrames.timeMs, place && run.tramo > 0 ? place.startMs : 0)))
     .orderBy(schema.videoFrames.index)
     .limit(1);
-  const frameJpeg = frame ? await makeThumbnail(Buffer.from(frame.data), "image", 768) : null;
+  // «Desde cero»: la referencia solo da el ritmo; su fotograma no es la composición de nada.
+  const frameJpeg = frame && video.kind !== "desde_cero" ? await makeThumbnail(Buffer.from(frame.data), "image", 768) : null;
   const month = (deps.now ?? new Date()).toLocaleDateString("es-ES", { month: "long" });
 
   const [batchProduct] =
@@ -1205,7 +1208,7 @@ async function runPinterestOnce(runId: number, deps: PinterestDeps): Promise<voi
           `Países: ${product.countries.join(", ")}`,
           `Mes actual: ${month}`,
           video.note ? `Cambios pedidos para este vídeo: ${video.note}` : "",
-          video.adaptation ? `Adaptación pedida: ${video.adaptation}` : "",
+          video.adaptation ? (video.kind === "desde_cero" ? `Idea del vídeo entero (contexto; esta búsqueda es SOLO para la toma de abajo): ${video.adaptation}` : `Adaptación pedida: ${video.adaptation}`) : "",
           batchNotes ? `Indicaciones del lote para este producto: ${batchNotes}` : "",
           correction ? `CORRECCIÓN DEL DUEÑO al rechazar la imagen anterior (manda sobre todo lo demás): ${correction}` : "",
           "",

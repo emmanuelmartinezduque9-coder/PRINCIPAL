@@ -164,6 +164,7 @@ function CostCell({ row }: { row: BatchRowJson }) {
 const KIND_TINT: Record<BatchRowJson["kind"], string> = {
   replicar: "bg-muted text-muted-foreground",
   adaptacion_concepto: "bg-kind-adapt/12 text-kind-adapt",
+  desde_cero: "bg-brand/12 text-brand",
   solo_gancho: "bg-kind-hook/12 text-kind-hook",
 };
 

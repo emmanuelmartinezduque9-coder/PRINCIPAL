@@ -679,7 +679,7 @@ export async function batchView(user: AuthUser, batchId: number): Promise<BatchV
         kind: video.kind as VideoKind,
         hookSeconds: video.hookSeconds,
         bodies: bodiesOf.get(video.id)?.length ?? 0,
-        needsAdaptation: video.kind === "adaptacion_concepto" && !video.adaptation,
+        needsAdaptation: (video.kind === "adaptacion_concepto" || video.kind === "desde_cero") && !video.adaptation,
         mine: video.createdBy === user.id,
         ownerCanRedo: video.createdBy === user.id && user.role === "dueno",
         createdAt: video.createdAt,

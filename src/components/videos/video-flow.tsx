@@ -174,7 +174,7 @@ function FlowBody({
     video.referenceStatus === "ready" &&
     !data.referenceOutdated &&
     (!["elegido", "biblioteca"].includes(video.avatarMode) || imageManifest.some((item) => item.role === "avatar")) &&
-    (video.kind !== "adaptacion_concepto" || !!video.adaptation?.trim());
+    (!["adaptacion_concepto", "desde_cero"].includes(video.kind) || !!video.adaptation?.trim());
   const breakdownDone = analysis?.status === "done" && !analysis.stale;
   const [chosen, setChosen] = useState<FlowStep | null>(initialStep ?? null);
   const [draft, setDraft] = useState<PromptDraft>({});

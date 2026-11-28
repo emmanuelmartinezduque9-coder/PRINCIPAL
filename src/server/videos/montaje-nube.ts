@@ -15,7 +15,7 @@ import { getObjectStore, type ObjectStore } from "@/lib/object-store";
 import { LlmCapReachedError } from "@/llm/gateway";
 import { macOnline } from "@/server/agent-tasks";
 import { downloadLinkMedia, ensureLinkMedia, fetchInCloud, macTaskStatus, requestFromMac, saveBreakdown, type FetchDeps } from "@/server/link-media";
-import { detectCuts, extractAudio, MediaError, probeVideo } from "@/server/media/ffmpeg";
+import { detectCuts, extractAudio, MediaError, probeVideo, spliceClips } from "@/server/media/ffmpeg";
 import { killPrograms, lastLine, runProgram } from "@/server/media/programs";
 import { latestSongWithDrop, readSongFile } from "@/server/songs";
 import { storedOriginalKey } from "@/server/videos/archive";
@@ -239,8 +239,24 @@ async function appleEmojiFile(store: ObjectStore | null, deps: MontajeDeps): Pro
 
 // ───────────────────────── Entradas ─────────────────────────
 
+/**
+ * Un clip a `target`. En «Desde cero» (`parts`), el de cada toma y su empalme por orden, cortando lo que Seedance
+ * generó de más (cada toma dura lo que su plano en la referencia).
+ */
+async function fetchClip(clip: EditSpec["clips"][number], target: string, store: ObjectStore | null, deps: MontajeDeps): Promise<void> {
+  if (!clip.parts || clip.parts.length < 2) return fetchOne(clip.parts?.[0] ?? clip, target, store, deps);
+  const files: Array<{ path: string; durationMs: number }> = [];
+  for (const [i, part] of clip.parts.entries()) {
+    const file = `${target.replace(/\.mp4$/, "")}-toma-${i}.mp4`;
+    await fetchOne(part, file, store, deps);
+    files.push({ path: file, durationMs: part.durationMs });
+  }
+  await spliceClips(files, target);
+  console.log(`[montaje] Empalme de ${files.length} tomas: ${files.map((f) => `${(f.durationMs / 1000).toFixed(2)} s`).join(" + ")}.`);
+}
+
 /** Un clip a `target`: del almacén propio si ya está copiado; si no, de Higgsfield. */
-async function fetchClip(clip: { jobId: string | null; url: string }, target: string, store: ObjectStore | null, deps: MontajeDeps): Promise<void> {
+async function fetchOne(clip: { jobId: string | null; url: string }, target: string, store: ObjectStore | null, deps: MontajeDeps): Promise<void> {
   const key = store && clip.jobId ? await storedOriginalKey(clip.jobId) : null;
   if (store && key) {
     await store.download(key, target);
@@ -548,16 +564,25 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
       shopOfLocalization([{ kind: "tienda", original: indications, target: indications }]) ??
       shopOfLocalization((analysisRow?.result as { localization?: LocalizationItem[] | null } | null)?.localization);
     let edicion: ReferenceEdit | null = null;
+    // «Desde cero»: los rótulos copian el ritmo y el estilo de la referencia, pero su texto sale de la idea y de las tomas.
+    let fromScratch: { indications: string; scene: string } | null = null;
+    if (spec.kind === "desde_cero") {
+      const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, spec.videoId));
+      const { captionContext } = await import("@/server/videos/desde-cero");
+      fromScratch = video ? await captionContext(video) : null;
+    }
     if (referenceFile) {
       try {
         edicion = await referenceEdit({
           place,
           shop,
-          indications: personalized
+          indications: fromScratch
+            ? `${fromScratch.indications}\n${indications}`
+            : personalized
             ? `${indications}
 Este producto es una canción personalizada: copia y adapta únicamente el gancho editorial y la llamada final. No incluyas la letra cantada ni sus subtítulos amarillos en los rótulos: la canción nueva lleva su propia capa de letra sincronizada.`
             : indications,
-          scene: sceneText || null,
+          scene: fromScratch?.scene ?? (sceneText || null),
           song: spec.song?.title ?? null,
           file: referenceFile,
           product: { id: owner?.productId ?? 0, name: spec.product.name, language: spec.product.language },
@@ -675,6 +700,21 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         return { ok: false, error: ran.timedOut ? "tardó demasiado" : (lastLine(ran.stderr) ?? "doblar.py no respondió") };
       }
     };
+    // «Desde cero»: de la referencia solo suena la música y los efectos; si trae voz, se quita (nunca se dobla).
+    if (spec.musicOnly && !spec.song && referenceAudio) {
+      const sep = path.join(dir, "solo-musica");
+      const parts = await doblar(["separar", referenceAudio.path, sep]);
+      // Siempre música + efectos, haya detectado voz o no (un idioma dudoso o sin Whisper no garantiza que no la haya).
+      if (parts.ok) {
+        const out = path.join(dir, "referencia-solo-musica.m4a");
+        const mixed = await runProgram("ffmpeg", ["-v", "error", "-nostdin", "-y", "-i", path.join(sep, "music.wav"), "-i", path.join(sep, "sfx.wav"),
+          "-filter_complex", "[0:a][1:a]amix=inputs=2:normalize=0[a]", "-map", "[a]", "-c:a", "aac", "-b:a", "192k", out], { timeoutMs: 5 * 60_000 });
+        if (mixed.code === 0) {
+          referenceAudio = { path: out };
+          notes.push("Desde cero: de la referencia solo suena la música (se quitó su voz)");
+        } else notes.push("Desde cero: no se pudo quitar la voz de la referencia; suena su audio tal cual");
+      } else if (!parts.ok) notes.push(`Desde cero: no se pudo separar la música de la referencia (${parts.error ?? "sin motivo"}); suena su audio tal cual`);
+    }
     if (!personalized && spec.dubDialogue && !spec.song && referenceAudio) {
       if (!store) notes.push("Sin almacén de archivos: el diálogo no se traduce");
       else {
