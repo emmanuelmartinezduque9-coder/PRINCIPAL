@@ -700,21 +700,6 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         return { ok: false, error: ran.timedOut ? "tardó demasiado" : (lastLine(ran.stderr) ?? "doblar.py no respondió") };
       }
     };
-    // «Desde cero»: de la referencia solo suena la música y los efectos; si trae voz, se quita (nunca se dobla).
-    if (spec.musicOnly && !spec.song && referenceAudio) {
-      const sep = path.join(dir, "solo-musica");
-      const parts = await doblar(["separar", referenceAudio.path, sep]);
-      // Siempre música + efectos, haya detectado voz o no (un idioma dudoso o sin Whisper no garantiza que no la haya).
-      if (parts.ok) {
-        const out = path.join(dir, "referencia-solo-musica.m4a");
-        const mixed = await runProgram("ffmpeg", ["-v", "error", "-nostdin", "-y", "-i", path.join(sep, "music.wav"), "-i", path.join(sep, "sfx.wav"),
-          "-filter_complex", "[0:a][1:a]amix=inputs=2:normalize=0[a]", "-map", "[a]", "-c:a", "aac", "-b:a", "192k", out], { timeoutMs: 5 * 60_000 });
-        if (mixed.code === 0) {
-          referenceAudio = { path: out };
-          notes.push("Desde cero: de la referencia solo suena la música (se quitó su voz)");
-        } else notes.push("Desde cero: no se pudo quitar la voz de la referencia; suena su audio tal cual");
-      } else if (!parts.ok) notes.push(`Desde cero: no se pudo separar la música de la referencia (${parts.error ?? "sin motivo"}); suena su audio tal cual`);
-    }
     if (!personalized && spec.dubDialogue && !spec.song && referenceAudio) {
       if (!store) notes.push("Sin almacén de archivos: el diálogo no se traduce");
       else {
@@ -868,6 +853,21 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         return "deferred";
       }
       notes.push(`Comprobado en el vídeo montado (Whisper): ${verdict.heard || "sin diálogo en otro idioma"}`);
+    }
+
+    // 3c. «Desde cero»: las frases de la idea, habladas en el idioma del anuncio y mezcladas sobre la canción.
+    const spokenParts = spec.kind === "desde_cero" ? spec.clips[0]?.parts : undefined;
+    if (spokenParts?.some((part) => part.speech)) {
+      const { buildVoiceTrack, mixVoices } = await import("@/server/videos/voces-desde-cero");
+      let offsetMs = 0;
+      const parts: import("@/server/videos/voces-desde-cero").SpokenPart[] = [];
+      for (const [i, part] of spokenParts.entries()) {
+        const file = spokenParts.length < 2 ? path.join(dir, "clip-0.mp4") : path.join(dir, `clip-0-toma-${i}.mp4`);
+        if (part.speech) parts.push({ file, offsetMs, durationMs: part.durationMs, speech: part.speech });
+        offsetMs += part.durationMs;
+      }
+      const track = await buildVoiceTrack({ parts, totalMs: offsetMs, language: spec.product.language, dir, doblar, userId: run.requestedBy, notes, elevenlabs: deps.elevenlabs });
+      if (track && !(await mixVoices(output, track, dir))) notes.push("Desde cero: no se pudieron mezclar las voces sobre la canción");
     }
 
     // 4. Guardar.

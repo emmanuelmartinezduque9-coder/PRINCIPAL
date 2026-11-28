@@ -35,6 +35,8 @@ export const CREATOR_GONE = "Quien creó el lote ya no está activo.";
 export const CLIP_NOT_SERVABLE = "El clip no se puede descargar.";
 export const BODY_NOT_SERVABLE = "Un cuerpo no se puede descargar.";
 export const ALREADY_RUNNING = "Este vídeo ya se está montando.";
+/** «Desde cero» sin canción: la única pregunta antes de montar. */
+export const NO_SONG_FROM_SCRATCH = "¿Qué canción? Elige una canción de la biblioteca en la tarjeta.";
 const CANNOT_START = "Solo quien creó este vídeo o el dueño pueden montarlo.";
 const CANNOT_EDIT_TEXTS = "Solo quien creó este vídeo o el dueño pueden cambiar sus rótulos.";
 const BAD_TEXT = `Cada rótulo tiene que tener entre 1 y ${MAX_EDIT_TEXT} caracteres.`;
@@ -75,11 +77,9 @@ export interface EditSpec {
      * «Desde cero» (`desde-cero.ts`): el clip de cada toma, en orden, con lo que dura en el vídeo. El montaje los
      * empalma (cortando lo que Seedance generó de más) y ese empalme es el clip. `jobId` y `url` son los de la primera.
      */
-    parts?: Array<{ jobId: string | null; url: string; durationMs: number }>;
+    parts?: Array<{ jobId: string | null; url: string; durationMs: number; speech?: { text: string; gender: "hombre" | "mujer" } }>;
   }>;
-  /**
-   * «Desde cero»: de la referencia solo suena la música (y los efectos), nunca su voz; no se dobla nada.
-   */
+  /** «Desde cero»: lo dicho en cada toma (`parts[].speech`) va hablado sobre la canción elegida; nada se dobla. */
   musicOnly?: boolean;
   /** Con «Solo gancho», lo que dura de verdad el gancho (el clip generado puede ser más largo). */
   hookMs: number | null;
@@ -209,7 +209,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     for (const part of plan) {
       const found = await downloadableClip(video, part.index);
       if (!found) throw new HttpError(409, NO_CLIP);
-      parts.push({ jobId: found.jobId, url: found.url, durationMs: part.durationMs });
+      parts.push({ jobId: found.jobId, url: found.url, durationMs: part.durationMs, ...(part.speech ? { speech: part.speech } : {}) });
     }
     clips.push({ role: "clip", jobId: clip.jobId, url: clip.url, parts });
   } else {
@@ -226,7 +226,9 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   const [lyrics] = song && personalized
     ? await getDb().select({ sections: schema.songLyrics.sections, words: schema.songLyrics.words }).from(schema.songLyrics).where(eq(schema.songLyrics.songId, song.id))
     : [];
-  const original = personalized ? null : await referenceAudioSource(video);
+  // «Desde cero» (orden de Emmanuel, 29/11/2026): nunca suena el audio de la referencia; la canción la elige él.
+  if (video.kind === "desde_cero" && !song) throw new HttpError(409, NO_SONG_FROM_SCRATCH);
+  const original = personalized || video.kind === "desde_cero" ? null : await referenceAudioSource(video);
   const editReference = await effectiveEditReferenceUrl(video);
   return {
     version: 2,

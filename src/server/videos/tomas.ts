@@ -27,6 +27,10 @@ export interface ShotPlace extends AnalysisPlace {
   workingVisible?: boolean;
   /** Qué foto real se busca en Pinterest para esta toma (sitio, luz, época), en español. */
   search?: string;
+  /** La frase que dicen en voz alta en esta toma, ya en el idioma del anuncio; vacía si nadie habla. */
+  speech?: string;
+  /** Quién la dice (ids de `people`); vacío si es la voz de quien graba en primera persona. */
+  speakers?: string[];
 }
 
 // ───────────────────────── Tomas ─────────────────────────

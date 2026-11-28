@@ -44,6 +44,21 @@ export function createElevenLabsPort(options: { apiKey?: string; fetch?: typeof 
         return data.status === "dubbed" ? "dubbed" : data.status === "failed" ? "failed" : "processing";
       } catch { throw new Error("Respuesta de estado de ElevenLabs inválida"); }
     },
+    async speech(_userId, input) {
+      const key = options.apiKey ?? process.env.ELEVENLABS_API_KEY;
+      if (!key) throw new Error("Falta ELEVENLABS_API_KEY");
+      // Voces de la biblioteca de ElevenLabs (Adam y Rachel) con el modelo multilingüe: hablan el idioma del texto.
+      const voice = input.gender === "mujer" ? "21m00Tcm4TlvDq8ikWAM" : "pNInz6obpgDQGcFmaJgB";
+      const response = await (options.fetch ?? fetch)(`https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=mp3_44100_128`, {
+        method: "POST",
+        headers: { "xi-api-key": key, "content-type": "application/json" },
+        body: JSON.stringify({ text: input.text, model_id: "eleven_multilingual_v2", voice_settings: { stability: 0.4, similarity_boost: 0.8, style: 0.5 } }),
+        signal: AbortSignal.timeout(120_000),
+        redirect: "error",
+      }).catch(() => { throw new Error("No se pudo conectar con ElevenLabs"); });
+      if (!response.ok) throw new Error(`ElevenLabs HTTP ${response.status}`);
+      return new Uint8Array(await response.arrayBuffer());
+    },
     async audio(_userId, id, language) {
       const response = await request("/" + encodeURIComponent(id) + "/audio/" + encodeURIComponent(language));
       try { return new Uint8Array(await response.arrayBuffer()); }

@@ -34,7 +34,7 @@ export interface HfImageRequest {
   medias: HfMediaRef[];
 }
 
-/** Seedance 2.5 desde la imagen aprobada (sin audio). */
+/** Seedance 2.5 desde la imagen aprobada (sin audio; con audio nativo solo en las tomas habladas de «Desde cero»). */
 export interface HfSeedanceRequest {
   model: "seedance_2_5";
   mode: "omni_reference";
@@ -42,7 +42,7 @@ export interface HfSeedanceRequest {
   aspectRatio: "9:16";
   duration: number;
   resolution: "480p" | "720p" | "1080p";
-  generateAudio: false;
+  generateAudio: boolean;
   bitrateMode: "high";
   medias: HfMediaRef[];
 }

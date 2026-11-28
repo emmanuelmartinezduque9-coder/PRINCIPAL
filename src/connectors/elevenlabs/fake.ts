@@ -15,6 +15,10 @@ export function createFakeElevenLabs(options: { autoComplete?: boolean } = {}) {
       calls.push({ method: "status", args: { dubbingId } });
       return state.jobs[dubbingId] ?? "failed";
     },
+    async speech(_userId, input) {
+      calls.push({ method: "speech", args: { dubbingId: input.text } });
+      return Buffer.from("VOZ");
+    },
     async audio(_userId, dubbingId) {
       calls.push({ method: "audio", args: { dubbingId } });
       return Buffer.from("VOZ-DOBLADA");
