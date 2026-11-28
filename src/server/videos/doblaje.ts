@@ -673,7 +673,7 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       checked = check.ok && check.comprobado === true;
       left = check.quedan ?? [];
       if (!checked || attempt >= MAX_REPAIRS) break;
-      let reason = "seguía en el idioma original";
+      const reason = "seguía en el idioma original";
       if (left.length === 0) {
         // Y que la traducción tenga sentido (lote 11, vídeo 64: «Okay. Best gift ever.» salió «Ähm, okay, ich werde das
         // Geschenk aller Zeiten»): Claude compara cada frase de diálogo con lo que se oye doblado en su sitio.
