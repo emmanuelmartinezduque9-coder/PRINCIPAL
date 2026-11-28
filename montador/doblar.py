@@ -460,30 +460,66 @@ def restaurar(doblado, original, salida, ventanas):
 
 
 ANTES_S, DESPUES_S = 0.25, 0.5  # margen de la voz doblada alrededor de cada ventana de diálogo
+HUECO_ANTES_S, HUECO_DESPUES_S = 0.12, 0.2  # lo que se quita de la voz original alrededor de cada frase
+FUNDIDO_MEZCLA_S = 0.06
+TECHO = 0.98
 
 
 def mezclar(carpeta, doblaje, salida, ventanas=None):
-    """Música y efectos originales + la voz doblada → `salida` (AAC), con la duración del original (filtro de Codex).
-    Con `ventanas` [(desde, hasta)], la voz doblada SOLO suena en esas ventanas de diálogo (con ANTES_S/DESPUES_S de
-    margen): lo que el servicio de doblaje genere fuera (vídeo 83: «Ich bin da» donde no había diálogo) no entra, y ahí
-    sigue sonando el original."""
+    """La edición traducida (orden del dueño, 29/11/2026: la canción tiene que quedar idéntica a la original).
+
+    Con `ventanas` [(desde, hasta)] del diálogo:
+      - FUERA de las ventanas suena el audio ORIGINAL completo (`mix.wav`), sin pasar por el separador ni por ningún
+        limitador: mismo volumen, la voz de quien canta intacta, sin artefactos.
+      - DENTRO de cada ventana (con HUECO_* de margen y fundidos de FUNDIDO_MEZCLA_S) se quita solo la voz que habla:
+        música + efectos del separador (la voz cantada va en la música) + la voz doblada.
+      - La voz doblada solo suena en las ventanas (con ANTES_S/DESPUES_S): lo que el servicio de doblaje genere fuera
+        no entra (vídeo 83).
+    Sin `ventanas`, la mezcla de antes (música + efectos + voz doblada)."""
     carpeta = Path(carpeta)
     largo = duracion(carpeta / 'speech.wav')
     if not tiene_audio(doblaje):
         raise Fallo('El doblaje no trae audio')
     if abs(duracion(doblaje) - largo) > TOLERANCIA_S:
         raise Fallo(f'El doblaje dura {duracion(doblaje):.2f} s y el original {largo:.2f} s: no se mezcla')
-    if ventanas:
-        voz = leer(doblaje)
-        peso = np.zeros(len(voz), np.float32)
+    if not ventanas:
+        ffmpeg('-i', carpeta / 'music.wav', '-i', carpeta / 'sfx.wav', '-i', doblaje,
+               '-filter_complex', '[0:a][1:a][2:a]amix=inputs=3:duration=first:normalize=0,alimiter=limit=0.98:level=0:latency=1[a]',
+               '-map', '[a]', '-c:a', 'aac', '-b:a', '256k', '-ar', RATE, '-t', f'{largo:.3f}', salida)
+        return dict(ok=True, segundos=round(duracion(salida), 3), salida=str(salida))
+    original = leer(carpeta / 'mix.wav')
+    n = len(original)
+    ajustar = lambda x: np.pad(x[:n], ((0, max(0, n - len(x))), (0, 0)))
+    fondo = ajustar(leer(carpeta / 'music.wav')) + ajustar(leer(carpeta / 'sfx.wav'))
+    voz = ajustar(leer(doblaje))
+    f = max(1, int(FUNDIDO_MEZCLA_S * RATE))
+
+    def mascara(margen_antes, margen_despues):
+        m = np.zeros(n, np.float32)
         for a, b in ventanas:
-            peso = np.maximum(peso, ventana(len(voz), int((a - ANTES_S) * RATE), int((b + DESPUES_S) * RATE)))
-        doblaje = carpeta / 'voz-doblada-en-ventanas.wav'
-        escribir_wav(doblaje, voz * peso[:, None])
-    ffmpeg('-i', carpeta / 'music.wav', '-i', carpeta / 'sfx.wav', '-i', doblaje,
-           '-filter_complex', '[0:a][1:a][2:a]amix=inputs=3:duration=first:normalize=0,alimiter=limit=0.98:level=0:latency=1[a]',
-           '-map', '[a]', '-c:a', 'aac', '-b:a', '256k', '-ar', RATE, '-t', f'{largo:.3f}', salida)
-    return dict(ok=True, segundos=round(duracion(salida), 3), salida=str(salida))
+            i0, i1 = max(0, int((a - margen_antes) * RATE)), min(n, int((b + margen_despues) * RATE))
+            if i1 <= i0:
+                continue
+            w = np.ones(i1 - i0, np.float32)
+            k = min(f, (i1 - i0) // 2)
+            if k:
+                w[:k] = np.linspace(0, 1, k)
+                w[-k:] = np.linspace(1, 0, k)
+            m[i0:i1] = np.maximum(m[i0:i1], w)
+        return m
+
+    hueco = mascara(HUECO_ANTES_S, HUECO_DESPUES_S)[:, None]
+    doblada = mascara(ANTES_S, DESPUES_S)[:, None]
+    salida_audio = original * (1 - hueco) + fondo * hueco + voz * doblada
+    # Solo donde hay doblaje puede pasarse de nivel: ahí, y solo ahí, se recorta suave. El resto es el original tal cual.
+    zona = (doblada[:, 0] > 0) | (hueco[:, 0] > 0)
+    pico = np.abs(salida_audio) > TECHO
+    sitio = pico & zona[:, None]
+    salida_audio[sitio] = np.sign(salida_audio[sitio]) * (TECHO + (1 - TECHO) * np.tanh((np.abs(salida_audio[sitio]) - TECHO) / (1 - TECHO)))
+    tmp = carpeta / 'mezcla-traducida.wav'
+    escribir_wav(tmp, salida_audio)
+    ffmpeg('-i', tmp, '-c:a', 'aac', '-b:a', '256k', '-ar', RATE, '-t', f'{largo:.3f}', salida)
+    return dict(ok=True, segundos=round(duracion(salida), 3), salida=str(salida), fuera_de_ventanas='original')
 
 
 def main(argv=None):

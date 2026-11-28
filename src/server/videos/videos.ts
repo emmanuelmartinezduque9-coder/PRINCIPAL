@@ -525,8 +525,9 @@ export interface VideoView {
   auto: AutoStatus;
   /** Imágenes que pide cada ronda (la de la tarjeta, la del lote o 1). */
   frameCount: number;
-  /** «Traducir el diálogo al alemán» para el montaje (lo de la tarjeta o, si no dice nada, lo del lote). */
+  /** Traducción activada explícitamente en el vídeo; apagada por defecto (29/11/2026). */
   dubDialogue: boolean;
+  translationLanguage: string;
   /** «Indicaciones» del lote para el producto de este vídeo (llegan al desglose), o `null`. */
   productNotes: string | null;
   mine: boolean;
@@ -800,6 +801,7 @@ export async function videoView(user: AuthUser, videoId: number): Promise<VideoV
     clip: await generationView(video, "clip", user.id),
     costs: await costsOfVideo(video),
     ...(await editParts(user, video)),
+    translationLanguage: (await getProductFor(user, video.productId)).language,
     ...(await autoParts(user, video)),
   };
 }

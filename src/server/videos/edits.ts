@@ -253,7 +253,8 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
           : null,
     // «Desde cero»: la referencia solo pone la música; su voz no suena ni se dobla.
     dubDialogue: personalized || video.kind === "desde_cero" ? false : await dubDialogueOf(video),
-    dubForced: !personalized && video.kind !== "desde_cero" && video.dubDialogue === true,
+    // Con «Traducción» marcada se traduce el diálogo, pero las canciones nunca: siempre se decide habla o canto.
+    dubForced: false,
     ...(video.kind === "desde_cero" ? { musicOnly: true } : {}),
   };
 }
@@ -384,7 +385,7 @@ export async function redubTodaysEdits(now: Date = new Date()): Promise<number> 
       and(
         sql`${videos.batchId} is not null`,
         sql`${videos.songId} is null`,
-        sql`${videos.dubDialogue} is distinct from false`,
+        sql`${videos.dubDialogue} = true`,
         eq(videos.editStatus, "hecho"),
         sql`${edits.createdAt} >= ${REDUB_SINCE.toISOString()}::timestamptz`,
       ),
@@ -456,7 +457,7 @@ export async function recheckDubbedEdits(now: Date = new Date()): Promise<number
   for (const { id } of rows) {
     const [video] = await getDb().select().from(videos).where(eq(videos.id, id));
     const creator = video ? await getActiveUser(video.createdBy) : null;
-    if (!video || !creator || video.dubDialogue === false) continue;
+    if (!video || !creator || video.dubDialogue !== true) continue;
     try {
       await queueEdit(video, await getProductFor(creator, video.productId), creator.id, now);
       queued += 1;
@@ -483,7 +484,7 @@ export async function remountDubbedWithoutEdit(now: Date = new Date()): Promise<
   for (const { video_id } of rows.rows) {
     const [video] = await getDb().select().from(videos).where(eq(videos.id, Number(video_id)));
     const creator = video ? await getActiveUser(video.createdBy) : null;
-    if (!video || !creator || video.dubDialogue === false) continue;
+    if (!video || !creator || video.dubDialogue !== true) continue;
     try {
       await queueEdit(video, await getProductFor(creator, video.productId), creator.id, now);
       queued += 1;

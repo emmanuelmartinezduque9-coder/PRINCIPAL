@@ -9,7 +9,7 @@ import { linkStatesOf, type LinkState } from "@/server/agent-tasks";
 import type { AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
 import { coverPhotoIds, listProductPhotos } from "@/server/photos";
-import { listProductsFor, productDisplayName } from "@/server/products";
+import { listProductsFor, productDisplayName, productMarketsByIds } from "@/server/products";
 import { accountFileName, editFileName, editViews, openEditStream, type EditView } from "@/server/videos/edits";
 import { downloadableClipUrl, servableClipUrl } from "@/server/videos/clip";
 import { bodiesOfVideos, checkVideoBodies, checkVideoBodyTrims } from "@/server/videos/bodies";
@@ -492,6 +492,8 @@ async function reuseReference(user: AuthUser, source: Video, video: Video): Prom
 }
 
 export interface BatchRow {
+  dubDialogue: boolean;
+  translationLanguage: string;
   id: number;
   title: string;
   productId: number;
@@ -645,6 +647,7 @@ export async function batchView(user: AuthUser, batchId: number): Promise<BatchV
   const withGenerations = new Set(generated.map((row) => row.videoId));
   const bodiesOf = await bodiesOfVideos(list);
   const links = await linkStatesOf(list.flatMap((video) => (video.linkTaskId === null ? [] : [video.linkTaskId])));
+  const markets = await productMarketsByIds(list.map((video) => video.productId));
   const songsOf = await songSummaries(list.map((video) => video.songId));
   const avatarsOf = await avatarSummaries([...list.map((video) => video.avatarLibraryId), ...latest.map((row) => row.autoAvatarId)]);
   const named = (id: number | null) => {
@@ -671,6 +674,8 @@ export async function batchView(user: AuthUser, batchId: number): Promise<BatchV
         title: video.title,
         productId: video.productId,
         productName: products.get(video.productId) ?? "",
+        dubDialogue: video.dubDialogue === true,
+        translationLanguage: markets.get(video.productId)?.language ?? "",
         note: video.note,
         editReferenceUrl: video.editReferenceUrl,
         clipModel: video.clipModel,

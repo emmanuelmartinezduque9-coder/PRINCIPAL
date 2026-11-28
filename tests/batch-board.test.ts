@@ -57,6 +57,8 @@ const row = (over: Partial<BatchRowJson> = {}): BatchRowJson => ({
   variantId: null,
   questions: 0,
   song: null,
+  dubDialogue: false,
+  translationLanguage: "de",
   songEditable: true,
   analysis: { status: "done", error: null, stale: false, staleReason: null },
   risks: [],
