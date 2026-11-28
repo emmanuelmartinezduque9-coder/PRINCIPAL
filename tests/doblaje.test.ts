@@ -768,6 +768,19 @@ describe.skipIf(python.status !== 0)("doblar.py", () => {
 });
 
 describe("límite persistente del doblaje completo", () => {
+  it("la voz doblada se guarda: montar con otra mezcla no pide otro doblaje (29/11/2026)", async () => {
+    const video = await videoWithAudio({ dubDialogue: true });
+    expect((await mount(video.id)).outcome).toBe("done");
+    const [first] = await dubRows();
+    expect((first.raw as { vozKey?: string }).vozKey).toBe(`doblajes/${video.id}/${first.id}-voz.mp4`);
+    // Se retira la mezcla (p. ej. por un cambio en cómo se mezcla) y se vuelve a montar: misma voz, sin ElevenLabs.
+    await getDb().update(schema.dubs).set({ status: "failed", error: "Retirado: mezcla anterior" }).where(eq(schema.dubs.id, first.id));
+    const again = await mount(video.id);
+    expect(again.outcome).toBe("done");
+    expect(again.row.notes).toContain("Diálogo en alemán: la voz doblada ya hecha, mezclada otra vez (sin otro doblaje)");
+    expect(dubCalls()).toHaveLength(1);
+  });
+
   it("la comprobación final permite un segundo intento y después para sin pagar otro", async () => {
     const video = await videoWithAudio({ dubDialogue: true });
     expect((await mount(video.id)).outcome).toBe("done");

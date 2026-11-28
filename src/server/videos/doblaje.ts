@@ -547,9 +547,6 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       const history = await getDb().select().from(dubs)
         .where(and(eq(dubs.videoId, ctx.videoId), eq(dubs.sourceSha256, sha), eq(dubs.language, target.code)));
       const attempts = history.filter((r) => (r.raw as { provider?: string } | null)?.provider === "elevenlabs");
-      if (attempts.length >= 2) {
-        return { kind: "failed", shown: dubFailure("agotados los dos intentos con ElevenLabs para este audio"), detail: "límite de intentos" };
-      }
       // ¿Hace falta? Sin habla (o solo una canción), o ya en el idioma del anuncio, no se envía nada (no se gasta).
       const decided = await analyse(ctx, stems, userId, target);
       if (decided.kind === "skip") {
@@ -563,38 +560,60 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
         return { kind: "skip" };
       }
       ctx.notes.push(`Diálogo de la referencia en «${decided.origin}»: se dobla al ${target.name}`);
-      const bytes = await fs.readFile(path.join(stems, "dialogue-only.mp4"));
-      const request = { bytes, filename: "dialogue-only.mp4", contentType: "video/mp4", targetLanguage: target.iso6391 };
-      const [created] = await getDb()
-        .insert(dubs)
-        .values({ videoId: ctx.videoId, userId, sourceSha256: sha, language: target.code, status: "submitting", quotedCredits: 0, creditsSpent: 0, raw: { ...decided.raw, provider: "elevenlabs" } })
-        .returning();
-      row = created;
-      try {
-        const sent = await elevenlabs.submitDubbing(userId, request);
-        await update(row.id, { status: "submitted", jobId: sent.dubbingId, raw: { ...decided.raw, provider: "elevenlabs" } });
-        row = { ...row, status: "submitted", jobId: sent.dubbingId, raw: { ...decided.raw, provider: "elevenlabs" } };
-        ctx.notes.push(`Diálogo en ${target.name}: doblaje enviado a ElevenLabs (autorizado por el dueño)`);
-      } catch (error) {
-        if (error instanceof ElevenLabsUnknownOutcomeError) {
-          await update(row.id, { status: "unknown", error: "No se sabe si el envío llegó" });
-          return { kind: "failed", shown: DUB_UNKNOWN, detail: `doblaje ${row.id} en duda` };
+      // La voz doblada de antes, con las mismas ventanas de diálogo, se vuelve a mezclar sin pedir otro doblaje (se guarda
+      // desde el 29/11/2026: cambiar la mezcla ya no cuesta un doblaje nuevo).
+      const sameWindows = JSON.stringify((decided.raw as { ventanas?: unknown }).ventanas ?? []);
+      // Nunca si la comprobación final pidió volver a doblar (esa voz salió mal).
+      const reusable = history
+        .filter((r) => !ctx.forceWindows?.length && !(r.error ?? "").startsWith(FINAL_CHECK))
+        .filter((r) => (r.raw as { vozKey?: string } | null)?.vozKey && JSON.stringify((r.raw as { ventanas?: unknown }).ventanas ?? []) === sameWindows)
+        .sort((a, b) => b.id - a.id)[0];
+      if (reusable) {
+        const vozKey = (reusable.raw as { vozKey: string }).vozKey;
+        const [created] = await getDb()
+          .insert(dubs)
+          .values({ videoId: ctx.videoId, userId, sourceSha256: sha, language: target.code, status: "submitted", jobId: `voz:${vozKey}`, quotedCredits: 0, creditsSpent: 0, raw: { ...decided.raw, provider: "elevenlabs-voz-guardada", vozKey } })
+          .returning();
+        row = created;
+        ctx.notes.push(`Diálogo en ${target.name}: la voz doblada ya hecha, mezclada otra vez (sin otro doblaje)`);
+      } else {
+        if (attempts.length >= 2) {
+          return { kind: "failed", shown: dubFailure("agotados los dos intentos con ElevenLabs para este audio"), detail: "límite de intentos" };
         }
-        await update(row.id, { status: "failed", error: messageOf(error) });
-        const reason = messageOf(error);
-        return { kind: "failed", shown: dubFailure(reason.slice(0, 250)), detail: messageOf(error) };
+        const bytes = await fs.readFile(path.join(stems, "dialogue-only.mp4"));
+        const request = { bytes, filename: "dialogue-only.mp4", contentType: "video/mp4", targetLanguage: target.iso6391 };
+        const [created] = await getDb()
+          .insert(dubs)
+          .values({ videoId: ctx.videoId, userId, sourceSha256: sha, language: target.code, status: "submitting", quotedCredits: 0, creditsSpent: 0, raw: { ...decided.raw, provider: "elevenlabs" } })
+          .returning();
+        row = created;
+        try {
+          const sent = await elevenlabs.submitDubbing(userId, request);
+          await update(row.id, { status: "submitted", jobId: sent.dubbingId, raw: { ...decided.raw, provider: "elevenlabs" } });
+          row = { ...row, status: "submitted", jobId: sent.dubbingId, raw: { ...decided.raw, provider: "elevenlabs" } };
+          ctx.notes.push(`Diálogo en ${target.name}: doblaje enviado a ElevenLabs (autorizado por el dueño)`);
+        } catch (error) {
+          if (error instanceof ElevenLabsUnknownOutcomeError) {
+            await update(row.id, { status: "unknown", error: "No se sabe si el envío llegó" });
+            return { kind: "failed", shown: DUB_UNKNOWN, detail: `doblaje ${row.id} en duda` };
+          }
+          await update(row.id, { status: "failed", error: messageOf(error) });
+          const reason = messageOf(error);
+          return { kind: "failed", shown: dubFailure(reason.slice(0, 250)), detail: messageOf(error) };
+        }
       }
     }
-
     // Los trabajos antiguos de Higgsfield no son identificadores de ElevenLabs.
-    if ((row.raw as { provider?: string } | null)?.provider !== "elevenlabs") {
+    if (!String((row.raw as { provider?: string } | null)?.provider ?? "").startsWith("elevenlabs")) {
       return { kind: "failed", shown: dubFailure("trabajo pendiente del proveedor anterior; requiere revisión"), detail: "proveedor anterior" };
     }
     // Enviado: se espera el resultado.
     const jobId = row.jobId;
     if (!jobId) return { kind: "failed", shown: DUB_UNKNOWN, detail: `doblaje ${row.id} sin trabajo` };
+    const dub = path.join(ctx.dir, "dub.mp4");
+    const savedVoice = jobId.startsWith("voz:") ? jobId.slice(4) : null;
     const started = nowOf(ctx).getTime();
-    for (;;) {
+    for (; !savedVoice; ) {
       const status = await elevenlabs.status(userId, jobId, ctx.pollSeconds ?? 15);
       if (status === "dubbed") break;
       if (status === "failed") {
@@ -607,8 +626,16 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       }
       if (now - started > DUB_WAIT_IN_RUN_MS) return { kind: "defer", delayMs: DUB_RECHECK_MS };
     }
-    const dub = path.join(ctx.dir, "dub.mp4");
-    await fs.writeFile(dub, await elevenlabs.audio(userId, jobId, target.iso6391));
+    if (savedVoice) await ctx.store.download(savedVoice, dub);
+    else {
+      await fs.writeFile(dub, await elevenlabs.audio(userId, jobId, target.iso6391));
+      // La voz doblada se guarda: una mezcla nueva (otra ventana, otra regla) no obliga a pagar otro doblaje.
+      const vozKey = `doblajes/${ctx.videoId}/${row.id}-voz.mp4`;
+      await ctx.store.putFile(vozKey, dub, { contentType: "audio/mp4" });
+      const raw = { ...((row.raw as object | null) ?? {}), vozKey };
+      await update(row.id, { raw });
+      row = { ...row, raw };
+    }
     const haveStems = await fs.stat(path.join(stems, "music.wav")).then(() => true, () => false);
     if (!haveStems) {
       // Enviado en un montaje anterior: se vuelve a separar (da lo mismo: mismo audio, mismo modelo).
