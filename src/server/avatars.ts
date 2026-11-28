@@ -38,7 +38,7 @@ export interface AvatarInfo {
 }
 
 /** Lo que usan la elección automática y las vistas de los vídeos. */
-export type AvatarSummary = Pick<AvatarInfo, "id" | "name" | "group" | "number" | "ageYears" | "tags" | "retired">;
+export type AvatarSummary = Pick<AvatarInfo, "id" | "name" | "group" | "number" | "ageYears" | "tags" | "description" | "retired">;
 
 const INFO = {
   id: schema.avatars.id,
@@ -57,6 +57,7 @@ const INFO = {
 };
 
 const SUMMARY = {
+  description: schema.avatars.description,
   id: schema.avatars.id,
   name: schema.avatars.name,
   group: schema.avatars.group,

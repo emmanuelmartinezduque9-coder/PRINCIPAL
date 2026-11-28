@@ -13,6 +13,7 @@ export interface PersonaRef {
   gender: "mujer" | "hombre" | "otro" | "desconocido";
   approxAge: number | null;
   notes: string;
+  style?: string;
 }
 
 /** El público o ángulo que pide el encargo, según Claude (`null` si no pide ninguno). */
@@ -23,6 +24,7 @@ export interface AngleAudience {
 }
 
 export interface AvatarTarget {
+  style?: string;
   group: AvatarGroup;
   age: number | null;
   /** De dónde sale: las indicaciones (palabra clave), el ángulo que vio Claude o la referencia. */
@@ -38,6 +40,7 @@ export interface ChoosableAvatar {
   number: number | null;
   ageYears: number | null;
   tags: string[];
+  description?: string | null;
 }
 
 export const AGE_TOLERANCE = 12;
@@ -79,11 +82,14 @@ const cleanAge = (age: number | null | undefined) => (typeof age === "number" &&
 /** A quién se busca, o `null` si no se sabe (ni indicaciones, ni ángulo, ni persona en la referencia). */
 export function avatarTarget(input: {
   texts: Array<string | null | undefined>;
+  audienceStyle?: string;
   personaRef: PersonaRef | null | undefined;
   angleAudience: AngleAudience | null | undefined;
 }): AvatarTarget | null {
+  const style = [input.texts.find((text) => text?.trim()), input.audienceStyle, input.personaRef?.style].filter(Boolean).join("; ");
+  const styled = input.audienceStyle || input.personaRef?.style ? { style } : {};
   const keyword = audienceFromText(input.texts);
-  if (keyword) return { group: groupOf(keyword.gender, keyword.age), age: keyword.age, source: "indicaciones", label: keyword.label };
+  if (keyword) return { ...styled, group: groupOf(keyword.gender, keyword.age), age: keyword.age, source: "indicaciones", label: keyword.label };
 
   const ref = input.personaRef?.present ? input.personaRef : null;
   const refGender = ref && (ref.gender === "mujer" || ref.gender === "hombre") ? ref.gender : null;
@@ -93,11 +99,24 @@ export function avatarTarget(input: {
     const gender = angle.gender ?? refGender;
     if (gender === null) return null;
     const age = angleAge ?? cleanAge(ref?.approxAge);
-    return { group: groupOf(gender, age), age, source: "angulo", label: angle.label.trim() || null };
+    return { ...styled, group: groupOf(gender, age), age, source: "angulo", label: angle.label.trim() || null };
   }
   if (!refGender) return null;
   const age = cleanAge(ref!.approxAge);
-  return { group: groupOf(refGender, age), age, source: "referencia", label: null };
+  return { ...styled, group: groupOf(refGender, age), age, source: "referencia", label: null };
+}
+
+/** Shared style vocabulary for tagged portraits and multilingual Pinterest queries. */
+export function styleTerms(text: string): string[] {
+  const value = fold(text);
+  const words: string[] = value.match(/[a-z0-9]{4,}/g) ?? [];
+  return [...new Set([...words, ...styleCategories(text)])];
+}
+
+/** Solo categorías de estilo cerradas: las palabras sueltas de una nota no deben fijar siempre el mismo avatar. */
+export function styleCategories(text: string): string[] {
+  const value = fold(text);
+  return /ciclis|cycl|radfahr|rennrad|maillot|trikot|deport|atlet|athlet|sport|fitness|gimnas|gym|running|runner/.test(value) ? ["deportista"] : [];
 }
 
 const byNumber = (a: ChoosableAvatar, b: ChoosableAvatar) => (a.number ?? Infinity) - (b.number ?? Infinity) || a.id - b.id;
@@ -122,6 +141,10 @@ export function pickAvatar(target: AvatarTarget | null, avatars: ChoosableAvatar
     (target.age === null || (a.ageYears === null ? target.age >= ADULT_MIN && target.age <= ADULT_MAX : Math.abs(a.ageYears - target.age) <= AGE_TOLERANCE)));
   // An explicitly incompatible country is not a valid alternative. Untagged legacy portraits remain usable.
   valid = valid.filter((a) => !traits.length || !a.tags.some((t) => ["aleman", "italiano"].includes(t)) || a.tags.some((t) => traits.includes(t)));
+  const wanted = styleCategories(target.style ?? "");
+  const fit = (a: ChoosableAvatar) => styleCategories([...a.tags, a.description ?? ""].join(" ")).filter((term) => wanted.includes(term)).length;
+  const bestFit = Math.max(0, ...valid.map(fit));
+  if (bestFit > 0) valid = valid.filter((a) => fit(a) === bestFit);
   const usage = options.usage ?? [];
   const local = usage.filter((u) => u.productId === options.productId).sort((a, b) => b.usedAt - a.usedAt);
   const last = local[0]?.avatarId;

@@ -31,3 +31,13 @@ describe("Pinterest: solo fotos reales elegidas con visión", () => {
     expect(mock.store).not.toHaveBeenCalled();
   });
 });
+
+it("lleva estilo de público y referencia a Pinterest, visión y etiquetas guardadas", async () => {
+  const style = "sportlicher Radfahrer Rennradtrikot; atlético, maillot de ciclismo";
+  const search = vi.fn().mockResolvedValue({ status: "ready", candidates: [candidate] });
+  const call = vi.fn().mockResolvedValue({ data: { n: 1, age: 26, description: "Ciclista con maillot" } });
+  await findRealAvatar({ ...input, target: { ...input.target, style } }, { search, fetchImage: async () => photo, gateway: { call } as unknown as LlmGateway });
+  expect(search.mock.calls[0][0]).toContain(style);
+  expect(JSON.stringify(call.mock.calls[0][0].content)).toContain(style);
+  expect(mock.store.mock.calls[0][2].tags).toContain("deportista");
+});

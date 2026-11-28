@@ -188,6 +188,7 @@ describe("desglose con Claude", () => {
 
   it("manda a Claude las tres reglas, cada fotograma con su segundo y cada foto con su papel, en el nivel mediano", async () => {
     await readyVideo();
+    await updateProduct(ana, producto.id, { audience: "Ciclistas", niche: "Ciclismo", angle: "Visibilidad nocturna" });
     const { analysisId } = await requestAnalysis(ana, v.id);
     const { client, calls } = fakeMessages([reply()]);
     await runAnalysis(analysisId, { gateway: createGateway({ client }) });
@@ -209,6 +210,9 @@ describe("desglose con Claude", () => {
     expect(texts(call)).toContain("image 4 · @Image4 — papel: embalaje");
     const all = texts(call).join("\n");
     expect(all).toContain("BrilloMax");
+    expect(all).toContain("Público: Ciclistas");
+    expect(all).toContain("Nicho: Ciclismo");
+    expect(all).toContain("Ángulo: Visibilidad nocturna");
     expect(all).toContain("Quita la cal del grifo en un minuto");
     expect(all).toContain("DE, AT");
     expect(all).toContain("6,0 s");

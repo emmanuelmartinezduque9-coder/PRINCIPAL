@@ -115,3 +115,11 @@ it("los rasgos se guardan en minúsculas y sin tildes", () => {
   expect(normalizeTag("Nórdico claro")).toBe("nordico_claro");
   expect(normalizeTag("¿?")).toBe("");
 });
+
+it("prefiere etiquetas o descripción del público deportivo antes que el menor uso", () => {
+  const target = avatarTarget({ texts: [], personaRef: { present: true, gender: "hombre", approxAge: 30, notes: "", style: "atlético, maillot de ciclismo" }, angleAudience: null, audienceStyle: "ciclistas" });
+  const casual = avatar({ group: "hombre", ageYears: 30 });
+  const athlete = avatar({ group: "hombre", ageYears: 30, tags: ["deportista"] });
+  expect(pickAvatar(target, [casual, athlete], ["DE"], { usage: [{ avatarId: athlete.id, productId: 1, batchId: null, usedAt: 1 }] })?.id).toBe(athlete.id);
+  expect(pickAvatar(target, [casual, { ...athlete, tags: [], description: "sportlicher Radfahrer Rennradtrikot" }], ["DE"])?.id).toBe(athlete.id);
+});

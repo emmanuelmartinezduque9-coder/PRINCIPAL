@@ -751,6 +751,7 @@ describe("vídeo 71 (lote 12): el prompt de la imagen describe la variante y nun
     ((call as { messages: Array<{ content: unknown }> }).messages[0].content as Array<{ type: string; text?: string }>).map((b) => b.text ?? "").join("\n");
 
   it("con variante, el escritor ve solo la foto de la variante; si describe otro color, se comprueba y se reescribe", async () => {
+    await getPool().query("update products set audience = $2, niche = $3, angle = $4 where id = $1", [producto.id, "Ciclistas", "Ciclismo", "Visibilidad nocturna"]);
     const azul = (await addProductPhoto(ana, producto.id, makeImage("azul.jpg", "turquoise"), "articulo")).id;
     const variante = await createVariant(ana, producto.id, { name: "Variante azul", articlePhotoIds: [azul] });
     // La variante ya estaba elegida al desglosar (cambiarla después pide repetir el desglose).
@@ -774,6 +775,11 @@ describe("vídeo 71 (lote 12): el prompt de la imagen describe la variante y nun
     expect(calls).toHaveLength(6);
     // El escritor ve solo la foto de la variante (una de artículo, no la de siempre) y se le dice cuál es.
     const compose = textOf(calls[2]);
+    for (const call of [calls[0], calls[2]]) {
+      expect(textOf(call)).toContain("Público: Ciclistas");
+      expect(textOf(call)).toContain("Nicho: Ciclismo");
+      expect(textOf(call)).toContain("Ángulo: Visibilidad nocturna");
+    }
     expect(compose).toContain("El vídeo usa la variante «Variante azul»");
     expect(compose).toContain("de la variante «Variante azul» (su color y su acabado son los que valen)");
     expect(compose).not.toContain("otra vista del artículo");

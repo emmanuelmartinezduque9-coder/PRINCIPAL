@@ -1,5 +1,6 @@
 import { batchPaused, ownerRedoPending } from "@/server/videos/batch-pause";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
+import { styleTerms } from "@/lib/avatar-choice";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -459,6 +460,7 @@ function analysisText(result: Record<string, unknown> | null, place: Tramo | nul
   }
   const adaptation = Array.isArray(result.adaptation) ? (result.adaptation as Array<Record<string, unknown>>) : [];
   return [
+    `Personas y estilo de referencia: ${JSON.stringify(result.people ?? result.personaRef ?? null)}`,
     typeof result.conceptLogic === "string" ? `Lógica del concepto: ${result.conceptLogic}` : "",
     ...shots.map((shot, i) => `Toma ${i + 1}: se ve ${String(shot.seen ?? "")}; acción: ${String(shot.action ?? "")}`),
     ...adaptation.slice(0, 6).map((row) => `Adaptación: ${String(row.original ?? "")} → ${String(row.equivalent ?? "")} (se conserva: ${String(row.kept ?? "")})`),
@@ -631,7 +633,7 @@ async function pickFromBank(
   gateway: LlmGateway,
   rules: Awaited<ReturnType<typeof loadRules>>,
   scene: PinterestScene,
-  product: { name: string; countries: string[] },
+  product: { name: string; countries: string[]; audience?: string | null; niche?: string | null; angle?: string | null },
   frameJpeg: Buffer | null,
 ): Promise<void> {
   // Referencias subidas a mano en la tarjeta o el vídeo (24/11/2026): un fondo a mano es la sala y
@@ -662,6 +664,9 @@ async function pickFromBank(
     textPart(
       [
         `Producto: ${product.name} (cuenta ${product.name.toUpperCase()}). Países: ${product.countries.join(", ")}.`,
+        `Público: ${product.audience ?? ""}`,
+        `Nicho: ${product.niche ?? ""}`,
+        `Ángulo: ${product.angle ?? ""}`,
         `Sitio de la toma: ${scene.place}. Época: ${scene.season ?? "sin época concreta"}. Luz: ${scene.light}. Estilo: ${scene.style}.`,
         `Tiene que verse: ${scene.needs}.`,
       ].join("\n"),
@@ -925,6 +930,7 @@ En lighting, además de la luz de la sala, di cómo se vuelve a iluminar el suje
 
 Decide también effectVisible: si en esta toma se ve el efecto del producto funcionando (una proyección, una luz, un resultado) y en los adjuntos hay foto de funcionamiento. Entonces escribe effectPrompt: el prompt corto de un segundo paso de edición, sobre la imagen ya generada (image 1) con la foto del producto funcionando (image 2), que cambia SOLO el efecto. En inglés, así (adaptándolo a lo que ves): «Edit image 1. Change only the [efecto, p. ej. two glowing light projections on the ground on each side of the dog]; keep everything else in image 1 exactly as it is: the same [lugar, luz, personas, manos, objetos], framing and camera. The [efecto] in image 1 may have the wrong shape. Erase it completely and draw instead the exact [efecto] of image 2: [forma, estructura, colores y detalles que ves en la foto de funcionamiento]. [Dónde empieza y cómo se apoya en la escena, en perspectiva, y el tinte de luz que deja cerca.] Not [formas incorrectas, p. ej. feathers, angel wings, dragon wings]. Do not copy the [sujeto], the floor or the background of image 2: from image 2 take only the shape, colours, details and glow of the effect. Vertical 9:16 phone photo, no text, no captions, no watermark.» Sin nombres de marca. Si no se ve el efecto, effectVisible false y effectPrompt null.
 
+PERSONAS Y ROPA (orden de Emmanuel, 28/11/2026): la complexión, edad, estilo y ropa encajan con el público, nicho y ángulo del producto y con la referencia. Si muestra deportistas con ropa técnica de ciclismo, gimnasio o running, conserva personas en forma y esa ropa técnica; nunca las sustituyas por ropa de casa ni por personas que no conecten con ese público. Lo que pida la tarjeta manda.
 INDICACIONES DEL DUEÑO (orden de Emmanuel, 28/11/2026): los «Cambios pedidos para este vídeo» y las indicaciones del producto son órdenes y MANDAN sobre cualquier otra regla de esta imagen (salvo inventar caras): se aplican siempre y tienen que verse en la imagen, también si piden algo que no está en image 1 (p. ej. una tele con una película de Navidad: se añade en un sitio creíble del fondo). FONDO: nunca el mismo que image 1; paredes, muebles y decoración distintos, localizados al país y del mismo tipo de sitio, salvo que la sala sea la imagen del dueño.
 TELE EN UN SALÓN NAVIDEÑO (regla del dueño, 26/11/2026): decide christmasTv (true si image 1 o la foto de la sala muestran un salón o dormitorio navideño con una televisión, aunque el prompt del desglose no la nombre, y SIEMPRE que las indicaciones del dueño pidan una tele o una película de Navidad). Películas de Navidad más conocidas en Alemania para la pantalla: «Kevin – Allein zu Haus» (Home Alone), «Der Grinch», «Drei Haselnüsse für Aschenbrödel», «Der kleine Lord». Si en la escena hay una televisión, en environment va ENCENDIDA, nunca apagada ni negra, con una película de Navidad reconocible en la pantalla (Home Alone / «Kevin – Allein zu Haus» o The Grinch), y en lighting su luz fría azulada cae suave sobre la sala y las personas. Si la sala es la imagen del dueño y su pantalla ya muestra algo, se queda lo suyo.
 
@@ -966,6 +972,8 @@ async function composeFramePrompt(
   const owner = await getActiveUser(ctx.userId);
   if (!owner || ctx.productId === null) throw new StepFailedError("No se puede leer el producto del vídeo.");
   const product = await getProductFor(owner, ctx.productId);
+  const [personAnalysis] = await getDb().select({ result: schema.videoAnalyses.result }).from(schema.videoAnalyses).where(eq(schema.videoAnalyses.id, run.analysisId));
+  const people = personAnalysis?.result as Record<string, unknown> | null;
   const isSong = product.kind === "cancion";
   const variant = isSong ? null : await videoVariant(run.videoId);
   const productPhotos = isSong ? [] : await productPhotosFor(run.videoId, variant);
@@ -982,6 +990,8 @@ async function composeFramePrompt(
   }
   const correction = await lastOwnerRejection(run.videoId, run.tramo);
   const content: LlmContent = [
+    textPart(`Público: ${product.audience ?? ""}\nNicho: ${product.niche ?? ""}\nÁngulo: ${product.angle ?? ""}`),
+    textPart(`Personas y estilo de referencia: ${JSON.stringify(people?.people ?? people?.personaRef ?? null)}`),
     textPart(`Prompt del desglose (lo que se conserva: acción, identidad, producto):\n${base}`),
     ...(isSong ? [textPart("Este vídeo vende una canción personalizada: no hay artículo físico, caja ni efecto del producto. Conserva los objetos de la escena de reacción, sin añadir un producto o envase. Devuelve productVisible=false, packagingVisible=false y effectVisible=false; el párrafo product describe la escena sin sustitución de objetos. La canción se incorpora después en el montaje.")] : []),
     ...(correction
@@ -1213,6 +1223,9 @@ async function runPinterestOnce(runId: number, deps: PinterestDeps): Promise<voi
       textPart(
         [
           `Producto: ${product.name}`,
+          `Público: ${product.audience ?? ""}`,
+          `Nicho: ${product.niche ?? ""}`,
+          `Ángulo: ${product.angle ?? ""}`,
           `Qué hace: ${product.summary}`,
           `Idioma del anuncio: ${product.language}`,
           `Países: ${product.countries.join(", ")}`,
@@ -1284,6 +1297,9 @@ async function runPinterestOnce(runId: number, deps: PinterestDeps): Promise<voi
       textPart(
         [
           `Producto: ${product.name}. Países: ${product.countries.join(", ")}.`,
+          `Público: ${product.audience ?? ""}`,
+          `Nicho: ${product.niche ?? ""}`,
+          `Ángulo: ${product.angle ?? ""}`,
           `Sitio de la toma: ${scene.place}. Época: ${scene.season ?? "sin época concreta"}. Luz: ${scene.light}. Estilo: ${scene.style}.`,
           `Tiene que verse: ${scene.needs}.`,
           `País del anuncio: ${product.countries.join(", ")}. Rótulos, carteles, precios e idioma tienen que ser de ese país.`,
@@ -1551,7 +1567,7 @@ export async function findRealAvatar(input: {
   const country = input.countries.some((c) => ["DE", "AT", "CH"].includes(c)) ? "deutsche German" : input.countries.join(" ");
   const search = deps.search ?? (await import("@/server/pinterest-searches")).searchPins;
   const fetchImage = deps.fetchImage ?? fetchBytes;
-  const query = `${country} ${sex} ${input.target.age ?? 30} selfie iphone candid portrait`;
+  const query = `${country} ${sex} ${input.target.age ?? 30}${input.target.style ? " " + input.target.style : ""} selfie iphone candid portrait`;
   const state = await search(query, { now: deps.now });
   if (state.status !== "ready") throw new Error(`Pinterest avatar: ${state.status}; se reintentará la búsqueda real.`);
   const shown: Array<{ candidate: PinCandidate; jpeg: Buffer }> = [];
@@ -1566,7 +1582,7 @@ export async function findRealAvatar(input: {
   const answer = await (deps.gateway ?? getGateway()).call({
     tier: "medium", stepKey: input.key, userId: input.userId, productId: input.productId,
     rules: [], maxTokens: 2000,
-    instructions: "Elige UNA foto REAL de una sola persona, vertical, orgánica, cotidiana de iPhone, con cara reconocible. Rechaza IA, ilustraciones, montajes, catálogo, filtros de belleza, texto y marcas de agua. Rechaza también cualquier persona con la misma cara que los retratos excluidos, aunque sea otra foto. Debe encajar en sexo y edad aproximada pedidos, y ser una referencia visual adecuada para el mercado indicado; no afirmes nacionalidad por la cara. Devuelve n=0 si ninguna vale. Describe rasgos y edad observados.",
+    instructions: "Elige UNA foto REAL de una sola persona, vertical, orgánica, cotidiana de iPhone, con cara reconocible. Rechaza IA, ilustraciones, montajes, catálogo, filtros de belleza, texto y marcas de agua. Rechaza también cualquier persona con la misma cara que los retratos excluidos, aunque sea otra foto. Debe encajar en estilo, complexión y ropa del público y de la referencia pedidos (deportistas en forma con ropa técnica si corresponde), además de sexo y edad aproximada pedidos, y ser una referencia visual adecuada para el mercado indicado; no afirmes nacionalidad por la cara. Devuelve n=0 si ninguna vale. Describe rasgos y edad observados.",
     content: [...(input.excludedPortraits ?? []).slice(-24).flatMap((p) => [textPart("Persona EXCLUIDA: no elegir esta misma cara en otra foto."), imagePart(p.data, p.mime as "image/jpeg")]), textPart(`Buscamos ${query}; edad ±12 años. Países del producto: ${input.countries.join(", ")}.`),
       ...shown.flatMap((s, i) => [textPart(`Foto ${i + 1}`), imagePart(s.jpeg, "image/jpeg")])],
     schema: z.object({ n: z.number().int().min(0), age: z.number().int().min(0).max(120), description: z.string() }),
@@ -1577,7 +1593,7 @@ export async function findRealAvatar(input: {
   const hash = sha256(chosen.jpeg);
   const { avatar } = await storeRealAvatar(input.userId, chosen.jpeg, {
     name: `Pinterest ${hash.slice(0, 16)}`, group: input.target.group, ageYears: pick.age,
-    tags: [...countryTraits(input.countries), ...input.countries.map((c) => c.toLowerCase()), "pinterest", "foto_real"],
+    tags: [...countryTraits(input.countries), ...input.countries.map((c) => c.toLowerCase()), "pinterest", "foto_real", ...(input.target.style ? styleTerms(input.target.style).slice(0, 20).map((s) => s.slice(0, 30)) : [])],
     description: `${pick.description}. Pinterest: ${chosen.candidate.imageUrl}`.slice(0, 500),
   });
   return avatar;

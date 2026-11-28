@@ -5,7 +5,7 @@ import type { AutoPersonAvatar, ReferencePerson } from "@/lib/video-people";
 import { activeAvatarSummaries, readAvatarImage } from "@/server/avatars";
 import { findRealAvatar } from "@/server/videos/pinterest";
 
-export interface AssignmentContext { videoId: number; analysisId: number; productId: number; userId: number; batchId: number | null; fixedPrimaryId?: number | null; preserveOpening?: boolean }
+export interface AssignmentContext { audienceStyle?: string; videoId: number; analysisId: number; productId: number; userId: number; batchId: number | null; fixedPrimaryId?: number | null; preserveOpening?: boolean }
 
 /** Compute/search outside the transaction; recheck current reservations under a waiting lock. */
 export async function assignPeople(context: AssignmentContext, people: ReferencePerson[], principal: AvatarTarget | null, countries: string[], find = findRealAvatar): Promise<AutoPersonAvatar[]> {
@@ -37,7 +37,8 @@ export async function assignPeople(context: AssignmentContext, people: Reference
         assignments.push({ personId: person.id, avatarId: context.fixedPrimaryId });
         continue;
       }
-      const target = index === 0 ? principal : avatarTarget({ texts: [], personaRef: { ...person, present: true }, angleAudience: null });
+      const baseTarget = index === 0 ? principal : avatarTarget({ texts: [], personaRef: { ...person, present: true }, angleAudience: null, audienceStyle: context.audienceStyle });
+      const target = baseTarget ? { ...baseTarget, style: [baseTarget.style, context.audienceStyle, person.style].filter(Boolean).join("; ") || undefined } : null;
       // Gente de fondo o sin sexo/edad claros (clientes borrosos, transeúntes): no lleva avatar propio y
       // nunca tumba el desglose (lote 14 del 28/11 se quedó parado por esto).
       if (!target) continue;
