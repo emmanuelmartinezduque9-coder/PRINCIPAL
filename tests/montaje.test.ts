@@ -271,6 +271,17 @@ if spec.get('title')`));
     expect(spec.clips[2]).not.toHaveProperty("trim");
   });
 
+  it("recorta automáticamente la réplica en el límite del desglose antes de los dos cuerpos", async () => {
+    const product = await makeProduct(dueno);
+    const b1 = await body(dueno, product.id, "https://d1abc.cloudfront.net/b1.mp4", "Uno");
+    const b2 = await body(dueno, product.id, "https://d1abc.cloudfront.net/b2.mp4", "Dos");
+    const video = await videoWithClip(dueno, { kind: "adaptacion_concepto", segmentDurationMs: 12000, bodyClipIds: [b1, b2] }, product);
+    await getDb().insert(schema.videoAnalyses).values({ videoId: video.id, version: 1, status: "done", referenceMediaId: "ref", createdBy: dueno.id, result: { replicarHastaS: 4 } });
+    const spec = await specOf((await startEdit(dueno, video.id, T0)).runId);
+    expect(spec.hookMs).toBe(4000);
+    expect(spec.clips.map((clip) => clip.role)).toEqual(["hook", "body", "body"]);
+  });
+
   it("Adaptación: apertura completa y cuerpos ordenados; sin selección conserva el clip solo", async () => {
     const product = await makeProduct(dueno);
     const b1 = await body(dueno, product.id, "https://d1abc.cloudfront.net/b1.mp4", "Uno");

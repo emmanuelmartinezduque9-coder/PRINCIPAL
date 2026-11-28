@@ -189,6 +189,12 @@ async function referenceAudioSource(video: Video): Promise<"web" | { link: strin
  * canción, los rótulos y el resto. Se calcula antes de abrir la transacción.
  */
 async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
+  const replicaAnalysis = await latestAnalysisResult(video.id);
+  const proposedLimit = replicaAnalysis?.replicarHastaS;
+  const replicaLimit = proposedLimit != null && Number.isFinite(proposedLimit) && proposedLimit > 0 ? proposedLimit : null;
+  if (replicaLimit != null && Number.isFinite(replicaLimit) && replicaLimit > 0) {
+    video = { ...video, editOverride: { pendiente: null, rotulos: null, cambios: [], ...video.editOverride, ganchoHastaS: replicaLimit } };
+  }
   const clip = await downloadableClip(video);
   if (!clip) throw new HttpError(409, NO_CLIP);
   const clips: EditSpec["clips"] = [];
@@ -239,11 +245,11 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     clips,
     hookMs: video.kind === "adaptacion_concepto" && clips.some((clip) => clip.role === "body")
       ? (video.editOverride?.ganchoHastaS ? Math.round(video.editOverride.ganchoHastaS * 1000) : video.segmentDurationMs)
-      : hookTiming(video)?.hookMs ?? null,
+      : (replicaLimit != null ? Math.round(replicaLimit * 1000) : hookTiming(video)?.hookMs ?? null),
     song: song ? { id: song.id, title: song.title, dropMs: personalized ? 0 : song.dropMs, startMs: personalized ? 0 : song.startMs, durationMs: song.durationMs } : null,
     ...(lyrics ? { lyrics } : {}),
     referenceAudio: original === "web" ? { source: "web" } : original ? { source: "enlace", url: original.link } : null,
-    texts: editTextsFor(video, product, await latestAnalysisResult(video.id)),
+    texts: editTextsFor(video, product, replicaAnalysis),
     // La del vídeo o, si no tiene, la de su producto en el lote.
     editReferenceUrl: editReference,
     replicaReference: editReference

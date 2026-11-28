@@ -166,6 +166,26 @@ async function readyVideo(frames = 12): Promise<void> {
 }
 
 describe("desglose con Claude", () => {
+  it("resuelve el momento solicitado al final del plano detectado", async () => {
+    await readyVideo();
+    await updateVideoChoices(ana, v.id, { note: "replica hasta que saca el buzo de la caja" });
+    const { analysisId } = await requestAnalysis(ana, v.id);
+    const { client, calls } = fakeMessages([reply({ ...REPLY, replicarHastaS: 3.2 })]);
+    await runAnalysis(analysisId, { gateway: createGateway({ client }) });
+    const { rows } = await getPool().query("select result from video_analyses where id = $1", [analysisId]);
+    expect(rows[0].result.replicarHastaS).toBe(4);
+    expect((await getVideoFor(ana, v.id)).editOverride?.ganchoHastaS).toBe(4);
+    expect(texts(calls[0]).join("\n")).toContain("replicarHastaS");
+    expect(texts(calls[0]).join("\n")).toContain("Cortes de plano detectados: 2,0 s, 4,0 s");
+    await updateVideoChoices(ana, v.id, { note: null });
+    const again = await requestAnalysis(ana, v.id);
+    const full = fakeMessages([reply()]);
+    await runAnalysis(again.analysisId, { gateway: createGateway({ client: full.client }) });
+    expect((await getVideoFor(ana, v.id)).editOverride?.ganchoHastaS).toBeNull();
+    const saved = await getPool().query("select result from video_analyses where id = $1", [again.analysisId]);
+    expect(saved.rows[0].result).not.toHaveProperty("replicarHastaS");
+  });
+
   it("manda a Claude las tres reglas, cada fotograma con su segundo y cada foto con su papel, en el nivel mediano", async () => {
     await readyVideo();
     const { analysisId } = await requestAnalysis(ana, v.id);

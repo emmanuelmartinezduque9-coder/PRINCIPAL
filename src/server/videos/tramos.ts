@@ -69,7 +69,7 @@ export function shortPlacePrompt(tramo: Tramo): string {
 /** Sitios con índices estables; las tomas cortas se describen sin adjuntar fotos. */
 export function clipPlaces(places: AnalysisPlace[] | null | undefined, segmentMs: number, shots: Array<{ startS: number }> = []): Tramo[] | null {
   if (!places?.length || segmentMs <= 0) return null;
-  return places.filter((p) => Number.isFinite(p.startS) && Number.isFinite(p.endS))
+  return places.filter((p) => Number.isFinite(p.startS) && Number.isFinite(p.endS) && p.startS * 1000 < segmentMs)
     .toSorted((a, b) => a.startS - b.startS).slice(0, MAX_TRAMOS).map((p, index) => {
       const startMs = Math.max(0, Math.round(p.startS * 1000));
       const endMs = Math.min(segmentMs, Math.round(p.endS * 1000));

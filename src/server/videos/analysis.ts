@@ -3,7 +3,7 @@ import { assignPeople, type AssignmentContext } from "@/server/videos/avatar-ass
 import { batchPaused, requireBatchRunning } from "@/server/videos/batch-pause";
 import { readPinterestImage } from "@/server/videos/pinterest";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
-import { and, asc, eq, inArray, max, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, max, sql } from "drizzle-orm";
 import { localizationGuide, MARKETS, marketOf, type LocalizationItem, type Market } from "@/server/videos/localization";
 import { z } from "zod";
 import { getDb, schema } from "@/db/client";
@@ -97,6 +97,7 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
     maxTokens: MAX_TOKENS,
     schema: analysisSchema,
   });
+  if (answer.data) answer.data = normalizeReplicaLimit(answer.data, video, brief);
   return { ...answer, brief };
 }
 
@@ -202,7 +203,29 @@ const BAD_FRAME_USE = "Uso de la imagen no válido.";
 
 // ───────────────────────── Forma del desglose ─────────────────────────
 
+/** El modelo identifica el momento por visión; la aplicación fija el final en un corte real. */
+export function normalizeReplicaLimit(result: Analysis, video: Pick<Video, "cutsMs" | "segmentDurationMs">, brief: Pick<Brief, "note" | "adaptation" | "productNotes">): Analysis {
+  const instructions = [brief.note, brief.adaptation, brief.productNotes].filter(Boolean).join("\n");
+  const requested = /\bhasta\b/i.test(instructions);
+  const numbered = instructions.match(/\bhasta\s+(?:el\s+|la\s+)?(?:clip|plano|toma)\s+(\d+)\b/i);
+  const boundaries = [...new Set([...(video.cutsMs ?? []), video.segmentDurationMs ?? 0])]
+    .filter((ms) => ms > 0 && ms <= (video.segmentDurationMs ?? 0)).sort((a, b) => a - b);
+  const limit = numbered ? (boundaries[Number(numbered[1]) - 1] ?? NaN) / 1000 : result.replicarHastaS;
+  const duration = video.segmentDurationMs;
+  // Sin un límite válido no se para nada (regla 5): se replica la referencia entera, como antes.
+  if (!requested || limit == null || !Number.isFinite(limit) || limit <= 0 || !duration || limit * 1000 > duration) {
+    const clean = { ...result };
+    delete clean.replicarHastaS;
+    return clean;
+  }
+  // Si señala el momento de la acción dentro del plano, se conserva hasta su final.
+  const end = boundaries.find((ms) => ms >= Math.round(limit * 1000))! / 1000;
+  return { ...result, replicarHastaS: end };
+}
+
 export interface Analysis {
+  /** Final del último plano solicitado, ajustado a los cortes reales de la referencia. */
+  replicarHastaS?: number | null;
   conceptLogic: string;
   shots: Array<{ startS: number; endS: number; seen: string; action: string; onScreenText: string }>;
   adaptation: Array<{ original: string; equivalent: string; physicalAction: string; visibleResult: string; kept: string; changed: string; why: string }>;
@@ -283,6 +306,7 @@ const seconds = z.number().min(0);
 const filled = z.string().min(1);
 
 export const analysisSchema: z.ZodType<Analysis> = z.object({
+  replicarHastaS: z.number().positive().nullable().optional().describe("Solo si note, adaptation o indicaciones del producto piden replicar hasta un plano o momento: segundo del FINAL de ese plano según los cortes detectados. Sin esa orden, null. No confundir con la duración del cuerpo ni del montaje."),
   conceptLogic: filled.describe("La lógica del concepto en una frase, en español."),
   shots: z
     .array(
@@ -658,7 +682,9 @@ async function buildContent(
         brief.kind === "solo_gancho"
           ? `Duración del tramo de la referencia (solo el gancho): ${secondsText(video.segmentDurationMs ?? 0)}.`
           : `Duración del tramo de la referencia: ${secondsText(video.segmentDurationMs ?? 0)}.`,
+        "Si el encargo dice «replica hasta que saca el buzo de la caja» o «hasta el clip N», identifica visualmente ese plano y devuelve replicarHastaS con su final EXACTO usando los cortes de abajo (o el final de la referencia si es el último). Una orden parcial prevalece sobre instrucciones de réplica entera: prompts y places describen solo ese prefijo, en un único clip. Sin orden de alcance, replicarHastaS=null.",
         `Cortes de plano detectados: ${cuts.length > 0 ? cuts.map(secondsText).join(", ") : "ninguno"}.`,
+        `Límites EXACTOS de final de plano, en segundos (usa estos valores sin redondear para replicarHastaS): ${JSON.stringify([...cuts, video.segmentDurationMs ?? 0].map((ms) => ms / 1000))}.`,
       ].join("\n"),
     ),
     textPart(
@@ -1087,6 +1113,7 @@ export async function runAnalysis(analysisId: number, deps: { gateway?: LlmGatew
     const [video] = await tx
       .select({
         referenceMediaId: schema.videos.referenceMediaId,
+        editOverride: schema.videos.editOverride,
         kind: schema.videos.kind,
         avatarMode: schema.videos.avatarMode,
         avatarPhotoId: schema.videos.avatarPhotoId,
@@ -1120,6 +1147,17 @@ export async function runAnalysis(analysisId: number, deps: { gateway?: LlmGatew
     const superseded = analysisStaleness({ ...step.brief, referenceMediaId: row.referenceMediaId }, now) !== null;
     const storedBrief = { ...step.brief };
     delete storedBrief.openingWithBodies;
+    // Guarda el mismo límite para el montaje. Al quitar la orden, limpia solo el valor automático anterior.
+    const [previous] = await tx.select({ result: analyses.result }).from(analyses)
+      .where(and(eq(analyses.videoId, row.videoId), eq(analyses.status, "done")))
+      .orderBy(desc(analyses.version)).limit(1);
+    const previousLimit = (previous?.result as Analysis | null)?.replicarHastaS;
+    let editOverride = video.editOverride;
+    if (step.result.replicarHastaS != null) {
+      editOverride = { pendiente: null, rotulos: null, cambios: [], ...editOverride, ganchoHastaS: step.result.replicarHastaS };
+    } else if (previousLimit != null && editOverride?.ganchoHastaS === previousLimit) {
+      editOverride = { ...editOverride, ganchoHastaS: null };
+    }
     const [saved] = await tx
       .update(analyses)
       .set({
@@ -1137,7 +1175,7 @@ export async function runAnalysis(analysisId: number, deps: { gateway?: LlmGatew
     if (!saved || superseded) return;
     await tx
       .update(schema.videos)
-      .set({ imagePrompt: step.result.imagePrompt, videoPrompt: step.result.videoPrompt, frameUse: step.result.frameUse, updatedAt: new Date() })
+      .set({ imagePrompt: step.result.imagePrompt, videoPrompt: step.result.videoPrompt, frameUse: step.result.frameUse, editOverride, updatedAt: new Date() })
       .where(eq(schema.videos.id, saved.videoId));
     // Los rótulos del montaje que propone, solo si el vídeo aún no tiene (no pisan los que se cambiaron a mano).
     const texts = step.result.editTexts;

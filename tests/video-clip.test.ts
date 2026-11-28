@@ -5,6 +5,7 @@ import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { HiggsfieldAuthError, HiggsfieldNotConnectedError, HiggsfieldUnavailableError } from "@/connectors/higgsfield";
 import { createFakeHiggsfield, SAMPLE_VIDEO_URL, type FakeHiggsfield } from "@/connectors/higgsfield/fake";
+import { LocalStore, setObjectStoreForTests } from "@/lib/object-store";
 import { getPool } from "@/db/client";
 import { stopWorker } from "@/jobs/boss";
 import "@/jobs/video-jobs";
@@ -887,5 +888,43 @@ describe("rutas del clip", () => {
 
     expect((await aprobarRoute(post({ resultId: 123456 }), params(v.id))).status).toBe(404);
     expect((await rechazarRoute(post({ reason: "Se mueve demasiado" }), params(v.id))).status).toBe(409);
+  });
+});
+
+
+describe("réplica parcial antes de Genjutsu", () => {
+  it("sube únicamente el prefijo solicitado y mantiene un solo clip y el snapshot original", async () => {
+    await readyForClip();
+    await withModel("hf_mult_motion_control", "hf_mult_motion_control", GENJUTSU_PROMPT);
+    const store = new LocalStore(path.join(dir, "replica-store"), Buffer.alloc(32, 1));
+    setObjectStoreForTests(store);
+    try {
+      const original = path.join(dir, "reference-six.mp4");
+      ffmpeg(["-f", "lavfi", "-i", "color=c=blue:s=360x640:r=24:d=6", "-c:v", "libx264", "-pix_fmt", "yuv420p", original]);
+      await store.putFile("references/partial.mp4", original, { contentType: "video/mp4" });
+      await getPool().query("update videos set reference_storage_key = 'references/partial.mp4' where id = $1", [v.id]);
+      await getPool().query("update video_analyses set result = $2::jsonb where video_id = $1", [v.id, JSON.stringify({ replicarHastaS: 4 })]);
+      const upload = vi.spyOn(fake.port, "uploadMedia");
+      const built = await buildClipRequest(ana, await fresh(), deps);
+      expect(built.count).toBe(1);
+      expect(built.snapshot?.segmentDurationMs).toBe(6000);
+      expect(built.request.model).toBe("hf_mult_motion_control");
+      expect(built.request.medias[0].value).not.toBe("ref-media");
+      const file = upload.mock.calls.map((call) => call[1]).find((file) => file.filename.includes("hasta-4000"))!;
+      expect(file).toBeDefined();
+      const cropped = path.join(dir, "uploaded-prefix.mp4");
+      fs.writeFileSync(cropped, file.bytes);
+      const probe = spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", cropped]);
+      expect(Number(probe.stdout.toString())).toBeCloseTo(4, 1);
+      expect(built.request.prompt).toContain("0 to 4s");
+      // La preparación original sigue siendo válida; no se modifica por el alcance de generación.
+      expect((await fresh()).segmentDurationMs).toBe(6000);
+      await getPool().query("update video_analyses set result = '{}'::jsonb where video_id = $1", [v.id]);
+      const full = await buildClipRequest(ana, await fresh(), deps);
+      expect(full.request.medias[0].value).toBe("ref-media");
+      expect(full.count).toBe(1);
+    } finally {
+      setObjectStoreForTests(undefined);
+    }
   });
 });

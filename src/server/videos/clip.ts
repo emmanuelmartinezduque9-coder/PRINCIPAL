@@ -1,3 +1,8 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { getObjectStore } from "@/lib/object-store";
+import { normalizeClip } from "@/server/media/ffmpeg";
 import { christmasTvLine, lastWasBlocked } from "@/server/videos/tele-navidad";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
 import { and, asc, desc, eq } from "drizzle-orm";
@@ -165,11 +170,17 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   if (!analysis) throw new HttpError(409, NO_ANALYSIS);
   if (analysis.staleReason === "reference") throw new HttpError(409, REFERENCE_CHANGED);
   if (analysis.staleReason === "brief") throw new HttpError(409, BRIEF_CHANGED);
+  const snapshot = videoSnapshot(video, CLIP_SNAPSHOT);
+  const limit = (analysis.result as { replicarHastaS?: number | null } | null)?.replicarHastaS;
+  if (limit != null) {
+    if (!Number.isFinite(limit) || limit <= 0 || limit * 1000 > video.segmentDurationMs!) throw new HttpError(409, "Repite el desglose: límite de réplica inválido.");
+    video = { ...video, segmentDurationMs: Math.round(limit * 1000) };
+  }
   const approvedJobId = await approvedFrameJobId(video);
   if (!approvedJobId) throw new HttpError(409, NO_FRAME);
 
   const model = resolveClipModel(video.clipModel, video.segmentDurationMs);
-  const problem = model === SEEDANCE ? null : sourceProblem(model, video.segmentDurationMs);
+  const problem = model === SEEDANCE ? null : sourceProblem(model, video.segmentDurationMs!);
   if (problem) throw new HttpError(409, problem);
   const refs = await manifestRefsFor(user, video);
   const manifest = clipManifest(video, refs, undefined, model);
@@ -239,15 +250,19 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
     blockedBefore: await lastWasBlocked(video.id, "clip"),
     seen: await christmasTvSeen(video.id),
   });
-  const prompt = `${wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}`;
+  const prompt = `${limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}`;
   const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
   if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
 
   const medias: HfMediaRef[] = [];
   // Una a una y en orden: así la numeración de `@ImageN` / `image [N]` es la del manifiesto.
-  for (const item of manifest) medias.push(await mediaRef(user, video, item, model, approvedJobId, deps));
+  for (const item of manifest) {
+    medias.push(item.source.kind === "reference_video" && limit != null
+      ? { role: "video_references", value: await croppedReplicaMedia(video, deps) }
+      : await mediaRef(user, video, item, model, approvedJobId, deps));
+  }
 
-  return { request: clipRequest(model, video, prompt, medias), count: 1, snapshot: videoSnapshot(video, CLIP_SNAPSHOT) };
+  return { request: clipRequest(model, video, prompt, medias), count: 1, snapshot };
 };
 
 /** La entrada de una referencia del manifiesto del clip, subiendo la foto si hace falta (una vez por archivo). */
@@ -275,6 +290,22 @@ async function mediaRef(user: AuthUser, video: Video, item: ManifestItem, model:
     return { role: "image_references", value: await ensureMedia(video.createdBy, file, deps) };
   }
   throw new Error(`Referencia del clip no esperada: ${source.kind}.`);
+}
+
+/** Recorta el original ANTES de subirlo y presupuestarlo; nunca usa la fuente entera como sustituto. */
+async function croppedReplicaMedia(video: Video, deps: GenDeps): Promise<string> {
+  const store = getObjectStore();
+  if (!store || !video.referenceStorageKey) throw new HttpError(409, "Falta el original para recortar la réplica. Vuelve a subir la referencia.");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "replica-parcial-"));
+  try {
+    const source = path.join(dir, "source.mp4");
+    const target = path.join(dir, "prefix.mp4");
+    await store.download(video.referenceStorageKey, source);
+    await normalizeClip(source, target, video.segmentDurationMs!);
+    return await ensureMedia(video.createdBy, { bytes: await fs.readFile(target), filename: `referencia-${video.id}-hasta-${video.segmentDurationMs}.mp4`, contentType: "video/mp4", type: "video" }, deps);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 }
 
 /** La petición del modelo, con los parámetros que enviaba Codex para cada uno. */
