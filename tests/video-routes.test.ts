@@ -1,3 +1,6 @@
+import { getPool } from "@/db/client";
+import { getObjectStore } from "@/lib/object-store";
+import { GET as referenceRoute } from "@/app/api/videos/[videoId]/referencia/route";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { stopWorker } from "@/jobs/boss";
 import { login, resetLoginAttempts, type AuthUser } from "@/server/auth";
@@ -159,5 +162,47 @@ describe("rutas de vídeos", () => {
     await as(luis);
     const put = await chunkRoute(new Request(`${URL_BASE}?indice=0`, { method: "PUT", body: new Uint8Array(mp4(100)) }), up(id, uploadId));
     expect(put.status).toBe(404);
+  });
+});
+
+
+describe("abrir el vídeo de referencia guardado", () => {
+  it("firma la clave exacta y redirige sin caché para quien puede ver el vídeo", async () => {
+    await as(ana);
+    const id = await newVideo();
+    const key = `referencias/${id}/original.mp4`;
+    await getPool().query("update videos set reference_storage_key = $2 where id = $1", [id, key]);
+    const store = getObjectStore()!;
+    const sign = vi.spyOn(store, "signedUrl").mockResolvedValue("https://almacen.example/referencia.mp4?firma=temporal");
+    const factory = await import("@/lib/object-store");
+    const get = vi.spyOn(factory, "getObjectStore").mockReturnValue(store);
+    try {
+      const response = await referenceRoute(new Request(URL_BASE), vid(id));
+      expect(response.status).toBe(302);
+      expect(response.headers.get("location")).toBe("https://almacen.example/referencia.mp4?firma=temporal");
+      expect(response.headers.get("cache-control")).toBe("private, no-store");
+      expect(sign).toHaveBeenCalledWith(key, { expiresIn: 900 });
+      sign.mockClear();
+      await as(luis);
+      expect((await referenceRoute(new Request(URL_BASE), vid(id))).status).toBe(404);
+      expect(sign).not.toHaveBeenCalled();
+    } finally {
+      get.mockRestore();
+      sign.mockRestore();
+    }
+  });
+
+  it("sin referencia, vídeo inexistente o identificador inválido devuelve 404", async () => {
+    await as(ana);
+    const id = await newVideo();
+    for (const value of [String(id), "999999", "no-valido"]) {
+      const response = await referenceRoute(new Request(URL_BASE), { params: Promise.resolve({ videoId: value }) });
+      expect(response.status).toBe(404);
+      expect(response.headers.get("location")).toBeNull();
+    }
+  });
+
+  it("sin sesión no entrega la referencia", async () => {
+    expect((await referenceRoute(new Request(URL_BASE), vid(1))).status).toBe(401);
   });
 });

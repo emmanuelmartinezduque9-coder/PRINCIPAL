@@ -518,6 +518,8 @@ export interface BatchRow {
   ownerCanRedo: boolean;
   createdAt: Date;
   updatedAt: Date;
+  referenceUrl: string | null;
+  referenceStorageKey: string | null;
   referenceStatus: string;
   referenceError: string | null;
   /** La referencia se preparó con otro tramo (cambió el gancho): hay que volver a subirla. */
@@ -689,6 +691,8 @@ export async function batchView(user: AuthUser, batchId: number): Promise<BatchV
         ownerCanRedo: video.createdBy === user.id && user.role === "dueno",
         createdAt: video.createdAt,
         updatedAt: video.updatedAt,
+        referenceUrl: video.referenceUrl,
+        referenceStorageKey: video.referenceStorageKey,
         referenceStatus: video.referenceStatus,
         referenceError: video.referenceError,
         referenceOutdated: referenceOutdated(video),

@@ -1,5 +1,7 @@
 "use client";
 
+import { ReferenceLinks } from "@/components/videos/reference-links";
+
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
@@ -832,6 +834,7 @@ export function BatchBoard({ batchId }: { batchId: number }) {
                         </TableCell>
                         <TableCell className="pr-5">
                           <div className="flex items-center justify-end gap-0.5">
+                            <ReferenceLinks video={row} compact />
                             {/* Descargar: el vídeo listo para subir (con la edición); el clip en bruto, en el vídeo. */}
                             {row.edit.latest ? (
                               <Tooltip>

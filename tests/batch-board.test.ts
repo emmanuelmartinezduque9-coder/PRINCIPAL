@@ -46,6 +46,8 @@ const row = (over: Partial<BatchRowJson> = {}): BatchRowJson => ({
   mine: true,
   createdAt: "",
   updatedAt: "",
+  referenceUrl: null,
+  referenceStorageKey: null,
   referenceStatus: "ready",
   referenceError: null,
   referenceOutdated: false,

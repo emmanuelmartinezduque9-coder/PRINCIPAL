@@ -1,5 +1,7 @@
 "use client";
 
+import { ReferenceLinks } from "@/components/videos/reference-links";
+
 import { useQuery } from "@tanstack/react-query";
 import { Clapperboard, Eye, Film, ImageIcon, ScanSearch, Scissors, SearchX } from "lucide-react";
 import Link from "next/link";
@@ -210,6 +212,7 @@ function FlowBody({
   return (
     <div className="flex flex-col gap-6">
       <PageHeader back={back} title={video.title} />
+      <ReferenceLinks video={video} />
 
       {!data.mine ? (
         <p role="status" className="flex items-center gap-2.5 rounded-xl bg-info/10 px-4 py-3 text-sm ring-1 ring-info/20">
