@@ -103,7 +103,8 @@ elif args[0] == 'comprobar':
         quedan = [{'desde': 0.0, 'hasta': 3.4, 'texto': "3, 2, 1, let's see this guy!", 'idioma': 'en'}]
     # Lo que se oye doblado: con una referencia «MALA-TRADUCCION», la primera vez una frase sin sentido.
     mala = (Path(args[1]).parent / 'referencia-audio.m4a').read_bytes().startswith(b'MALA-TRADUCCION') if (Path(args[1]).parent / 'referencia-audio.m4a').exists() else False
-    oido = 'Ich werde drei, zwei' if mala and veces == 0 else 'Drei, zwei, eins'
+    # La voz doblada sola (dub.mp4, la de ElevenLabs) dice algo sin sentido; el trozo vuelto a doblar (voz-N.wav), bien.
+    oido = 'Ich werde drei, zwei' if mala and Path(args[1]).name == 'dub.mp4' else 'Drei, zwei, eins'
     frases = [{'desde': 0.5, 'hasta': 1.8, 'texto': oido, 'idioma': 'de', 'prob': 0.99, 'no_habla': 0.05, 'confianza': -0.3}]
     r = {'ok': True, 'comprobado': True, 'quedan': quedan, 'frases': frases}
 elif args[0] == 'verificar':

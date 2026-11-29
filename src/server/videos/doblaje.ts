@@ -407,6 +407,9 @@ async function analyse(ctx: DubContext, stems: string, userId: number, target: {
     raw: {
       origen: origin,
       ventanas: windows,
+      // Los límites reales de cada frase de habla: con ellos se mezcla (el hueco en el original), aunque lo que se
+      // mande a doblar vaya recortado.
+      ventanasHabla: speech.map((f): [number, number] => [f.desde, f.hasta]),
       frases: classified,
       clasificado: true,
       decision: DECISION_VERSION,
@@ -562,11 +565,14 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       ctx.notes.push(`Diálogo de la referencia en «${decided.origin}»: se dobla al ${target.name}`);
       // La voz doblada de antes, con las mismas ventanas de diálogo, se vuelve a mezclar sin pedir otro doblaje (se guarda
       // desde el 29/11/2026: cambiar la mezcla ya no cuesta un doblaje nuevo).
-      const sameWindows = JSON.stringify((decided.raw as { ventanas?: unknown }).ventanas ?? []);
+      // Las mismas frases de diálogo: cada ventana nueva solapa una vieja y al revés.
+      const newWindows = ((decided.raw as { ventanas?: Array<[number, number]> }).ventanas ?? []);
+      const covers = (xs: Array<[number, number]>, ys: Array<[number, number]>) => xs.every(([a, b]) => ys.some(([c, d]) => a < d && c < b));
+      const sameWindows = (old: Array<[number, number]>) => newWindows.length > 0 && old.length > 0 && covers(newWindows, old) && covers(old, newWindows);
       // Nunca si la comprobación final pidió volver a doblar (esa voz salió mal).
       const reusable = history
         .filter((r) => !ctx.forceWindows?.length && !(r.error ?? "").startsWith(FINAL_CHECK))
-        .filter((r) => (r.raw as { vozKey?: string } | null)?.vozKey && JSON.stringify((r.raw as { ventanas?: unknown }).ventanas ?? []) === sameWindows)
+        .filter((r) => (r.raw as { vozKey?: string } | null)?.vozKey && sameWindows((r.raw as { ventanas?: Array<[number, number]> }).ventanas ?? []))
         .sort((a, b) => b.id - a.id)[0];
       if (reusable) {
         const vozKey = (reusable.raw as { vozKey: string }).vozKey;
@@ -643,7 +649,9 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       if (!separated.ok) return { kind: "failed", shown: dubFailure(separated.error ?? "no se pudo separar la voz"), detail: separated.error ?? "separar" };
     }
     // La voz doblada solo dentro de las ventanas de diálogo: lo que ElevenLabs genere fuera no entra (vídeo 83).
-    let dialogue = (row.raw as { ventanas?: Array<[number, number]> } | null)?.ventanas ?? [];
+    let dialogue = (row.raw as { ventanasHabla?: Array<[number, number]>; ventanas?: Array<[number, number]> } | null)?.ventanasHabla
+      ?? (row.raw as { ventanas?: Array<[number, number]> } | null)?.ventanas
+      ?? [];
     const windowArgs = () => (dialogue.length ? ["--ventanas", ...dialogue.map(([a, b]) => `${a}:${b}`)] : []);
     const onlyDialogue = windowArgs();
     const mixed = await ctx.doblar(["mezclar", stems, dub, output, ...onlyDialogue]);
@@ -678,7 +686,10 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
         // Y que la traducción tenga sentido (lote 11, vídeo 64: «Okay. Best gift ever.» salió «Ähm, okay, ich werde das
         // Geschenk aller Zeiten»): Claude compara cada frase de diálogo con lo que se oye doblado en su sitio.
         const original = (row.raw as { frases?: Array<Phrase & { tipo?: string }> } | null)?.frases ?? [];
-        const wrong = (await badTranslations(ctx, userId, target, original, (check as { frases?: Phrase[] }).frases ?? []))
+        // Se juzga la voz doblada SOLA: con la canción debajo Whisper la oía mal y se rechazaban traducciones buenas
+        // (vídeos 95, 96 y 98: «Meine Haare sind schon wieder platt…» era correcta).
+        const heardVoice = await ctx.doblar(["comprobar", voice, "--destino", ctx.language]);
+        const wrong = (await badTranslations(ctx, userId, target, original, (heardVoice as { frases?: Phrase[] }).frases ?? []))
           .filter((w) => dialogue.some(([a, b]) => w.desde < b && a < w.hasta));
         if (!wrong.length) break;
         // Una traducción mala se pide UNA vez más (solo ese trozo); si vuelve a salir mal, esa frase se queda con el audio
