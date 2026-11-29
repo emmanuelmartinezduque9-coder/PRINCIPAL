@@ -20,7 +20,7 @@ export async function ensureAutomaticCast(user: AuthUser, video: Video): Promise
   const done = await latestDoneAnalysis(video);
   if (!done || done.staleReason) return;
   const result = done.result as Analysis & { castVersion?: number };
-  if (result.castVersion === 3 && result.people?.every((p) => p.hardRequirements !== undefined && result.autoAvatars?.some((a) => a.personId === p.id)) && result.autoAvatars?.length === result.people.length && new Set(result.autoAvatars.map((a) => a.avatarId)).size === result.people.length) return;
+  if (result.castVersion === 4 && result.people?.every((p) => p.hardRequirements !== undefined && result.autoAvatars?.some((a) => a.personId === p.id)) && result.autoAvatars?.length === result.people.length && new Set(result.autoAvatars.map((a) => a.avatarId)).size === result.people.length) return;
   const context = { videoId: video.id, analysisId: done.id, productId: video.productId, userId: user.id, batchId: video.batchId };
   const brief = briefOf(await withProductNotes(video));
   // A complete, already selected cast with no owner requirements needs no new vision call.
@@ -64,10 +64,10 @@ export async function ensureAutomaticCast(user: AuthUser, video: Video): Promise
   if (!people.length) return;
   // Reparto anterior a la versión 3: la ropa y el papel se guardaban como requisitos del avatar (vídeos 7 y 9 del
   // lote 15 se quedaban sin avatar); se vuelven a extraer separados.
-  if (result.castVersion !== 3) people = people.map(({ hardRequirements: _h, wardrobe: _w, ...person }) => person);
+  if (result.castVersion !== 4) people = people.map(({ hardRequirements: _h, wardrobe: _w, ...person }) => person);
   people = await personRequirements(people, [brief.note, brief.answers, brief.adaptation, brief.productNotes], context);
   const product = await getProductFor(user, video.productId);
   const { extras, autoAvatarId } = await analysisExtras({ ...result, people }, brief, product, [], context);
   if (!extras.autoAvatars || people.some((p) => !extras.autoAvatars!.some((a) => a.personId === p.id))) throw new Error("Falta un avatar real distinto para cada persona. No se genera copiando la referencia.");
-  await getDb().update(schema.videoAnalyses).set({ autoAvatarId, result: sql`${schema.videoAnalyses.result} || ${JSON.stringify({ ...extras, people, castVersion: 3 })}::jsonb`, updatedAt: new Date() }).where(eq(schema.videoAnalyses.id, done.id));
+  await getDb().update(schema.videoAnalyses).set({ autoAvatarId, result: sql`${schema.videoAnalyses.result} || ${JSON.stringify({ ...extras, people, castVersion: 4 })}::jsonb`, updatedAt: new Date() }).where(eq(schema.videoAnalyses.id, done.id));
 }
