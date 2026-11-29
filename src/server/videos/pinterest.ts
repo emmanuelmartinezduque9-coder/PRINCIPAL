@@ -24,6 +24,9 @@ import { getVariantFor, listVariants } from "@/server/variants";
 import { MAX_VARIANT_REWRITES, variantMismatch } from "@/server/videos/variante-check";
 import { loadRules, RULE_SLUGS } from "@/server/rules";
 import { implicitVariant, type ManifestItem } from "@/server/videos/manifest";
+import { ownerEnvironmentParagraph, PHONE_LOOK, PLACE_IS_REFERENCE } from "@/server/videos/frame-manifest";
+
+export { ownerEnvironmentParagraph, PHONE_LOOK, PLACE_IS_REFERENCE };
 import { placeOf, tramoKind, tramosOf, type Tramo } from "@/server/videos/tramos";
 
 /**
@@ -117,22 +120,19 @@ export function hasManualEnvironment(manifest: Pick<ManifestItem, "role">[]): bo
 const list = (tags: string[]) => (tags.length === 1 ? tags[0] : `${tags.slice(0, -1).join(", ")} and ${tags.at(-1)}`);
 
 /**
- * El párrafo que da su papel a las fotos de Pinterest, con sus números reales. Se añade al final del
- * prompt de la imagen al pedirla (el desglose escribe el prompt antes de que existan). Sin fotos de
- * Pinterest en el manifiesto, el prompt tal cual.
+ * El párrafo que da su papel a las fotos de Pinterest, con sus números reales (vista de la tarjeta y
+ * comprobación en pantalla). UNA referencia principal de entorno por toma; las demás, solo textura
+ * (auditoría del 29/11/2026: «the place IS the place in image 2 and image 5» mezclaba dos sitios).
+ * La petición real no lo usa: `frame.ts` resuelve el prompt contra el manifiesto final
+ * (`assembleFramePrompt`). Sin fotos de Pinterest en el manifiesto, el prompt tal cual.
  */
-/** Párrafo fijo: la foto elegida manda aunque el escritor omita algún objeto. */
-export function ownerEnvironmentParagraph(tag: string): string {
-  return `The background IS ${tag}: preserve the same room, its furniture, decoration and ALL objects it contains, visible and recognizable in their original positions. Name every visible object individually when describing this room. Place the action, hands and product from image 1 inside this exact room; reframe only as much as required for the source shot angle. Do not remove, replace, rearrange or tidy any object from ${tag}. Keep every screen showing exactly what it shows in ${tag}, and every plush toy, figurine and decoration exactly as in ${tag}, characters included: the owner chose this room, so never neutralize, swap or remove them.`;
-}
-
 export function withPinterestRoles(prompt: string, manifest: ManifestItem[]): string {
   const owner = manifest.filter((item) => item.ownerSelected || item.role === "entorno");
   if (owner.length) return `${prompt.trimEnd()}\n\n${owner.map((item) => ownerEnvironmentParagraph(item.tag)).filter((paragraph) => !prompt.includes(paragraph)).join("\n\n")}`;
   const tags = manifest.filter((item) => item.source.kind === "pinterest").map((item) => item.tag);
   if (tags.length === 0) return prompt;
-  const which = tags.length === 1 ? `${tags[0]} is a real everyday phone photo` : `${list(tags)} are real everyday phone photos`;
-  return `${prompt.trimEnd()}\n\n${PLACE_IS_REFERENCE(list(tags))} ${PHONE_LOOK}\n\n${which} of this kind of place, chosen and approved by the owner as references (from Pinterest). The background is REPLACED by ${tags.length === 1 ? "that place" : "the place in those photos"}: the walls, windows, furniture, materials, decoration and lived-in details of the new picture come from ${tags.length === 1 ? "it" : "them"}, not from image 1, and the result must not look like the room of image 1. Its observed practical lighting is the authority for the light of the whole scene, with the natural look of a vertical phone photo. From image 1 keep ONLY the framing, camera distance, angle, pose, hands, the objects the action needs and the action itself, the person's identity only from the avatar reference and the product only from its own references. Do not copy any person, face, text, logo, watermark or screen content from ${tags.length === 1 ? "that photo" : "those photos"}.`;
+  const [main, ...texture] = tags;
+  return `${prompt.trimEnd()}\n\n${PLACE_IS_REFERENCE(main)} ${PHONE_LOOK}\n\n${main} is a real everyday phone photo of this kind of place, chosen and approved by the owner as the main environment reference of this shot (from Pinterest). The background is REPLACED by that place: the walls, windows, furniture, materials, decoration and lived-in details of the new picture come from it, not from image 1, and the result must not look like the room of image 1. Its observed practical lighting is the authority for the light of the whole scene, with the natural look of a vertical phone photo. From image 1 keep ONLY the framing, camera distance, angle, pose, hands, the objects the action needs and the action itself, the person's identity only from the avatar reference and the product only from its own references. Do not copy any person, face, text, logo, watermark or screen content from that photo.${texture.length ? ` ${list(texture)} ${texture.length === 1 ? "is" : "are"} realism reference only for photographic texture: never the place, people, products or objects.` : ""}`;
 }
 
 // ───────────────────────── Guardar y leer fotos ─────────────────────────
@@ -877,15 +877,6 @@ export const NEGATIVE_PARAGRAPH =
   "NEGATIVE: no source captions, watermarks, interface, extra fingers, fused hands, floating objects, pasted edges, redesigned products, mixed identities, isolated portrait light or artificial background blur, no white or black bands, borders or empty strips at any edge.";
 export const FORMAT_PARAGRAPH =
   "Vertical 9:16 mobile frame. No captions, subtitles, emojis, overlays, play controls or interface. Only authentic physical package or storefront print belongs in the scene.";
-/**
- * Aspecto de foto de iPhone 17 Pro Max (orden de Emmanuel, 29/11/2026, tras el vídeo 110: colores apagados, amarillentos
- * y con aspecto de IA). Va en toda imagen inicial, de todos los tipos.
- */
-export const PHONE_LOOK =
-  "Image look: a real photo straight from an iPhone 17 Pro Max main camera at 1x with Apple's natural processing: neutral white balance (whites stay white; no yellow, orange or artificial warm cast unless a visible light source really is that colour), vivid, saturated but true-to-life colours, clean natural HDR with detail in both highlights and shadows, crisp edge-to-edge sharpness, low noise, real skin with pores and fine texture, never plastic or waxy. No muted, washed-out, sepia, hazy or filtered colours and no render or AI look.";
-/** El sitio es el de la foto de Pinterest, no una versión inventada (misma orden). */
-export const PLACE_IS_REFERENCE = (tags: string) =>
-  `The place IS the place in ${tags}: reproduce that same space with its same style, layout, materials, colours, cleanliness and atmosphere, as attractive as in the photo; never a different, plainer, uglier or yellowed version of it.`;
 /** Marcas de los números de las dos fotos en el prompt guardado (se sustituyen al pedir la imagen). */
 export const ROOM_TAG = "{ROOM}";
 export const REALISM_TAG = "{REALISM}";
@@ -1110,23 +1101,26 @@ export function dropUnresolved(prompt: string): string {
 }
 
 /**
- * El prompt que se manda con la sala: el reescrito con el método aprobado si sigue valiendo (el
- * prompt del vídeo no cambió), con los números reales de las fotos; si no, el del desglose con
- * el párrafo de papeles (`withPinterestRoles`).
+ * El prompt reescrito con el método aprobado, con los números reales del manifiesto final, si sigue
+ * valiendo (el prompt del vídeo, `imagePrompt` tal cual está guardado, no cambió). `null` si no hay
+ * (sin fotos de Pinterest, sin reescritura o con otra huella): entonces `frame.ts` usa el del desglose
+ * resuelto contra el manifiesto. Los papeles que falten los añade `assembleFramePrompt`, una sola vez.
+ *
+ * Antes recibía el prompt ya remapeado con el reparto: si el remapeo cambiaba algún número, la huella
+ * no coincidía y se caía al prompt del desglose con párrafos añadidos (auditoría del 29/11/2026).
  */
-export async function framePromptFor(videoId: number, imagePrompt: string, manifest: ManifestItem[], tramo = 0): Promise<string> {
-  const tags = manifest.filter((item) => item.source.kind === "pinterest").map((item) => item.tag);
-  if (tags.length === 0) return withPinterestRoles(imagePrompt, manifest);
+export async function approvedFramePrompt(videoId: number, imagePrompt: string, manifest: ManifestItem[], tramo = 0): Promise<string | null> {
+  if (!manifest.some((item) => item.source.kind === "pinterest")) return null;
   const analysisId = await latestDoneAnalysisId(videoId);
   const run = analysisId === null ? null : await runOf(videoId, analysisId, tramo);
   const [video] = await getDb().select({ variantId: schema.videos.variantId }).from(schema.videos).where(eq(schema.videos.id, videoId));
   const sha = basePromptShaOf(imagePrompt, video?.variantId ?? null);
-  if (!run?.framePrompt || run.basePromptSha !== sha) return withPinterestRoles(imagePrompt, manifest);
+  if (!run?.framePrompt || run.basePromptSha !== sha) return null;
   const number = (item: ManifestItem | undefined) => (item ? String(item.index) : UNRESOLVED);
   const byRole = (role: ManifestItem["role"]) => manifest.filter((item) => item.role === role);
   const pins = byRole("pinterest");
   const articles = byRole("articulo");
-  const resolved = dropUnresolved(run.framePrompt
+  return dropUnresolved(run.framePrompt
     .replaceAll(ROOM_TAG, number(pins[0]))
     .replaceAll(REALISM_TAG, number(pins[1] ?? pins[0]))
     .replaceAll("{AVATAR}", number(byRole("avatar")[0]))
@@ -1134,7 +1128,6 @@ export async function framePromptFor(videoId: number, imagePrompt: string, manif
     .replaceAll("{EFFECT}", number(byRole("funcionamiento")[0]))
     .replace(/\{MANUAL(\d)\}/g, (_, n: string) => number(byRole("referencia")[Number(n) - 1]))
     .replace(/\{ARTICLE(\d?)\}/g, (_, n: string) => number(articles[(n ? Number(n) : 1) - 1])));
-  return manifest.some((item) => item.ownerSelected || item.role === "entorno") ? withPinterestRoles(resolved, manifest) : resolved;
 }
 
 // ───────────────────────── El trabajo ─────────────────────────

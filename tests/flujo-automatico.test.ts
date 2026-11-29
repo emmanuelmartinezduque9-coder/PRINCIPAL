@@ -347,8 +347,10 @@ describe("flujo automático del lote", () => {
     expect(await batchQuestions(ana, batchId)).toEqual([]);
     const video = await getVideoFor(ana, ids[0]);
     expect(["automatico", "sin_sustitucion"]).toContain(video.avatarMode);
-    // El desglose se rehace con el avatar elegido solo, y el lote llega a las imágenes.
-    await runQueuedAnalyses();
+    // El desglose se rehace con el avatar elegido solo, y el lote llega a las imágenes. El desglose
+    // escribe contra el manifiesto del vídeo: sin avatar no puede decir «the person from image 2»
+    // (image 2 sería el producto; el validador de la imagen lo rechaza antes de gastar, 29/11/2026).
+    await runQueuedAnalyses({ ...WITH_RISKS, imagePrompt: "Image 1 sets the composition and the framing. The woman holds the machine at chest height." });
     await advanceBatch(batchId, deps);
     expect((await getBatchFor(ana, batchId)).status).toBe("imagenes");
   });

@@ -362,14 +362,26 @@ export function remapPeopleReferences(prompt: string, before: ManifestItem[], af
   });
 }
 
+/** La frase de una persona del reparto: su avatar, su sitio en la referencia, sus requisitos y su ropa (solo la de la tarjeta). */
+export function personSentence(person: ReferencePerson, tag: string): string {
+  return `${person.id}: ${tag}; replace the person at this source position/role: ${person.notes} (source notes locate the person only; do not copy the described appearance). Face, hair and identity come exclusively from ${tag}, never from image 1.${person.hardRequirements?.length ? ` Mandatory visible requirements: ${person.hardRequirements.join("; ")}.` : ""}${person.wardrobe?.length ? ` Dress and present this person exactly as: ${person.wardrobe.join("; ")}.` : ""}`;
+}
+
+/** El avatar de cada persona de la apertura en el manifiesto (sin él, error: nunca se copia la cara de la referencia). */
+export function openingCastTag(manifest: ManifestItem[], person: ReferencePerson): string {
+  const item = manifest.find((m) => m.person?.id === person.id) ?? manifest.find((m) => m.role === "avatar" && m.source.kind === "photo");
+  if (!item) throw new Error(`Falta un avatar real para la persona ${person.id}; no se copia la cara de la referencia.`);
+  return item.tag;
+}
+
+/**
+ * El reparto de la apertura. Ya no lleva «this identity assignment overrides any earlier instruction»:
+ * el prompt se resuelve contra el manifiesto y lo incompatible se quita antes (`frame-manifest.ts`).
+ */
 export function openingPeoplePrompt(manifest: ManifestItem[], people: ReferencePerson[] = []): string {
   if (!people.length) return "";
   const opening = people.filter((p) => p.opening);
-  return ` Opening cast (authoritative): ${opening.length ? opening.map((p) => {
-    const item = manifest.find((m) => m.person?.id === p.id) ?? manifest.find((m) => m.role === "avatar" && m.source.kind === "photo");
-    if (!item) throw new Error(`Falta un avatar real para la persona ${p.id}; no se copia la cara de la referencia.`);
-    return `${p.id}: ${item.tag}; replace the person at this source position/role: ${p.notes} (source notes locate the person only; do not copy the described appearance). Face, hair and identity come exclusively from ${item.tag}, never from image 1.${p.hardRequirements?.length ? ` Mandatory visible requirements: ${p.hardRequirements.join("; ")}.` : ""}${p.wardrobe?.length ? ` Dress and present this person exactly as: ${p.wardrobe.join("; ")}.` : ""}`;
-  }).join("; ") : "no people"}. Only these people appear in the initial image. Do not include later entrants. Keep their faces distinct. From image 1 keep ONLY composition, framing, pose, action and type of location. Replace EVERY visible person with their assigned real avatar. No face, hair or identity from the reference image 1 may appear. Never invent a face or use people from background photos. This identity assignment overrides any earlier instruction to replicate image 1 exactly.`;
+  return ` Opening cast: ${opening.length ? opening.map((p) => personSentence(p, openingCastTag(manifest, p))).join(" ") : "no people."} Only these people appear in the initial image; do not include later entrants. Keep their faces distinct. From image 1 keep ONLY composition, framing, pose and action. No face, hair or identity from the reference image 1 may appear. Never invent a face or use people from background photos.`;
 }
 
 export function importedPeoplePrompt(people: ReferencePerson[] = []): string {
