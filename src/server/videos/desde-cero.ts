@@ -514,7 +514,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const startJob = await approvedJobId(video.id, "frame", video.approvedFrameResultId);
   if (!startJob) throw new HttpError(409, NO_FRAME);
   const opening = index === 0;
-  const list = [...shotRefs(shot, refs, video, [], true), ...(opening || !isDesdeCero(video) ? [] : (await readyPinterestRefs(video.id, index)).slice(0, 2).map((sha256): Ref => ({ source: { kind: "pinterest", sha256 }, role: "pinterest" })))];
+  const list = [...shotRefs(shot, refs, video, [], true), ...(opening ? [] : await shotPinterest(video, index)).map((sha256): Ref => ({ source: { kind: "pinterest", sha256 }, role: "pinterest" }))];
   const manifest: ManifestItem[] = [
     { index: 1, tag: "@Image1", source: { kind: "approved_frame" }, role: opening ? "imagen_aprobada" : "referencia" },
     ...list.map((ref, i) => ({ index: i + 2, tag: `@Image${i + 2}`, source: ref.source, role: ref.role, ...(ref.personId ? { person: cast.find((p) => p.id === ref.personId) } : {}) }) as ManifestItem),
@@ -536,7 +536,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     ? `\n\nSpoken line (the only sound that matters): ${who.length ? `${join(who)} ${who.length > 1 ? "say it together" : "says it"}` : "the person filming says it"} out loud, clearly and naturally, in the language of the line, with mouths in sync: "${speech}". No other words, no music, no background song.`
     : "";
   const openingRole = opening ? "" : "@Image1 is the opening image of this video: it only fixes the people's faces, outfits and the product; this shot is a NEW scene in a different place and moment, described below, so do not copy its background, framing or pose. ";
-  const prompt = `${openingRole}${rolesParagraph(manifest, cast, true)}\n\n${resolvePlaceholders(shot.videoPrompt, manifest, personTag).trim()}${timing}${spoken}\n\nRealistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}`;
+  const prompt = `${openingRole}${rolesParagraph(manifest, cast, true)}\n\n${resolvePlaceholders(shot.videoPrompt, manifest, personTag).trim()}${timing}${spoken}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}`;
   const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
   if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
   const medias: HfMediaRef[] = [{ role: opening ? "start_image" : "image_references", value: startJob }];
@@ -554,6 +554,22 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   };
   return { request, count: 1, snapshot: { ...snapshot, clipResolution: video.clipResolution } };
 }
+
+/**
+ * Las fotos reales del entorno de una toma sin imagen propia (Pinterest, localizadas y con el sitio que nombre la
+ * tarjeta), como en toda imagen inicial: si aún no están, se buscan y la toma espera (409 de Pinterest, que el lote y el
+ * vídeo suelto esperan solos).
+ */
+async function shotPinterest(video: Video, index: number): Promise<string[]> {
+  const { pinterestTramoOf } = await import("@/server/videos/tomas");
+  const tramo = pinterestTramoOf(video.kind, index);
+  await requirePinterestRefs(video.id, tramo);
+  return (await readyPinterestRefs(video.id, tramo)).slice(0, 2);
+}
+
+/** Cómo se ve cada toma generada: un vídeo real grabado con iPhone, como las imágenes (`PHONE_LOOK`). */
+export const VIDEO_PHONE_LOOK =
+  "It looks like a real handheld vertical video shot on an iPhone 17 Pro Max main camera: neutral white balance, vivid true-to-life colours, clean natural HDR, sharp, real skin texture; never a filter, render or AI look.";
 
 /** El clip hecho de una toma (el aprobado o el último bueno), o `null`. */
 export async function finishedShotClip(video: Video, index: number): Promise<{ jobId: string; url: string | null } | null> {

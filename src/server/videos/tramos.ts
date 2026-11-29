@@ -4,7 +4,7 @@ import { HttpError } from "@/server/http";
 import { usesPlaces, type AnalysisPlace } from "@/server/videos/analysis";
 import type { GenerationKind } from "@/server/videos/generations";
 import type { Video } from "@/server/videos/videos";
-import { shotsOf, type ShotPlace } from "@/server/videos/tomas";
+import { BODY_TRAMO_BASE, multiShotsOf, shotsOf, type ShotPlace } from "@/server/videos/tomas";
 
 /** Una toma de «Desde cero» vista como sitio (para Pinterest y la revisión de imágenes). */
 export function shotAsTramo(shot: ShotPlace, index: number): Tramo {
@@ -112,6 +112,11 @@ export function placeOf(result: Record<string, unknown> | null, segmentMs: numbe
   if (!segmentMs) return null;
   if (kind === "desde_cero") {
     const shot = shotsOf(result, segmentMs)?.[index];
+    return shot ? shotAsTramo(shot, index) : null;
+  }
+  // Una toma generada aparte de una réplica, adaptación o gancho (`pinterestTramoOf`).
+  if (kind && index >= BODY_TRAMO_BASE) {
+    const shot = multiShotsOf(kind, result, segmentMs)?.[index - BODY_TRAMO_BASE];
     return shot ? shotAsTramo(shot, index) : null;
   }
   return clipPlaces(result?.places as AnalysisPlace[] | null, segmentMs, result?.shots as Array<{ startS: number }> | undefined)?.[index] ?? null;

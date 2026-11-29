@@ -160,6 +160,14 @@ export function multiShotsOf(kind: string, result: Record<string, unknown> | nul
   return bodyShotsOf(result, hookMs);
 }
 
+/**
+ * La búsqueda de Pinterest de cada toma generada (su entorno real, localizado, con la tienda o el sitio que nombre la
+ * tarjeta): en «Desde cero» la de su toma; en los demás tipos, a partir de 50, para no chocar con los sitios de la
+ * referencia replicada (`tramos.ts`).
+ */
+export const BODY_TRAMO_BASE = 50;
+export const pinterestTramoOf = (kind: string, index: number) => (kind === "desde_cero" ? index : BODY_TRAMO_BASE + index);
+
 // ───────────────────────── Plan de producción ─────────────────────────
 
 /**

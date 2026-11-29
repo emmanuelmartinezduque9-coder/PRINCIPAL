@@ -39,3 +39,22 @@ generadas. Ninguna generación de pago en la prueba.
 - El diálogo de los policías del 143 está en el tramo adaptado (Genjutsu conserva el audio de la fuente): su alemán
   depende de «Traducción» (ElevenLabs), no de este cambio.
 - Nada de esto se ha visto aún en un vídeo real montado (regla: «nada es hecho sin un vídeo real»).
+
+## La tarjeta es sagrada (añadido de Emmanuel, 29/11/2026)
+
+- **(a) Réplica recortada antes de pedir nada.** «Replica solo el primer clip», «los N primeros clips» o «hasta el clip N»
+  fijan el final en el corte real aunque el desglose marque otro momento o el enlace sea el vídeo entero; el Genjutsu
+  se pide con la referencia ya recortada (`croppedReplicaMedia`).
+- **(b) El sitio nombrado manda.** Si la tarjeta nombra una tienda o un sitio (Lidl, dm, «el mismo cruce del camión»),
+  la toma generada pasa exactamente ahí (place, búsqueda y prompt). Cada toma generada busca su entorno real en
+  Pinterest (`pinterestTramoOf`: 50 + N en réplica/adaptación/gancho, para no chocar con los sitios de la referencia).
+- **(c) Reglas de Seedance de siempre.** Las tomas se escriben con `reglas/video-seedance.md` (ya copiada de Codex:
+  plantilla, escala con mano, etc.), que ahora se carga también cuando la parte replicada va con Genjutsu o Wan; y con
+  sus imágenes de referencia: personas reales asignadas, fotos del producto y su variante, la imagen de apertura (caras,
+  ropa, producto) y las fotos del entorno; aspecto de vídeo de iPhone (`VIDEO_PHONE_LOOK`).
+- **(d) En la app para cualquier usuario:** todo es código del flujo normal (desglose, lote, vídeo suelto, montaje),
+  sin pasos a mano. Pruebas: `tests/desde-cero.test.ts` («La tarjeta es sagrada») con el texto real del 144.
+
+Comprobado otra vez en producción sin gastar (copia del 144, borrada): mismo plan (2 planos Genjutsu + 3 tomas
+Seedance, 61 créditos) y prompts con la plantilla de Seedance (ventanas de tiempo, manos, producto rígido, iPhone,
+Berlín).
