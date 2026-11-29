@@ -1,0 +1,497 @@
+{
+  "caso": "personas-notas",
+  "titulo": "Notas de personas: requisitos del cuerpo solo si se piden, ropa y papel a wardrobe, nunca rasgos de la referencia",
+  "aprobado": {
+    "fecha": "2026-11-29",
+    "palabras": "reglas de Emmanuel sobre el reparto (HaarZauber 26, KreuzKapuze 18, ReifenGlanz 9)",
+    "resultado": "imágenes aprobadas 536 (vídeo 116); vídeos 122 y 126 pendientes de imagen"
+  },
+  "video": null,
+  "comprobaciones": [
+    {
+      "tipo": "personas",
+      "que": "«también busca un avatar negra» → piel oscura obligatoria en la protagonista; sin avatar con esa evidencia no se elige ninguno",
+      "estado": "protegido",
+      "videoId": 116,
+      "producto": "HaarZauber",
+      "titulo": "Vídeo 26",
+      "notas": [
+        "tambien busca un avatar negra"
+      ],
+      "personas": [
+        {
+          "id": "mujer_principal",
+          "notes": "Única persona visible, en primer plano ocupando el encuadre. Mujer mayor de pelo gris plateado en bob a la altura de la mandíbula, con bata de gofre granate. Con una mano sostiene un cepillo rosa y negro contra el pelo y con la otra sujeta un mechón. Mira de lado hacia la izquierda del encuadre; rostro parcialmente recortado por el borde.",
+          "style": "complexión media, bata de gofre granate",
+          "gender": "mujer",
+          "opening": true,
+          "approxAge": 65,
+          "appearances": [
+            {
+              "endS": 3.1,
+              "shot": 1,
+              "startS": 0
+            },
+            {
+              "endS": 5.5,
+              "shot": 2,
+              "startS": 3.1
+            },
+            {
+              "endS": 7.1,
+              "shot": 3,
+              "startS": 5.5
+            },
+            {
+              "endS": 13.3,
+              "shot": 4,
+              "startS": 7.1
+            },
+            {
+              "endS": 18.8,
+              "shot": 5,
+              "startS": 13.3
+            }
+          ]
+        }
+      ],
+      "respuestaModelo": [
+        {
+          "personId": "mujer_principal",
+          "requirements": [
+            "Mujer con piel oscura"
+          ],
+          "wardrobe": []
+        }
+      ],
+      "esperado": {
+        "mujer_principal": {
+          "requisitos": [
+            "Mujer con piel oscura"
+          ],
+          "ropa": []
+        }
+      }
+    },
+    {
+      "tipo": "personas",
+      "que": "«los 3 hombres que molestan al padre sean musulmanes» → vestimenta musulmana visible solo en los tres acosadores, como ropa (no filtra el avatar); nada al protagonista ni al sacerdote",
+      "estado": "protegido",
+      "videoId": 122,
+      "producto": "KreuzKapuze",
+      "titulo": "Vídeo 18",
+      "notas": [
+        "quiero que los 3 hombres que molestan al padre en la primera toma sean musulmanes"
+      ],
+      "personas": [
+        {
+          "id": "protagonista",
+          "notes": "Sentado en el centro del banco naranja, con sudadera negra con capucha puesta y detalles dorados; mira hacia abajo con las manos juntas, junto al sacerdote.",
+          "style": "complexión atlética, streetwear oversize negro, hoodie con cruces doradas",
+          "gender": "hombre",
+          "opening": true,
+          "approxAge": 25,
+          "appearances": [
+            {
+              "endS": 6.667,
+              "shot": 1,
+              "startS": 0
+            },
+            {
+              "endS": 8.467,
+              "shot": 2,
+              "startS": 6.667
+            },
+            {
+              "endS": 10.733,
+              "shot": 3,
+              "startS": 8.467
+            },
+            {
+              "endS": 15.629,
+              "shot": 4,
+              "startS": 10.733
+            }
+          ]
+        },
+        {
+          "id": "sacerdote",
+          "notes": "Sentado a la izquierda en primer plano, calvo con bigote canoso, traje clerical negro con alzacuellos; lee una Biblia abierta sobre las rodillas.",
+          "style": "complexión robusta, traje negro de sacerdote",
+          "gender": "hombre",
+          "opening": true,
+          "approxAge": 62,
+          "appearances": [
+            {
+              "endS": 6.667,
+              "shot": 1,
+              "startS": 0
+            },
+            {
+              "endS": 8.467,
+              "shot": 2,
+              "startS": 6.667
+            },
+            {
+              "endS": 10.733,
+              "shot": 3,
+              "startS": 8.467
+            }
+          ]
+        },
+        {
+          "id": "agresor_1",
+          "notes": "De pie e inclinado hacia delante en la parte superior central; pelo oscuro con laterales rapados y flequillo largo, chaqueta gris; se acerca al sentado del centro.",
+          "style": "delgado, chaqueta gris y ropa casual",
+          "gender": "hombre",
+          "opening": true,
+          "approxAge": 22,
+          "appearances": [
+            {
+              "endS": 3.3,
+              "shot": 1,
+              "startS": 0
+            }
+          ]
+        },
+        {
+          "id": "agresor_2",
+          "notes": "De pie e inclinado, a la derecha del anterior; pelo rizado castaño y chaqueta oscura; mira hacia abajo.",
+          "style": "complexión media, chaqueta oscura casual",
+          "gender": "hombre",
+          "opening": true,
+          "approxAge": 22,
+          "appearances": [
+            {
+              "endS": 2,
+              "shot": 1,
+              "startS": 0
+            }
+          ]
+        },
+        {
+          "id": "agresor_3",
+          "notes": "De pie en el lado derecho en primer plano, pelo muy corto rapado, chaqueta gris verdosa y vaqueros claros; se inclina hacia delante cerca de la cámara.",
+          "style": "fuerte, chaqueta gris verdosa y vaqueros",
+          "gender": "hombre",
+          "opening": true,
+          "approxAge": 25,
+          "appearances": [
+            {
+              "endS": 6.667,
+              "shot": 1,
+              "startS": 0
+            }
+          ]
+        }
+      ],
+      "respuestaModelo": [
+        {
+          "personId": "protagonista",
+          "requirements": [],
+          "wardrobe": []
+        },
+        {
+          "personId": "sacerdote",
+          "requirements": [],
+          "wardrobe": []
+        },
+        {
+          "personId": "agresor_1",
+          "requirements": [],
+          "wardrobe": [
+            "vestimenta musulmana visible"
+          ]
+        },
+        {
+          "personId": "agresor_2",
+          "requirements": [],
+          "wardrobe": [
+            "vestimenta musulmana visible"
+          ]
+        },
+        {
+          "personId": "agresor_3",
+          "requirements": [],
+          "wardrobe": [
+            "vestimenta musulmana visible"
+          ]
+        }
+      ],
+      "esperado": {
+        "protagonista": {
+          "requisitos": [],
+          "ropa": []
+        },
+        "sacerdote": {
+          "requisitos": [],
+          "ropa": []
+        },
+        "agresor_1": {
+          "requisitos": [],
+          "ropa": [
+            "vestimenta musulmana visible"
+          ]
+        },
+        "agresor_2": {
+          "requisitos": [],
+          "ropa": [
+            "vestimenta musulmana visible"
+          ]
+        },
+        "agresor_3": {
+          "requisitos": [],
+          "ropa": [
+            "vestimenta musulmana visible"
+          ]
+        }
+      }
+    },
+    {
+      "tipo": "personas",
+      "que": "«2 policías alemanes» y «ciclista» son ropa y papel (wardrobe): se ponen en la imagen y no filtran el avatar; nada de la ropa de la referencia (casco rosa)",
+      "estado": "protegido",
+      "videoId": 126,
+      "producto": "ReifenGlanz",
+      "titulo": "Vídeo 9",
+      "notas": [
+        "Quiero que tomes la idea de este video y que repliques la idea al principio comenzando con 2 policías alemanes preguntándole a una ciclista mujer qué es lo que tiene en la bicicleta. La mujer no dice nada y con un botón, le da el botón, coge como un aparato del bolsillo, le da el botón y se encienden las luces de la rueda. Después el segundo clip es sacando el producto de la caja, poniéndoselo en la bicicleta y 3 tomas en diferentes lugares mostrando el producto en funcionamiento de ciclistas usándolo en la carretera, mostrando cómo alumbra las ruedas. El primer clip con la rueda de color verde, el segundo rojo y el tercero amarillo, que sean 3 lugares diferentes. Obviamente el diálogo de los policías tiene que ser en alemán."
+      ],
+      "personas": [
+        {
+          "id": "ciclista",
+          "notes": "Ciclista a la izquierda, de pie junto a su bici, con casco rosa, maillot rosa de manga larga y coleta; de espaldas parcialmente, mirando a los policías.",
+          "style": "atlético, maillot de ciclismo con casco",
+          "gender": "mujer",
+          "opening": true,
+          "approxAge": 30,
+          "appearances": [
+            {
+              "endS": 6.2,
+              "shot": 1,
+              "startS": 0
+            },
+            {
+              "endS": 8.1,
+              "shot": 2,
+              "startS": 6.2
+            }
+          ]
+        },
+        {
+          "id": "policia_1",
+          "notes": "Policía en el centro, de pelo corto y uniforme azul oscuro, de pie con los brazos al frente mirando a la ciclista.",
+          "style": "complexión robusta, uniforme policial azul oscuro",
+          "gender": "hombre",
+          "opening": true,
+          "approxAge": 40,
+          "appearances": [
+            {
+              "endS": 6.2,
+              "shot": 1,
+              "startS": 0
+            }
+          ]
+        },
+        {
+          "id": "policia_2",
+          "notes": "Policía a la derecha, rubio, de pie con uniforme azul oscuro y reloj en la muñeca, con las manos juntas al frente.",
+          "style": "complexión fuerte, uniforme policial azul oscuro",
+          "gender": "hombre",
+          "opening": true,
+          "approxAge": 35,
+          "appearances": [
+            {
+              "endS": 6.2,
+              "shot": 1,
+              "startS": 0
+            }
+          ]
+        }
+      ],
+      "respuestaModelo": [
+        {
+          "personId": "ciclista",
+          "requirements": [],
+          "wardrobe": [
+            "ropa de ciclista"
+          ]
+        },
+        {
+          "personId": "policia_1",
+          "requirements": [],
+          "wardrobe": [
+            "policía alemana uniformada"
+          ]
+        },
+        {
+          "personId": "policia_2",
+          "requirements": [],
+          "wardrobe": [
+            "policía alemana uniformada"
+          ]
+        }
+      ],
+      "notaRespuesta": "La respuesta guardada en producción (desglose v1 del 29/11, antes de 4d90847) copiaba «casco rosa» y «maillot rosa» de la referencia en la ciclista; aquí va la respuesta correcta según las reglas actuales.",
+      "esperado": {
+        "ciclista": {
+          "requisitos": [],
+          "ropa": [
+            "ropa de ciclista"
+          ]
+        },
+        "policia_1": {
+          "requisitos": [],
+          "ropa": [
+            "policía alemana uniformada"
+          ]
+        },
+        "policia_2": {
+          "requisitos": [],
+          "ropa": [
+            "policía alemana uniformada"
+          ]
+        }
+      }
+    },
+    {
+      "tipo": "personas-sin-notas",
+      "que": "Sin indicaciones del dueño no hay requisitos ni ropa obligatoria: nunca se deducen de la referencia (ni se llama a Claude)",
+      "estado": "protegido",
+      "videoId": 109,
+      "personas": [
+        {
+          "id": "hombre-cama",
+          "notes": "Hombre rubio con barba corta, tumbado boca abajo en la cama; protagonista del gancho.",
+          "gender": "hombre",
+          "opening": true,
+          "approxAge": 35,
+          "appearances": [
+            {
+              "endS": 4.7,
+              "shot": 1,
+              "startS": 0
+            }
+          ]
+        },
+        {
+          "id": "mujer-puerta",
+          "notes": "Mujer morena con coleta, maillot lila y culotte negro; entra desde la puerta con el regalo.",
+          "gender": "mujer",
+          "opening": true,
+          "approxAge": 28,
+          "appearances": [
+            {
+              "endS": 4.7,
+              "shot": 1,
+              "startS": 0
+            }
+          ]
+        },
+        {
+          "id": "ciclista-rojo-noche",
+          "notes": "Ciclista de casco rojo y maillot rojo, bici negra.",
+          "gender": "hombre",
+          "opening": false,
+          "approxAge": 35,
+          "appearances": [
+            {
+              "endS": 14.3,
+              "shot": 4,
+              "startS": 11
+            },
+            {
+              "endS": 14.3,
+              "shot": 5,
+              "startS": 12.7
+            }
+          ]
+        },
+        {
+          "id": "ciclista-rojo-calle",
+          "notes": "Ciclista de casco y maillot rojos en la calle empedrada.",
+          "gender": "hombre",
+          "opening": false,
+          "approxAge": 35,
+          "appearances": [
+            {
+              "endS": 15.5,
+              "shot": 6,
+              "startS": 14.3
+            }
+          ]
+        },
+        {
+          "id": "ciclista-verde-calle",
+          "notes": "Ciclista con casco verde y ropa negra.",
+          "gender": "hombre",
+          "opening": false,
+          "approxAge": 35,
+          "appearances": [
+            {
+              "endS": 15.5,
+              "shot": 6,
+              "startS": 14.3
+            }
+          ]
+        },
+        {
+          "id": "ciclista-gris",
+          "notes": "Ciclista con casco blanco, camiseta gris y bici blanca.",
+          "gender": "hombre",
+          "opening": false,
+          "approxAge": 35,
+          "appearances": [
+            {
+              "endS": 17.1,
+              "shot": 7,
+              "startS": 15.5
+            }
+          ]
+        },
+        {
+          "id": "grupo-1",
+          "notes": "Ciclista de camiseta negra y casco oscuro, primero del grupo.",
+          "gender": "hombre",
+          "opening": false,
+          "approxAge": 35,
+          "appearances": [
+            {
+              "endS": 19.1,
+              "shot": 8,
+              "startS": 17.1
+            }
+          ]
+        },
+        {
+          "id": "grupo-2",
+          "notes": "Ciclista con casco blanco y maillot claro, en el centro.",
+          "gender": "mujer",
+          "opening": false,
+          "approxAge": 30,
+          "appearances": [
+            {
+              "endS": 19.1,
+              "shot": 8,
+              "startS": 17.1
+            }
+          ]
+        },
+        {
+          "id": "grupo-3",
+          "notes": "Ciclista con casco rojo y maillot rojo, el último del grupo.",
+          "gender": "hombre",
+          "opening": false,
+          "approxAge": 35,
+          "appearances": [
+            {
+              "endS": 19.1,
+              "shot": 8,
+              "startS": 17.1
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}
