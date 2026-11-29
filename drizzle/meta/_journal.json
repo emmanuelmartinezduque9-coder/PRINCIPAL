@@ -512,6 +512,13 @@
       "when": 1795911229039,
       "tag": "0072_alta_url_json",
       "breakpoints": true
+    },
+    {
+      "idx": 73,
+      "version": "7",
+      "when": 1795961761167,
+      "tag": "0073_ejemplos_aprobados",
+      "breakpoints": true
     }
   ]
 }

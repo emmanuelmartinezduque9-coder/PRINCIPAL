@@ -7,6 +7,7 @@ import { Check, Circle, Code2, ImageIcon, Loader2, RotateCcw } from "lucide-reac
 import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
+import { CasosPropuestos } from "@/components/mejoras/casos-propuestos";
 import { AprendizajeSection } from "@/components/mejoras/aprendizaje-view";
 import { PageHeader } from "@/components/shell/page-header";
 import { Button } from "@/components/ui/button";
@@ -349,6 +350,7 @@ export function MejorasPage() {
       </div>
 
       <AprendizajeSection />
+      {data.owner ? <CasosPropuestos /> : null}
 
       {data.corrections.length > 0 ? (
         <section className="flex flex-col gap-3" aria-labelledby="aprendido">

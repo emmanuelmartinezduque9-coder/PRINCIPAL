@@ -7,6 +7,7 @@ import { runStep } from "@/jobs/steps";
 import { textPart } from "@/llm/content";
 import { collectSignals } from "./senales";
 import { productGroups, repairScopes } from "./alcance";
+import { backfillExamples } from "./ejemplos";
 import { prohibitsThirdParty } from "@/lib/mejoras";
 import { learningError } from "./preferencias";
 
@@ -114,5 +115,6 @@ export async function learningSweep(): Promise<void> {
     const batches = await getDb().select().from(schema.batches).where(eq(schema.batches.status, "montado"));
     for (const b of batches) await distill("lote", b.id);
     await repairScopes();
+    await backfillExamples();
   } catch (error) { learningError(error); }
 }
