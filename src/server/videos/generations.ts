@@ -349,7 +349,7 @@ function rowsOf(db: Db | Tx, videoId: number, kind: GenerationKind) {
 function countedRounds(rows: Generation[]): number {
   return rows.filter((row) => SPENT.includes(row.status as GenerationStatus) &&
     !(row.status === "failed" && row.error === BLOCKED) &&
-    !row.rejectReason?.startsWith(SYSTEM_REJECT_PREFIX) && !row.ownerOverride).length;
+    (!row.rejectReason?.startsWith(SYSTEM_REJECT_PREFIX) || row.rejectReason.startsWith(`${SYSTEM_REJECT_PREFIX}personas:`)) && !row.ownerOverride).length;
 }
 
 function nextRound(rows: Generation[], ownerOverride = false): number {

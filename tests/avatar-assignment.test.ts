@@ -3,7 +3,7 @@ import { PgDialect } from "drizzle-orm/pg-core";
 import type { AvatarInfo } from "@/server/avatars";
 const mock = vi.hoisted(() => ({ execute: vi.fn(), library: vi.fn(), find: vi.fn(), inTransaction: false }));
 vi.mock("@/db/client", () => ({ getDb: () => ({ execute: mock.execute, transaction: async (fn: (tx: unknown) => unknown) => { mock.inTransaction = true; try { return await fn({ execute: mock.execute }); } finally { mock.inTransaction = false; } } }) }));
-vi.mock("@/server/avatars", () => ({ activeAvatarSummaries: mock.library, readAvatarImage: async (id: number) => ({ sha256: `hash-${id}`, data: Buffer.from(`face-${id}`), mime: "image/jpeg" }) }));
+vi.mock("@/server/avatars", () => ({ activeAvatarSummaries: mock.library, classifyAvatarRequirements: async (library: unknown[]) => library, readAvatarImage: async (id: number) => ({ sha256: `hash-${id}`, data: Buffer.from(`face-${id}`), mime: "image/jpeg" }) }));
 vi.mock("@/server/videos/pinterest", () => ({ findRealAvatar: mock.find }));
 import { assignPeople } from "@/server/videos/avatar-assignment";
 
@@ -42,6 +42,7 @@ describe("reserva y ampliación de biblioteca con fotos reales", () => {
     expect(queries.some((q) => q.startsWith("update video_analyses"))).toBe(false);
   });
   it("reintentar el mismo desglose reutiliza su reserva sin buscar ni consumir otros retratos", async () => {
+    mock.library.mockResolvedValue([portrait(1), portrait(2)]);
     const assignments = [{ personId: "a", avatarId: 1 }, { personId: "b", avatarId: 2 }];
     mock.execute.mockResolvedValue({ rows: [{ assignments, ids: [], used_at: new Date() }] });
     expect(await assignPeople(context, people, target, ["DE"])).toEqual(assignments);
@@ -102,4 +103,20 @@ describe("reserva y ampliación de biblioteca con fotos reales", () => {
     const assigned = await assignPeople(context, [people[0], crowd], target, ["DE"]);
     expect(assigned).toEqual([{ personId: "a", avatarId: expect.any(Number) }]);
   });
+});
+
+it("una reserva antigua con la misma identidad en dos papeles se repara", async () => {
+  mock.library.mockResolvedValue([portrait(1), portrait(2)]);
+  mock.execute.mockResolvedValue({ rows: [{ assignments: [{ personId: "a", avatarId: 1 }, { personId: "b", avatarId: 1 }], ids: [], used_at: new Date() }] });
+  const result = await assignPeople(context, people.map((p) => ({ ...p, opening: true })), target, ["DE"]);
+  expect(new Set(result.map((p) => p.avatarId)).size).toBe(2);
+});
+
+it("Pinterest falla: nunca relaja un requisito duro ni reutiliza una reserva que lo incumple", async () => {
+  const constrained = people.map((p) => ({ ...p, hardRequirements: ["piel oscura"] }));
+  mock.library.mockResolvedValue([portrait(1), portrait(2)]);
+  mock.execute.mockResolvedValue({ rows: [{ assignments: [{ personId: "a", avatarId: 1 }, { personId: "b", avatarId: 2 }], ids: [], used_at: new Date() }] });
+  mock.find.mockRejectedValue(new Error("No hay foto real que cumpla"));
+  await expect(assignPeople(context, constrained, target, ["DE"])).rejects.toThrow("No hay ningún avatar");
+  expect(mock.find).toHaveBeenCalledWith(expect.objectContaining({ target: expect.objectContaining({ hardRequirements: ["piel oscura"] }) }));
 });

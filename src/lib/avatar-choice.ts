@@ -24,6 +24,7 @@ export interface AngleAudience {
 }
 
 export interface AvatarTarget {
+  hardRequirements?: string[];
   style?: string;
   group: AvatarGroup;
   age: number | null;
@@ -141,6 +142,7 @@ export function pickAvatar(target: AvatarTarget | null, avatars: ChoosableAvatar
     (target.age === null || (a.ageYears === null ? target.age >= ADULT_MIN && target.age <= ADULT_MAX : Math.abs(a.ageYears - target.age) <= AGE_TOLERANCE)));
   // An explicitly incompatible country is not a valid alternative. Untagged legacy portraits remain usable.
   valid = valid.filter((a) => !traits.length || !a.tags.some((t) => ["aleman", "italiano"].includes(t)) || a.tags.some((t) => traits.includes(t)));
+  valid = valid.filter((a) => meetsAvatarRequirements(a, target.hardRequirements ?? []));
   const wanted = styleCategories(target.style ?? "");
   const fit = (a: ChoosableAvatar) => styleCategories([...a.tags, a.description ?? ""].join(" ")).filter((term) => wanted.includes(term)).length;
   const bestFit = Math.max(0, ...valid.map(fit));
@@ -169,4 +171,14 @@ export function closestAvatarNames(target: AvatarTarget | null, avatars: Choosab
     .sort((a, b) => sameGroup(a) - sameGroup(b) || gap(a) - gap(b) || byNumber(a, b))
     .slice(0, limit)
     .map((avatar) => avatar.name);
+}
+
+/** Exact, versioned evidence tags: absence is never treated as compliance. */
+export function requirementTag(requirement: string, matches = true): string {
+  let hash = 2166136261;
+  for (const ch of fold(requirement).trim()) hash = Math.imul(hash ^ ch.charCodeAt(0), 16777619);
+  return `visible_v1_${(hash >>> 0).toString(16)}_${matches ? "yes" : "no"}`;
+}
+export function meetsAvatarRequirements(avatar: Pick<ChoosableAvatar, "tags">, requirements: string[]): boolean {
+  return requirements.every((requirement) => avatar.tags.includes(requirementTag(requirement)));
 }

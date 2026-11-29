@@ -64,3 +64,17 @@ describe("personas y numeración real del manifiesto", () => {
     expect(imageManifest(video, { ...refs, people: people.map((p) => ({ ...p, opening: false })) }).some((i) => i.role === "avatar")).toBe(false);
   });
 });
+
+it("dos personas en apertura: cada cara y pelo vienen de su imagen y ninguna de image 1", () => {
+  const opening = people.map((p) => ({ ...p, opening: true, hardRequirements: p.id === "conductora" ? ["piel oscura"] : [] }));
+  const manifest = imageManifest(video, { ...refs, people: opening, approvedMethod: true, pinterest: ["room", "realism"] });
+  const prompt = openingPeoplePrompt(manifest, opening);
+  for (const p of opening) {
+    const tag = manifest.find((m) => m.person?.id === p.id)!.tag;
+    expect(prompt).toContain(`${p.id}: ${tag}`);
+    expect(prompt).toContain(`Face, hair and identity come exclusively from ${tag}`);
+  }
+  expect(prompt).toContain("No face, hair or identity from the reference image 1 may appear");
+  expect(prompt).toContain("Mandatory visible requirements: piel oscura");
+  expect(() => openingPeoplePrompt(manifest.filter((m) => m.role !== "avatar"), opening)).toThrow("Falta un avatar real");
+});

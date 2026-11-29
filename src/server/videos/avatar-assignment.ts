@@ -1,8 +1,8 @@
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { avatarTarget, pickAvatar, type AvatarTarget, type AvatarUsage, type ChoosableAvatar } from "@/lib/avatar-choice";
+import { avatarTarget, pickAvatar, meetsAvatarRequirements, type AvatarTarget, type AvatarUsage, type ChoosableAvatar } from "@/lib/avatar-choice";
 import type { AutoPersonAvatar, ReferencePerson } from "@/lib/video-people";
-import { activeAvatarSummaries, readAvatarImage } from "@/server/avatars";
+import { classifyAvatarRequirements, activeAvatarSummaries, readAvatarImage } from "@/server/avatars";
 import { findRealAvatar } from "@/server/videos/pinterest";
 
 export interface AssignmentContext { audienceStyle?: string; videoId: number; analysisId: number; productId: number; userId: number; batchId: number | null; fixedPrimaryId?: number | null; preserveOpening?: boolean }
@@ -29,19 +29,22 @@ export async function assignPeople(context: AssignmentContext, people: Reference
   type State = Awaited<ReturnType<typeof readState>>;
   function choose({ saved, rows, usage }: State, library: ChoosableAvatar[], relaxed = false) {
     const required = people.filter((p) => !context.preserveOpening || !p.opening);
-    if (saved?.length === required.length && required.every((p) => saved.some((a) => a.personId === p.id))) return { assignments: saved };
+    if (saved?.length === required.length && new Set(saved.map((a) => a.avatarId)).size === saved.length && required.every((p) => saved.some((a) => a.personId === p.id && library.some((v) => v.id === a.avatarId && meetsAvatarRequirements(v, p.hardRequirements ?? []))))) return { assignments: saved };
     const assignments: AutoPersonAvatar[] = [];
     for (const [index, person] of people.entries()) {
       if (context.preserveOpening && person.opening) continue;
-      if (index === 0 && context.fixedPrimaryId) {
+      if (index === 0 && context.fixedPrimaryId && library.some((a) => a.id === context.fixedPrimaryId && meetsAvatarRequirements(a, person.hardRequirements ?? []))) {
         assignments.push({ personId: person.id, avatarId: context.fixedPrimaryId });
         continue;
       }
-      const baseTarget = index === 0 ? principal : avatarTarget({ texts: [], personaRef: { ...person, present: true }, angleAudience: null, audienceStyle: context.audienceStyle });
-      const target = baseTarget ? { ...baseTarget, style: [baseTarget.style, context.audienceStyle, person.style].filter(Boolean).join("; ") || undefined } : null;
+      const baseTarget = index === 0 && people.length === 1 && principal ? principal : avatarTarget({ texts: [], personaRef: { ...person, present: true }, angleAudience: null, audienceStyle: context.audienceStyle });
+      const target = baseTarget ? { ...baseTarget, hardRequirements: person.hardRequirements ?? (index === 0 ? principal?.hardRequirements : undefined), style: [baseTarget.style, context.audienceStyle, person.style].filter(Boolean).join("; ") || undefined } : null;
       // Gente de fondo o sin sexo/edad claros (clientes borrosos, transeúntes): no lleva avatar propio y
       // nunca tumba el desglose (lote 14 del 28/11 se quedó parado por esto).
-      if (!target) continue;
+      if (!target) {
+        if (person.opening || person.hardRequirements?.length) throw new Error(`Falta un objetivo de avatar para ${person.id}; no se conserva su cara original.`);
+        continue;
+      }
       const last = rows.find((r) => r.product_id === context.productId && r.ids.length)?.ids ?? [];
       // Sin Pinterest disponible (relaxed) solo se evita repetir dentro del mismo vídeo: mejor un avatar
       // poco usado de la biblioteca que parar el desglose y el lote.
@@ -58,7 +61,8 @@ export async function assignPeople(context: AssignmentContext, people: Reference
   let relaxed = false;
   for (let attempt = 0; ; attempt++) {
     if (attempt >= 3) relaxed = true;
-    const library = await activeAvatarSummaries();
+    const requirements = [...new Set(people.flatMap((p) => p.hardRequirements ?? []))];
+    const library = await classifyAvatarRequirements(await activeAvatarSummaries(), requirements, context);
     let selection = choose(await readState(db), library, relaxed);
     if (selection.assignments) {
       // Only SQL and in-memory selection while holding the connection/lock. Another

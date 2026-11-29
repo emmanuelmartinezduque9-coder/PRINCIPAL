@@ -1,3 +1,4 @@
+import { requirementTag } from "@/lib/avatar-choice";
 import { batchPaused, ownerRedoPending } from "@/server/videos/batch-pause";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
 import { styleTerms } from "@/lib/avatar-choice";
@@ -1567,7 +1568,7 @@ export async function findRealAvatar(input: {
   const country = input.countries.some((c) => ["DE", "AT", "CH"].includes(c)) ? "deutsche German" : input.countries.join(" ");
   const search = deps.search ?? (await import("@/server/pinterest-searches")).searchPins;
   const fetchImage = deps.fetchImage ?? fetchBytes;
-  const query = `${country} ${sex} ${input.target.age ?? 30}${input.target.style ? " " + input.target.style : ""} selfie iphone candid portrait`;
+  const query = `${country} ${sex} ${input.target.age ?? 30}${input.target.style ? " " + input.target.style : ""}${input.target.hardRequirements?.length ? " " + input.target.hardRequirements.join("; ") : ""} selfie iphone candid portrait`;
   const state = await search(query, { now: deps.now });
   if (state.status !== "ready") throw new Error(`Pinterest avatar: ${state.status}; se reintentará la búsqueda real.`);
   const shown: Array<{ candidate: PinCandidate; jpeg: Buffer }> = [];
@@ -1582,18 +1583,18 @@ export async function findRealAvatar(input: {
   const answer = await (deps.gateway ?? getGateway()).call({
     tier: "medium", stepKey: input.key, userId: input.userId, productId: input.productId,
     rules: [], maxTokens: 2000,
-    instructions: "Elige UNA foto REAL de una sola persona, vertical, orgánica, cotidiana de iPhone, con cara reconocible. Rechaza IA, ilustraciones, montajes, catálogo, filtros de belleza, texto y marcas de agua. Rechaza también cualquier persona con la misma cara que los retratos excluidos, aunque sea otra foto. Debe encajar en estilo, complexión y ropa del público y de la referencia pedidos (deportistas en forma con ropa técnica si corresponde), además de sexo y edad aproximada pedidos, y ser una referencia visual adecuada para el mercado indicado; no afirmes nacionalidad por la cara. Devuelve n=0 si ninguna vale. Describe rasgos y edad observados.",
+    instructions: "Elige UNA foto REAL de una sola persona, vertical, orgánica, cotidiana de iPhone, con cara reconocible. Rechaza IA, ilustraciones, montajes, catálogo, filtros de belleza, texto y marcas de agua. Rechaza también cualquier persona con la misma cara que los retratos excluidos, aunque sea otra foto. Debe encajar en estilo, complexión y ropa del público y de la referencia pedidos (deportistas en forma con ropa técnica si corresponde), además de sexo y edad aproximada pedidos, y ser una referencia visual adecuada para el mercado indicado; no afirmes nacionalidad por la cara. Devuelve n=0 si ninguna vale. Describe rasgos y edad observados. Cada requisito obligatorio de la consulta se cumple o se descarta la foto (n=0); no basta parecido. Comprueba SOLO rasgos observables, nunca infieras etnia ni creencias: la representación musulmana exige vestimenta visible. Devuelve requirementsMet=true únicamente si todos se ven claramente.",
     content: [...(input.excludedPortraits ?? []).slice(-24).flatMap((p) => [textPart("Persona EXCLUIDA: no elegir esta misma cara en otra foto."), imagePart(p.data, p.mime as "image/jpeg")]), textPart(`Buscamos ${query}; edad ±12 años. Países del producto: ${input.countries.join(", ")}.`),
       ...shown.flatMap((s, i) => [textPart(`Foto ${i + 1}`), imagePart(s.jpeg, "image/jpeg")])],
-    schema: z.object({ n: z.number().int().min(0), age: z.number().int().min(0).max(120), description: z.string() }),
+    schema: z.object({ n: z.number().int().min(0), age: z.number().int().min(0).max(120), description: z.string(), requirementsMet: z.boolean().optional() }),
   });
   const pick = answer.data!;
   const chosen = shown[pick.n - 1];
-  if (!chosen || (input.target.age !== null && Math.abs(pick.age - input.target.age) > 12)) throw new Error("Ningún retrato real encaja en Pinterest.");
+  if (!chosen || (input.target.hardRequirements?.length && pick.requirementsMet !== true) || (input.target.age !== null && Math.abs(pick.age - input.target.age) > 12)) throw new Error("Ningún retrato real encaja en Pinterest.");
   const hash = sha256(chosen.jpeg);
   const { avatar } = await storeRealAvatar(input.userId, chosen.jpeg, {
     name: `Pinterest ${hash.slice(0, 16)}`, group: input.target.group, ageYears: pick.age,
-    tags: [...countryTraits(input.countries), ...input.countries.map((c) => c.toLowerCase()), "pinterest", "foto_real", ...(input.target.style ? styleTerms(input.target.style).slice(0, 20).map((s) => s.slice(0, 30)) : [])],
+    tags: [...new Set([...(input.target.hardRequirements ?? []).map((r) => requirementTag(r)), ...countryTraits(input.countries), ...input.countries.map((c) => c.toLowerCase()), "pinterest", "foto_real", ...(input.target.style ? styleTerms(input.target.style).map((s) => s.slice(0, 30)) : [])])].slice(0, 20),
     description: `${pick.description}. Pinterest: ${chosen.candidate.imageUrl}`.slice(0, 500),
   });
   return avatar;

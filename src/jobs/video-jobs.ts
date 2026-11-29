@@ -72,7 +72,8 @@ defineJob<{ generationId: number }>(
     if (typeof generationId !== "number") throw new StepFailedError("Datos del trabajo no válidos.");
     await finalizeGeneration(generationId);
     // Paso del efecto del producto (si hace falta) y su comprobación, antes de que siga el vídeo.
-    await afterFrameDone(generationId);
+    const { checkFramePeople } = await import("@/server/videos/frame-people-check");
+    if (await checkFramePeople(generationId)) await afterFrameDone(generationId);
     // El vídeo (o su lote) sigue sin esperar al seguimiento.
     await kickVideoOfGeneration(generationId);
   },

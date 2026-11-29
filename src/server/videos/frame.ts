@@ -191,6 +191,8 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
       };
     }
   }
+  const { ensureAutomaticCast } = await import("@/server/videos/frame-cast");
+  await ensureAutomaticCast(user, video);
   const refs = await manifestRefsFor(user, video);
   // Cada sitio de la referencia busca sus propias fotos (regla del 24/11/2026, `tramos.ts`).
   const tramo = 0;

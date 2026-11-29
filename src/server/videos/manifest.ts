@@ -351,8 +351,9 @@ export function openingPeoplePrompt(manifest: ManifestItem[], people: ReferenceP
   const opening = people.filter((p) => p.opening);
   return ` Opening cast (authoritative): ${opening.length ? opening.map((p) => {
     const item = manifest.find((m) => m.person?.id === p.id) ?? manifest.find((m) => m.role === "avatar" && m.source.kind === "photo");
-    return `${p.id}: ${item?.tag ?? "the composition reference"} (${p.notes})`;
-  }).join("; ") : "no people"}. Only these people appear in the initial image. Do not include later entrants. Keep their faces distinct.`;
+    if (!item) throw new Error(`Falta un avatar real para la persona ${p.id}; no se copia la cara de la referencia.`);
+    return `${p.id}: ${item.tag}; replace the person at this source position/role: ${p.notes} (source notes locate the person only; do not copy the described appearance). Face, hair and identity come exclusively from ${item.tag}, never from image 1.${p.hardRequirements?.length ? ` Mandatory visible requirements: ${p.hardRequirements.join("; ")}.` : ""}`;
+  }).join("; ") : "no people"}. Only these people appear in the initial image. Do not include later entrants. Keep their faces distinct. From image 1 keep ONLY composition, framing, pose, action and type of location. Replace EVERY visible person with their assigned real avatar. No face, hair or identity from the reference image 1 may appear. Never invent a face or use people from background photos. This identity assignment overrides any earlier instruction to replicate image 1 exactly.`;
 }
 
 export function importedPeoplePrompt(people: ReferencePerson[] = []): string {

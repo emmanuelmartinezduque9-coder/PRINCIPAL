@@ -202,7 +202,7 @@ export function stageOf(
   // Un bloqueo del filtro de Higgsfield no es una ronda gastada: lo devuelve y tiene sus propios reintentos.
   // Tampoco un rechazo que hizo la aplicación para aplicar una corrección.
   const spent = gens.filter(
-    (g) => SPENT.includes(g.status) && !(g.status === "failed" && g.error === BLOCKED) && !g.rejectReason?.startsWith(SYSTEM_REJECT_PREFIX) && !g.ownerOverride,
+    (g) => SPENT.includes(g.status) && !(g.status === "failed" && g.error === BLOCKED) && (!g.rejectReason?.startsWith(SYSTEM_REJECT_PREFIX) || g.rejectReason.startsWith(`${SYSTEM_REJECT_PREFIX}personas:`)) && !g.ownerOverride,
   ).length;
   const roundsLeft = spent < 1 + MAX_REGENERATIONS;
   if (last.status === "done" && !last.rejectReason) return "done";
@@ -1029,7 +1029,7 @@ async function maxedOnlyByBlocks(pause: NonNullable<Batch["pause"]>): Promise<bo
         eq(schema.generations.ownerOverride, false),
         inArray(schema.generations.status, SPENT),
         sql`not (${schema.generations.status} = 'failed' and ${schema.generations.error} is not distinct from ${BLOCKED})`,
-        sql`coalesce(${schema.generations.rejectReason}, '') not like ${SYSTEM_REJECT_PREFIX + "%"}`,
+        sql`(coalesce(${schema.generations.rejectReason}, '') not like ${SYSTEM_REJECT_PREFIX + "%"} or ${schema.generations.rejectReason} like ${SYSTEM_REJECT_PREFIX + "personas:%"})`,
       ),
     );
   return (row?.n ?? 0) < 1 + MAX_REGENERATIONS;

@@ -283,3 +283,31 @@ export async function updateAvatar(user: AuthUser, avatarId: number, input: Avat
     throw error;
   }
 }
+
+/** Persist only observable visual evidence, never infer a person's ethnicity or beliefs. */
+export async function classifyAvatarRequirements<T extends AvatarSummary>(library: T[], requirements: string[], context: { userId: number; productId: number }, gateway?: import("@/llm/gateway").LlmGateway): Promise<T[]> {
+  if (!requirements.length) return library;
+  const { requirementTag } = await import("@/lib/avatar-choice");
+  const { getGateway } = await import("@/llm/gateway");
+  const { imagePart, textPart } = await import("@/llm/content");
+  const { z } = await import("zod");
+  const result: T[] = [];
+  for (const avatar of library) {
+    const missing = requirements.filter((r) => !avatar.tags.includes(requirementTag(r)) && !avatar.tags.includes(requirementTag(r, false)));
+    if (!missing.length) { result.push(avatar); continue; }
+    const image = await readAvatarImage(avatar.id);
+    const answer = await (gateway ?? getGateway()).call({
+      tier: "small", stepKey: `avatar-visible-v1:${image.sha256}:${missing.map((r) => requirementTag(r)).sort().join(":")}`,
+      ...context, rules: [], maxTokens: 1800,
+      instructions: "Comprueba SOLO requisitos visuales observables en esta foto real: tono de piel, pelo, ropa, accesorios. No infieras etnia, nacionalidad ni creencias religiosas. Una petición de representación musulmana se comprueba como vestimenta musulmana visible, nunca como religión de la persona. matches=false si no se ve claramente o hay duda. Devuelve exactamente una entrada por requisito solicitado, conservando su texto literal.",
+      content: [textPart(JSON.stringify(missing)), imagePart(image.data, image.mime as "image/jpeg")],
+      schema: z.object({ evidence: z.array(z.object({ requirement: z.string(), matches: z.boolean() })) }),
+    });
+    const evidence = answer.data?.evidence;
+    if (!evidence || evidence.length !== missing.length || new Set(evidence.map((e) => e.requirement)).size !== missing.length || missing.some((r) => !evidence.some((e) => e.requirement === r))) throw new Error("Clasificación visual incompleta del avatar.");
+    const tags = evidence.map((e) => requirementTag(e.requirement, e.matches));
+    await getDb().update(schema.avatars).set({ tags: sql`array(select distinct unnest(${schema.avatars.tags} || ${tags}::text[]))`, updatedAt: new Date() }).where(eq(schema.avatars.id, avatar.id));
+    result.push({ ...avatar, tags: [...avatar.tags, ...tags] });
+  }
+  return result;
+}

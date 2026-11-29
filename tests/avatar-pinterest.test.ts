@@ -41,3 +41,16 @@ it("lleva estilo de público y referencia a Pinterest, visión y etiquetas guard
   expect(JSON.stringify(call.mock.calls[0][0].content)).toContain(style);
   expect(mock.store.mock.calls[0][2].tags).toContain("deportista");
 });
+
+it("los requisitos de la nota son obligatorios al buscar y aprobar la foto real", async () => {
+  const search = vi.fn().mockResolvedValue({ status: "ready", candidates: [candidate] });
+  const call = vi.fn().mockResolvedValue({ data: { n: 1, age: 25, description: "Retrato", requirementsMet: false } });
+  const constrained = { ...input, target: { ...input.target, hardRequirements: ["piel oscura"] } };
+  await expect(findRealAvatar(constrained, { search, fetchImage: async () => photo, gateway: { call } as unknown as LlmGateway })).rejects.toThrow("Ningún retrato real");
+  expect(search.mock.calls[0][0]).toContain("piel oscura");
+  expect(mock.store).not.toHaveBeenCalled();
+  call.mockResolvedValue({ data: { n: 1, age: 25, description: "Piel oscura", requirementsMet: true } });
+  await findRealAvatar(constrained, { search, fetchImage: async () => photo, gateway: { call } as unknown as LlmGateway });
+  const { requirementTag } = await import("@/lib/avatar-choice");
+  expect(mock.store.mock.calls[0][2].tags).toContain(requirementTag("piel oscura"));
+});
