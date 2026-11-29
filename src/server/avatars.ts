@@ -306,7 +306,7 @@ export async function classifyAvatarRequirements<T extends AvatarSummary>(librar
     const evidence = answer.data?.evidence;
     if (!evidence || evidence.length !== missing.length || new Set(evidence.map((e) => e.requirement)).size !== missing.length || missing.some((r) => !evidence.some((e) => e.requirement === r))) throw new Error("Clasificación visual incompleta del avatar.");
     const tags = evidence.map((e) => requirementTag(e.requirement, e.matches));
-    await getDb().update(schema.avatars).set({ tags: sql`array(select distinct unnest(${schema.avatars.tags} || ${tags}::text[]))`, updatedAt: new Date() }).where(eq(schema.avatars.id, avatar.id));
+    await getDb().update(schema.avatars).set({ tags: [...new Set([...avatar.tags, ...tags])], updatedAt: new Date() }).where(eq(schema.avatars.id, avatar.id));
     result.push({ ...avatar, tags: [...avatar.tags, ...tags] });
   }
   return result;
