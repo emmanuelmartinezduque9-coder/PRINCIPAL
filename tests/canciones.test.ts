@@ -119,6 +119,7 @@ it("conserva los informes y avisa si la verificación falla", async () => {
 
 it.each([
   { timing: [{ atMs: 1, text: "inicio" }] },
+  { timing: [{ atMs: 2999, text: "intro demasiado corta" }] },
   { timing: [{ atMs: 0, text: "inicio" }, { atMs: 2999, text: "cerca" }] },
   { timing: [{ atMs: 0, text: "inicio" }, { atMs: 20000, text: "final" }] },
 ])("rechaza tiempos inválidos antes de llamar al proveedor: %j", async ({ timing }) => {
@@ -136,4 +137,16 @@ it("junta las secciones a menos de 3 s, empieza en 0 y no deja nada fuera de la 
 it("acepta una canción sin título de la web musical (le pone uno)", async () => {
   const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({ ...musical, title: null }, { status: 201 }));
   expect((await composeSong({ ...composition, language: "de", durationSeconds: 20 }, fetcher)).title).toBe("Canción personalizada");
+});
+
+it("la primera frase conserva la intro de la referencia y cada sección cae en el inicio de su frase (vídeo 88)", async () => {
+  const { normalizeTiming, anchorTiming, referenceAnchors } = await import("@/server/videos/canciones");
+  const transcript = { idioma: "es", texto: "", frases: [{ desde: 0, hasta: 9.98, texto: "José Luis, esta canción es para ti" }, { desde: 9.98, hasta: 18.5, texto: "Por ser mi hermano" }, { desde: 19.34, hasta: 21.6, texto: "Cada paso" }],
+    words: [{ word: "José", startMs: 3580, endMs: 4900 }, { word: "Por", startMs: 9980, endMs: 11000 }, { word: "Cada", startMs: 19300, endMs: 19900 }] };
+  const anchors = referenceAnchors(transcript);
+  expect(anchors).toEqual([3580, 9980, 19300]);
+  const llm = [{ atMs: 0, text: "[Chorus]\nJonas, dieses Lied gehört dir" }, { atMs: 9000, text: "[Verse]\nVom Bolzplatz" }, { atMs: 18000, text: "[Outro]\nJeden Weg" }];
+  expect(normalizeTiming(anchorTiming(llm, anchors), 21900)).toEqual([
+    { atMs: 3580, text: "[Chorus]\nJonas, dieses Lied gehört dir" }, { atMs: 9980, text: "[Verse]\nVom Bolzplatz" }, { atMs: 19300, text: "[Outro]\nJeden Weg" },
+  ]);
 });
