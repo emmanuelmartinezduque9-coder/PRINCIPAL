@@ -278,3 +278,4 @@ describe("desconectar", () => {
     expect((await credentialStatus(ana.id, "higgsfield")).connected).toBe(false);
   });
 });
+
