@@ -235,3 +235,35 @@ export function changeStage(title: string): "imagen" | "clip" | "montaje" {
 export function provingFiles(files: string[]): string[] {
   return files.filter((f) => /^tests\/.+\.test\.tsx?$/.test(f) || /^casos-aprobados\/.+\.json$/.test(f) || /^montador\/test_.+\.py$/.test(f));
 }
+
+// ───────────────────────── Correcciones del dueño ─────────────────────────
+
+/**
+ * Motivos de rechazo o de cambio que NO escribió el dueño aunque no lleven «Corrección automática:» (casos reales de
+ * los lotes 15 y 17, 29/11/2026): repeticiones lanzadas por un chat, bloqueos de Higgsfield, el plan de la tarjeta,
+ * lo que «no cuenta» y los arreglos del montaje que pide la comprobación.
+ */
+const SYSTEM_REASONS = [
+  /^Corrección automática:(?! del dueño:)/,
+  /^Plan de la tarjeta:/,
+  /^Rehacer (con las mismas indicaciones|tras )/,
+  /^Higgsfield bloqueó/,
+  /^Corrige solo montaje:/,
+  /\(no cuenta\)/,
+];
+
+/** `true` si el texto es una corrección escrita por el dueño (o dictada por él), no por el sistema. */
+export function isOwnerText(text: string | null | undefined): boolean {
+  const t = (text ?? "").replace(/^Cambio pedido en el montaje:\s*/, "").trim();
+  return t.length > 0 && !SYSTEM_REASONS.some((re) => re.test(t));
+}
+
+/** Un fragmento del prompt alrededor de `needle` (para enseñar dónde se aplicó), o `null` si no está. */
+export function promptSnippet(prompt: string | null | undefined, needle: string, around = 90): string | null {
+  if (!prompt || !needle.trim()) return null;
+  const at = prompt.indexOf(needle.trim());
+  if (at < 0) return null;
+  const start = Math.max(0, at - around);
+  const end = Math.min(prompt.length, at + needle.trim().length + around);
+  return `${start > 0 ? "…" : ""}${prompt.slice(start, end).replace(/\s+/g, " ").trim()}${end < prompt.length ? "…" : ""}`;
+}

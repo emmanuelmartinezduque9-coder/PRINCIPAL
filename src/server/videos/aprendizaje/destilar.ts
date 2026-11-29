@@ -10,6 +10,7 @@ import { productGroups, repairScopes } from "./alcance";
 import { backfillExamples } from "./ejemplos";
 import { prohibitsThirdParty } from "@/lib/mejoras";
 import { learningError } from "./preferencias";
+import { learnFromCorrections } from "./correccion";
 
 const stage = z.enum(["desglose", "imagen", "pinterest", "clip", "rotulos", "doblaje", "montaje", "variante", "cancion", "avatar"]);
 export const distillationSchema = z.object({
@@ -106,14 +107,16 @@ export async function distill(trigger: "lote" | "diario", batchId?: number, deps
   } catch (error) { learningError(error); }
 }
 
-export async function learningSweep(): Promise<void> {
+export async function learningSweep(deps: { gateway?: LlmGateway } = {}): Promise<void> {
   try {
     // La primera vez recoge toda la historia; después, solo lo tocado en los últimos 3 días (las acciones ya capturan al
     // momento y el destilado diario vuelve a recorrerlo todo).
     const [any] = await getDb().select({ id: schema.learningSignals.id }).from(schema.learningSignals).limit(1);
     await collectSignals(any ? { since: new Date(Date.now() - 3 * 24 * 3600 * 1000) } : {});
+    // Cada corrección suya se aprende al momento (orden de Emmanuel, 29/11/2026), no al cerrar el lote.
+    await learnFromCorrections(deps);
     const batches = await getDb().select().from(schema.batches).where(eq(schema.batches.status, "montado"));
-    for (const b of batches) await distill("lote", b.id);
+    for (const b of batches) await distill("lote", b.id, deps);
     await repairScopes();
     await backfillExamples();
   } catch (error) { learningError(error); }

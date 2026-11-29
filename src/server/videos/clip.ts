@@ -20,7 +20,7 @@ import { ensureMedia } from "@/server/higgsfield";
 import { HttpError } from "@/server/http";
 import { readAvatarImage } from "@/server/avatars";
 import { readProductPhoto } from "@/server/photos";
-import { christmasTvSeen, readPinterestImage, readyPinterestRefs, requirePinterestRefs, ownerEnvironmentParagraph } from "@/server/videos/pinterest";
+import { christmasTvSeen, correctionsPrompt, OWNER_CORRECTION_PREFIX, ownerCorrections, readPinterestImage, readyPinterestRefs, requirePinterestRefs, ownerEnvironmentParagraph } from "@/server/videos/pinterest";
 import { resolveClipModel, SEEDANCE, sourceProblem, wanDurationSeconds, type ClipModel } from "@/lib/clip-models";
 import { getProductFor } from "@/server/products";
 import { listReferences } from "@/server/videos/referencias";
@@ -251,9 +251,13 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   const [lastClip] = await getDb().select({ reason: schema.generations.rejectReason }).from(schema.generations)
     .where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.kind, "clip")))
     .orderBy(desc(schema.generations.id)).limit(1);
-  // La corrección del dueño manda: no se le miran las frases (sí los números).
-  const correction = lastClip?.reason ? `Owner correction for this new clip: ${lastClip.reason}` : "";
+  // Las correcciones del dueño mandan: no se les miran las frases (sí los números). TODAS las que dio a este clip,
+  // en orden, no solo la última (orden de Emmanuel, 29/11/2026); si el último intento lo corrigió el sistema, esa
+  // corrección también va, como siempre.
+  const owned = await ownerCorrections(video.id, "clip");
+  const correction = correctionsPrompt(owned, "clip");
   if (correction) paragraphs.push(correction);
+  if (lastClip?.reason && !owned.includes(lastClip.reason.trim()) && !lastClip.reason.startsWith(OWNER_CORRECTION_PREFIX)) paragraphs.push(`Correction for this new clip: ${lastClip.reason}`);
   const settingPrompt = paragraphs.length ? `\n\n${paragraphs.join("\n\n")}` : "";
   if (manifest.some((item) => item.source.kind === "avatar_pending")) throw new HttpError(409, NO_AUTO_AVATAR);
   // Correcciones aprendidas de los reportes («Mejoras», `src/server/videos/mejoras/`): van literales al final.

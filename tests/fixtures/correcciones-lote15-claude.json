@@ -1,0 +1,37 @@
+[
+ {
+  "video": "113",
+  "text": "salen dos putas manos y no cambiaste el puto fondo",
+  "respuesta": "{\"aplicable\":true,\"motivo\":\"La corrección señala dos fallos de ejecución que pueden repetirse en cualquier vídeo: aparecen manos de más y no se cambió el fondo de la referencia. No indica nada sobre quién o qué debe salir en este vídeo concreto.\",\"topic\":\"manos-de-mas-y-fondo-referencia\",\"stages\":[\"imagen\"],\"directive\":\"No generar manos ni dedos de más o deformes: cada persona debe tener el número correcto de manos y dedos. Cambiar el fondo y las personas de la imagen de referencia, sin conservar los de la referencia.\",\"directiveEn\":\"Do not generate extra or deformed hands or fingers: every person must have the correct number of hands and fingers. Replace the background and the people from the reference image; do not keep those of the reference.\",\"refuerza\":null}"
+ },
+ {
+  "video": "123",
+  "text": "se ve asquerosamente falso",
+  "respuesta": "{\n  \"aplicable\": true,\n  \"motivo\": \"El fallo es de ejecución: la imagen se ve falsa o hecha con IA, algo que puede repetirse en cualquier vídeo del producto. No describe qué debe aparecer en esta escena concreta.\",\n  \"topic\": \"aspecto-falso\",\n  \"stages\": [\"imagen\", \"clip\"],\n  \"directive\": \"Las imágenes y los clips deben tener un aspecto realista y natural, sin apariencia falsa ni de generación por IA.\",\n  \"directiveEn\": \"Images and clips must look realistic and natural, with no fake or AI-generated appearance.\",\n  \"refuerza\": null\n}"
+ },
+ {
+  "video": "116",
+  "text": "no es lo que pedi",
+  "respuesta": "{\"aplicable\":false,\"motivo\":\"La corrección solo dice que no es lo que pidió, sin indicar qué fallo de ejecución hay que corregir, así que no se puede convertir en una instrucción general para los vídeos de este producto.\",\"topic\":\"no-es-lo-pedido\",\"stages\":[],\"directive\":\"\",\"directiveEn\":\"\",\"refuerza\":null}"
+ },
+ {
+  "video": "122",
+  "text": "te pedi que las 3 personas que estan paradas fueran musulmanes",
+  "respuesta": "{\"aplicable\": false, \"motivo\": \"La corrección dice quién debe aparecer en esa toma (religión de las personas paradas), lo que pedía la tarjeta de ese vídeo. No describe un fallo de ejecución que pueda repetirse en cualquier vídeo, así que no se aprende.\", \"topic\": \"personas-religion-escena\", \"stages\": [], \"directive\": \"\", \"directiveEn\": \"\", \"refuerza\": null}"
+ },
+ {
+  "video": "123",
+  "text": "no generes esta puta imagen ni la adjuntes",
+  "respuesta": "{\"aplicable\": false, \"motivo\": \"La corrección solo dice que no se genere la imagen, sin indicar qué fallo de ejecución hay que evitar, así que no es una instrucción general reutilizable.\", \"topic\": \"rechazo-sin-detalle\", \"stages\": [], \"directive\": \"\", \"directiveEn\": \"\", \"refuerza\": null}"
+ },
+ {
+  "video": "115",
+  "text": "cambia los putos avatares y fondo",
+  "respuesta": "{\"aplicable\":true,\"motivo\":\"La corrección señala un fallo de ejecución: los avatares y el fondo de la referencia no se cambiaron. Puede repetirse en cualquier vídeo del producto, así que se convierte en una instrucción general para la fase de imagen.\",\"topic\":\"avatares-y-fondo\",\"stages\":[\"imagen\"],\"directive\":\"Cambiar las personas y el fondo de la imagen de referencia; no conservar los avatares ni el fondo originales de la referencia.\",\"directiveEn\":\"Replace the people and the background of the reference image; do not keep the reference's original avatars or background.\",\"refuerza\":null}"
+ },
+ {
+  "video": "115",
+  "text": "cambia correctamente los avatares y el fondo",
+  "respuesta": "{\"aplicable\": true, \"motivo\": \"Es un fallo de ejecución: no se cambiaron los avatares ni el fondo de la imagen de referencia, algo que puede repetirse en cualquier vídeo del producto.\", \"topic\": \"avatares-y-fondo-referencia\", \"stages\": [\"imagen\"], \"directive\": \"Al generar la imagen, cambiar los avatares (personas) y el fondo de la imagen de referencia; no conservar los avatares ni el fondo originales.\", \"directiveEn\": \"When generating the image, replace the avatars (people) and the background of the reference image; do not keep the original avatars or background.\", \"refuerza\": null}"
+ }
+]

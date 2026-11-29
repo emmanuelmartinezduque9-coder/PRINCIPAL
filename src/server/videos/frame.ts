@@ -22,7 +22,7 @@ import {
 import { analysisImageManifest, assembleFramePrompt, resolveFrameCitations } from "@/server/videos/frame-manifest";
 import { imageManifest, type ManifestItem } from "@/server/videos/manifest";
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
-import { addApprovedToBank, approvedFramePrompt, christmasTvSeen, hasManualEnvironment, lastOwnerRejection, readPinterestImage, requirePinterestRefs } from "@/server/videos/pinterest";
+import { addApprovedToBank, approvedFramePrompt, christmasTvSeen, correctionsPrompt, hasManualEnvironment, lastSystemReason, ownerCorrections, readPinterestImage, requirePinterestRefs } from "@/server/videos/pinterest";
 import { NO_FLOATING_LOGOS } from "@/server/videos/localization";
 import { checkFramePrompt, checkImagePrompt, PROMPT_ERROR } from "@/server/videos/prompt-check";
 import {
@@ -226,8 +226,10 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
   // bloqueara los clips. Toda imagen inicial lo prohíbe, escriba lo que escriba el desglose.
   const core = `${written}${tv ? ` ${tv}` : ""} ${ownerRoom ? NO_PEOPLE_PICTURES_OWNER_ROOM : NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}`;
   // Después, las correcciones aprendidas de los reportes («Mejoras»), literales, y las órdenes del plan de la tarjeta.
-  const correction = await lastOwnerRejection(video.id, tramo);
-  const prompt = `${core}${await learnedSuffix("frame", video.productId)}${(await preferencesFor("imagen", { videoId: video.id, tramo })).text}${phaseOrders(cardPlanOf((await latestDoneAnalysis(video))?.result), "imagen")}${correction ? `\n\nOwner correction for this new image: ${correction}` : ""}`;
+  // Todas sus correcciones a esta imagen, en orden (la última manda si se contradicen), no solo la última.
+  const system = await lastSystemReason(video.id, tramoKind("frame", tramo));
+  const correction = [correctionsPrompt(await ownerCorrections(video.id, tramoKind("frame", tramo)), "image"), system ? `Correction for this new image: ${system}` : ""].filter(Boolean).join("\n\n");
+  const prompt = `${core}${await learnedSuffix("frame", video.productId)}${(await preferencesFor("imagen", { videoId: video.id, tramo })).text}${phaseOrders(cardPlanOf((await latestDoneAnalysis(video))?.result), "imagen")}${correction ? `\n\n${correction}` : ""}`;
   // Antes de gastar: vocabulario, y el prompt contra el manifiesto (números, papeles, frases incompatibles).
   // Lo que añaden las órdenes del dueño manda: ahí solo se comprueban los números.
   const errors = [
@@ -304,7 +306,7 @@ export async function rejectFrame(user: AuthUser, videoId: number, reason: strin
   await rejectRound(user, videoId, kind, reason, { guard: noClipOf(clipKindOf(kind), kind) });
   const tramo = Number(kind.split(":")[1] ?? 0);
   // Un rechazo del dueño (no un paso automático) rehace la referencia y el prompt con sala con su
-  // motivo como corrección (ver `lastOwnerRejection` en `pinterest.ts`).
+  // motivo como corrección (ver `ownerCorrections` en `pinterest.ts`).
   if (!reason.startsWith("Corrección automática:") || reason.startsWith("Corrección automática: del dueño: ")) {
     await getDb()
       .delete(schema.videoPinterestRefs)

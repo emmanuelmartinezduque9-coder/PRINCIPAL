@@ -381,6 +381,32 @@ describe("«¿Qué quieres cambiar?» en el montaje", () => {
     expect(calls.length).toBe(before);
   });
 
+  it("cada «volver a editar» parte del montaje anterior y conserva los cambios que ya pidió (Emmanuel, 29/11/2026)", async () => {
+    await store.putBuffer("referencias/x/ref.mp4", mp4, { contentType: "video/mp4" });
+    const video = await videoWithClip({ referenceStorageKey: "referencias/x/ref.mp4" });
+    expect((await mount(video.id)).outcome).toBe("done");
+    const berlin = { desde_s: 0, texto: "Eisfans in Berlin, RENNT zu|EisWerk ❄️🍦", cta: false };
+    changeAnswer = { rotulos: [berlin, { desde_s: 1.2, texto: "Kommentiere „EisWerk“ für den Link 😅", cta: true }], texto_principal: "EISWERK 😍", cta: "Kommentiere „EisWerk“", cambia_cancion: false, cancion_id: null, doblar: "igual", resumen: "El primer rótulo dice Berlin." };
+    await requestEditChange(ana, video.id, "que el primer rótulo diga que es en Berlín");
+    expect(await runNext()).toBe("done");
+    changeAnswer = { rotulos: [berlin, { desde_s: 1.2, texto: "Kommentiere „EisWerk“ für den Link", cta: true }], texto_principal: "EISWERK 😍", cta: "Kommentiere „EisWerk“", cambia_cancion: false, cancion_id: null, doblar: "igual", resumen: "Sin emoji en la CTA." };
+    const { runId } = await requestEditChange(ana, video.id, "quita el emoji del último rótulo");
+    expect(await runNext()).toBe("done");
+    // El segundo cambio parte de la ficha del montaje anterior (Berlín ya está) y Claude sabe qué cambios ya pidió.
+    const second = calls.filter((c) => c.stepKey.includes(":cambio:")).at(-1)!;
+    const sent = JSON.stringify(second.content);
+    expect(sent).toContain("Eisfans in Berlin, RENNT zu");
+    expect(sent).toContain("YA están aplicados");
+    expect(sent).toContain("1. que el primer rótulo diga que es en Berlín");
+    expect(sent).toContain("quita el emoji del último rótulo");
+    const [row] = await getDb().select().from(schema.editRuns).where(eq(schema.editRuns.id, runId));
+    expect(cueTexts(row)).toEqual(["Eisfans in Berlin, RENNT zu|EisWerk ❄️🍦", "Kommentiere „EisWerk“ für den Link"]);
+    expect((await getVideoFor(ana, video.id)).editOverride?.cambios.map((c) => c.texto)).toEqual(["que el primer rótulo diga que es en Berlín", "quita el emoji del último rótulo"]);
+    // Volver a montar sin cambio nuevo: los dos cambios siguen.
+    const again = await mount(video.id);
+    expect(cueTexts(again.row)).toEqual(["Eisfans in Berlin, RENNT zu|EisWerk ❄️🍦", "Kommentiere „EisWerk“ für den Link"]);
+  });
+
   it("otra música: se guarda en el vídeo, la ficha se rehace y el montaje sale con la canción", async () => {
     const video = await videoWithClip();
     expect((await mount(video.id)).outcome).toBe("done");

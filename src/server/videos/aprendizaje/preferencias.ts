@@ -24,7 +24,13 @@ export async function preferencesFor(stage: Stage, ctx: PreferenceContext): Prom
     // las instrucciones de Claude.
     const limit = stage === "imagen" || stage === "clip" ? 5 : stage === "desglose" ? 14 : 10;
     const matches = rows.filter((p) => p.stages.includes(stage) && (ctx.choiceOptions === undefined || p.choice !== null && ctx.choiceOptions.includes(p.choice.value)) && (p.scope === "global" || p.scope === "producto" && p.scopeValue === String(productId) || p.scope === "pais" && p.scopeValue === country || p.scope === "toma" && shotTypes.includes(p.scopeValue)));
-    const active = [...matches.filter((p) => p.scope !== "global"), ...matches.filter((p) => p.scope === "global")].slice(0, limit);
+    // Lo aprendido de las correcciones de ESTE vídeo no se le vuelve a aplicar como preferencia: el intento nuevo ya
+    // lleva sus correcciones literales (`ownerCorrections`), y contarlo aquí inflaría su peso con su propio vídeo.
+    const sourceIds = [...new Set(matches.flatMap((p) => p.sourceSignalIds))];
+    const sources = sourceIds.length ? await db.select({ id: schema.learningSignals.id, videoId: schema.learningSignals.videoId }).from(schema.learningSignals).where(inArray(schema.learningSignals.id, sourceIds)) : [];
+    const fromThisVideoOnly = (p: (typeof matches)[number]) => p.sourceSignalIds.length > 0 && p.sourceSignalIds.every((id) => sources.find((s) => s.id === id)?.videoId === video.id);
+    const usable = matches.filter((p) => !fromThisVideoOnly(p));
+    const active = [...usable.filter((p) => p.scope !== "global"), ...usable.filter((p) => p.scope === "global")].slice(0, limit);
     if (!active.length) return { text: "", ids: [] };
     if (ctx.record !== false) await db.insert(schema.preferenceApplications).values(active.map((p) => ({ preferenceId: p.id, videoId: video.id, batchId: video.batchId, stage }))).onConflictDoNothing();
     const english = stage === "imagen" || stage === "clip";

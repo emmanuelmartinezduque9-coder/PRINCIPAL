@@ -7,9 +7,10 @@ import { HttpError } from "@/server/http";
 import { productNamesByIds } from "@/server/products";
 import { cardPlanOf, sameCardPlan, type CardPlan } from "@/server/videos/card-plan";
 import {
-  changeStage, checkOrders, checksFromNotes, firstTime, isoWeek, notCounted, producedOf, provingFiles, trend,
+  changeStage, checkOrders, checksFromNotes, firstTime, isOwnerText, isoWeek, notCounted, producedOf, promptSnippet, provingFiles, trend,
   type GenerationRow, type OrderCheck, type Produced,
 } from "@/lib/comprobacion";
+import { learningOf } from "@/server/videos/aprendizaje/correccion";
 
 /**
  * «Comprobación» (orden de Emmanuel, 29/11/2026): todo sale de la base de datos, nunca de lo que diga un chat.
@@ -150,13 +151,15 @@ export interface Indicator {
   frameFirst: { n: number; ok: number; pct: number | null };
   clipFirst: { n: number; ok: number; pct: number | null };
   creditsPerFinished: number | null;
+  /** Rondas de corrección suyas (rechazos con motivo, cambios pedidos y montajes rechazados) por vídeo. */
+  corrections: { total: number; perVideo: number | null };
   examples: { withN: number; withOk: number; withPct: number | null; withoutN: number; withoutOk: number; withoutPct: number | null };
-  trend: { orders: ReturnType<typeof trend>; frame: ReturnType<typeof trend>; clip: ReturnType<typeof trend>; credits: ReturnType<typeof trend>; unfinished: ReturnType<typeof trend> };
+  trend: { orders: ReturnType<typeof trend>; frame: ReturnType<typeof trend>; clip: ReturnType<typeof trend>; credits: ReturnType<typeof trend>; unfinished: ReturnType<typeof trend>; corrections: ReturnType<typeof trend> };
 }
 
 const ratio = (ok: number, n: number) => (n ? ok / n : null);
 
-export function indicatorsOf(checks: Array<{ check: VideoCheck; gens: GenerationRow[]; withExamples: boolean | null }>, names: Map<number, string>): Indicator[] {
+export function indicatorsOf(checks: Array<{ check: VideoCheck; gens: GenerationRow[]; withExamples: boolean | null; corrections?: number }>, names: Map<number, string>): Indicator[] {
   const groups = new Map<string, typeof checks>();
   for (const row of checks) {
     const week = isoWeek(row.check.video.createdAt);
@@ -175,6 +178,7 @@ export function indicatorsOf(checks: Array<{ check: VideoCheck; gens: Generation
     const withEx = group.filter((g) => g.withExamples === true && firstTime(g.gens, "clip") !== null);
     const withoutEx = group.filter((g) => g.withExamples === false && firstTime(g.gens, "clip") !== null);
     const credits = finished.reduce((s, g) => s + g.check.produced.totalCredits, 0);
+    const corrections = group.reduce((s, g) => s + (g.corrections ?? 0), 0);
     return {
       week, productId, productName: productId === null ? "Todos los productos" : names.get(productId) ?? `Producto ${productId}`,
       videos: group.length, finished: finished.length, unfinished: group.length - finished.length,
@@ -182,11 +186,12 @@ export function indicatorsOf(checks: Array<{ check: VideoCheck; gens: Generation
       frameFirst: { n: frames.length, ok: frames.filter(Boolean).length, pct: ratio(frames.filter(Boolean).length, frames.length) },
       clipFirst: { n: clips.length, ok: clips.filter(Boolean).length, pct: ratio(clips.filter(Boolean).length, clips.length) },
       creditsPerFinished: finished.length ? credits / finished.length : null,
+      corrections: { total: corrections, perVideo: group.length ? corrections / group.length : null },
       examples: {
         withN: withEx.length, withOk: withEx.filter(firstPass).length, withPct: ratio(withEx.filter(firstPass).length, withEx.length),
         withoutN: withoutEx.length, withoutOk: withoutEx.filter(firstPass).length, withoutPct: ratio(withoutEx.filter(firstPass).length, withoutEx.length),
       },
-      trend: { orders: null, frame: null, clip: null, credits: null, unfinished: null },
+      trend: { orders: null, frame: null, clip: null, credits: null, unfinished: null, corrections: null },
     };
   });
   rows.sort((a, b) => (a.productId === null ? -1 : 0) - (b.productId === null ? -1 : 0) || a.productName.localeCompare(b.productName) || a.week.localeCompare(b.week));
@@ -200,6 +205,7 @@ export function indicatorsOf(checks: Array<{ check: VideoCheck; gens: Generation
       clip: trend(row.clipFirst.pct, prev.clipFirst.pct),
       credits: trend(row.creditsPerFinished, prev.creditsPerFinished, false),
       unfinished: trend(row.videos ? row.unfinished / row.videos : null, prev.videos ? prev.unfinished / prev.videos : null, false),
+      corrections: trend(row.corrections.perVideo, prev.corrections.perVideo, false),
     };
   }
   return rows;
@@ -209,7 +215,14 @@ export async function indicators(viewer: AuthUser): Promise<Indicator[]> {
   const videos = (await visibleVideos(viewer)).filter((v) => !v.autoSkipped);
   const data = await load(videos);
   const names = await productNamesByIds([...new Set(videos.map((v) => v.productId))]);
+  // Sus rondas de corrección por vídeo: solo las suyas (no las del sistema ni las de los chats).
+  const signals = videos.length ? await getDb().select({ videoId: schema.learningSignals.videoId, text: schema.learningSignals.text })
+    .from(schema.learningSignals)
+    .where(and(inArray(schema.learningSignals.kind, ["rechazado", "cambio_pedido", "montaje_rechazado"]), inArray(schema.learningSignals.videoId, videos.map((v) => v.id)))) : [];
+  const corrections = new Map<number, number>();
+  for (const s of signals) if (s.videoId !== null && isOwnerText(s.text) && !notCounted(s.text)) corrections.set(s.videoId, (corrections.get(s.videoId) ?? 0) + 1);
   const checks = videos.map((v) => ({
+    corrections: corrections.get(v.id) ?? 0,
     check: checkOne(v, data, names.get(v.productId) ?? "", null),
     gens: data.gens.get(v.id) ?? [],
     withExamples: data.analyses.get(v.id) ? (data.analyses.get(v.id)!.exampleIds.length > 0) : null,
@@ -304,16 +317,38 @@ export async function appliedChanges(viewer: AuthUser, fetcher: typeof fetch = f
 
 // ───────────────────────── Sus rechazos y dónde se aplicaron ─────────────────────────
 
+export interface PromptUse {
+  videoId: number;
+  productId: number;
+  title: string;
+  /** Dónde: un intento de imagen o de clip (con su ronda) o un montaje. */
+  where: string;
+  /** El trozo del prompt o de la nota del montaje que lo lleva; `null` si no se guardó el texto. */
+  snippet: string | null;
+  outcome: "aprobado" | "corregido" | null;
+}
+
 export interface RejectionUse {
   signalId: number;
   videoId: number | null;
   productId: number | null;
   stage: string;
+  /** Lo que escribió, tal cual. */
   reason: string;
   at: Date;
+  /** En qué quedó convertida (al momento, `aprendizaje/correccion.ts`, o en el destilado del lote). */
+  conversion: { estado: "preferencia" | "refuerzo" | "solo_este_video" | "descartada" | "pendiente"; motivo: string };
+  /** La preferencia en que quedó, con su peso; él la puede desactivar. */
+  preference: { id: number; directive: string; directiveEn: string; stages: string[]; status: string; retiredBy: string | null; weight: number; supports: number } | null;
+  /** Los intentos siguientes del MISMO vídeo que la llevaron (acumulada con las demás). */
+  sameVideo: PromptUse[];
   /** Vídeos posteriores que la recibieron: como ejemplo «evitar» en el desglose o por una preferencia aprendida de ella. */
-  appliedIn: Array<{ videoId: number; productId: number; title: string; how: "ejemplo" | "preferencia"; outcome: "aprobado" | "corregido" | null; directive?: string }>;
+  appliedIn: Array<{ videoId: number; productId: number; title: string; how: "ejemplo" | "preferencia"; outcome: "aprobado" | "corregido" | null; directive?: string; snippet?: string | null; where?: string }>;
+  /** Si quien mira puede desactivar lo aprendido (solo el dueño). */
+  canEdit: boolean;
 }
+
+const promptOf = (request: unknown) => ((request as { prompt?: unknown } | null)?.prompt as string | undefined) ?? null;
 
 export async function rejectionUses(viewer: AuthUser): Promise<RejectionUse[]> {
   const db = getDb();
@@ -324,36 +359,94 @@ export async function rejectionUses(viewer: AuthUser): Promise<RejectionUse[]> {
   const signals = await db.select().from(schema.learningSignals)
     .where(and(inArray(schema.learningSignals.kind, ["rechazado", "montaje_rechazado", "cambio_pedido"]), inArray(schema.learningSignals.videoId, ids)))
     .orderBy(desc(schema.learningSignals.occurredAt));
-  // Solo los suyos: un rechazo que el sistema escribió («Plan de la tarjeta: …») o que luego se anuló como «Corrección
-  // automática» (p. ej. el falso cambio del plan del lote 17) no es una corrección suya.
+  // Solo los suyos: un rechazo que el sistema o un chat escribió («Plan de la tarjeta: …», «Rehacer con las mismas
+  // indicaciones…») o que luego se anuló como «Corrección automática» (p. ej. el falso cambio del plan del lote 17) no
+  // es una corrección suya.
   const genIds = signals.flatMap((s) => { const m = s.sourceKey.match(/^gen:(\d+):/); return m ? [Number(m[1])] : []; });
   const current = genIds.length ? await db.select({ id: schema.generations.id, rejectReason: schema.generations.rejectReason }).from(schema.generations).where(inArray(schema.generations.id, genIds)) : [];
   const systemNow = new Set(current.filter((g) => !g.rejectReason || (/^Corrección automática:/.test(g.rejectReason) && !/^Corrección automática: del dueño:/.test(g.rejectReason))).map((g) => g.id));
   const withReason = signals.filter((s) => {
     const gen = Number(s.sourceKey.match(/^gen:(\d+):/)?.[1]);
-    return s.text.trim() && !notCounted(s.text) && !/^Plan de la tarjeta:/.test(s.text) && !(gen && systemNow.has(gen));
+    return isOwnerText(s.text) && !notCounted(s.text) && !(gen && systemNow.has(gen));
   });
   if (!withReason.length) return [];
   const examples = await db.select({ id: schema.approvedExamples.id, sourceKey: schema.approvedExamples.sourceKey }).from(schema.approvedExamples).where(inArray(schema.approvedExamples.sourceKey, withReason.map((s) => s.sourceKey)));
   const exampleOf = new Map(examples.map((e) => [e.sourceKey, e.id]));
   const analyses = await db.select({ videoId: schema.videoAnalyses.videoId, exampleIds: schema.videoAnalyses.exampleIds }).from(schema.videoAnalyses).where(inArray(schema.videoAnalyses.videoId, ids));
-  const prefs = await db.select({ id: schema.learnedPreferences.id, directive: schema.learnedPreferences.directive, sourceSignalIds: schema.learnedPreferences.sourceSignalIds }).from(schema.learnedPreferences);
+  const prefs = await db.select().from(schema.learnedPreferences);
   const apps = await db.select().from(schema.preferenceApplications).where(inArray(schema.preferenceApplications.videoId, ids));
   const approvals = await db.select({ videoId: schema.learningSignals.videoId, kind: schema.learningSignals.kind, polarity: schema.learningSignals.polarity }).from(schema.learningSignals).where(inArray(schema.learningSignals.videoId, ids));
+  const touched = [...new Set([...withReason.flatMap((s) => (s.videoId ? [s.videoId] : [])), ...apps.map((a) => a.videoId)])];
+  const gens = touched.length ? await db.select({ id: schema.generations.id, videoId: schema.generations.videoId, kind: schema.generations.kind, round: schema.generations.round, rejectReason: schema.generations.rejectReason, request: schema.generations.request, intentAt: schema.generations.intentAt })
+    .from(schema.generations).where(inArray(schema.generations.videoId, touched)).orderBy(asc(schema.generations.id)) : [];
+  const results = gens.length ? await db.select({ id: schema.generationResults.id, generationId: schema.generationResults.generationId }).from(schema.generationResults).where(inArray(schema.generationResults.generationId, gens.map((g) => g.id))) : [];
+  const runs = touched.length ? await db.select({ id: schema.editRuns.id, videoId: schema.editRuns.videoId, notes: schema.editRuns.notes, createdAt: schema.editRuns.createdAt, status: schema.editRuns.status }).from(schema.editRuns).where(inArray(schema.editRuns.videoId, touched)).orderBy(asc(schema.editRuns.id)) : [];
   const outcomeOf = (videoId: number): "aprobado" | "corregido" | null => {
     const own = approvals.filter((a) => a.videoId === videoId);
     if (own.some((a) => a.polarity === -1 && a.kind !== "candidata_descartada")) return "corregido";
     return own.some((a) => a.kind === "aprobado" || a.kind === "montaje_aprobado") ? "aprobado" : null;
   };
+  const approvedIds = (videoId: number) => {
+    const v = byId.get(videoId);
+    return v ? [v.approvedFrameResultId, v.approvedClipResultId, ...Object.values(v.tramoApprovals ?? {})] : [];
+  };
+  const genOutcome = (g: (typeof gens)[number]): "aprobado" | "corregido" | null => {
+    if (g.rejectReason) return "corregido";
+    return results.some((r) => r.generationId === g.id && approvedIds(g.videoId).includes(r.id)) ? "aprobado" : null;
+  };
+  const ref = (videoId: number) => ({ videoId, productId: byId.get(videoId)!.productId, title: byId.get(videoId)!.title });
+  const family = (kind: string) => kind.split(":")[0];
+  const label = (g: { kind: string; round: number }) => `${family(g.kind) === "frame" ? "imagen" : family(g.kind) === "clip" ? "clip" : g.kind} · intento ${g.round}${g.kind.includes(":") ? ` (toma ${g.kind.split(":")[1]})` : ""}`;
   return withReason.map((s) => {
+    const text = s.text.replace(/^Cambio pedido en el montaje:\s*/, "").trim();
+    const learning = learningOf(s.value);
+    const fromPrefs = prefs.filter((p) => p.sourceSignalIds.includes(s.id));
+    const pref = (learning?.preferenceId ? prefs.find((p) => p.id === learning.preferenceId) : undefined) ?? fromPrefs[0];
+    const conversion: RejectionUse["conversion"] = learning
+      ? { estado: learning.estado, motivo: learning.motivo }
+      : pref
+        ? { estado: "preferencia", motivo: "Se aprendió al cerrar el lote." }
+        : { estado: "pendiente", motivo: s.distilledAt ? "Ya se repasó al cerrar el lote y no salió ninguna preferencia." : "Aún no se ha convertido (se hace en el minuto siguiente)." };
+    // El mismo vídeo: los intentos siguientes de esa fase, con el trozo del prompt que la lleva.
+    const genId = Number(s.sourceKey.match(/^gen:(\d+):/)?.[1]);
+    const source = genId ? gens.find((g) => g.id === genId) : undefined;
+    const sameVideo: PromptUse[] = s.videoId === null ? [] : source
+      ? gens.filter((g) => g.videoId === s.videoId && g.kind === source.kind && g.round > source.round).map((g) => ({ ...ref(g.videoId), where: label(g), snippet: promptSnippet(promptOf(g.request), text), outcome: genOutcome(g) }))
+      : runs.filter((r) => r.videoId === s.videoId && r.createdAt.getTime() >= s.occurredAt.getTime() - 1000).map((r) => ({ ...ref(r.videoId), where: `montaje ${r.id}`, snippet: (r.notes ?? []).find((n) => n.startsWith("Cambio pedido aplicado")) ?? null, outcome: outcomeOf(r.videoId) }));
     const exampleId = exampleOf.get(s.sourceKey);
     const viaExample = exampleId ? [...new Set(analyses.filter((a) => a.videoId !== s.videoId && a.exampleIds.includes(exampleId)).map((a) => a.videoId))] : [];
-    const fromPrefs = prefs.filter((p) => p.sourceSignalIds.includes(s.id));
     const viaPref = apps.filter((a) => a.videoId !== s.videoId && fromPrefs.some((p) => p.id === a.preferenceId));
+    // El trozo del prompt: el primer intento de esa fase del vídeo pedido después de aplicarla.
+    const usedIn = (a: (typeof apps)[number], directiveEn: string) => {
+      const kind = a.stage === "imagen" || a.stage === "pinterest" || a.stage === "desglose" ? "frame" : a.stage === "clip" ? "clip" : null;
+      const g = kind ? gens.find((x) => x.videoId === a.videoId && family(x.kind) === kind && x.intentAt !== null && x.intentAt.getTime() >= a.createdAt.getTime() - 60_000) : undefined;
+      return g ? { where: label(g), snippet: promptSnippet(promptOf(g.request), directiveEn) } : { where: a.stage, snippet: null };
+    };
     const appliedIn: RejectionUse["appliedIn"] = [
-      ...viaExample.map((videoId) => ({ videoId, productId: byId.get(videoId)!.productId, title: byId.get(videoId)!.title, how: "ejemplo" as const, outcome: outcomeOf(videoId) })),
-      ...viaPref.map((a) => ({ videoId: a.videoId, productId: byId.get(a.videoId)!.productId, title: byId.get(a.videoId)!.title, how: "preferencia" as const, outcome: (a.outcome as "aprobado" | "corregido" | null) ?? outcomeOf(a.videoId), directive: fromPrefs.find((p) => p.id === a.preferenceId)?.directive })),
+      ...viaExample.map((videoId) => ({ ...ref(videoId), how: "ejemplo" as const, outcome: outcomeOf(videoId) })),
+      ...viaPref.map((a) => {
+        const p = fromPrefs.find((x) => x.id === a.preferenceId)!;
+        return { ...ref(a.videoId), how: "preferencia" as const, outcome: (a.outcome as "aprobado" | "corregido" | null) ?? outcomeOf(a.videoId), directive: p.directive, ...usedIn(a, p.directiveEn) };
+      }),
     ];
-    return { signalId: s.id, videoId: s.videoId, productId: s.productId, stage: s.stage, reason: s.text, at: s.occurredAt, appliedIn };
+    return {
+      signalId: s.id, videoId: s.videoId, productId: s.productId, stage: s.stage, reason: text, at: s.occurredAt, conversion,
+      preference: pref ? { id: pref.id, directive: pref.directive, directiveEn: pref.directiveEn, stages: pref.stages, status: pref.status, retiredBy: pref.retiredBy, weight: pref.weight, supports: pref.supports } : null,
+      sameVideo, appliedIn, canEdit: viewer.role === "dueno",
+    };
   });
+}
+
+/**
+ * Él desactiva (o vuelve a activar) lo aprendido de una corrección suya. Solo el dueño: lo aprendido es suyo y vale
+ * para todo el producto.
+ */
+export async function setPreferenceActive(viewer: AuthUser, preferenceId: number, active: unknown): Promise<{ id: number; status: string }> {
+  if (viewer.role !== "dueno") throw new HttpError(403, "Solo el dueño puede activar o desactivar lo aprendido.");
+  if (typeof active !== "boolean") throw new HttpError(400, "Falta «activa» (sí o no).");
+  const [row] = await getDb().update(schema.learnedPreferences)
+    .set(active ? { status: "activa", retiredBy: null, updatedAt: new Date() } : { status: "retirada", retiredBy: "dueno", updatedAt: new Date() })
+    .where(eq(schema.learnedPreferences.id, preferenceId)).returning({ id: schema.learnedPreferences.id, status: schema.learnedPreferences.status });
+  if (!row) throw new HttpError(404, "Esa preferencia no existe.");
+  return row;
 }
