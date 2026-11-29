@@ -1,5 +1,7 @@
 import { frameSlots, incompatiblePhrases, SLOT_ROLE_NAMES, type FrameSlot, type FrameSlotRole } from "@/server/videos/frame-manifest";
 import { isSourceVideoManifest, type ManifestItem } from "@/server/videos/manifest";
+import { citedClipImages, clipIncompatiblePhrases, clipSlots, CLIP_SLOT_ROLE_NAMES, expandImageLists, type ClipSlotRole } from "@/server/videos/clip-manifest";
+import type { ReferencePerson } from "@/lib/video-people";
 
 /**
  * Comprobación de los prompts antes de gastar: lo que las reglas de imagen y de vídeo dicen que
@@ -38,7 +40,7 @@ export const PROMPT_ERROR = "prompt";
  * Por el texto de los mensajes de esta comprobación.
  */
 export function isPromptProblem(message: string): boolean {
-  return /Falta decir para qué sirve|no existe: este clip lleva|no existe: esta imagen lleva|se usa como|tiene dos papeles|Frase incompatible con las referencias|cita las imágenes como|Escribe las referencias exactamente|es una palabra vetada|Escribe el prompt en párrafos|No pongas direcciones|El prompt está vacío/.test(message);
+  return /Falta decir para qué sirve|no existe: este clip lleva|no existe: esta imagen lleva|se usa como|tiene dos papeles|Frase incompatible con las referencias|cita las imágenes como|Escribe las referencias exactamente|es una palabra vetada|Escribe el prompt en párrafos|No pongas direcciones|El prompt está vacío|Dos fotos distintas como todo el producto|no estaba en las referencias del desglose/.test(message);
 }
 
 export interface PromptIssue {
@@ -218,6 +220,100 @@ export function checkFramePrompt(prompt: string, manifest: ManifestItem[], optio
   if (options.phrases !== false) {
     for (const phrase of incompatiblePhrases(text, slots)) error(`Frase incompatible con las referencias: «${phrase}».`);
   }
+  return issues;
+}
+
+// ───────────────────────── Clip de Genjutsu y Wan contra su manifiesto ─────────────────────────
+
+/** Qué papeles del manifiesto del clip admite cada papel que el prompt le da a un número. */
+const CLIP_ALLOWED: Record<ClaimRole, ClipSlotRole[]> = {
+  producto: ["producto"],
+  funcionamiento: ["funcionamiento"],
+  caja: ["caja"],
+  // La apertura aprobada ya lleva las caras de los avatares de la apertura y su sitio.
+  persona: ["avatar", "apertura"],
+  entorno: ["entorno", "apertura"],
+  textura: ["entorno", "apertura"],
+};
+
+/** Las formas del clip (frases de Codex y de los desgloses) además de las de la imagen. */
+const CLIP_CLAIMS: Array<{ role: ClaimRole; pattern: RegExp }> = [
+  { role: "producto", pattern: new RegExp(`${N}${MORE}\\s*(?:is|are)\\s+(?:the\\s+|its\\s+)?(?:exact\\s+)?selected\\s+product(?!\\s+working)`, "giu") },
+  { role: "producto", pattern: new RegExp(`\\b(?:exact|selected)\\s+product\\s+(?:shown\\s+)?(?:of|in|from)\\s+${N}${MORE}`, "giu") },
+  { role: "producto", pattern: new RegExp(`\\bunboxed\\s+physical\\s+product\\s+with\\s+${N}`, "giu") },
+  { role: "caja", pattern: new RegExp(`${N}${MORE}\\s*(?:is|are)\\s+(?:its\\s+|the\\s+)?exact\\s+retail\\s+(?:packaging|box)`, "giu") },
+  { role: "caja", pattern: new RegExp(`\\bclosed\\s+retail\\s+packaging\\s+with\\s+(?:the\\s+box\\s+shown\\s+in\\s+)?${N}${MORE}`, "giu") },
+  { role: "persona", pattern: new RegExp(`${N}\\s*only\\s+as\\s+the\\s+identity`, "giu") },
+  { role: "persona", pattern: new RegExp(`${N}\\s*(?:is|gives)\\s+(?:the\\s+|only\\s+the\\s+)?(?:avatar|identity)`, "giu") },
+  { role: "entorno", pattern: new RegExp(`\\brebuild\\s+that\\s+setting\\s+from\\s+${N}${MORE}`, "giu") },
+];
+
+/** Cada papel que el prompt del clip le da a un número (con las listas ya en singular). */
+function clipRoleClaims(text: string): Array<{ n: number; role: ClaimRole; quote: string }> {
+  const claims = imageRoleClaims(text);
+  for (const { role, pattern } of CLIP_CLAIMS) {
+    for (const match of text.matchAll(pattern)) {
+      if (negated(text, match.index!)) continue;
+      const numbers = [Number(match[1]), ...[...(match[2] ?? "").matchAll(/\d+/g)].map((m) => Number(m[0]))];
+      for (const n of numbers) if (!claims.some((c) => c.n === n && c.role === role)) claims.push({ n, role, quote: match[0].trim() });
+    }
+  }
+  return claims;
+}
+
+/** «Replace every visible instance of the unboxed physical product with image [N]»: cada número dice que es TODO el producto. */
+const EVERY_INSTANCE = new RegExp(`\\bevery\\s+visible\\s+instance\\s+of\\s+the\\s+unboxed\\s+physical\\s+product\\s+with\\s+${N}`, "giu");
+
+export interface ClipCheckOptions {
+  /** `false`: no mira las frases (el texto de las órdenes del dueño, que mandan). */
+  phrases?: boolean;
+  people?: ReferencePerson[];
+  importedOpening?: boolean;
+}
+
+/**
+ * Validador del clip de Genjutsu y Wan ANTES de gastar (29/11/2026, peticiones reales de los vídeos 111, 116, 131 y
+ * 132): el prompt contra el manifiesto final de lo que se adjunta de verdad. Errores:
+ * - un número que no existe en los adjuntos, o un adjunto sin papel en el prompt (también en listas «Images [4], [5]»);
+ * - un número con un papel que no es el suyo, o con dos papeles;
+ * - dos fotos distintas como «todo el producto» («every visible instance … with image [4]» y «… with image [5]»);
+ * - frases incompatibles con el manifiesto: «other variants» (solo se adjunta la del vídeo), «overrides any earlier
+ *   instruction» y, con un avatar para cada persona, «a different woman», «not the avatar», «her own identity».
+ * Además, lo de siempre del clip: palabras vetadas, títulos, `@`, direcciones y largo.
+ */
+export function checkClipPrompt(prompt: string, manifest: ManifestItem[], options: ClipCheckOptions = {}): PromptIssue[] {
+  const raw = prompt.trim();
+  if (!raw) return [{ level: "error", message: EMPTY }];
+  const text = expandImageLists(raw);
+  const slots = clipSlots(manifest);
+  const byIndex = new Map(slots.map((slot) => [slot.index, slot]));
+  const issues = commonIssues(raw);
+  const error = (message: string) => {
+    if (!issues.some((issue) => issue.message === message)) issues.push({ level: "error", message });
+  };
+  const cited = new Set(citedClipImages(text));
+  for (const n of cited) if (!byIndex.has(n)) error(`image [${n}] no existe: este clip lleva ${slots.length} ${slots.length === 1 ? "imagen" : "imágenes"}.`);
+  for (const slot of slots) if (!cited.has(slot.index)) error(`Falta decir para qué sirve ${slot.tag} (${CLIP_SLOT_ROLE_NAMES[slot.role]}).`);
+  const rolesOf = new Map<number, Set<ClaimRole>>();
+  for (const claim of clipRoleClaims(text)) {
+    const slot = byIndex.get(claim.n);
+    if (!slot || slot.role === "referencia") continue;
+    rolesOf.set(claim.n, (rolesOf.get(claim.n) ?? new Set()).add(claim.role));
+    if (CLIP_ALLOWED[claim.role].includes(slot.role)) continue;
+    const missing = !slots.some((s) => CLIP_ALLOWED[claim.role].includes(s.role));
+    error(`image [${claim.n}] se usa como ${CLAIM_NAMES[claim.role]} («${claim.quote}»), pero lo que se adjunta como image [${claim.n}] es ${CLIP_SLOT_ROLE_NAMES[slot.role]}.${missing ? ` No se adjunta ${CLAIM_NAMES[claim.role]}.` : ""}`);
+  }
+  for (const [n, roles] of rolesOf) {
+    if (byIndex.get(n)?.role !== "apertura" && roles.size > 1) error(`image [${n}] tiene dos papeles en el prompt: ${[...roles].map((role) => CLAIM_NAMES[role]).join(" y ")}.`);
+  }
+  const whole = new Set([...text.matchAll(EVERY_INSTANCE)].map((match) => Number(match[1])));
+  if (whole.size > 1) error(`Dos fotos distintas como todo el producto: ${[...whole].map((n) => `image [${n}]`).join(", ")}.`);
+  if (options.phrases !== false) {
+    for (const phrase of clipIncompatiblePhrases(text, slots, options.people, options.importedOpening)) error(`Frase incompatible con las referencias: «${phrase}».`);
+  }
+  if (new RegExp(TAG.source, "u").test(raw)) error(GENJUTSU_BAD_TAG);
+  if (URL.test(raw) || UUID.test(raw)) error(ADDRESS);
+  if (raw.length > VIDEO_MAX_CHARS) issues.push({ level: "aviso", message: VIDEO_TOO_LONG });
   return issues;
 }
 

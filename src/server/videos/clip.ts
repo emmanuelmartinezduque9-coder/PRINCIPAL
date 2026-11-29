@@ -29,7 +29,8 @@ import { asHttp, registerRequestBuilder, type GenDeps, type RequestBuilder } fro
 import { clipManifest, clipPromptFor, remapPeopleReferences, importedPeoplePrompt, MAX_IMAGE_REFS, genjutsuImageTag, type ManifestItem } from "@/server/videos/manifest";
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { NO_FLOATING_LOGOS } from "@/server/videos/localization";
-import { checkVideoPrompt, PROMPT_ERROR } from "@/server/videos/prompt-check";
+import { checkClipPrompt, checkVideoPrompt, PROMPT_ERROR } from "@/server/videos/prompt-check";
+import { clipPromptFromAnalysis } from "@/server/videos/clip-manifest";
 import { tramosOf, shortPlacePrompt } from "@/server/videos/tramos";
 import {
   BRIEF_CHANGED,
@@ -188,10 +189,19 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   const manifest = clipManifest(video, refs, undefined, model);
   // Las frases de papel de lo de siempre (apertura, persona, producto…), antes de añadir las fotos de cada
   // entorno: esas llevan su propio párrafo con sus tiempos (nunca «sustituye todo el sitio»).
-  const beforeCast = clipManifest(video, { ...refs, people: undefined, autoAvatars: undefined, importedOpening: false }, undefined, model);
-  const adaptedPrompt = refs.people?.length || refs.importedOpening
-    ? remapPeopleReferences(video.videoPrompt ?? "", beforeCast, manifest, refs.importedOpening) : video.videoPrompt ?? "";
-  const basePrompt = clipPromptFor(adaptedPrompt, manifest) + (refs.importedOpening ? importedPeoplePrompt(refs.people) : "");
+  let basePrompt: string;
+  if (model === SEEDANCE) {
+    // Seedance (`@ImageN`): como antes, solo se renumera el reparto.
+    const beforeCast = clipManifest(video, { ...refs, people: undefined, autoAvatars: undefined, importedOpening: false }, undefined, model);
+    const adaptedPrompt = refs.people?.length || refs.importedOpening
+      ? remapPeopleReferences(video.videoPrompt ?? "", beforeCast, manifest, refs.importedOpening) : video.videoPrompt ?? "";
+    basePrompt = clipPromptFor(adaptedPrompt, manifest) + (refs.importedOpening ? importedPeoplePrompt(refs.people) : "");
+  } else {
+    // Genjutsu y Wan: el prompt del desglose se resuelve UNA vez contra el manifiesto final (`clip-manifest.ts`).
+    const resolved = clipPromptFromAnalysis(video.videoPrompt ?? "", video, refs, model, manifest);
+    if (resolved.unknown.length) throw new HttpError(400, `El prompt del clip cita ${resolved.unknown.map((n) => `image [${n}]`).join(", ")}, que no estaba en las referencias del desglose: se rehace el desglose.`, PROMPT_ERROR);
+    basePrompt = resolved.prompt;
+  }
   const places = await tramosOf(video);
   const paragraphs: string[] = [];
   const manual = (await listReferences(video.id)).filter((ref) => ref.role === "fondo");
@@ -241,7 +251,9 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   const [lastClip] = await getDb().select({ reason: schema.generations.rejectReason }).from(schema.generations)
     .where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.kind, "clip")))
     .orderBy(desc(schema.generations.id)).limit(1);
-  if (lastClip?.reason) paragraphs.push(`Owner correction for this new clip: ${lastClip.reason}`);
+  // La corrección del dueño manda: no se le miran las frases (sí los números).
+  const correction = lastClip?.reason ? `Owner correction for this new clip: ${lastClip.reason}` : "";
+  if (correction) paragraphs.push(correction);
   const settingPrompt = paragraphs.length ? `\n\n${paragraphs.join("\n\n")}` : "";
   if (manifest.some((item) => item.source.kind === "avatar_pending")) throw new HttpError(409, NO_AUTO_AVATAR);
   // Correcciones aprendidas de los reportes («Mejoras», `src/server/videos/mejoras/`): van literales al final.
@@ -252,9 +264,21 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
     blockedBefore: await lastWasBlocked(video.id, "clip"),
     seen: await christmasTvSeen(video.id),
   });
-  const prompt = `${limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}\n\n${NO_FLOATING_LOGOS}${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}${phaseOrders(cardPlanOf(analysis.result), "clip")}`;
-  const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
-  if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
+  const ownerOrders = `${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}${phaseOrders(cardPlanOf(analysis.result), "clip")}`;
+  const generated = `${limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}\n\n${NO_FLOATING_LOGOS}`;
+  const prompt = `${generated}${ownerOrders}`;
+  if (model === SEEDANCE) {
+    const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
+    if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
+  } else {
+    // Antes de gastar: los números en el prompt entero; las frases, sin las órdenes del dueño (mandan).
+    const options = { people: refs.people, importedOpening: refs.importedOpening };
+    const errors = [
+      ...checkClipPrompt(prompt, manifest, { ...options, phrases: false }),
+      ...checkClipPrompt(correction ? generated.replace(correction, "") : generated, manifest, options).filter((issue) => issue.message.startsWith("Frase incompatible")),
+    ].filter((issue) => issue.level === "error");
+    if (errors.length) throw new HttpError(400, [...new Set(errors.map((issue) => issue.message))].join(" "), PROMPT_ERROR);
+  }
 
   const medias: HfMediaRef[] = [];
   // Una a una y en orden: así la numeración de `@ImageN` / `image [N]` es la del manifiesto.

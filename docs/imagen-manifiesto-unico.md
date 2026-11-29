@@ -41,6 +41,6 @@ coincidía con la del prompt reescrito con el método aprobado y se caía al del
 
 - Las descripciones libres del desglose (p. ej. «a woman … below a short cream knit sweater» en la composición) no se
   reescriben: solo se quitan las órdenes explícitas de conservar ropa, personas o sitio del original.
-- El clip (`clip.ts`) sigue usando `remapPeopleReferences` con su propio «antes del reparto»; no se ha tocado en este
-  cambio (otra parte).
+- El clip de Genjutsu y Wan tiene ya su propio manifiesto único y validador: `docs/clip-manifiesto-unico.md`
+  (Seedance sigue con `remapPeopleReferences`).
 - No hay vídeo real generado con este cambio: falta comprobarlo con una imagen real antes de darlo por hecho.
