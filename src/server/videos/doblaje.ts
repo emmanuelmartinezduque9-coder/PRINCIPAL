@@ -568,7 +568,8 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       // Las mismas frases de diálogo: cada ventana nueva solapa una vieja y al revés.
       const newWindows = ((decided.raw as { ventanas?: Array<[number, number]> }).ventanas ?? []);
       const covers = (xs: Array<[number, number]>, ys: Array<[number, number]>) => xs.every(([a, b]) => ys.some(([c, d]) => a < d && c < b));
-      const sameWindows = (old: Array<[number, number]>) => newWindows.length > 0 && old.length > 0 && covers(newWindows, old) && covers(old, newWindows);
+      // La voz vieja vale si cubre todas las frases nuevas (la mezcla solo usa las ventanas nuevas).
+      const sameWindows = (old: Array<[number, number]>) => newWindows.length > 0 && old.length > 0 && covers(newWindows, old);
       // Nunca si la comprobación final pidió volver a doblar (esa voz salió mal).
       const reusable = history
         .filter((r) => !ctx.forceWindows?.length && !(r.error ?? "").startsWith(FINAL_CHECK))
@@ -761,12 +762,18 @@ async function badTranslations(
   original: Array<Phrase & { tipo?: string }>,
   heard: Phrase[],
 ): Promise<Array<{ desde: number; hasta: number; texto: string; idioma: string }>> {
-  const speech = original.filter((f) => f.tipo === "habla" && !f.texto.startsWith("("));
-  const pairs = speech
-    .map((f) => ({ f, dubbed: heard.filter((h) => h.idioma === ctx.language && h.desde < f.hasta + 0.5 && f.desde - 0.5 < h.hasta).map((h) => h.texto).join(" ") }))
-    .filter((p) => p.dubbed.trim());
-  if (pairs.length === 0) return [];
-  const listing = pairs.map((p, i) => `${i + 1}. Original: «${p.f.texto}» → doblado: «${p.dubbed}»`).join("\n");
+  const speech = original.filter((f) => f.tipo === "habla" && !f.texto.startsWith("(")).sort((a, b) => a.desde - b.desde);
+  // Whisper junta a menudo varias frases dobladas en una sola (vídeo 96: las tres frases en un único tramo): Claude ve TODO
+  // el texto doblado en orden y dice, frase original a frase original, si está bien traducida ahí.
+  const dubbedText = [...heard].sort((a, b) => a.desde - b.desde).map((h) => h.texto).join(" ").trim();
+  if (speech.length === 0 || !dubbedText) return [];
+  const pairs = speech.map((f) => ({ f }));
+  const listing = [
+    `Texto doblado completo, en orden: «${dubbedText}»`,
+    "",
+    "Frases originales, en orden:",
+    ...pairs.map((p, i) => `${i + 1}. «${p.f.texto}»`),
+  ].join("\n");
   try {
     const answer = await (ctx.gateway ?? getGateway()).call({
       tier: "medium",
@@ -775,8 +782,8 @@ async function badTranslations(
       productId: null,
       rules: [],
       instructions: [
-        `Revisas un doblaje al ${target.name} de un anuncio corto. Por cada frase te doy el original y lo que Whisper oye doblado (puede tener pequeños errores de transcripción).`,
-        `«bien»: true si lo doblado dice lo mismo que el original y es una frase natural en ${target.name}; false si cambia el sentido, mete palabras que no están, queda sin sentido o en otro idioma. Sé tolerante con sinónimos y con errores leves de Whisper.`,
+        `Revisas un doblaje al ${target.name} de un anuncio corto. Te doy todo lo que Whisper oye doblado, en orden (puede tener pequeños errores de transcripción y juntar varias frases), y las frases originales, en orden.`,
+        `Para cada frase original (n), «bien»: true si en el texto doblado hay una traducción suya que dice lo mismo y es natural en ${target.name}; false si falta, cambia el sentido, queda sin sentido o en otro idioma. Sé tolerante con sinónimos, con traducciones libres naturales y con errores leves de Whisper.`,
       ].join("\n"),
       content: [textPart(listing)],
       maxTokens: 1_000,
