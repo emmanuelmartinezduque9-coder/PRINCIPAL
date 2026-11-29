@@ -12,7 +12,7 @@ const message = (error: unknown, fallback: string) => (error instanceof Error ? 
  * rechazar la ronda con motivo y salir de una duda atascada («Es este» / «No está»). Cada acción
  * vuelve a pedir el vídeo al terminar, salga bien o mal (otra pestaña pudo cambiarlo).
  */
-export function useGenerationActions(videoId: number, kind: GenerationKind) {
+export function useGenerationActions(videoId: number, kind: GenerationKind, batchId?: number | null) {
   const client = useQueryClient();
   const base = `/api/videos/${videoId}/${KIND_PATH[kind]}`;
   const refresh = () => client.invalidateQueries({ queryKey: ["video", videoId] });
@@ -25,7 +25,9 @@ export function useGenerationActions(videoId: number, kind: GenerationKind) {
     onSettled: refresh,
   });
   const reject = useMutation({
-    mutationFn: (reason: string) => post("rechazar", { reason }),
+    mutationFn: (reason: string) => batchId
+      ? api(`/api/lotes/${batchId}/videos/${videoId}/rehacer`, { method: "POST", body: JSON.stringify({ kind, reason }) })
+      : post("rechazar", { reason, redo: true }),
     onError: (error) => toast.error(message(error, "No se pudo rechazar.")),
     onSettled: refresh,
   });

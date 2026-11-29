@@ -145,7 +145,7 @@ async function redoPrompt(user: AuthUser, video: Video): Promise<boolean> {
 /** El vídeo suelto y quien lo creó (activo), si el flujo automático lo lleva; si no, `null`. */
 async function autoVideo(videoId: number): Promise<{ user: AuthUser; video: Video } | null> {
   const [row] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
-  if (!row || row.batchId !== null || row.autoSince === null || row.autoStop !== null) return null;
+  if (!row || row.ownerRedo || row.batchId !== null || row.autoSince === null || row.autoStop !== null) return null;
   const user = await getActiveUser(row.createdBy);
   if (!user) return null;
   try {

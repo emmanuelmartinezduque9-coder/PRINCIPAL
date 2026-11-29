@@ -514,7 +514,13 @@ describe("sitios de la referencia: un frame, un clip y un Topaz por vídeo", () 
     const batch = await createBatch(owner, "Nueva apertura");
     await getPool().query("update videos set batch_id = $2, auto_skipped = true where id = $1", [id, batch.id]);
     await getPool().query("update batches set status = 'imagenes', budget_credits = 0 where id = $1", [batch.id]);
+    const before = (await generations()).length;
     await redoFromCard(owner, batch.id, id, "frame", "Use a bright kitchen", deps);
+    await advanceOwnerRedo(id, deps);
+    await advanceBatch(batch.id, deps);
+    expect(await generations()).toHaveLength(before + 1);
+    const { rows: request } = await getPool().query("select request from generations where video_id = $1 order by id desc limit 1", [id]);
+    expect(request[0].request.prompt).toContain("Owner correction for this new image: Use a bright kitchen");
     await sendAndFinish();
     await advanceOwnerRedo(id, deps);
     const view = await videoView(owner, id);
@@ -542,7 +548,11 @@ describe("sitios de la referencia: un frame, un clip y un Topaz por vídeo", () 
     await getPool().query("update videos set batch_id = $2, auto_skipped = true where id = $1", [id, batch.id]);
     await getPool().query("update batches set status = 'pausado', budget_credits = 0, pause = $2::jsonb where id = $1", [batch.id,
       JSON.stringify({ kind: "fallo", reason: "Pausa manual", from: "clips", videoId: null, kindOf: null })]);
+    const before = (await generations()).length;
     await redoFromCard(owner, batch.id, id, "clip", "Keep the camera static", deps);
+    await advanceOwnerRedo(id, deps);
+    await advanceBatch(batch.id, deps);
+    expect(await generations()).toHaveLength(before + 1);
     const { rows: manual } = await getPool().query("select request, owner_override from generations where video_id = $1 and kind = 'clip' order by id desc limit 1", [id]);
     expect(manual[0].owner_override).toBe(true);
     expect(manual[0].request.prompt).toContain("Owner correction for this new clip: Keep the camera static");
@@ -661,6 +671,12 @@ describe("sitios de la referencia: un frame, un clip y un Topaz por vídeo", () 
       values ($1, $2, 'clip', 1, 'failed', 1, 0, '{}')`, [id, ana.id]);
     await rejectRound(ana, id, "clip", "Keep the fridge door blue");
     await advanceVideo(id, deps);
+    expect((await getPool().query("select id from generations where video_id = $1 and kind = 'clip' and status = 'intent'", [id])).rows).toHaveLength(0);
+    const owner: AuthUser = { ...ana, role: "dueno" };
+    await getPool().query("update users set role = 'dueno' where id = $1", [ana.id]);
+    await redoFromCard(owner, null, id, "clip", "Keep the fridge door blue", deps);
+    await advanceVideo(id, deps);
+    await advanceOwnerRedo(id, deps);
     const { rows } = await getPool().query("select request from generations where video_id = $1 and kind = 'clip' and status = 'intent'", [id]);
     expect(rows[0].request.prompt).toContain("Owner correction for this new clip: Keep the fridge door blue");
     expect(rows[0].request.prompt).toContain("From 4s to 5s the shot cuts to open fridge: keep fridge door and the action (take food out) exactly there");

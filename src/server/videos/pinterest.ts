@@ -772,7 +772,7 @@ export const OWNER_CORRECTION_PREFIX = "Corrección automática: del dueño: ";
  * Lo que el dueño dijo al rechazar la última imagen del vídeo (en la web, o una corrección suya
  * aplicada por la aplicación): la siguiente imagen tiene que corregirlo. `null` si no hay.
  */
-async function lastOwnerRejection(videoId: number, tramo = 0): Promise<string | null> {
+export async function lastOwnerRejection(videoId: number, tramo = 0): Promise<string | null> {
   const [last] = await getDb()
     .select({ reason: schema.generations.rejectReason })
     .from(schema.generations)

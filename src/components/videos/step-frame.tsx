@@ -18,7 +18,7 @@ import {
 } from "./labels";
 import { PinterestRefs } from "./pinterest-refs";
 import { PlaceFrames } from "./place-frames";
-import { RejectDialog } from "./reject-dialog";
+import { CorrectionForm } from "./correction-form";
 import { ResultImage } from "./result-image";
 import { useGenerationActions } from "./use-generation";
 import { ReportButton } from "@/components/mejoras/report-button";
@@ -195,12 +195,12 @@ function Placeholder({ running, count }: { running: boolean; count: number }) {
 /**
  * Paso «Imagen»: la imagen (1 por defecto; las que pida la tarjeta o el lote) grande y, al lado,
  * aprobar o rechazar. Se genera sola al terminar el desglose: sin precio ni botón de «Generar»
- * (regla fija del dueño, 23/11/2026). Un rechazo se regenera solo, dentro de sus rondas.
+ * (regla fija del dueño, 23/11/2026). Cada corrección pide un único intento nuevo.
  */
 export function StepFrame({ view, onGoToClip }: { view: VideoViewJson; onGoToClip: () => void }) {
   const { video, frame, clip, mine } = view;
   const current = frame.current;
-  const { reject } = useGenerationActions(video.id, "frame");
+  const { reject } = useGenerationActions(video.id, "frame", video.batchId);
   const client = useQueryClient();
   const running = current !== null && RUNNING_STATUSES.includes(current.status);
   const hasResults = current !== null && current.status === "done" && current.results.length > 0;
@@ -210,7 +210,6 @@ export function StepFrame({ view, onGoToClip }: { view: VideoViewJson; onGoToCli
   const reviewing = hasResults && current.rejectReason === null;
   // Nada que aprobar y sin rondas: la última falló o se rechazó y ya no quedan.
   const closed = current !== null && (current.status === "failed" || current.rejectReason !== null) && frame.regenerationsLeft <= 0;
-  const several = hasResults && current.results.length > 1;
 
   return (
     <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,600px)_340px] lg:gap-8">
@@ -241,19 +240,13 @@ export function StepFrame({ view, onGoToClip }: { view: VideoViewJson; onGoToCli
           </Button>
         ) : null}
 
-        {reviewing && canAct ? (
+        {hasResults && canAct ? (
           <div className="panel flex flex-col gap-3 p-5">
-            <RejectDialog
-              label={several ? (current.results.length === 2 ? "Rechazar las dos" : "Rechazar todas") : "Rechazar"}
-              title={several ? "¿Por qué no valen?" : "¿Por qué no vale?"}
-              pending={reject.isPending}
-              onReject={(reason) => reject.mutateAsync(reason)}
-            />
-            <RegenerationsLeft left={frame.regenerationsLeft} />
+            <CorrectionForm pending={reject.isPending || video.ownerRedo !== null} onSend={(reason) => reject.mutateAsync(reason)} />
           </div>
         ) : null}
 
-        {mine && closed ? <NoRegenerationsLeft what="imagen" /> : null}
+        {mine && closed && !current?.rejectReason ? <NoRegenerationsLeft what="imagen" /> : null}
         <ReportButton target={{ stage: "imagen", videoId: video.id, generationId: current?.id ?? null }} className="self-start" />
       </aside>
     </div>

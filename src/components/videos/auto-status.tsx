@@ -56,6 +56,10 @@ export function AutoQuestion({ view }: { view: VideoViewJson }) {
 /** Qué hace ahora el flujo con este paso: en marcha, la pregunta, o que lo lleva el lote. */
 export function AutoNotice({ view, step }: { view: VideoViewJson; step: "imagen" | "clip" | "montaje" }) {
   const { auto, video } = view;
+  const current = step === "imagen" ? view.frame.current : step === "clip" ? view.clip.current : null;
+  if (!video.ownerRedo && current?.rejectReason && !current.rejectReason.startsWith("Corrección automática:")) {
+    return <p role="status" className="text-sm text-muted-foreground">Escribe qué corrijo para pedir un intento nuevo.</p>;
+  }
   if (auto.state === "question") return <AutoQuestion view={view} />;
   if (auto.state === "lote" && video.batchId !== null) {
     return (

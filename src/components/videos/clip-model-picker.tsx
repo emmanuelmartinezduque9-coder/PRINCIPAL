@@ -46,7 +46,9 @@ export function ClipModelSelect({
         else if (isClipModelChoice(next)) onChange(next);
       }}
     >
-      <SelectTrigger id={id} aria-label={label} className={cn(compact ? "h-8 w-auto gap-1.5 px-2.5 text-sm" : "w-full data-[size=default]:h-10")}>
+      <SelectTrigger id={id} aria-label={label} className={cn(compact
+            ? // Nunca más ancho que su sitio (en la fila del lote se salía encima de «Quién»): el nombre se recorta.
+              "h-8 w-auto max-w-full min-w-0 gap-1.5 px-2.5 text-sm *:data-[slot=select-value]:min-w-0 *:data-[slot=select-value]:overflow-hidden" : "w-full data-[size=default]:h-10")}>
         {compact ? <Film className="size-3.5 text-muted-foreground" aria-hidden /> : null}
         {fromGroup ? <span className="text-muted-foreground">Del grupo · {CLIP_MODEL_LABEL[inherited!].replace("Genjutsu · ", "")}</span> : <SelectValue />}
       </SelectTrigger>

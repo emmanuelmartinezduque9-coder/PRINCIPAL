@@ -1,6 +1,11 @@
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { CorrectionForm } from "@/components/videos/correction-form";
 import { describe, expect, it } from "vitest";
 import {
   analysisState,
+  pendingAction,
+  unfinished,
   autoBatchName,
   generationState,
   needsReview,
@@ -246,8 +251,8 @@ describe("lote v2: «Por revisar» y nombre automático", () => {
     expect(needsReview(row({ clip: gen({ status: "failed" }) }))).toBe(true);
     expect(needsReview(row({ referenceStatus: "failed", referenceError: "Formato" }))).toBe(true);
     expect(needsReview(row({ referenceStatus: "none" }), { kind: "failed", message: "Sin red" })).toBe(true);
-    // Un rechazo con su motivo no cuenta como fallo; en marcha, tampoco.
-    expect(needsReview(row({ frame: gen({ rejectReason: "feas" }) }))).toBe(false);
+    // Un rechazo queda por revisar para escribir la corrección; en marcha no cuenta.
+    expect(needsReview(row({ frame: gen({ rejectReason: "feas" }) }))).toBe(true);
     expect(needsReview(row({ analysis: { status: "running", error: null, stale: false, staleReason: null } }))).toBe(false);
     // Las candidatas de un vídeo ajeno no se revisan aquí.
     expect(needsReview(row({ mine: false, frame: gen({}) }))).toBe(false);
@@ -329,4 +334,29 @@ describe("«Volver a generar» tras rechazar la imagen (orden de Emmanuel, 29/11
     expect(frameRegenerable(owner({ frame: gen({ rejectReason: "Corrección automática: paso del efecto (1)" }) }))).toBe(false);
     expect(frameRegenerable(row({ frame: gen({ rejectReason: "Otra luz" }) }))).toBe(false);
   });
+});
+
+
+describe("vídeos pendientes y su acción", () => {
+  it("cuenta el rechazado, el excluido y el montaje fallido, aunque haya una versión anterior", () => {
+    const completed = row({ edit: { ...row().edit, status: "hecho" } });
+    const rejected = row({ ...completed, frame: gen({ rejectReason: "Cambiar luz" }), ownerCanRedo: true });
+    const excluded = row({ ...completed, skipped: true });
+    const failed = row({ ...completed, edit: { ...completed.edit, status: "fallido" } });
+    expect([completed, rejected, excluded, failed].filter(unfinished)).toHaveLength(3);
+    expect([completed, rejected, excluded, failed].map(pendingAction)).toEqual([null, "Escribir corrección", "Volver a incluir", "Responder"]);
+    expect(needsReview(rejected)).toBe(true);
+  });
+  it("una petición ya enviada muestra el avance, no otra corrección", () => {
+    expect(pendingAction(row({ redoPending: true, frame: gen({ rejectReason: "Cambiar luz" }) }))).toBe("Ver avance");
+  });
+});
+
+it("la corrección está en la tarjeta: campo etiquetado, obligatorio y envío deshabilitado sin texto", () => {
+  const html = renderToStaticMarkup(createElement(CorrectionForm, { pending: false, onSend: async () => {} }));
+  expect(html).toContain("¿Qué corrijo?");
+  expect(html).toMatch(/<input[^>]*required/);
+  expect(html).toMatch(/<button[^>]*disabled/);
+  expect(html).toContain("Corregir y volver a generar");
+  expect(html).not.toContain('role="dialog"');
 });
