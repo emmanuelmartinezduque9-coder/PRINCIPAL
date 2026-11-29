@@ -19,7 +19,7 @@ import type { GenDeps, GenerationKind } from "@/server/videos/generations";
 import { localizationGuide, NO_FLOATING_LOGOS, type Market } from "@/server/videos/localization";
 import type { ManifestItem, ManifestRefs } from "@/server/videos/manifest";
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
-import { PHONE_LOOK, PLACE_IS_REFERENCE, readPinterestImage, readyPinterestRefs, requirePinterestRefs } from "@/server/videos/pinterest";
+import { correctionsPrompt, ownerCorrections, PHONE_LOOK, PLACE_IS_REFERENCE, readPinterestImage, readyPinterestRefs, requirePinterestRefs } from "@/server/videos/pinterest";
 import { checkImagePrompt, checkVideoPrompt, PROMPT_BLACKLIST, PROMPT_ERROR } from "@/server/videos/prompt-check";
 import type { Video } from "@/server/videos/videos";
 import { MAX_SHOTS, multiShotsOf, normalizeShots, shotClipSeconds, type BodyScene, type ShotPlace } from "@/server/videos/tomas";
@@ -541,7 +541,10 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     ? ` Only the first ${used.toFixed(1)} s of this clip are used in the edit: the whole action happens within those ${used.toFixed(1)} seconds, starting already in motion; after that the shot only holds the final state.`
     : "";
   const { reason, blocked } = await lastReject(video.id, kind);
-  const extra = [reason ? `Owner correction for this new clip: ${reason.replace(/^Corrección automática: (del dueño: )?/, "")}` : "", blocked ? SANITIZE : ""].filter(Boolean).join(" ");
+  // Con varias correcciones suyas a esta toma, todas en orden (orden de Emmanuel, 29/11/2026); si no, la de siempre.
+  const owned = await ownerCorrections(video.id, kind);
+  const correction = owned.length > 1 ? correctionsPrompt(owned, "clip") : reason ? `Owner correction for this new clip: ${reason.replace(/^Corrección automática: (del dueño: )?/, "")}` : "";
+  const extra = [correction, blocked ? SANITIZE : ""].filter(Boolean).join(" ");
   // Una frase dicha: el clip lleva el audio nativo de Seedance (la voz se separa y se mezcla sobre la canción al montar).
   const speech = scenes ? scenes.map((scene) => scene.speech?.trim() ?? "").filter(Boolean).join(" ") : shot.speech?.trim() ?? "";
   const who = (shot.speakers ?? []).map((id) => personTag.get(id)).filter(Boolean) as string[];

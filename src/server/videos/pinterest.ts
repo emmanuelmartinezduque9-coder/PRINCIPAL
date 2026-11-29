@@ -6,7 +6,8 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { and, desc, eq, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { isOwnerText } from "@/lib/comprobacion";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/db/client";
 import { enqueueJob } from "@/jobs/boss";
@@ -768,21 +769,62 @@ async function finishWithRefs(
 /** Prefijo de las correcciones del dueño que la aplicación aplica sin gastar una regeneración. */
 export const OWNER_CORRECTION_PREFIX = "Corrección automática: del dueño: ";
 
-/**
- * Lo que el dueño dijo al rechazar la última imagen del vídeo (en la web, o una corrección suya
- * aplicada por la aplicación): la siguiente imagen tiene que corregirlo. `null` si no hay.
- */
-export async function lastOwnerRejection(videoId: number, tramo = 0): Promise<string | null> {
-  const [last] = await getDb()
-    .select({ reason: schema.generations.rejectReason })
-    .from(schema.generations)
-    .where(and(eq(schema.generations.videoId, videoId), eq(schema.generations.kind, tramoKind("frame", tramo))))
-    .orderBy(desc(schema.generations.round))
-    .limit(1);
-  const reason = last?.reason ?? null;
+/** El texto del dueño en un motivo de rechazo: `null` si lo escribió el sistema. */
+function ownerReasonOf(reason: string | null): string | null {
   if (!reason) return null;
   if (reason.startsWith(OWNER_CORRECTION_PREFIX)) return reason.slice(OWNER_CORRECTION_PREFIX.length);
   return reason.startsWith("Corrección automática:") ? null : reason;
+}
+
+/**
+ * TODAS las correcciones del dueño a una fase del vídeo (`frame`, `frame:N` o `clip`), en el orden en que las dio
+ * (orden de Emmanuel, 29/11/2026: «cada corrección sea una mejora y una mejora»): el intento nuevo las lleva todas,
+ * no solo la última, y si dos se contradicen manda la última. Las del sistema no cuentan; una repetida seguida, una vez.
+ */
+export async function ownerCorrections(videoId: number, kind: string): Promise<string[]> {
+  const rows = await getDb()
+    .select({ reason: schema.generations.rejectReason })
+    .from(schema.generations)
+    .where(and(eq(schema.generations.videoId, videoId), eq(schema.generations.kind, kind)))
+    .orderBy(asc(schema.generations.round), asc(schema.generations.id));
+  const list: string[] = [];
+  for (const { reason } of rows) {
+    // Solo lo que escribió él: «Rehacer con las mismas indicaciones…» (un chat), «Higgsfield bloqueó…» o «Plan de la
+    // tarjeta: …» (el sistema) no son correcciones suyas (`isOwnerText`).
+    const own = ownerReasonOf(reason)?.trim();
+    if (own && isOwnerText(own) && list.at(-1) !== own) list.push(own);
+  }
+  return list;
+}
+
+/**
+ * El motivo del último intento si lo escribió el sistema y dice qué corregir (p. ej. «Higgsfield bloqueó el clip: la
+ * imagen lleva un cuadro…», «Plan de la tarjeta: …»): el intento nuevo lo corrige, como antes. `null` si no.
+ */
+export async function lastSystemReason(videoId: number, kind: string): Promise<string | null> {
+  const [last] = await getDb()
+    .select({ reason: schema.generations.rejectReason })
+    .from(schema.generations)
+    .where(and(eq(schema.generations.videoId, videoId), eq(schema.generations.kind, kind)))
+    .orderBy(desc(schema.generations.round), desc(schema.generations.id))
+    .limit(1);
+  const reason = ownerReasonOf(last?.reason ?? null)?.trim();
+  if (!reason || isOwnerText(reason) || /^Rehacer (con las mismas indicaciones|tras )/.test(reason) || reason.includes("(no cuenta)")) return null;
+  return reason;
+}
+
+/** El párrafo del prompt de Higgsfield con las correcciones acumuladas (una sola: la frase de siempre). */
+export function correctionsPrompt(list: string[], what: "image" | "clip"): string {
+  if (!list.length) return "";
+  if (list.length === 1) return `Owner correction for this new ${what}: ${list[0]}`;
+  return `Owner corrections for this ${what}, in the order he gave them. Keep EVERY earlier correction applied in this new ${what}; if two contradict, the later one wins:\n${list.map((c, i) => `${i + 1}. ${c}`).join("\n")}`;
+}
+
+/** Las mismas correcciones para el escritor de prompts (Claude), en español. */
+export function correctionsForWriter(list: string[]): string {
+  if (!list.length) return "";
+  if (list.length === 1) return `«${list[0]}»`;
+  return `estas, en el orden en que las dio; todas siguen valiendo y, si dos se contradicen, manda la última: ${list.map((c, i) => `${i + 1}. «${c}»`).join(" ")}`;
 }
 
 /**
@@ -991,14 +1033,14 @@ async function composeFramePrompt(
       // Una referencia que no se puede leer no se enseña.
     }
   }
-  const correction = await lastOwnerRejection(run.videoId, run.tramo);
+  const correction = correctionsForWriter(await ownerCorrections(run.videoId, tramoKind("frame", run.tramo)));
   const content: LlmContent = [
     textPart(`Público: ${product.audience ?? ""}\nNicho: ${product.niche ?? ""}\nÁngulo: ${product.angle ?? ""}`),
     textPart(`Personas y estilo de referencia: ${JSON.stringify(people?.people ?? people?.personaRef ?? null)}`),
     textPart(`Prompt del desglose (lo que se conserva: acción, identidad, producto):\n${base}`),
     ...(isSong ? [textPart("Este vídeo vende una canción personalizada: no hay artículo físico, caja ni efecto del producto. Conserva los objetos de la escena de reacción, sin añadir un producto o envase. Devuelve productVisible=false, packagingVisible=false y effectVisible=false; el párrafo product describe la escena sin sustitución de objetos. La canción se incorpora después en el montaje.")] : []),
     ...(correction
-      ? [textPart(`CORRECCIÓN DEL DUEÑO al rechazar la imagen anterior: «${correction}». Manda sobre el prompt del desglose: aplícala de forma visible en los párrafos que toque.`)]
+      ? [textPart(`CORRECCIONES DEL DUEÑO al rechazar las imágenes anteriores de este vídeo: ${correction}. Mandan sobre el prompt del desglose: aplícalas de forma visible en los párrafos que toque.`)]
       : []),
     ...(variant
       ? [
@@ -1220,7 +1262,7 @@ async function runPinterestOnce(runId: number, deps: PinterestDeps): Promise<voi
           .from(schema.batchProducts)
           .where(and(eq(schema.batchProducts.batchId, video.batchId), eq(schema.batchProducts.productId, video.productId)));
   const batchNotes = batchProduct?.notes ?? null;
-  const correction = await lastOwnerRejection(video.id, run.tramo);
+  const correction = correctionsForWriter(await ownerCorrections(video.id, tramoKind("frame", run.tramo)));
   // 1. Escena y consultas.
   let scene = run.scene as PinterestScene | null;
   if (!scene) {
@@ -1238,7 +1280,7 @@ async function runPinterestOnce(runId: number, deps: PinterestDeps): Promise<voi
           video.note ? `Cambios pedidos para este vídeo: ${video.note}` : "",
           video.adaptation ? (video.kind === "desde_cero" ? `Idea del vídeo entero (contexto; esta búsqueda es SOLO para la toma de abajo): ${video.adaptation}` : `Adaptación pedida: ${video.adaptation}`) : "",
           batchNotes ? `Indicaciones del lote para este producto: ${batchNotes}` : "",
-          correction ? `CORRECCIÓN DEL DUEÑO al rechazar la imagen anterior (manda sobre todo lo demás): ${correction}` : "",
+          correction ? `CORRECCIONES DEL DUEÑO al rechazar las imágenes anteriores (mandan sobre todo lo demás): ${correction}` : "",
           "",
           "Desglose de la referencia:",
           analysisText(analysis.result as Record<string, unknown> | null, place),

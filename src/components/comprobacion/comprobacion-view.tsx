@@ -1,11 +1,13 @@
 "use client";
 
-import { useQuery } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { format } from "date-fns";
 import { es } from "date-fns/locale";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { toast } from "sonner";
 import { PageHeader } from "@/components/shell/page-header";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, type Serialized } from "@/lib/api";
 import type { Evidence, Verdict } from "@/lib/comprobacion";
@@ -22,7 +24,7 @@ const TABS = [
   { key: "video", label: "Por vídeo" },
   { key: "indicadores", label: "Indicadores" },
   { key: "cambios", label: "Cambios aplicados" },
-  { key: "rechazos", label: "Tus rechazos" },
+  { key: "rechazos", label: "Tus correcciones" },
 ] as const;
 
 const pct = (v: number | null) => (v === null ? "—" : `${Math.round(v * 100)} %`);
@@ -340,6 +342,7 @@ function Indicadores() {
                 <th className="pr-3 font-normal">Clip a la primera</th>
                 <th className="pr-3 font-normal">Créditos por vídeo terminado</th>
                 <th className="pr-3 font-normal">Sin terminar</th>
+                <th className="pr-3 font-normal">Tus correcciones por vídeo</th>
                 <th className="pr-3 font-normal">A la primera con ejemplos / sin</th>
               </tr>
             </thead>
@@ -369,6 +372,10 @@ function Indicadores() {
                     <td className="pr-3">
                       {r.unfinished}
                       <T t={r.trend.unfinished} />
+                    </td>
+                    <td className="pr-3">
+                      {num(r.corrections.perVideo)}
+                      <T t={r.trend.corrections} /> <span className="text-xs text-muted-foreground">({r.corrections.total})</span>
                     </td>
                     <td className="pr-3">
                       {pct(r.examples.withPct)} <span className="text-xs text-muted-foreground">({r.examples.withOk}/{r.examples.withN})</span> / {pct(r.examples.withoutPct)}{" "}
@@ -449,52 +456,110 @@ function Cambios() {
   );
 }
 
-// ───────────────────────── Tus rechazos ─────────────────────────
+// ───────────────────────── Tus correcciones ─────────────────────────
 
-const REJ_STAGE: Record<string, string> = { imagen: "imagen", clip: "clip", montaje: "montaje", rotulos: "rótulos", doblaje: "doblaje", desglose: "desglose" };
+const REJ_STAGE: Record<string, string> = { imagen: "imagen", clip: "clip", montaje: "montaje", rotulos: "rótulos", doblaje: "doblaje", desglose: "desglose", pinterest: "Pinterest" };
+const CONVERSION: Record<Rejection["conversion"]["estado"], { label: string; tone: string }> = {
+  preferencia: { label: "Aprendida para el producto", tone: "text-success" },
+  refuerzo: { label: "Refuerza una preferencia que ya tenía el producto", tone: "text-success" },
+  solo_este_video: { label: "Solo vale para ese vídeo: no se convirtió en nada", tone: "text-muted-foreground" },
+  descartada: { label: "No se convierte", tone: "text-destructive" },
+  pendiente: { label: "Sin convertir", tone: "text-muted-foreground" },
+};
+const outcomeTone = (o: "aprobado" | "corregido" | null) => (o === "aprobado" ? "text-success" : o === "corregido" ? "text-destructive" : "text-muted-foreground");
 
 function Rechazos() {
   const q = useQuery({ queryKey: ["comprobacion", "rechazos"], queryFn: () => api<Rejection[]>("/api/comprobacion/rechazos") });
   if (q.isLoading) return <Skeleton className="h-64" />;
   if (q.error) return <p className="text-sm text-destructive">{(q.error as Error).message}</p>;
   const rows = q.data ?? [];
+  const learned = rows.filter((r) => r.preference).length;
   const used = rows.filter((r) => r.appliedIn.length > 0).length;
   return (
     <div className="flex flex-col gap-3">
       <p className="max-w-3xl text-xs text-muted-foreground">
-        Cada rechazo tuyo con motivo queda guardado como corrección ({rows.length}; {used} ya se usaron después). «Ejemplo»: el desglose de ese vídeo la recibió como «evitar»;
-        «preferencia»: se aplicó una preferencia aprendida de ella. Verde: ese vídeo se aprobó; rojo: se corrigió.
+        Cada rechazo tuyo con motivo, cada cambio que pides en el montaje y cada montaje que rechazas es una corrección ({rows.length}; {learned} aprendidas para su producto; {used} ya
+        usadas en otros vídeos). Se convierten al momento (en menos de un minuto). En el mismo vídeo, cada intento nuevo lleva TODAS tus correcciones de esa fase, en orden; si dos se
+        contradicen, manda la última. Lo aprendido solo vale para su producto y lo puedes desactivar. Verde: se aprobó; rojo: se volvió a corregir.
       </p>
       <ul className="flex flex-col gap-2">
         {rows.map((r) => (
-          <li key={r.signalId} className="panel flex flex-col gap-1 px-4 py-3">
-            <span className="text-xs text-muted-foreground">
-              {when(r.at)} · {REJ_STAGE[r.stage] ?? r.stage}
-              {r.videoId ? ` · vídeo #${r.videoId}` : ""}
-            </span>
-            <span className="text-sm">«{r.reason}»</span>
-            <span className="text-xs">
-              {r.appliedIn.length === 0 ? (
-                <span className="text-muted-foreground">Aún no se ha aplicado en ningún vídeo posterior.</span>
-              ) : (
-                <>
-                  Aplicada en:{" "}
-                  {r.appliedIn.map((a, i) => (
-                    <span key={`${a.videoId}-${a.how}-${i}`} className={a.outcome === "aprobado" ? "text-success" : a.outcome === "corregido" ? "text-destructive" : "text-muted-foreground"}>
-                      {i ? ", " : ""}
-                      <Link className="underline" href={videoHref(a.productId, a.videoId)}>
-                        {a.title} (#{a.videoId})
-                      </Link>{" "}
-                      ({a.how}
-                      {a.outcome ? `, ${a.outcome}` : ", sin revisar"})
-                    </span>
-                  ))}
-                </>
-              )}
-            </span>
-          </li>
+          <CorrectionItem key={r.signalId} r={r} />
         ))}
       </ul>
+    </div>
+  );
+}
+
+function CorrectionItem({ r }: { r: Rejection }) {
+  const client = useQueryClient();
+  const toggle = useMutation({
+    mutationFn: (activa: boolean) => api(`/api/comprobacion/preferencias/${r.preference!.id}`, { method: "POST", body: JSON.stringify({ activa }) }),
+    onSuccess: () => client.invalidateQueries({ queryKey: ["comprobacion", "rechazos"] }),
+    onError: (error) => toast.error(error.message),
+  });
+  const conv = CONVERSION[r.conversion.estado];
+  const p = r.preference;
+  return (
+    <li className="panel flex flex-col gap-2 px-4 py-3">
+      <span className="text-xs text-muted-foreground">
+        {when(r.at)} · {REJ_STAGE[r.stage] ?? r.stage}
+        {r.videoId ? ` · vídeo #${r.videoId}` : ""}
+      </span>
+      <span className="text-sm">
+        <span className="text-xs text-muted-foreground">Lo que escribiste: </span>«{r.reason}»
+      </span>
+      <div className="flex flex-col gap-0.5 text-xs">
+        <span>
+          <span className="text-muted-foreground">En qué quedó: </span>
+          <span className={conv.tone}>{conv.label}</span>
+          <span className="text-muted-foreground"> — {r.conversion.motivo}</span>
+        </span>
+        {p ? (
+          <span className="flex flex-wrap items-center gap-2">
+            <span>
+              «{p.directive}» <span className="text-muted-foreground">({p.stages.map((s) => REJ_STAGE[s] ?? s).join(", ")} · peso {Math.round(p.weight * 100)} % · {p.supports} a favor)</span>
+              {p.status !== "activa" ? <span className="text-destructive"> · {p.retiredBy === "dueno" ? "desactivada" : "retirada porque no funcionaba"}</span> : null}
+            </span>
+            {r.canEdit ? (
+              <Button size="sm" variant="outline" className="h-6 px-2 text-xs" disabled={toggle.isPending} onClick={() => toggle.mutate(p.status !== "activa")}>
+                {p.status === "activa" ? "Desactivar" : "Activar"}
+              </Button>
+            ) : null}
+          </span>
+        ) : null}
+      </div>
+      <Uses title="En el mismo vídeo (los intentos siguientes)" empty="Aún no hay otro intento de este vídeo." uses={r.sameVideo.map((u) => ({ key: `${u.where}`, ...u }))} />
+      <Uses
+        title="En otros vídeos"
+        empty={p ? "Aún no se ha aplicado en ningún vídeo posterior." : "Ninguno: no se convirtió en nada aplicable."}
+        uses={r.appliedIn.map((a, i) => ({ key: `${a.videoId}-${a.how}-${i}`, ...a, where: `${a.how}${a.where ? ` · ${a.where}` : ""}`, snippet: a.snippet ?? null }))}
+      />
+    </li>
+  );
+}
+
+function Uses({ title, empty, uses }: { title: string; empty: string; uses: Array<{ key: string; videoId: number; productId: number; title: string; where: string; snippet: string | null; outcome: "aprobado" | "corregido" | null }> }) {
+  return (
+    <div className="flex flex-col gap-0.5 text-xs">
+      <span className="text-muted-foreground">{title}:</span>
+      {uses.length === 0 ? (
+        <span className="text-muted-foreground">{empty}</span>
+      ) : (
+        <ul className="flex flex-col gap-1 pl-3">
+          {uses.map((u) => (
+            <li key={u.key} className="flex flex-col">
+              <span className={outcomeTone(u.outcome)}>
+                <Link className="underline" href={videoHref(u.productId, u.videoId)}>
+                  {u.title} (#{u.videoId})
+                </Link>{" "}
+                · {u.where} · {u.outcome ?? "sin revisar"}
+              </span>
+              <span className="font-mono text-[11px] text-muted-foreground">{u.snippet ? u.snippet : "(su texto no aparece literal en el prompt guardado de ese intento)"}</span>
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

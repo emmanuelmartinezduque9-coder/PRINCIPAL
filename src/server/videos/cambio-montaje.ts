@@ -76,6 +76,7 @@ export const EDIT_CHANGE_INSTRUCTIONS = `Eres el editor del montaje de un anunci
 - Los rótulos van en el idioma del anuncio, natural, aunque el cambio venga en español: «que diga que es en Berlín» → «…in Berlin…». El producto se nombra como en la ficha. Las marcas, tiendas y personajes de terceros se pueden nombrar (marketing orgánico): si el cambio pide una tienda o una marca, escríbela tal cual («que diga Lidl» → «…LIDL…», con las mayúsculas del rótulo), y una tienda nunca se cambia por el nombre del producto.
 - Música: cambia_cancion true solo si el cambio pide otra música; entonces cancion_id es el id de la canción de la lista que mejor encaje, o null para el audio original de la referencia. Si no, cambia_cancion false y cancion_id null.
 - doblar: «si» o «no» solo si el cambio pide doblar o no doblar el diálogo (o poner o quitar la voz original); si no, «igual».
+- Si te paso cambios que ya pidió antes, ya están en la ficha: se conservan TODOS tal cual (un cambio ya hecho no se pierde al pedir el siguiente). Solo si el cambio nuevo contradice uno anterior, manda el nuevo.
 - resumen: una frase en español con lo que has cambiado.
 Responde solo con el JSON pedido.`;
 
@@ -91,6 +92,8 @@ export interface EditChangeInput {
   texts: { main: string; cta: string };
   song: { id: number; title: string } | null;
   dub: boolean;
+  /** Los cambios que ya pidió antes en este vídeo (en orden), ya aplicados a la ficha: se conservan. */
+  previous?: string[];
   gateway?: LlmGateway;
 }
 
@@ -126,6 +129,9 @@ export async function applyEditChange(input: EditChangeInput): Promise<EditChang
     content: [
       textPart(`Ficha del montaje actual:\n${JSON.stringify(ficha, null, 2)}`),
       textPart(`Canciones de la biblioteca (id: título):\n${songs.map((s) => `${s.id}: ${s.title}`).join("\n") || "(ninguna)"}`),
+      ...(input.previous?.length
+        ? [textPart(`Cambios que ya pidió antes en este vídeo, en orden, y que YA están aplicados en la ficha (consérvalos todos; si el nuevo contradice uno, manda el nuevo):\n${input.previous.map((c, i) => `${i + 1}. ${c}`).join("\n")}`)]
+        : []),
       textPart(`El cambio que se pide:\n${input.instruction}`),
     ],
     maxTokens: 3_000,

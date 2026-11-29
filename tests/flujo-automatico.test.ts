@@ -533,6 +533,67 @@ describe("sitios de la referencia: un frame, un clip y un Topaz por vídeo", () 
     expect((await getVideoFor(owner, id)).autoSkipped).toBe(false);
   });
 
+  it("cada intento nuevo de imagen y de clip lleva TODAS sus correcciones de esa fase, en orden (Emmanuel, 29/11/2026)", async () => {
+    const id = await soloVideo();
+    await advanceVideo(id, deps);
+    await runQueuedAnalyses();
+    await advanceVideo(id, deps);
+    await sendAndFinish();
+    await approveFrame(ana, id, await firstCandidate(id));
+    for (let i = 0; i < 4; i++) { await advanceVideo(id, deps); await sendAndFinish(); }
+    const owner: AuthUser = { ...ana, role: "dueno" };
+    await getPool().query("update users set role = 'dueno' where id = $1", [ana.id]);
+    const batch = await createBatch(owner, "Correcciones acumuladas");
+    await getPool().query("update videos set batch_id = $2, auto_skipped = true where id = $1", [id, batch.id]);
+    await getPool().query("update batches set status = 'imagenes', budget_credits = 0 where id = $1", [batch.id]);
+    const latest = async (kind: string) => (await getPool().query("select request from generations where video_id = $1 and kind = $2 order by id desc limit 1", [id, kind])).rows[0].request.prompt as string;
+    // Textos reales de sus rechazos (lotes 15 y 17).
+    await redoFromCard(owner, batch.id, id, "frame", "La caja del producto tiene que verse entera, sin cortar", deps);
+    await advanceOwnerRedo(id, deps);
+    await advanceBatch(batch.id, deps);
+    await sendAndFinish();
+    await advanceOwnerRedo(id, deps);
+    await redoFromCard(owner, batch.id, id, "frame", "Que la mujer no mire a cámara", deps);
+    await advanceOwnerRedo(id, deps);
+    await advanceBatch(batch.id, deps);
+    const image = await latest("frame");
+    expect(image).toContain("1. La caja del producto tiene que verse entera, sin cortar");
+    expect(image).toContain("2. Que la mujer no mire a cámara");
+    expect(image.indexOf("1. La caja")).toBeLessThan(image.indexOf("2. Que la mujer"));
+    expect(image).toContain("the later one wins");
+  });
+
+  it("el clip nuevo lleva TODAS las correcciones de clip del dueño, en orden (Emmanuel, 29/11/2026)", async () => {
+    const id = await soloVideo();
+    await advanceVideo(id, deps);
+    await runQueuedAnalyses();
+    await advanceVideo(id, deps);
+    await sendAndFinish();
+    await approveFrame(ana, id, await firstCandidate(id));
+    for (let i = 0; i < 4; i++) { await advanceVideo(id, deps); await sendAndFinish(); }
+    const owner: AuthUser = { ...ana, role: "dueno" };
+    await getPool().query("update users set role = 'dueno' where id = $1", [ana.id]);
+    const batch = await createBatch(owner, "Clip corregido dos veces");
+    await getPool().query("update videos set batch_id = $2, auto_skipped = true where id = $1", [id, batch.id]);
+    await getPool().query("update batches set status = 'pausado', budget_credits = 0, pause = $2::jsonb where id = $1", [batch.id,
+      JSON.stringify({ kind: "fallo", reason: "Pausa manual", from: "clips", videoId: null, kindOf: null })]);
+    // Textos reales de sus rechazos de clip (lote 17).
+    await redoFromCard(owner, batch.id, id, "clip", "La mano no puede deformarse al abrir la caja", deps);
+    await advanceOwnerRedo(id, deps);
+    await advanceBatch(batch.id, deps);
+    await sendAndFinish();
+    // El segundo rechazo llega cuando el primer intento ya está hecho.
+    await getPool().query("update videos set owner_redo = null where id = $1", [id]);
+    await redoFromCard(owner, batch.id, id, "clip", "El producto tiene que ser el amarillo en todo el vídeo", deps);
+    await advanceOwnerRedo(id, deps);
+    await advanceBatch(batch.id, deps);
+    const { rows } = await getPool().query("select request from generations where video_id = $1 and kind = 'clip' order by id desc limit 1", [id]);
+    const prompt = rows[0].request.prompt as string;
+    expect(prompt).toContain("1. La mano no puede deformarse al abrir la caja");
+    expect(prompt).toContain("2. El producto tiene que ser el amarillo en todo el vídeo");
+    expect(prompt).toContain("the later one wins");
+  });
+
   it("el clip pedido a mano continúa con Topaz y montaje durante una pausa manual", async () => {
     const id = await soloVideo();
     await advanceVideo(id, deps);

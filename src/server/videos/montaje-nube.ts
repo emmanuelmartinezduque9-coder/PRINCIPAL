@@ -689,8 +689,9 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     // «¿Qué quieres cambiar?» (`cambio-montaje.ts`): los rótulos ya cambiados antes mandan sobre la lectura, y un
     // cambio pedido se aplica ahora con Claude, solo a lo que pide.
     const override = owner?.editOverride ?? null;
-    // Rótulos que vienen de un cambio que dictó el dueño: la localización automática no los toca (él manda).
-    let ownerTexts = false;
+    // Rótulos que vienen de un cambio que dictó el dueño: la localización automática no los toca (él manda), tampoco
+    // en los montajes siguientes: un cambio ya hecho no se pierde al volver a montar (orden de Emmanuel, 29/11/2026).
+    let ownerTexts = (override?.cambios.length ?? 0) > 0;
     if (override?.rotulos && edicion) {
       edicion = { ...edicion, cues: override.rotulos.map((r) => ({ startS: r.desde_s, source: "", text: r.texto, es: "", cta: r.cta })) };
     }
@@ -708,6 +709,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           texts: spec.texts,
           song: spec.song ? { id: spec.song.id, title: spec.song.title } : null,
           dub: spec.dubDialogue === true,
+          previous: override.cambios.map((c) => c.texto),
           gateway: deps.gateway,
         });
       } catch (error) {
