@@ -1,3 +1,4 @@
+import { examplesFor } from "@/server/videos/aprendizaje/ejemplos";
 import { ensureCardPlan, phaseOrders, type CardPlan } from "@/server/videos/card-plan";
 import type { ReferencePerson, AutoPersonAvatar } from "@/lib/video-people";
 import { assignPeople, type AssignmentContext } from "@/server/videos/avatar-assignment";
@@ -93,19 +94,20 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
     return { ...answer, data: withCardPlan(answer.data, cardPlan) };
   }
   const content = await buildContent(user, video, brief, product, refs, variants);
+  const examples = await examplesFor(video.id);
   const answer = await (deps.gateway ?? getGateway()).call({
     tier: "medium",
     stepKey: callKey,
     userId: ctx.userId,
     productId: ctx.productId,
     rules: await loadRules(analysisRuleSlugs(brief.kind, brief.clipModel)),
-    instructions: analysisInstructions(brief, hookTiming(video), variants.map((variant) => variant.name), marketOf(product)) + "\nOrden expresa de Emmanuel, 25/11/2026: si hay imagen de entorno elegida o subida a mano, su habitación ES el fondo. En imagePrompt enumera en inglés todos los objetos que ves, uno a uno y con su posición; conserva mobiliario, decoración y objetos reconocibles sin quitar, cambiar ni ordenar nada. Coloca dentro acción, manos y producto de image 1 y reencuadra solo lo necesario. Conserva pantallas con contenido neutro sin personajes ni marcas." + (await preferencesFor("desglose", { videoId: video.id })).text,
+    instructions: analysisInstructions(brief, hookTiming(video), variants.map((variant) => variant.name), marketOf(product)) + "\nOrden expresa de Emmanuel, 25/11/2026: si hay imagen de entorno elegida o subida a mano, su habitación ES el fondo. En imagePrompt enumera en inglés todos los objetos que ves, uno a uno y con su posición; conserva mobiliario, decoración y objetos reconocibles sin quitar, cambiar ni ordenar nada. Coloca dentro acción, manos y producto de image 1 y reencuadra solo lo necesario. Conserva pantallas con contenido neutro sin personajes ni marcas." + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text,
     content: Array.isArray(extra) && extra.length > 0 ? [...(content as Exclude<LlmContent, string>), ...(extra as Exclude<LlmContent, string>)] : content,
     maxTokens: MAX_TOKENS,
     schema: analysisSchema,
   });
   if (answer.data) answer.data = withCardPlan(normalizeReplicaLimit(answer.data, video, brief), cardPlan);
-  return { ...answer, brief };
+  return { ...answer, brief, exampleIds: examples.ids };
 }
 
 /** Se conservan las órdenes también en los prompts persistidos, incluidos los de cada toma. */
@@ -142,19 +144,20 @@ async function askDesdeCero(
     .where(eq(schema.videoFrames.videoId, video.id))
     .orderBy(asc(schema.videoFrames.index));
   const content = await desdeCeroContent(user, video, input.brief, input.product, input.refs, input.variants, frames.map((f) => ({ ...f, data: Buffer.from(f.data) })), ownerNotes(input.brief));
+  const examples = await examplesFor(video.id);
   const answer = await (deps.gateway ?? getGateway()).call({
     tier: "medium",
     stepKey: callKey,
     userId: ctx.userId,
     productId: ctx.productId,
     rules: await loadRules([RULE_SLUGS.imagen, RULE_SLUGS.video, RULE_SLUGS.localizacion]),
-    instructions: desdeCeroInstructions(input.brief, marketOf(input.product)) + (await preferencesFor("desglose", { videoId: video.id })).text,
+    instructions: desdeCeroInstructions(input.brief, marketOf(input.product)) + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text,
     content: Array.isArray(extra) && extra.length > 0 ? [...(content as Exclude<LlmContent, string>), ...(extra as Exclude<LlmContent, string>)] : content,
     maxTokens: MAX_TOKENS,
     schema: desdeCeroSchema,
   });
   const data = toAnalysis(answer.data!, video.segmentDurationMs ?? 0, video.cutsMs ?? []);
-  return { ...answer, data, brief: input.brief };
+  return { ...answer, data, brief: input.brief, exampleIds: examples.ids };
 }
 
 /**
@@ -188,7 +191,7 @@ async function checkVariant(deps: { gateway?: LlmGateway }, ctx: JobContext, key
     const note = textPart(`El desglose anterior describía mal el producto de la variante «${variant.name}»: ${problem}. Vuelve a escribirlo describiendo el color, el acabado y la forma del producto SOLO a partir de sus fotos de artículo.`);
     current = await runStep(ctx, rewriteKey, async (): Promise<StepResult> => {
       const answer = await askDesglose(deps, ctx, rewriteKey, user, video, [note]);
-      return { result: answer.data!, brief: step.brief, ruleVersions: answer.ruleVersions, spendEntryId: answer.spendEntryId };
+      return { result: answer.data!, brief: step.brief, ruleVersions: answer.ruleVersions, spendEntryId: answer.spendEntryId, exampleIds: answer.exampleIds };
     });
   }
   return current;
@@ -1083,6 +1086,7 @@ export async function analysisExtras(
 }
 
 interface StepResult {
+  exampleIds?: number[];
   result: Analysis;
   /** Las indicaciones que se mandaron (las del vídeo al hacer la llamada). */
   brief: Brief;
@@ -1130,7 +1134,7 @@ export async function runAnalysis(analysisId: number, deps: { gateway?: LlmGatew
       }
       try {
         const answer = await askDesglose(deps, ctx, key, user, video, []);
-        return { result: answer.data!, brief: answer.brief, ruleVersions: answer.ruleVersions, spendEntryId: answer.spendEntryId };
+        return { result: answer.data!, brief: answer.brief, ruleVersions: answer.ruleVersions, spendEntryId: answer.spendEntryId, exampleIds: answer.exampleIds };
       } catch (error) {
         if (!isGatewayFailure(error)) throw error;
         const spent = error instanceof LlmTruncatedError ? error.partial?.spendEntryId : undefined;
@@ -1230,6 +1234,7 @@ export async function runAnalysis(analysisId: number, deps: { gateway?: LlmGatew
         result: { ...step.result, ...extras, ...(step.brief.kind === "adaptacion_concepto" ? { openingWithBodies: step.brief.openingWithBodies === true } : {}) },
         ...storedBrief,
         autoAvatarId,
+        exampleIds: step.exampleIds ?? [],
         ruleVersions: step.ruleVersions,
         spendEntryId: step.spendEntryId,
         updatedAt: new Date(),

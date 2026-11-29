@@ -1,3 +1,4 @@
+import { recordExampleFromSignal } from "./ejemplos";
 import { createHash } from "node:crypto";
 import { and, desc, eq, gte, inArray } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
@@ -79,7 +80,7 @@ export async function collectSignals(filter: { videoId?: number; batchId?: numbe
     candidates.sort((a, b) => new Date(a.occurredAt!).getTime() - new Date(b.occurredAt!).getTime() || (a.polarity ?? 0) - (b.polarity ?? 0));
     for (const candidate of candidates) {
       const [row] = await db.insert(schema.learningSignals).values(candidate).onConflictDoNothing({ target: schema.learningSignals.sourceKey }).returning();
-      if (row) { inserted.push(row); if (row.videoId) await settleApplications(row); }
+      if (row) { inserted.push(row); await recordExampleFromSignal(row); if (row.videoId) await settleApplications(row); }
     }
   } catch (error) { learningError(error); }
   return inserted;
