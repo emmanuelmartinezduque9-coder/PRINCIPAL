@@ -3,7 +3,7 @@ import { analysisInstructions, analysisRuleSlugs } from "@/server/videos/analysi
 import { briefOf } from "@/server/videos/brief";
 import { editTextsFor } from "@/server/videos/edits";
 import { targetPlace } from "@/server/videos/edicion-referencia";
-import { localizationGuide, localizeText, MARKETS, marketOf, storeEquivalent } from "@/server/videos/localization";
+import { localizationGuide, localizeText, MARKETS, marketOf, NO_FLOATING_LOGOS, storeEquivalent } from "@/server/videos/localization";
 
 /**
  * Localización al país del producto (regla de Emmanuel, 24/11/2026): lo de la referencia que es de
@@ -69,5 +69,25 @@ describe("localización al país del producto", () => {
     const text = analysisInstructions(brief, null, [], DE);
     expect(text).toContain("localization:");
     expect(text).toContain(guide);
+  });
+});
+
+// Vídeo 111 (EisWerk, lote 15, 29/11/2026): «supermercado → Kaufland» salió como un logo de Kaufland flotando
+// arriba a la izquierda, como una marca de agua. Las marcas localizadas solo como objetos físicos de la escena.
+describe("marcas localizadas sin logos flotantes", () => {
+  it("la frase fija prohíbe logos superpuestos, insignias y marcas de agua", () => {
+    expect(NO_FLOATING_LOGOS).toContain("only as real physical objects inside the scene");
+    expect(NO_FLOATING_LOGOS).toMatch(/watermark/);
+    expect(NO_FLOATING_LOGOS).toMatch(/floating sign overlaid/);
+  });
+  it("la guía del desglose lo dice al localizar tiendas", () => {
+    const guide = localizationGuide(MARKETS.DE);
+    expect(guide).toContain("nunca como logo superpuesto, insignia, marca de agua ni rótulo flotante");
+  });
+  it("la imagen inicial, el clip y «Desde cero» llevan la frase fija", async () => {
+    const fs = await import("node:fs");
+    for (const file of ["src/server/videos/frame.ts", "src/server/videos/clip.ts", "src/server/videos/desde-cero.ts"]) {
+      expect(fs.readFileSync(file, "utf8"), file).toMatch(/\$\{NO_FLOATING_LOGOS\}/);
+    }
   });
 });
