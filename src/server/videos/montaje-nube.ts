@@ -1,9 +1,8 @@
 import { answersText } from "@/server/videos/brief";
 import { bodyRangeFromPlan, phaseOrders, sameCardPlan } from "@/server/videos/card-plan";
 import { currentCardPlan } from "@/server/videos/card-plan-current";
-import { checkMountedCardPlan, cardRepairDecision, readMountedEvidence, readClipProvenance, type CardCheck } from "@/server/videos/card-plan-check";
+import { checkMountedCardPlan, readMountedEvidence, readClipProvenance, type CardCheck } from "@/server/videos/card-plan-check";
 import { PLAN_CHANGED_REASON, recoverCardCompliance } from "@/server/videos/card-plan-recovery";
-import { MAX_REGENERATIONS } from "@/server/videos/generations";
 import { bodyTrimFromNote } from "@/server/videos/body-note-trims";
 import { productNotesOf } from "@/server/videos/videos";
 import { batchPaused, ownerRedoPending } from "@/server/videos/batch-pause";
@@ -945,17 +944,14 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           await defer(run, CLAUDE_RETRY_MS, nowOf(deps));
           return "deferred";
         }
-        await recoverCardCompliance(run, { kind: "question", question: `No se pudo comprobar el plan de la tarjeta (${messageOf(error).slice(0, 120)}). ¿Qué cambio concreto quieres antes de repetir la comprobación?` }, nowOf(deps));
-        return "failed";
+        // La comprobación solo informa (orden de Emmanuel, 29/11/2026): si no se puede hacer, se monta igual.
+        notes.push(`Plan tarjeta: no se pudo comprobar (${messageOf(error).slice(0, 120)}).`);
+        checked = { orders: [] } as unknown as CardCheck;
       }
       await getDb().update(runs).set({ notes: [...notes, ...checked.orders.map((order) => `Plan tarjeta #${order.id}: ${order.fulfilled ? "cumplida" : "incumplida"}: ${order.evidence}`)] }).where(eq(runs.id, run.id));
-      const previousRepairs = await getDb().select({ id: runs.id }).from(runs).where(and(eq(runs.videoId, spec.videoId), sql`${runs.error} like 'plan-tarjeta:reparacion:%'`, sql`${runs.error} not like ${`%${PLAN_CHANGED_REASON.slice(0, 60)}%`}`));
-      const decision = cardRepairDecision(checked, previousRepairs.length, MAX_REGENERATIONS);
-      if (decision.kind !== "pass") {
-        await recoverCardCompliance(run, decision, nowOf(deps));
-        return "failed";
-      }
-      notes.push(...checked.orders.map((order) => `Plan tarjeta #${order.id}: cumplida: ${order.evidence}`));
+      // Solo informa: nunca rechaza imagen/clip, nunca rehace el desglose ni para el vídeo con una pregunta. Rechazaba
+      // montajes buenos por diferencias de milésimas y, al «reparar», dejaba los vídeos parados (lote 17, 29/11/2026).
+      // Lo incumplido queda en las notas del montaje para que el dueño lo vea y decida.
     }
 
     const checkedCardRefresh = await refreshCardPlan(run, spec, nowOf(deps), deps.gateway);
