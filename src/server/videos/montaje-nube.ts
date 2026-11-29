@@ -9,6 +9,8 @@ import { Readable } from "node:stream";
 import { pipeline } from "node:stream/promises";
 import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
+import { getActiveUser } from "@/server/auth";
+import { getProductFor } from "@/server/products";
 import type { ElevenLabsPort } from "@/connectors/elevenlabs";
 import type { HiggsfieldPort } from "@/connectors/higgsfield";
 import { getObjectStore, type ObjectStore } from "@/lib/object-store";
@@ -24,7 +26,7 @@ import { checkFinalDialogue, dubbedAudio, requireRedub, restoreOriginal } from "
 import { referenceEdit, targetPlace, withLocalPlaces, type ReferenceEdit } from "@/server/videos/edicion-referencia";
 import { applyEditChange, saveEditChange, type EditChangeResult } from "@/server/videos/cambio-montaje";
 import { localizeText, marketOf, shopOfLocalization, type LocalizationItem } from "@/server/videos/localization";
-import { batchOfVideo, cleanSelfCheck, currentSpec, failEdit, MAX_EDIT_BYTES, readReferenceAudio, saveEdit, settleBatch, type EditSpec } from "@/server/videos/edits";
+import { batchOfVideo, cleanSelfCheck, currentSpec, failEdit, MAX_EDIT_BYTES, queueEdit, readReferenceAudio, saveEdit, settleBatch, type EditSpec } from "@/server/videos/edits";
 
 /**
  * El montaje en la nube: el proceso en segundo plano de Railway monta los vídeos de la cola
@@ -896,6 +898,8 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       return true;
     });
     if (!finished && store && key) await store.delete(key).catch(() => {});
+    // «Traducción» cambiada mientras este montaje ya se ejecutaba (29/11/2026): se vuelve a montar solo con la nueva.
+    if (finished) await remountIfTranslationChanged(spec, nowOf(deps));
     // TEMPORAL (hasta el 25/11/2026): para comprobar a mano sonido y rótulos de los montajes reparados del lote 6.
     if (finished && store && key && VERIFY_VIDEOS.has(spec.videoId) && nowOf(deps) < VERIFY_UNTIL) {
       const link = await store.signedUrl(key, { expiresIn: 2 * 3600 }).catch(() => null);
@@ -910,6 +914,21 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
   } finally {
     clearInterval(beat);
     await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** Si la «Traducción» del vídeo ya no es la que usó este montaje, pone en cola otro (solo el montaje). */
+async function remountIfTranslationChanged(spec: EditSpec, now: Date): Promise<void> {
+  try {
+    const fresh = await currentSpec(spec.videoId);
+    if (fresh.song || (fresh.dubDialogue === true) === (spec.dubDialogue === true)) return;
+    const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, spec.videoId));
+    const creator = video ? await getActiveUser(video.createdBy) : null;
+    if (!video || !creator) return;
+    await queueEdit(video, await getProductFor(creator, video.productId), creator.id, now);
+    console.log(`[montaje] Vídeo ${spec.videoId}: la «Traducción» cambió durante el montaje; se vuelve a montar con ella.`);
+  } catch (error) {
+    console.warn(`[montaje] Vídeo ${spec.videoId}: no se pudo volver a montar con la «Traducción» nueva: ${messageOf(error)}`);
   }
 }
 

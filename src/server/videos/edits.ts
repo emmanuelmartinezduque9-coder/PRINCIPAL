@@ -275,6 +275,37 @@ export async function currentSpec(videoId: number): Promise<EditSpec> {
   return buildSpec(video, await getProductFor(creator, video.productId));
 }
 
+/**
+ * «Traducción» cambiada en un vídeo ya montado (queja del dueño, 29/11/2026): se rehace SOLO el montaje, con el
+ * diálogo doblado con ElevenLabs (o con el audio original si la apaga). Imagen y clip no se tocan ni se pregunta nada.
+ * Con un montaje aún en cola, su ficha se pone al día. Sin montaje todavía, el primero ya saldrá con la traducción.
+ * Devuelve si quedó un montaje en cola.
+ */
+export async function remountForTranslation(before: Video, after: Video, now: Date = new Date()): Promise<boolean> {
+  if ((before.dubDialogue === true) === (after.dubDialogue === true)) return false;
+  // Con canción o «desde cero» el diálogo de la referencia no suena: la traducción no cambia el montaje.
+  if (after.songId !== null || after.kind === "desde_cero") return false;
+  const [queued] = await getDb()
+    .select({ id: schema.editRuns.id })
+    .from(schema.editRuns)
+    .where(and(eq(schema.editRuns.videoId, after.id), eq(schema.editRuns.status, "queued")));
+  if (queued) {
+    await getDb().update(schema.editRuns).set({ spec: await currentSpec(after.id) }).where(eq(schema.editRuns.id, queued.id));
+    return true;
+  }
+  if (after.editStatus !== "hecho" && after.editStatus !== "fallido") return false;
+  const creator = await getActiveUser(after.createdBy);
+  if (!creator) return false;
+  try {
+    await queueEdit(after, await getProductFor(creator, after.productId), creator.id, now);
+    console.log(`[montaje] Vídeo ${after.id}: «Traducción» ${after.dubDialogue === true ? "encendida" : "apagada"}; se vuelve a montar (solo el montaje).`);
+    return true;
+  } catch (error) {
+    console.warn(`[montaje] Vídeo ${after.id}: no se pudo volver a montar tras cambiar «Traducción»: ${error instanceof Error ? error.message : error}`);
+    return false;
+  }
+}
+
 /** Bloquea la fila del vídeo hasta el final de la transacción (orden de cerrojos: el vídeo, después la tarea). */
 async function lockVideo(tx: Tx, videoId: number): Promise<Video | null> {
   const [row] = await tx.select().from(videos).where(eq(videos.id, videoId)).for("update");

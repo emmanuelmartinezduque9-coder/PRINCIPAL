@@ -311,6 +311,10 @@ export function RowTranslation({ batchId, row }: { batchId: number; row: BatchRo
     <label htmlFor={id} className="mt-2 flex min-h-10 w-fit items-center gap-2 rounded-md border bg-muted/30 px-3 text-sm font-medium">
       <Switch id={id} checked={row.dubDialogue} disabled={!row.mine || saving} onCheckedChange={(next) => void change(next)} />
       Traducción <span className="text-xs font-normal text-muted-foreground">· {translationHint(row.translationLanguage)}</span>
+      {/* Cambiarla en un vídeo ya montado rehace solo el montaje (29/11/2026). */}
+      {row.edit.status === "en_cola" || row.edit.status === "montando" ? (
+        <span className="text-xs font-normal text-muted-foreground">· {row.dubDialogue ? "montando con el diálogo doblado" : "montando con el audio original"}</span>
+      ) : null}
     </label>
   );
 }

@@ -12,8 +12,8 @@ import { login, resetLoginAttempts, type AuthUser } from "@/server/auth";
 import { uploadSong } from "@/server/songs";
 import { archiveSweep } from "@/server/videos/archive";
 import { CHUNK_BYTES } from "@/server/videos/upload";
-import { createVideo, getVideoFor, videoView, type Video } from "@/server/videos/videos";
-import { batchView, createBatch } from "@/server/videos/batches";
+import { createVideo, getVideoFor, updateVideoChoices, videoView, type Video } from "@/server/videos/videos";
+import { addVideoToBatch, batchView, createBatch } from "@/server/videos/batches";
 import { editTextsFor, editVideoResponse, relaunchEditsWithoutClaude, setEditTexts, settleEditedBatches, standardCta, startBatchEdits, startEdit, type EditSpec } from "@/server/videos/edits";
 import { LlmCapReachedError, type LlmGateway } from "@/llm/gateway";
 import {
@@ -377,6 +377,53 @@ describe("quién monta", () => {
     await as(dueno);
     expect((await startRoute(new Request("http://localhost/x", { method: "POST" }), params(video.id))).status).toBe(202);
     expect((await videoView(dueno, video.id)).edit).toMatchObject({ status: "en_cola", canStart: false });
+  });
+});
+
+describe("Traducción (queja del dueño, 29/11/2026)", () => {
+  it("se marca al pedir el lote: el lote y cada vídeo la guardan, apagada por defecto", async () => {
+    const product = await makeProduct(dueno, { name: "HaarZauber" });
+    const lote = await createBatch(dueno, "Con traducción", { dubDialogue: true });
+    expect(lote.dubDialogue).toBe(true);
+    expect((await createBatch(dueno, "Sin traducción")).dubDialogue).toBe(false);
+    await expect(createBatch(dueno, "Mal", { dubDialogue: "si" })).rejects.toMatchObject({ status: 400 });
+    const con = await addVideoToBatch(dueno, lote.id, { productId: product.id, avatarPhotoId: null, avatarMode: "nadie", dubDialogue: true });
+    const sin = await addVideoToBatch(dueno, lote.id, { productId: product.id, avatarPhotoId: null, avatarMode: "nadie" });
+    expect(con.dubDialogue).toBe(true);
+    expect(sin.dubDialogue).not.toBe(true);
+    await expect(addVideoToBatch(dueno, lote.id, { productId: product.id, avatarPhotoId: null, avatarMode: "nadie", dubDialogue: "si" })).rejects.toMatchObject({ status: 400 });
+    // El primer montaje ya lleva la traducción (doblaje con ElevenLabs), sin cambiar nada más.
+    await withClip(con);
+    const { runId } = await startEdit(dueno, con.id);
+    expect(await specOf(runId)).toMatchObject({ dubDialogue: true });
+  });
+
+  it("encenderla en un vídeo ya montado rehace solo el montaje, con el diálogo doblado; apagarla lo rehace con el original", async () => {
+    const video = await videoWithClip(dueno, { editStatus: "hecho" });
+    const generations = async () => (await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, video.id))).length;
+    const before = await generations();
+    const updated = await updateVideoChoices(dueno, video.id, { dubDialogue: true });
+    expect(updated.editStatus).toBe("en_marcha");
+    const runs = await getDb().select().from(schema.editRuns).where(eq(schema.editRuns.videoId, video.id));
+    expect(runs).toHaveLength(1);
+    expect((runs[0].spec as EditSpec).dubDialogue).toBe(true);
+    // Ni imagen ni clip nuevos.
+    expect(await generations()).toBe(before);
+    // Con el montaje aún en cola, apagarla pone su ficha al día (no hay dos montajes).
+    await updateVideoChoices(dueno, video.id, { dubDialogue: false });
+    const after = await getDb().select().from(schema.editRuns).where(eq(schema.editRuns.videoId, video.id));
+    expect(after).toHaveLength(1);
+    expect((after[0].spec as EditSpec).dubDialogue).toBe(false);
+  });
+
+  it("sin montaje todavía no monta nada: el primero ya saldrá con ella", async () => {
+    const video = await videoWithClip(dueno);
+    await updateVideoChoices(dueno, video.id, { dubDialogue: true });
+    expect(await getDb().select().from(schema.editRuns).where(eq(schema.editRuns.videoId, video.id))).toHaveLength(0);
+    // Igual valor que antes: nada que rehacer.
+    const hecho = await videoWithClip(dueno, { editStatus: "hecho", dubDialogue: true });
+    await updateVideoChoices(dueno, hecho.id, { dubDialogue: true });
+    expect(await getDb().select().from(schema.editRuns).where(eq(schema.editRuns.videoId, hecho.id))).toHaveLength(0);
   });
 });
 

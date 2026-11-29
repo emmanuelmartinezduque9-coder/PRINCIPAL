@@ -11,6 +11,6 @@ export async function POST(request: Request) {
   return handle(async (user) => {
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     const name = typeof body?.name === "string" ? body.name : "";
-    return Response.json({ batch: await createBatch(user!, name, { autoAnalyze: body?.autoAnalyze, frameCount: body?.frameCount }) }, { status: 201 });
+    return Response.json({ batch: await createBatch(user!, name, { autoAnalyze: body?.autoAnalyze, frameCount: body?.frameCount, dubDialogue: body?.dubDialogue }) }, { status: 201 });
   });
 }

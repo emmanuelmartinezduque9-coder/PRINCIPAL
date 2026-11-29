@@ -112,3 +112,24 @@ describe("modelo por tarjeta (orden de Emmanuel, 24/11/2026)", () => {
     expect(parsed.groups[0].rows.map((r) => r.clipModel)).toEqual(["hf_mult_motion_control", "wan3_0_prime"]);
   });
 });
+
+describe("«Traducción» en el borrador (29/11/2026)", () => {
+  it("se guarda por tarjeta y para todo el lote; un borrador antiguo la deja apagada", () => {
+    const draft: Draft = {
+      name: "Lote traducido",
+      autoAnalyze: true,
+      batchId: null,
+      dubDialogue: true,
+      groups: [{ ...newGroup(12), rows: [row({ key: "a", dubDialogue: true }), row({ key: "b" })] }],
+    };
+    const back = roundTrip(draft)!;
+    expect(back.dubDialogue).toBe(true);
+    expect(back.groups[0].rows.map((r) => r.dubDialogue === true)).toEqual([true, false]);
+    const old = JSON.parse(JSON.stringify(serializeDraft({ ...draft, dubDialogue: undefined })));
+    delete old.dubDialogue;
+    for (const r of old.groups[0].rows) delete r.dubDialogue;
+    const parsed = parseDraft(old)!;
+    expect(parsed.dubDialogue === true).toBe(false);
+    expect(parsed.groups[0].rows.some((r) => r.dubDialogue === true)).toBe(false);
+  });
+});

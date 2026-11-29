@@ -51,6 +51,8 @@ export interface Row {
   clipModel: ClipModelChoice;
   /** Imágenes de referencia subidas a mano (huella + papel); vacío: las del grupo. */
   refs?: ReferenceImage[];
+  /** «Traducción» (29/11/2026): doblar el diálogo al idioma del producto desde el primer montaje. Apagada por defecto. */
+  dubDialogue?: boolean;
   /** «Más opciones» abierto. */
   open: boolean;
   error: string | null;
@@ -82,6 +84,8 @@ export interface Draft {
   groups: Group[];
   /** El lote ya creado si «Crear y subir» se quedó a medias (se sigue con «Añadir y subir»). */
   batchId: number | null;
+  /** «Traducción» de todo el lote: la reciben todas las tarjetas (y las nuevas). Apagada por defecto. */
+  dubDialogue?: boolean;
 }
 
 export const DRAFT_STORAGE_KEY = "principal:borrador-lote";
@@ -129,6 +133,7 @@ export function serializeDraft(draft: Draft): unknown {
     name: draft.name,
     autoAnalyze: draft.autoAnalyze,
     batchId: draft.batchId,
+    ...(draft.dubDialogue === true ? { dubDialogue: true } : {}),
     groups: draft.groups.map((group) => ({
       ...group,
       rows: group.rows.map((row) => ({
@@ -198,6 +203,7 @@ function parseRow(value: unknown): Row | null {
     // «auto» era «del grupo»: el grupo ya no elige, así que vuelve al de por defecto (Motion Transfer).
     clipModel: isClipModelChoice(value.clipModel) && value.clipModel !== "auto" ? value.clipModel : DEFAULT_CLIP_MODEL_CHOICE,
     ...(Array.isArray(value.refs) ? { refs: parseRefs(value.refs) } : {}),
+    ...(value.dubDialogue === true ? { dubDialogue: true } : {}),
     open: value.open === true,
     error: null,
   };
@@ -241,6 +247,7 @@ export function parseDraft(value: unknown): Draft | null {
     autoAnalyze: value.autoAnalyze !== false,
     groups: groups.length > 0 ? groups : [newGroup()],
     batchId: isId(value.batchId) ? value.batchId : null,
+    ...(value.dubDialogue === true ? { dubDialogue: true } : {}),
   };
   return hasContent(draft) ? draft : null;
 }

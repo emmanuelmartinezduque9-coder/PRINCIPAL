@@ -450,7 +450,7 @@ export const batches = pgTable(
      * autoriza. Desde la migración 0040 todos los lotes están en `true`.
      */
     autoConfirm: boolean("auto_confirm").notNull().default(true),
-    /** Antiguo (hasta el 24/11/2026): «Traducir el diálogo» del lote. Ya no se usa: se dobla siempre (`doblaje.ts`). */
+    /** «Traducción» de todo el lote marcada en el borrador (29/11/2026). Solo se guarda: manda la de cada vídeo (`videos.dub_dialogue`). */
     dubDialogue: boolean("dub_dialogue").notNull().default(false),
   },
   (t) => [
@@ -724,9 +724,10 @@ export const videos = pgTable(
      */
     frameCount: integer("frame_count"),
     /**
-     * Doblar el diálogo (`doblaje.ts`): el montaje separa la voz de la música del «Audio original», dobla solo
-     * la voz al idioma del anuncio y deja la canción igual. `null`: sí (regla fija del 24/11/2026); `false`:
-     * el dueño lo apagó en la tarjeta.
+     * «Traducción» (`doblaje.ts`): el montaje separa la voz de la música del «Audio original», dobla solo
+     * la voz al idioma del producto con ElevenLabs y deja la canción igual. Solo con `true` (marcada en el borrador
+     * del lote o en la tarjeta; apagada por defecto desde el 29/11/2026). Cambiarla con el vídeo ya montado rehace
+     * solo el montaje (`remountForTranslation`).
      */
     dubDialogue: boolean("dub_dialogue"),
     /**

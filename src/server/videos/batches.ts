@@ -71,15 +71,16 @@ async function visibleProducts(user: AuthUser): Promise<Map<number, string>> {
  * Crea un lote vacío con nombre (1–100 caracteres; la pantalla pone uno automático si se deja
  * vacío) y «Desglosar al subir» (encendido si no se dice).
  */
-export async function createBatch(user: AuthUser, name: string, options: { autoAnalyze?: unknown; frameCount?: unknown } = {}): Promise<Batch> {
+export async function createBatch(user: AuthUser, name: string, options: { autoAnalyze?: unknown; frameCount?: unknown; dubDialogue?: unknown } = {}): Promise<Batch> {
   const clean = typeof name === "string" ? name.trim() : "";
   if (!clean) throw new HttpError(400, "Escribe el nombre del lote.");
   if (clean.length > MAX_NAME) throw new HttpError(400, `El nombre no puede tener más de ${MAX_NAME} caracteres.`);
   if (options.autoAnalyze !== undefined && typeof options.autoAnalyze !== "boolean") throw new HttpError(400, "Valor no válido.");
   if (options.frameCount !== undefined && !isFrameCount(options.frameCount)) throw new HttpError(400, BAD_FRAME_COUNT);
+  if (options.dubDialogue !== undefined && typeof options.dubDialogue !== "boolean") throw new HttpError(400, "Valor no válido.");
   const [batch] = await getDb()
     .insert(batches)
-    .values({ name: clean, createdBy: user.id, autoAnalyze: options.autoAnalyze ?? true, frameCount: options.frameCount ?? DEFAULT_FRAME_COUNT })
+    .values({ name: clean, createdBy: user.id, autoAnalyze: options.autoAnalyze ?? true, frameCount: options.frameCount ?? DEFAULT_FRAME_COUNT, dubDialogue: options.dubDialogue === true })
     .returning();
   return batch;
 }
@@ -344,6 +345,8 @@ export async function addVideoToBatch(
     editReferenceUrl?: unknown;
     /** Cómo se genera la réplica: `auto` (por defecto) o un modelo. */
     clipModel?: unknown;
+    /** «Traducción» (29/11/2026): `true` dobla el diálogo al idioma del producto desde el primer montaje; sin enviar, apagada. */
+    dubDialogue?: unknown;
     /** Referencias de imagen subidas a mano (`{ sha256, role }[]`, ya subidas con `/api/referencias`). */
     references?: unknown;
     /**
@@ -362,6 +365,7 @@ export async function addVideoToBatch(
   const editReferenceUrl = checkEditReferenceUrl(input.editReferenceUrl) ?? null;
   const clipModel = input.clipModel === undefined || input.clipModel === null ? undefined : checkClipModel(input.clipModel);
   const references = await checkReferences(input.references);
+  if (input.dubDialogue !== undefined && input.dubDialogue !== null && typeof input.dubDialogue !== "boolean") throw new HttpError(400, "Elige si se traduce el diálogo.");
   const { kind, adaptation, hookSeconds } = checkKindInput(input);
   if (!isAvatarMode(input.avatarMode)) throw new HttpError(400, "Valor no válido.");
   const avatarMode = input.avatarMode;
@@ -400,6 +404,7 @@ export async function addVideoToBatch(
     ...audioColumns(songId),
     editReferenceUrl,
     ...(clipModel === undefined ? {} : { clipModel }),
+    ...(input.dubDialogue === true ? { dubDialogue: true } : {}),
   };
   let video = input.linkUrl == null ? await createVideo(user, input.productId, extras) : await createVideoFromLink(user, input.productId, input.linkUrl, extras);
   if (references.length > 0) await getDb().transaction((tx) => writeReferences(tx, video.id, references));
@@ -787,6 +792,7 @@ export async function duplicateBatchVideo(user: AuthUser, batchId: number, video
       clipModel: video.clipModel,
       songId: video.songId,
       audioMode: video.audioMode,
+      dubDialogue: video.dubDialogue,
       ownerAnswers: video.ownerAnswers,
       ...(ready
         ? {

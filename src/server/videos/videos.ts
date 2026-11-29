@@ -140,6 +140,8 @@ export interface NewVideoExtras {
   audioMode?: "cancion" | "original";
   /** Ya comprobada (`checkEditReferenceUrl`). */
   editReferenceUrl?: string | null;
+  /** «Traducción» marcada al pedir el vídeo (borrador del lote): el primer montaje ya dobla el diálogo. */
+  dubDialogue?: boolean;
 }
 
 const BAD_EDIT_REFERENCE = "La referencia de edición tiene que ser un enlace de Instagram, TikTok, YouTube o Facebook.";
@@ -450,6 +452,14 @@ export async function updateVideoChoices(user: AuthUser, videoId: number, input:
     .returning();
   if (!updated) throw new HttpError(404, NOT_FOUND);
   await captureVideoSignals(videoId);
+  // «Traducción» en un vídeo ya montado: se rehace solo el montaje (29/11/2026).
+  if (changes.dubDialogue !== undefined) {
+    const { remountForTranslation } = await import("@/server/videos/edits");
+    if (await remountForTranslation(video, updated)) {
+      const [fresh] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, video.id));
+      return fresh ?? updated;
+    }
+  }
   return updated;
 }
 

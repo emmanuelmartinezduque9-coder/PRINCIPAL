@@ -44,3 +44,16 @@ mal. Orden:
 3. **Traducción**: Claude marca cada frase de habla como «clara» o no; una dudosa no se dobla. Tras doblar, si una frase
    no dice lo mismo o no suena natural, se quita de la mezcla (vuelve el original) en vez de pedir otra; si ninguna queda
    bien, la edición va con el audio original.
+
+## «Traducción» al pedir el lote y al cambiarla con el vídeo montado (29/11/2026, queja del dueño)
+
+- El borrador del lote nuevo (`new-batch.tsx`) lleva «Traducción · al <idioma del producto>» en cada tarjeta y una
+  para todo el lote en la barra de abajo (pone todas las tarjetas igual y la reciben las nuevas). Apagada por defecto.
+  Se guarda al crear: `videos.dub_dialogue = true` en cada vídeo marcado y `batches.dub_dialogue` (solo registro; manda
+  la del vídeo). El primer montaje ya dobla el diálogo con ElevenLabs. Nunca Higgsfield.
+- Con canción elegida o «desde cero» no aparece: el diálogo de la referencia no suena.
+- En el tablero (o la tarjeta), cambiarla en un vídeo ya montado (o con el montaje fallido) rehace SOLO el montaje
+  (`remountForTranslation` en `edits.ts`): ni imagen ni clip, sin preguntar. Con un montaje aún en cola, su ficha se
+  pone al día. La fila muestra «montando con el diálogo doblado» mientras tanto.
+- Si se cambia mientras un montaje ya se está ejecutando, ese montaje termina y, al ver que la «Traducción» ya no es
+  la que usó, pone otro en cola solo (`remountIfTranslationChanged` en `montaje-nube.ts`).

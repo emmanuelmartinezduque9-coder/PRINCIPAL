@@ -14,6 +14,8 @@ import { MusicPicker } from "@/components/songs/music-picker";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { translationHint } from "@/lib/translation-language";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { MAX_ADAPTATION, MAX_NOTE, MAX_PRODUCT_NOTES } from "@/components/videos/brief-labels";
@@ -423,6 +425,7 @@ function RowCard({
   editReference,
   groupEditReference,
   groupRefs,
+  translationLanguage,
   onChange,
   onDuplicate,
   onRemove,
@@ -444,6 +447,8 @@ function RowCard({
   groupEditReference: string;
   /** Las imágenes de referencia del grupo, las que usa la tarjeta si no tiene las suyas. */
   groupRefs: ReferenceImage[];
+  /** Idioma del producto (el de la «Traducción»); vacío sin producto. */
+  translationLanguage: string;
   onChange: (changes: Partial<Row>) => void;
   onDuplicate: () => void;
   onRemove: () => void;
@@ -470,6 +475,15 @@ function RowCard({
               onChange={(choice) => onChange({ avatar: choice })}
             />
             <MusicPicker value={row.song} onChange={(song) => onChange({ song })} className="max-w-40" />
+            {/* Con canción o «desde cero» no suena el diálogo de la referencia: no hay nada que traducir. */}
+            {!row.song && row.kind !== "desde_cero" ? (
+              <TranslationSwitch
+                label={`Traducción de ${name}`}
+                checked={row.dubDialogue === true}
+                language={translationLanguage}
+                onChange={(dubDialogue) => onChange({ dubDialogue })}
+              />
+            ) : null}
             {row.kind === "desde_cero" ? <span className="text-sm text-muted-foreground">Clips con Seedance 2.5</span> : <span title={CLIP_MODEL_HINT[ownClipModel(row)]}>
               <ClipModelSelect compact label={`Modelo de ${name}`} value={ownClipModel(row)} onChange={(clipModel) => clipModel && onChange({ clipModel })} />
             </span>}
@@ -546,6 +560,17 @@ function RowCard({
         ) : null}
       </div>
     </li>
+  );
+}
+
+/** «Traducción · al alemán»: dobla el diálogo de la referencia con ElevenLabs desde el primer montaje (29/11/2026). */
+function TranslationSwitch({ label, checked, language, onChange, disabled }: { label: string; checked: boolean; language: string; onChange: (next: boolean) => void; disabled?: boolean }) {
+  const id = useId();
+  return (
+    <label htmlFor={id} className="flex h-8 items-center gap-2 rounded-md border bg-muted/30 px-2.5 text-sm font-medium">
+      <Switch id={id} aria-label={label} checked={checked} disabled={disabled} onCheckedChange={onChange} />
+      Traducción <span className="text-xs font-normal text-muted-foreground">· {language ? translationHint(language) : "al idioma de cada producto"}</span>
+    </label>
   );
 }
 
@@ -703,7 +728,7 @@ export function NewBatch() {
   const mac = useMac();
   const editReference = true; // el servidor ya guarda `editReferenceUrl`
   // Todo el formulario vive en el borrador del diseño: salir y volver no pierde nada.
-  const { draft, hasDraft, setName, setGroups, setBatchId, preview, release, clear } = useNewBatchDraft();
+  const { draft, hasDraft, setName, setGroups, setBatchId, setDubDialogue, preview, release, clear } = useNewBatchDraft();
   const { name, autoAnalyze, groups, batchId } = draft;
   const [busy, setBusy] = useState(false);
 
@@ -760,6 +785,8 @@ export function NewBatch() {
     song: null,
     clipModel: DEFAULT_CLIP_MODEL_CHOICE,
     refs: [],
+    // La «Traducción» de todo el lote, si está marcada.
+    dubDialogue: draft.dubDialogue === true,
     open: false,
     error: null,
   });
@@ -826,6 +853,10 @@ export function NewBatch() {
   }
 
   const rowCount = groups.reduce((sum, group) => sum + group.rows.length, 0);
+  const allRows = groups.flatMap((group) => group.rows);
+  // El idioma de la «Traducción» de todo el lote: el de sus productos (si son de varios idiomas, cada vídeo el suyo).
+  const lotLanguages = [...new Set(groups.map((group) => productOf(group.productId)?.language).filter((l): l is string => Boolean(l)))];
+  const lotLanguage = lotLanguages.length === 1 ? lotLanguages[0] : "";
   const filled = groups.filter((group) => group.rows.length > 0);
   const anyTooBig = groups.some((group) => group.rows.some(tooBig));
   const anyMissing = groups.some((group) => group.rows.some(isMissing));
@@ -843,7 +874,7 @@ export function NewBatch() {
     try {
       let id = batchId;
       if (id === null) {
-        const body = { name: name.trim() || automaticName, autoAnalyze };
+        const body = { name: name.trim() || automaticName, autoAnalyze, dubDialogue: draft.dubDialogue === true };
         id = (await api<{ batch: { id: number } }>("/api/lotes", { method: "POST", body: JSON.stringify(body) })).batch.id;
         setBatchId(id);
       }
@@ -883,6 +914,8 @@ export function NewBatch() {
                 songId: row.song?.id ?? null,
                 // El modelo del vídeo: el de la tarjeta o, en «Automático», el de su grupo.
                 clipModel: ownClipModel(row),
+                // «Traducción»: el diálogo se dobla con ElevenLabs desde el primer montaje.
+                dubDialogue: row.dubDialogue === true,
                 // Las imágenes de referencia subidas a mano: las de la tarjeta o, si no tiene, las de su grupo.
                 references: effectiveRefs(group, row),
                 // La «Edición de referencia»: la de la tarjeta o, si no tiene, la de su grupo.
@@ -975,6 +1008,7 @@ export function NewBatch() {
                     editReference={editReference}
                     groupEditReference={group.editReference}
                     groupRefs={group.refs ?? []}
+                    translationLanguage={product?.language ?? ""}
                     onChange={(changes) => updateRow(group.key, row.key, changes)}
                     onDuplicate={() => duplicate(group.key, row)}
                     onRemove={() => removeRow(group.key, row)}
@@ -1023,6 +1057,13 @@ export function NewBatch() {
                 className="h-9 pl-8"
               />
             </div>
+            <TranslationSwitch
+              label="Traducción de todo el lote"
+              checked={rowCount > 0 ? allRows.every((row) => row.dubDialogue === true) : draft.dubDialogue === true}
+              language={lotLanguage}
+              disabled={busy}
+              onChange={setDubDialogue}
+            />
           </>
         }
       >
