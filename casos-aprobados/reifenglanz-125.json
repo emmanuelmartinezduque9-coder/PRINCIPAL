@@ -98,6 +98,51 @@
         2.5,
         2.5
       ]
+    },
+    {
+      "tipo": "plan-produccion",
+      "que": "Solo gancho: el gancho entero (4 s, Genjutsu) y cinco tomas de Seedance en el orden de la tarjeta",
+      "estado": "protegido",
+      "modelo": "hf_mult_motion_control",
+      "limiteVisualS": null,
+      "cuerpoModelo": [
+        {
+          "descripcion": "saca el producto de la caja",
+          "durationS": 3
+        },
+        {
+          "descripcion": "lo pone en la bicicleta",
+          "durationS": 3
+        },
+        {
+          "descripcion": "paisaje 1, luz amarilla",
+          "durationS": 3
+        },
+        {
+          "descripcion": "paisaje 2, luz azul",
+          "durationS": 3
+        },
+        {
+          "descripcion": "paisaje 3, luz roja",
+          "durationS": 3
+        }
+      ],
+      "esperado": {
+        "replicado": {
+          "fromS": 0,
+          "toS": 4,
+          "planes": 2,
+          "model": "hf_mult_motion_control",
+          "whole": true
+        },
+        "tomas": [
+          "saca el producto de la caja",
+          "lo pone en la bicicleta",
+          "paisaje 1, luz amarilla",
+          "paisaje 2, luz azul",
+          "paisaje 3, luz roja"
+        ]
+      }
     }
   ],
   "sinAutomatizar": [

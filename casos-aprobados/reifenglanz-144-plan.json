@@ -1,0 +1,63 @@
+{
+  "caso": "reifenglanz-144-plan",
+  "titulo": "Vídeo 14 (vídeo 144, lote 17): Genjutsu solo los dos primeros planos y tres tomas de Seedance",
+  "aprobado": {
+    "fecha": "2026-11-29",
+    "palabras": "orden de Emmanuel del 29/11: el plan de producción decide qué se replica y qué se genera antes de gastar",
+    "resultado": "plan (sin vídeo aún)"
+  },
+  "video": {
+    "id": 144,
+    "titulo": "Vídeo 14 (vídeo 144, lote 17)",
+    "producto": "ReifenGlanz",
+    "tipo": "adaptacion_concepto",
+    "nota": null,
+    "adaptacion": "replica los dos primeros clips con gentjutsu motion transfer, El resto lo coincida en 2.5 para que se vea la utilidad, pero de mi producto. Luego, después de replicar los dos primeros clips con Genjutsu Motion Transfer, coincidan en 2.5. Quiero que hagas poniendo el producto en la bicicleta y mostrando como al hombre pasando por el mismo lugar por el que casi tiene el accidente con el camión, pero esta vez con el producto puesto y mostrando que el camión ya pasa por el lado de él, pero sin atravesarse en el camino del ciclista, ya que lo nota por el producto que tiene puesto. Luego, después de esa primera toma, después de haber puesto el producto en la bicicleta, quiero que hagas otras dos más mostrando ya el producto de lado, mostrando cómo alumbran las ruedas bien. La primera toma que las ruedas estén de color azul y la última de color amarillo.",
+    "duracionMs": 13075,
+    "cortesMs": [
+      3375,
+      4667,
+      5458,
+      6250,
+      11417
+    ],
+    "segundosGancho": null
+  },
+  "comprobaciones": [
+    {
+      "tipo": "plan-produccion",
+      "que": "Tramo replicado calculado con los cortes y tomas de Seedance en el orden de la tarjeta",
+      "estado": "protegido",
+      "modelo": "hf_mult_motion_control",
+      "limiteVisualS": null,
+      "cuerpoModelo": [
+        {
+          "descripcion": "el camión pasa por su lado sin cruzarse: lo ve por el producto",
+          "durationS": 4
+        },
+        {
+          "descripcion": "de lado, ruedas en azul",
+          "durationS": 3
+        },
+        {
+          "descripcion": "de lado, ruedas en amarillo",
+          "durationS": 3
+        }
+      ],
+      "esperado": {
+        "replicado": {
+          "fromS": 0,
+          "toS": 4.667,
+          "planes": 2,
+          "model": "hf_mult_motion_control",
+          "whole": false
+        },
+        "tomas": [
+          "el camión pasa por su lado sin cruzarse: lo ve por el producto",
+          "de lado, ruedas en azul",
+          "de lado, ruedas en amarillo"
+        ]
+      }
+    }
+  ]
+}

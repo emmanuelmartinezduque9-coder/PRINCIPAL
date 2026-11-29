@@ -192,7 +192,9 @@ describe("Solo gancho con el resto generado (orden de Emmanuel, 29/11/2026, víd
     expect(shots[3].description).toBe("amarillo");
     expect(multiShotsOf("solo_gancho", result, 4_000)).toHaveLength(6);
     expect(multiShotsOf("solo_gancho", { generatedBody: null }, 4_000)).toBeNull();
-    expect(multiShotsOf("replicar", result, 4_000)).toBeNull();
+    // Desde el 29/11/2026 (vídeos 143 y 144) una réplica o adaptación también puede llevar el resto generado.
+    expect(multiShotsOf("replicar", result, 4_000)).toHaveLength(6);
+    expect(multiShotsOf("replicar", {}, 4_000)).toBeNull();
   });
 
   it("el desglose de un «Solo gancho» sabe cuándo generar el cuerpo y cumplirlo tal cual", async () => {
@@ -201,6 +203,63 @@ describe("Solo gancho con el resto generado (orden de Emmanuel, 29/11/2026, víd
     expect(text).toContain(GENERATED_BODY);
     expect(GENERATED_BODY).toContain("amarillo, luego azul y luego rojo");
     expect(GENERATED_BODY).toContain("NO tienen imagen propia");
-    expect(analysisInstructions(briefOf({ ...baseVideo, kind: "replicar", adaptation: null }))).toContain("generatedBody: null.");
+    expect(analysisInstructions(briefOf({ ...baseVideo, kind: "replicar", adaptation: null }))).toContain(GENERATED_BODY);
+  });
+});
+
+describe("Plan de producción: «los N primeros clips» se calcula con los cortes (vídeo 144, 29/11/2026)", () => {
+  it("lee cuántos planos del principio se replican", async () => {
+    const { firstPlanesOf } = await import("@/server/videos/analysis");
+    expect(firstPlanesOf("replica los dos primeros clips con gentjutsu motion transfer")).toBe(2);
+    expect(firstPlanesOf("replica los 3 primeros planos")).toBe(3);
+    expect(firstPlanesOf("replica las primeras dos tomas")).toBe(2);
+    expect(firstPlanesOf("replica el primer clip con Genjutsu")).toBe(1);
+    expect(firstPlanesOf("replica el vídeo entero")).toBeNull();
+  });
+
+  it("la adaptación de concepto también puede llevar el resto generado", async () => {
+    const { analysisInstructions, GENERATED_BODY } = await import("@/server/videos/analysis");
+    expect(analysisInstructions(briefOf({ ...baseVideo, kind: "adaptacion_concepto", clipModel: "hf_mult_motion_control" }))).toContain(GENERATED_BODY);
+    expect(GENERATED_BODY).toContain("replica los dos primeros clips con Genjutsu");
+  });
+});
+
+describe("La tarjeta es sagrada (Emmanuel, 29/11/2026): réplica recortada, sitio nombrado y tomas de Seedance con sus reglas", () => {
+  const nota144 = "replica los dos primeros clips con gentjutsu motion transfer, El resto lo coincida en 2.5 para que se vea la utilidad, pero de mi producto. Luego, después de replicar los dos primeros clips con Genjutsu Motion Transfer, coincidan en 2.5. Quiero que hagas poniendo el producto en la bicicleta y mostrando como al hombre pasando por el mismo lugar por el que casi tiene el accidente con el camión, pero esta vez con el producto puesto y mostrando que el camión ya pasa por el lado de él, pero sin atravesarse en el camino del ciclista, ya que lo nota por el producto que tiene puesto. Luego, después de esa primera toma, después de haber puesto el producto en la bicicleta, quiero que hagas otras dos más mostrando ya el producto de lado, mostrando cómo alumbran las ruedas bien. La primera toma que las ruedas estén de color azul y la última de color amarillo.";
+  const cuts144 = { cutsMs: [3375, 4667, 5458, 6250, 11417], segmentDurationMs: 13075 };
+
+  it("(a) «los dos primeros clips» y «solo el primer clip» recortan la referencia en su corte antes de pedir nada", async () => {
+    const { normalizeReplicaLimit } = await import("@/server/videos/analysis");
+    const brief = (text: string) => ({ note: null, adaptation: text, productNotes: null, answers: null });
+    type A = Parameters<typeof normalizeReplicaLimit>[0];
+    // Aunque el desglose no marque nada (o marque el vídeo entero), manda la tarjeta.
+    expect(normalizeReplicaLimit({} as A, cuts144, brief(nota144)).replicarHastaS).toBe(4.667);
+    expect(normalizeReplicaLimit({ replicarHastaS: 13.075 } as A, cuts144, brief(nota144)).replicarHastaS).toBe(4.667);
+    expect(normalizeReplicaLimit({} as A, cuts144, brief("Replica solo el primer clip y el resto hazlo con Seedance 2.5")).replicarHastaS).toBe(3.375);
+    expect(normalizeReplicaLimit({} as A, cuts144, brief("Replica hasta el clip 3")).replicarHastaS).toBe(5.458);
+    // Sin orden de alcance se replica entero, como antes.
+    expect(normalizeReplicaLimit({} as A, cuts144, brief("Replica el vídeo con mi producto")).replicarHastaS).toBeUndefined();
+  });
+
+  it("(b) la tienda o el sitio que nombra la tarjeta se respeta tal cual en las tomas generadas", async () => {
+    const { GENERATED_BODY } = await import("@/server/videos/analysis");
+    expect(GENERATED_BODY).toContain("esa toma pasa EXACTAMENTE ahí, con su nombre");
+    const { placeOf } = await import("@/server/videos/tramos");
+    const { BODY_TRAMO_BASE, pinterestTramoOf } = await import("@/server/videos/tomas");
+    const result = { replicarHastaS: 4.667, generatedBody: [{ durationS: 4, description: "en el Lidl", place: "inside a Lidl store in Germany", action: "compra", keepObjects: [], peopleIds: [], productVisible: true, packagingVisible: false, workingVisible: false, search: "interior de un Lidl en Alemania", videoPrompt: "x" }] };
+    const place = placeOf(result, 13_075, pinterestTramoOf("adaptacion_concepto", 1), "adaptacion_concepto")!;
+    expect(pinterestTramoOf("adaptacion_concepto", 1)).toBe(BODY_TRAMO_BASE + 1);
+    expect(place.place).toContain("Lidl");
+    expect(place.startMs).toBe(4_667);
+  });
+
+  it("(c) las tomas de Seedance se escriben con la regla de Seedance aunque la réplica vaya con Genjutsu, y con aspecto de iPhone", async () => {
+    const { analysisRuleSlugs, GENERATED_BODY } = await import("@/server/videos/analysis");
+    expect(analysisRuleSlugs("adaptacion_concepto", "hf_mult_motion_control")).toEqual(expect.arrayContaining(["video-seedance", "video-genjutsu", "imagen-nano-banana", "localizacion-por-pais"]));
+    expect(analysisRuleSlugs("replicar", "hf_mult_motion_control")).toContain("video-seedance");
+    expect(GENERATED_BODY).toContain("regla «Vídeo con Seedance 2.5»");
+    expect(GENERATED_BODY).toContain("personas reales del país del producto");
+    const { VIDEO_PHONE_LOOK } = await import("@/server/videos/desde-cero");
+    expect(VIDEO_PHONE_LOOK).toContain("iPhone 17 Pro Max");
   });
 });
