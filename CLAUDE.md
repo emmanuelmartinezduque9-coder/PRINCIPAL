@@ -6,6 +6,22 @@
 - Nunca guardes secretos en el repositorio.
 - Apunta las decisiones de diseño en `docs/`.
 
+## Regla fija del dueño: una sola puerta para el código (Emmanuel, 29/11/2026)
+
+Varios chats y Codex publicando a la vez en `main` se pisaban y estropeaban lo que ya funcionaba. Desde ahora:
+
+- **Nadie publica directamente en `main`** (GitHub lo bloquea: `main` está protegida y solo acepta cambios con las
+  comprobaciones «Tipos y pruebas» e «Imagen de Railway y montador» en verde). Cada chat o Codex trabaja en su rama
+  (`git worktree` aparte, nunca en la carpeta principal) y abre un pull request con lo que cambia y cómo lo probó.
+- **Solo el chat coordinador (PRINCIPAL LOCAL) integra**: revisa el PR, comprueba que no rompe nada aprobado y lo
+  fusiona. Railway publica al entrar en `main`.
+- **Banco de casos aprobados** (`casos-aprobados/`): todo cambio que toque imagen, clip, montaje, canción, doblaje o
+  notas tiene que seguir pasando esos casos antes de entrar.
+- **Un chat por parte a la vez** (imagen, clip, montaje, doblaje…). Si otro chat ya trabaja en esos archivos, se
+  espera o se le escribe; no se toca lo mismo en paralelo.
+- **Nada es «hecho» sin un vídeo real**: un arreglo de generación o montaje se da por terminado solo cuando un vídeo
+  real ha pasado por la aplicación y se ha revisado fotograma a fotograma contra la instrucción de la tarjeta.
+
 ## Reglas fijas del flujo de vídeos (Emmanuel, 23/11/2026) — no se negocian
 
 Emmanuel no lee análisis ni avisos: para eso están las reglas del motor (`reglas/`,
