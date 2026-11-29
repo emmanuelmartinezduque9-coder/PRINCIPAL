@@ -91,11 +91,14 @@ export async function composeSong(input: Composition & { language: string; durat
   body.durationSeconds = Math.round(input.durationSeconds * 10) / 10;
   const timing = timingSchema.parse(input.timing);
   if (timing.some(entry => entry.atMs >= body.durationSeconds * 1000)) throw new Error("Las secciones deben empezar antes del final de la canción.");
+  // La web musical adelanta cada sección LEAD_MS y solo pone la intro instrumental si la primera queda a 3 s o más:
+  // una referencia que canta en el 3,5 s (vídeo 88) se quedaba sin intro y el nombre sonaba en el segundo 0.
+  const sent = timing.map((entry, i) => i === 0 && entry.atMs > 0 && entry.atMs < 3000 + LEAD_MS ? { ...entry, atMs: 3000 + LEAD_MS } : entry);
   let best: { song: MusicalSong; offset: number } | null = null;
   // Si la primera frase (el nombre) entra a más de 1,5 s de su sitio se compone una vez más y se queda la más exacta.
   for (let attempt = 0; attempt < 2 && (!best || best.offset > MAX_START_OFFSET_MS); attempt++) {
     const response = await fetcher(`${url}/api/internal/songs`, {
-      method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ ...body, lyrics: timing.map(entry => entry.text).join("\n"), timing, leadMs: 700, verify: true }), signal: AbortSignal.timeout(10 * 60_000),
+      method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify({ ...body, lyrics: sent.map(entry => entry.text).join("\n"), timing: sent, leadMs: LEAD_MS, verify: true }), signal: AbortSignal.timeout(10 * 60_000),
     });
     await requireOk(response);
     const song = musicalSongSchema.parse(await response.json());
@@ -108,6 +111,7 @@ export async function composeSong(input: Composition & { language: string; durat
   return best!.song;
 }
 const MAX_START_OFFSET_MS = 1500;
+const LEAD_MS = 700;
 export async function downloadSong(id: string, fetcher = fetch): Promise<Buffer> {
   const { url, headers } = musicalConfig();
   const response = await fetcher(`${url}/api/internal/songs/${encodeURIComponent(id)}/audio`, { headers, signal: AbortSignal.timeout(120_000) });
@@ -157,7 +161,7 @@ export async function ensurePersonalizedSong(videoId: number, deps: CancionDeps 
   const ctx: JobContext = { jobName: CANCION_JOB, userId: row.video.createdBy, productId: row.product.id };
   const identity = { videoId, reference: row.video.referenceMediaId, language: row.product.language, countries: row.product.countries, durationSeconds };
   const transcript = await runStep(ctx, stepKey(ctx, "transcripcion", identity), () => (deps.transcribe ?? transcribeReference)(Buffer.from(audio.data)));
-  const compositionIdentity = { ...identity, version: 3 };
+  const compositionIdentity = { ...identity, version: 4 };
   const lyricsKey = stepKey(ctx, "letra", compositionIdentity);
   const composition = await runStep(ctx, lyricsKey, async () => {
     const answer = await (deps.gateway ?? getGateway()).call<Composition>({

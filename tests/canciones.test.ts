@@ -150,3 +150,12 @@ it("la primera frase conserva la intro de la referencia y cada sección cae en e
     { atMs: 3580, text: "[Chorus]\nJonas, dieses Lied gehört dir" }, { atMs: 9980, text: "[Verse]\nVom Bolzplatz" }, { atMs: 19300, text: "[Outro]\nJeden Weg" },
   ]);
 });
+
+it("una referencia que canta en el 3,5 s deja sitio a la intro de la web musical (vídeo 88)", async () => {
+  const { composeSong } = await import("@/server/videos/canciones");
+  process.env.WEB_MUSICAL_URL = "https://musical.test"; process.env.WEB_MUSICAL_INTERNAL_KEY = "x".repeat(32);
+  const bodies: Array<{ timing: Array<{ atMs: number }> }> = [];
+  const fetcher = (async (_url: string, init: RequestInit) => { bodies.push(JSON.parse(String(init.body))); return new Response(JSON.stringify(musical), { status: 201 }); }) as unknown as typeof fetch;
+  await composeSong({ ...composition, timing: [{ atMs: 3540, text: "[Chorus]\nMatthias" }, { atMs: 19420, text: "[Verse]\nJeder Schritt" }], language: "de", durationSeconds: 21.9 }, fetcher);
+  expect(bodies[0].timing.map(entry => entry.atMs)).toEqual([3700, 19420]);
+});
