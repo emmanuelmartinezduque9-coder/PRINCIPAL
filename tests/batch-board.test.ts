@@ -6,6 +6,7 @@ import {
   needsReview,
   pollEvery,
   ready,
+  frameRegenerable,
   linkNotice,
   referenceState,
   rowProblem,
@@ -30,6 +31,7 @@ const gen = (current: Partial<NonNullable<Gen["current"]>> | null, extra: Partia
 const row = (over: Partial<BatchRowJson> = {}): BatchRowJson => ({
   pinterest: null,
   ownerCanRedo: false,
+  redoPending: false,
   id: 1,
   title: "Vídeo 1",
   productId: 1,
@@ -312,5 +314,19 @@ describe("lote v2: «Por revisar» y nombre automático", () => {
     expect(autoBatchName(new Date(2026, 10, 2), ["Lámpara Luna", "Botella", "Lámpara Luna"])).toBe("02/11 · Lámpara Luna, Botella");
     expect(autoBatchName(new Date(2026, 0, 15), [])).toBe("15/01");
     expect(autoBatchName(new Date(2026, 0, 15), ["x".repeat(200)])).toHaveLength(100);
+  });
+});
+
+describe("«Volver a generar» tras rechazar la imagen (orden de Emmanuel, 29/11/2026)", () => {
+  const owner = (over: Partial<BatchRowJson> = {}) => row({ ownerCanRedo: true, ...over });
+  it("en cuanto él la rechaza aparece, aunque no queden regeneraciones", () => {
+    expect(frameRegenerable(owner({ frame: gen({ rejectReason: "Otra luz" }, { regenerationsLeft: 0 }) }))).toBe(true);
+  });
+  it("no aparece sin rechazo, con otra en camino, con un «Rehacer» pendiente ni en el paso del efecto", () => {
+    expect(frameRegenerable(owner({ frame: gen({}) }))).toBe(false);
+    expect(frameRegenerable(owner({ frame: gen({ status: "submitted", rejectReason: null }) }))).toBe(false);
+    expect(frameRegenerable(owner({ redoPending: true, frame: gen({ rejectReason: "Otra luz" }) }))).toBe(false);
+    expect(frameRegenerable(owner({ frame: gen({ rejectReason: "Corrección automática: paso del efecto (1)" }) }))).toBe(false);
+    expect(frameRegenerable(row({ frame: gen({ rejectReason: "Otra luz" }) }))).toBe(false);
   });
 });

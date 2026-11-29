@@ -1,15 +1,10 @@
 import { and, asc, desc, eq } from "drizzle-orm";
-import { z } from "zod";
 import type { HfMediaRef } from "@/connectors/higgsfield";
 import { getDb, schema } from "@/db/client";
-import { runStep, stepKey, type JobContext } from "@/jobs/steps";
-import { imagePart, textPart } from "@/llm/content";
-import { getGateway, type LlmGateway } from "@/llm/gateway";
 import { getActiveUser, type AuthUser } from "@/server/auth";
 import { ensureMedia } from "@/server/higgsfield";
-import { makeThumbnail } from "@/server/media/ffmpeg";
 import { readProductPhoto } from "@/server/photos";
-import { FINALIZE_JOB, SYSTEM_REJECT_PREFIX, type GenDeps } from "@/server/videos/generations";
+import { SYSTEM_REJECT_PREFIX, type GenDeps } from "@/server/videos/generations";
 
 /**
  * Paso del efecto (orden del dueño, 23/11/2026). Con un solo paso, el efecto del producto del vídeo
@@ -25,15 +20,14 @@ import { FINALIZE_JOB, SYSTEM_REJECT_PREFIX, type GenDeps } from "@/server/video
  *     siguiente, que el constructor de la imagen convierte en el paso del efecto: image 1 = la
  *     imagen principal, image 2 = la foto de funcionamiento, el prompt corto. Cuesta lo que una
  *     ronda de imagen y cuenta en el presupuesto del lote.
- *  2. Al terminar el paso, una comprobación barata con visión: ¿el efecto tiene la forma del de la
- *     foto de funcionamiento? Si no, se repite una vez («… (2)») desde la misma imagen principal.
- *     La candidata que ve el dueño es la editada.
+ *  2. El resultado del paso del efecto es la candidata que ve el dueño, tal cual: sin comprobación
+ *     con visión ni repeticiones solas (orden de Emmanuel, 29/11/2026: una imagen por intento y
+ *     siempre se le enseña). Si no le vale, la rechaza y la vuelve a generar desde su revisión.
  */
 
 export const EFFECT_PROMPT_START = "Edit image 1.";
 const EFFECT_REASON = (attempt: number) => `${SYSTEM_REJECT_PREFIX}paso del efecto (${attempt})`;
 const EFFECT_REASON_RE = /paso del efecto \((\d)\)$/;
-const MAX_EFFECT_ATTEMPTS = 2;
 
 interface EffectInfo {
   prompt: string;
@@ -132,31 +126,19 @@ export async function buildEffectRequest(
   };
 }
 
-const checkSchema = z.object({
-  matches: z.boolean().describe("true si el efecto de la imagen generada tiene la forma, la estructura y los colores del de la foto de funcionamiento."),
-  reason: z.string().describe("En una frase, en español."),
-});
-
-async function jpegOf(url: string): Promise<Buffer> {
-  const response = await fetch(url, { signal: AbortSignal.timeout(60_000) });
-  if (!response.ok) throw new Error(`No se pudo bajar la imagen (${response.status}).`);
-  return makeThumbnail(Buffer.from(await response.arrayBuffer()), "image", 768);
-}
-
 /**
  * Tras guardar los resultados de una ronda de imagen (trabajo de finalizar): si era la imagen
- * principal y hace falta el paso del efecto, la pasa a «paso del efecto (1)»; si era el paso del
- * efecto, lo comprueba con visión y, si el efecto no tiene la forma del producto, lo repite una vez.
- * Nunca lanza: si algo falla, la candidata se queda como está.
+ * principal y hace falta el paso del efecto, la pasa a «paso del efecto (1)» (las dos partes son un
+ * solo intento). El resultado del paso del efecto se le enseña al dueño tal cual: nada de comprobarlo
+ * y repetirlo solo (orden de Emmanuel, 29/11/2026). Nunca lanza: si algo falla, la candidata se queda.
  */
-export async function afterFrameDone(generationId: number, deps: { gateway?: LlmGateway } = {}): Promise<void> {
+export async function afterFrameDone(generationId: number): Promise<void> {
   try {
     const [generation] = await getDb().select().from(schema.generations).where(eq(schema.generations.id, generationId));
     if (!generation || generation.kind !== "frame" || generation.status !== "done" || generation.rejectReason) return;
     const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, generation.videoId));
     if (!video || video.approvedFrameResultId !== null) return;
-    const info = await effectPassInfo(video.id);
-    if (!info) return;
+    if (!(await effectPassInfo(video.id))) return;
     const owner = await getActiveUser(video.createdBy);
     if (!owner) return;
     const { rejectFrame } = await import("@/server/videos/frame");
@@ -165,40 +147,7 @@ export async function afterFrameDone(generationId: number, deps: { gateway?: Llm
       // La imagen principal: ahora el paso del efecto.
       await rejectFrame(owner, video.id, EFFECT_REASON(1));
       console.log(`[imagen] Vídeo ${video.id}: imagen principal hecha; se pide el paso del efecto.`);
-      return;
     }
-    const rounds = await frameRounds(video.id);
-    const previous = rounds.filter((round) => round.round < generation.round).at(-1);
-    const attempt = previous?.rejectReason ? Number(EFFECT_REASON_RE.exec(previous.rejectReason)?.[1] ?? 1) : 1;
-    if (attempt >= MAX_EFFECT_ATTEMPTS) return;
-    const result = await firstResult(generation.id);
-    if (!result?.url) return;
-    const working = await readProductPhoto(owner, info.workingPhotoId);
-    const ctx: JobContext = { jobName: FINALIZE_JOB, userId: video.createdBy, productId: video.productId };
-    const key = stepKey(ctx, "comprobar-efecto", { generationId });
-    const verdict = await runStep(ctx, key, async () => {
-      const answer = await (deps.gateway ?? getGateway()).call({
-        tier: "small",
-        stepKey: key,
-        userId: ctx.userId,
-        productId: ctx.productId,
-        rules: [],
-        instructions:
-          "Comparas el efecto visible del producto (una proyección, una luz, un resultado) en una imagen generada con el de la foto del producto funcionando. ¿Tiene la misma forma y estructura (p. ej. alas de mariposa redondeadas con nervaduras, no plumas puntiagudas) y colores parecidos? Ignora el fondo, el sujeto y la luz.",
-        content: [
-          textPart("Imagen generada:"),
-          imagePart(await jpegOf(result.url!), "image/jpeg"),
-          textPart("Foto del producto funcionando (el efecto correcto):"),
-          imagePart(await makeThumbnail(working.data, "image", 768), "image/jpeg"),
-        ],
-        maxTokens: 800,
-        schema: checkSchema,
-      });
-      return answer.data!;
-    });
-    if (verdict.matches) return;
-    await rejectFrame(owner, video.id, EFFECT_REASON(attempt + 1));
-    console.log(`[imagen] Vídeo ${video.id}: el efecto no coincide (${verdict.reason}); se repite el paso del efecto.`);
   } catch (error) {
     console.error(`[imagen] Paso del efecto tras la generación ${generationId}:`, error);
   }

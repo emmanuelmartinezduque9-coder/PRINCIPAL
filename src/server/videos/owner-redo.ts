@@ -9,8 +9,12 @@ import { ALREADY_RUNNING, queueEdit } from "@/server/videos/edits";
 import { MAX_UPSCALE_ATTEMPTS } from "@/server/videos/lote";
 import { getBatchFor } from "@/server/videos/batches";
 
-/** Solo la tarjeta del dueño inicia esta excepción; el avance automático no la solicita. */
-export async function redoFromCard(user: AuthUser, batchId: number, videoId: number, kind: unknown, reason: string, deps: GenDeps = {}) {
+/**
+ * Solo la tarjeta del dueño (o su revisión de imágenes) inicia esta excepción; el avance automático no la solicita.
+ * Sin límite de rondas. Sin motivo nuevo («Volver a generar» tras rechazar él la imagen, orden de Emmanuel del
+ * 29/11/2026), el intento nuevo lleva el motivo con el que la rechazó.
+ */
+export async function redoFromCard(user: AuthUser, batchId: number, videoId: number, kind: unknown, reason: unknown, deps: GenDeps = {}) {
   if (user.role !== "dueno") throw new HttpError(403, "Solo el dueño puede rehacer a mano.");
   const video = await getVideoFor(user, videoId);
   requireVideoOwner(user, video);
@@ -22,8 +26,11 @@ export async function redoFromCard(user: AuthUser, batchId: number, videoId: num
   if (all.some((g) => ["intent", "submitting", "submitted", "unknown"].includes(g.status))) throw new HttpError(409, "Ya hay una generación en marcha.");
   const last = all.filter((g) => g.kind === kind).at(-1);
   if (!last) throw new HttpError(409, "Todavía no hay una ronda que rehacer.");
+  const typed = typeof reason === "string" ? reason.trim() : "";
+  const text = typed || last.rejectReason?.trim() || "";
+  if (!text) throw new HttpError(400, "Escribe qué quieres cambiar.");
   // El rechazo y la intención manual quedan bajo el mismo cerrojo que las generaciones.
-  await rejectRound(user, videoId, kind, reason, { guard: async (tx) => {
+  await rejectRound(user, videoId, kind, text, { guard: async (tx) => {
     const [current] = await tx.select().from(schema.videos).where(eq(schema.videos.id, videoId));
     if (current.ownerRedo) throw new HttpError(409, "Ya hay una petición manual en marcha.");
     const active = await tx.select().from(schema.generations).where(eq(schema.generations.videoId, videoId));

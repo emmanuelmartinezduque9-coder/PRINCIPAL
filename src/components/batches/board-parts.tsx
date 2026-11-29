@@ -17,7 +17,7 @@ import { linkLabel } from "@/lib/links";
 import { EditReferenceButton, EditReferenceField } from "./edit-reference";
 import { Indications } from "./indications";
 import type { BatchRowJson, BatchViewJson } from "./labels";
-import { OwnerRedo } from "./owner-redo";
+import { OwnerRedo, RegenerateFrame } from "./owner-redo";
 import { translationHint } from "@/lib/translation-language";
 import { Switch } from "@/components/ui/switch";
 
@@ -174,6 +174,7 @@ export function RowActions({ batchId, row }: { batchId: number; row: BatchRowJso
 
   return (
     <>
+      <RegenerateFrame batchId={batchId} row={row} />
       <OwnerRedo batchId={batchId} row={row} />
       {row.skipped ? (
         <Button variant="outline" className="h-8 gap-1.5 px-2.5 text-sm" disabled={busy !== null} onClick={() => void run("include")}>

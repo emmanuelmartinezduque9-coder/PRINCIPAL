@@ -521,6 +521,8 @@ export interface BatchRow {
   needsAdaptation: boolean;
   mine: boolean;
   ownerCanRedo: boolean;
+  /** Hay un «Rehacer» o «Volver a generar» del dueño en marcha (aún sin su ronda nueva, p. ej. buscando en Pinterest). */
+  redoPending: boolean;
   createdAt: Date;
   updatedAt: Date;
   referenceUrl: string | null;
@@ -694,6 +696,7 @@ export async function batchView(user: AuthUser, batchId: number): Promise<BatchV
         needsAdaptation: (video.kind === "adaptacion_concepto" || video.kind === "desde_cero") && !video.adaptation,
         mine: video.createdBy === user.id,
         ownerCanRedo: video.createdBy === user.id && user.role === "dueno",
+        redoPending: video.ownerRedo != null,
         createdAt: video.createdAt,
         updatedAt: video.updatedAt,
         referenceUrl: video.referenceUrl,
