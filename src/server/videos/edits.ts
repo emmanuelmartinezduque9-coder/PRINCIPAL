@@ -75,6 +75,8 @@ export interface EditSpec {
     jobId: string | null;
     url: string;
     trim?: { fromS: number; toS: number };
+    /** Una escena del clip de Seedance de varias escenas: sus segundos previstos en el clip (el montaje los ajusta a sus cortes). */
+    scene?: { startS: number; endS: number };
     /** Una toma generada con una frase dicha (va hablada sobre la canción, `voces-desde-cero.ts`). */
     speech?: { text: string; gender: "hombre" | "mujer" };
     /**
@@ -220,6 +222,16 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
         if (index === 0) continue;
         const found = await downloadableClip(video, index);
         if (!found) throw new HttpError(409, NO_CLIP);
+        // El único clip de Seedance del resto: cada escena es un cuerpo con su tramo del clip, recortado al ritmo de la
+        // referencia (`sceneTrims`); el montador los pega en orden.
+        if (shot.scenes?.length) {
+          const { sceneTrims } = await import("@/server/videos/tomas");
+          const hookS = generated[0].endS;
+          for (const trim of sceneTrims(shot.scenes, video.cutsMs ?? [], video.segmentDurationMs ?? 0, hookS)) {
+            clips.push({ role: "body", jobId: found.jobId, url: found.url, trim: { fromS: trim.fromS, toS: trim.toS }, scene: { startS: trim.sceneStartS, endS: trim.sceneEndS }, ...(trim.speech ? { speech: { text: trim.speech, gender: "hombre" as const } } : {}) });
+          }
+          continue;
+        }
         clips.push({ role: "body", jobId: found.jobId, url: found.url, trim: { fromS: 0, toS: Math.round((shot.endS - shot.startS) * 100) / 100 }, ...(shot.speech ? { speech: { text: shot.speech, gender: "hombre" as const } } : {}) });
       }
     }

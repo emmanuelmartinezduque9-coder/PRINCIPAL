@@ -247,6 +247,19 @@ async function appleEmojiFile(store: ObjectStore | null, deps: MontajeDeps): Pro
 // ───────────────────────── Entradas ─────────────────────────
 
 /**
+ * Lleva el tramo de una escena a su corte real: el corte detectado más cercano a su inicio previsto (a menos de 0,8 s)
+ * desplaza el tramo entero, sin alargarlo y sin pasar del final del clip.
+ */
+export function shiftToCut(trim: { fromS: number; toS: number }, plannedStartS: number, cutsS: number[], clipS: number): { fromS: number; toS: number } {
+  if (plannedStartS <= 0) return trim;
+  const near = cutsS.filter((c) => Math.abs(c - plannedStartS) <= 0.8).sort((a, b) => Math.abs(a - plannedStartS) - Math.abs(b - plannedStartS))[0];
+  if (near === undefined) return trim;
+  const length = trim.toS - trim.fromS;
+  const fromS = Math.max(0, Math.min(trim.fromS + (near - plannedStartS), clipS - length));
+  return { fromS: Math.round(fromS * 100) / 100, toS: Math.round((fromS + length) * 100) / 100 };
+}
+
+/**
  * Un clip a `target`. En «Desde cero» (`parts`), el de cada toma y su empalme por orden, cortando lo que Seedance
  * generó de más (cada toma dura lo que su plano en la referencia).
  */
@@ -484,6 +497,7 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
 
     // 2. Clips, canción, audio de la referencia y fuente.
     const clips: Array<{ role: string; path: string; trim?: { fromS: number; toS: number } }> = [];
+    const sceneCuts = new Map<string, number[]>();
     for (const [i, clip] of spec.clips.entries()) {
       const target = path.join(dir, `clip-${i}.mp4`);
       try {
@@ -493,6 +507,14 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
         return "failed";
       }
       let trim = clip.trim;
+      // Una escena del clip de Seedance de varias escenas: su corte real (detección de cortes) manda sobre el tiempo
+      // previsto en el prompt (Seedance corta antes o después); el tramo se desplaza con él y nunca se alarga.
+      if (clip.scene && trim) {
+        const detected = sceneCuts.get(target) ?? (await detectCuts(target).catch(() => [] as number[])).map((ms) => ms / 1000);
+        sceneCuts.set(target, detected);
+        const { durationMs } = await probeVideo(target);
+        trim = shiftToCut(trim, clip.scene.startS, detected, durationMs / 1000);
+      }
       if (clip.role === "body" && clip.bodyId !== undefined) {
         const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, spec.videoId));
         if (!video) throw new Error("El vídeo ya no existe.");
@@ -932,8 +954,10 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       let offsetMs = spec.hookMs ?? 0;
       const parts: import("@/server/videos/voces-desde-cero").SpokenPart[] = [];
       for (const { clip, i } of spokenBodies) {
-        const durationMs = Math.round(((clip.trim?.toS ?? 4) - (clip.trim?.fromS ?? 0)) * 1000);
-        if (clip.speech) parts.push({ file: path.join(dir, `clip-${i}.mp4`), offsetMs, durationMs, speech: clip.speech });
+        // El tramo que de verdad entró (ya llevado a su corte real, si es una escena).
+        const used = clips[i]?.trim ?? clip.trim;
+        const durationMs = Math.round(((used?.toS ?? 4) - (used?.fromS ?? 0)) * 1000);
+        if (clip.speech) parts.push({ file: path.join(dir, `clip-${i}.mp4`), offsetMs, durationMs, speech: clip.speech, sourceStartMs: Math.round((used?.fromS ?? 0) * 1000) });
         offsetMs += durationMs;
       }
       const track = await buildVoiceTrack({ parts, totalMs: offsetMs, language: spec.product.language, dir, doblar, userId: run.requestedBy, notes, elevenlabs: deps.elevenlabs });

@@ -4,7 +4,7 @@ import { HttpError } from "@/server/http";
 import { usesPlaces, type AnalysisPlace } from "@/server/videos/analysis";
 import type { GenerationKind } from "@/server/videos/generations";
 import type { Video } from "@/server/videos/videos";
-import { BODY_TRAMO_BASE, multiShotsOf, shotsOf, type ShotPlace } from "@/server/videos/tomas";
+import { BODY_TRAMO_BASE, bodyScenesOf, multiShotsOf, shotsOf, type ShotPlace } from "@/server/videos/tomas";
 
 /** Una toma de «Desde cero» vista como sitio (para Pinterest y la revisión de imágenes). */
 export function shotAsTramo(shot: ShotPlace, index: number): Tramo {
@@ -116,8 +116,10 @@ export function placeOf(result: Record<string, unknown> | null, segmentMs: numbe
   }
   // Una toma generada aparte de una réplica, adaptación o gancho (`pinterestTramoOf`).
   if (kind && index >= BODY_TRAMO_BASE) {
-    const shot = multiShotsOf(kind, result, segmentMs)?.[index - BODY_TRAMO_BASE];
-    return shot ? shotAsTramo(shot, index) : null;
+    // La escena N (desde 1) del único clip de Seedance del resto generado.
+    const scene = bodyScenesOf(result)?.scenes[index - BODY_TRAMO_BASE - 1];
+    const startS = (multiShotsOf(kind, result, segmentMs)?.[1]?.startS ?? 0) + (scene?.startS ?? 0);
+    return scene ? shotAsTramo({ ...scene, ownerEnvironment: false, imagePrompt: "", startS, endS: startS + scene.endS - scene.startS }, index) : null;
   }
   return clipPlaces(result?.places as AnalysisPlace[] | null, segmentMs, result?.shots as Array<{ startS: number }> | undefined)?.[index] ?? null;
 }

@@ -84,9 +84,11 @@ const verificar: Record<Tipo, (c: Comprobacion, caso: Caso) => Promise<void> | v
     const result = normalizeReplicaLimit({ replicarHastaS: c.limiteVisualS ?? null, generatedBody: body } as unknown as Analysis, { cutsMs: v.cortesMs, segmentDurationMs: v.duracionMs }, brief);
     const plan = productionPlanOf({ kind: v.tipo, clipModel: c.modelo, segmentDurationMs: v.duracionMs, cutsMs: v.cortesMs }, result as unknown as Record<string, unknown>, c.modelo);
     expect(plan.replicated).toEqual(c.esperado.replicado);
-    expect(plan.generated.map((shot) => shot.model)).toEqual(plan.generated.map(() => "seedance_2_5"));
-    expect(plan.generated.map((shot) => shot.description)).toEqual(c.esperado.tomas);
-    if (c.esperado.habladas) expect(plan.generated.filter((shot) => shot.speech).map((shot) => shot.index)).toEqual(c.esperado.habladas);
+    // Un clip por modelo y vídeo (orden de Emmanuel, 29/11/2026): UN clip de Seedance con todas las escenas dentro.
+    expect(plan.generated).toHaveLength(1);
+    expect(plan.generated[0].model).toBe("seedance_2_5");
+    expect(plan.generated[0].scenes!.map((scene) => scene.description)).toEqual(c.esperado.tomas);
+    expect(plan.generated[0].clipSeconds).toBeLessThanOrEqual(15);
   },
   /** Hasta dónde se replica la referencia (clip y montaje usan este mismo valor). */
   "limite-replica"(c, caso) {
@@ -190,20 +192,23 @@ const verificar: Record<Tipo, (c: Comprobacion, caso: Caso) => Promise<void> | v
     const vacio = await ensureCardPlan(ctx, { id: v.id, cutsMs: v.cortesMs, segmentDurationMs: v.duracionMs }, { ...brief, note: null }, noClaude);
     expect(vacio.bodySource).toBe("library");
   },
+  /** El resto generado es UN clip de Seedance con las escenas dentro, cada una con su duración y en el orden de la tarjeta. */
   "cuerpo-generado"(c) {
     const tomas = (c.tomas as string[]).map((description, i) => ({
       durationS: c.duracionesS[i], description, place: description, action: description, keepObjects: [], peopleIds: [],
       productVisible: true, packagingVisible: i === 0, workingVisible: i >= 2, search: description, videoPrompt: description,
     }));
     const shots = bodyShotsOf({ generatedBody: tomas }, c.segmentoMs)!;
-    expect(shots).toHaveLength(tomas.length + 1);
+    expect(shots).toHaveLength(2);
     expect([shots[0].startS, shots[0].endS]).toEqual([0, c.segmentoMs / 1000]);
-    shots.slice(1).forEach((shot, i) => {
-      expect(shot.startS).toBeCloseTo(shots[i].endS, 6);
-      expect(shot.endS - shot.startS).toBeCloseTo(c.duracionesS[i], 6);
-      expect(shot.description).toBe(c.tomas[i]);
+    const scenes = shots[1].scenes!;
+    expect(scenes.map((scene) => scene.description)).toEqual(c.tomas);
+    scenes.forEach((scene, i) => {
+      expect(scene.startS).toBeCloseTo(i === 0 ? 0 : scenes[i - 1].endS, 6);
+      expect(scene.endS - scene.startS).toBeCloseTo(c.duracionesS[i], 6);
     });
-    expect(multiShotsOf("solo_gancho", { generatedBody: tomas }, c.segmentoMs)).toHaveLength(tomas.length + 1);
+    expect(shots[1].endS - shots[1].startS).toBeCloseTo(scenes.at(-1)!.endS, 6);
+    expect(multiShotsOf("solo_gancho", { generatedBody: tomas }, c.segmentoMs)).toHaveLength(2);
   },
 };
 

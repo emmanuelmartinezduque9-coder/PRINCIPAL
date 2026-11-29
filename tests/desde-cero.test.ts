@@ -187,13 +187,15 @@ describe("Solo gancho con el resto generado (orden de Emmanuel, 29/11/2026, víd
     const { bodyShotsOf, multiShotsOf } = await import("@/server/videos/tomas");
     const result = { generatedBody: [body(3, "saca de la caja"), body(3, "la pone en la bici"), body(2.5, "amarillo"), body(2.5, "azul"), body(2.5, "rojo")] };
     const shots = bodyShotsOf(result, 4_000)!;
-    expect(shots).toHaveLength(6);
-    expect(shots.map((s) => [s.startS, s.endS])).toEqual([[0, 4], [4, 7], [7, 10], [10, 12.5], [12.5, 15], [15, 17.5]]);
-    expect(shots[3].description).toBe("amarillo");
-    expect(multiShotsOf("solo_gancho", result, 4_000)).toHaveLength(6);
+    // Un clip por modelo y vídeo (29/11/2026): el gancho y UN clip de Seedance con las cinco escenas dentro.
+    expect(shots).toHaveLength(2);
+    expect(shots.map((s) => [s.startS, s.endS])).toEqual([[0, 4], [4, 17.5]]);
+    expect(shots[1].scenes!.map((s) => [s.startS, s.endS])).toEqual([[0, 3], [3, 6], [6, 8.5], [8.5, 11], [11, 13.5]]);
+    expect(shots[1].scenes![2].description).toBe("amarillo");
+    expect(multiShotsOf("solo_gancho", result, 4_000)).toHaveLength(2);
     expect(multiShotsOf("solo_gancho", { generatedBody: null }, 4_000)).toBeNull();
     // Desde el 29/11/2026 (vídeos 143 y 144) una réplica o adaptación también puede llevar el resto generado.
-    expect(multiShotsOf("replicar", result, 4_000)).toHaveLength(6);
+    expect(multiShotsOf("replicar", result, 4_000)).toHaveLength(2);
     expect(multiShotsOf("replicar", {}, 4_000)).toBeNull();
   });
 
@@ -202,7 +204,7 @@ describe("Solo gancho con el resto generado (orden de Emmanuel, 29/11/2026, víd
     const text = analysisInstructions(briefOf({ ...baseVideo, kind: "solo_gancho", adaptation: null, clipModel: "hf_mult_motion_control", segmentDurationMs: 4_000 }));
     expect(text).toContain(GENERATED_BODY);
     expect(GENERATED_BODY).toContain("amarillo, luego azul y luego rojo");
-    expect(GENERATED_BODY).toContain("NO tienen imagen propia");
+    expect(GENERATED_BODY).toContain("UN SOLO clip de Seedance 2.5 con varias escenas dentro");
     expect(analysisInstructions(briefOf({ ...baseVideo, kind: "replicar", adaptation: null }))).toContain(GENERATED_BODY);
   });
 });
@@ -243,7 +245,7 @@ describe("La tarjeta es sagrada (Emmanuel, 29/11/2026): réplica recortada, siti
 
   it("(b) la tienda o el sitio que nombra la tarjeta se respeta tal cual en las tomas generadas", async () => {
     const { GENERATED_BODY } = await import("@/server/videos/analysis");
-    expect(GENERATED_BODY).toContain("esa toma pasa EXACTAMENTE ahí, con su nombre");
+    expect(GENERATED_BODY).toContain("esa escena pasa EXACTAMENTE ahí, con su nombre");
     const { placeOf } = await import("@/server/videos/tramos");
     const { BODY_TRAMO_BASE, pinterestTramoOf } = await import("@/server/videos/tomas");
     const result = { replicarHastaS: 4.667, generatedBody: [{ durationS: 4, description: "en el Lidl", place: "inside a Lidl store in Germany", action: "compra", keepObjects: [], peopleIds: [], productVisible: true, packagingVisible: false, workingVisible: false, search: "interior de un Lidl en Alemania", videoPrompt: "x" }] };

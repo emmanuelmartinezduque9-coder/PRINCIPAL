@@ -101,7 +101,7 @@
     },
     {
       "tipo": "plan-produccion",
-      "que": "Solo gancho: el gancho entero (4 s, Genjutsu) y cinco tomas de Seedance en el orden de la tarjeta",
+      "que": "Solo gancho: el gancho entero (4 s, Genjutsu) y cinco escenas de un solo clip de Seedance en el orden de la tarjeta",
       "estado": "protegido",
       "modelo": "hf_mult_motion_control",
       "limiteVisualS": null,
