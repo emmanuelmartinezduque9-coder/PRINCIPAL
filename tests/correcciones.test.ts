@@ -1,10 +1,11 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { readFileSync } from "node:fs";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { stopWorker } from "@/jobs/boss";
 import { createGateway } from "@/llm/gateway";
 import { isOwnerText, promptSnippet } from "@/lib/comprobacion";
-import { learnFromCorrections, learningOf, stagesFor } from "@/server/videos/aprendizaje/correccion";
+import { CORRECTION_INSTRUCTIONS, learnFromCorrection, learnFromCorrections, learningOf, stagesFor } from "@/server/videos/aprendizaje/correccion";
 import { learningSweep } from "@/server/videos/aprendizaje/destilar";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
 import { collectSignals } from "@/server/videos/aprendizaje/senales";
@@ -218,5 +219,30 @@ describe("Comprobación → Tus correcciones (lo puede comprobar él)", () => {
     const all = (await indicators(user)).find((r) => r.productId === null)!;
     expect(all.corrections.total).toBe(1);
     expect(all.corrections.perVideo).toBeCloseTo(1 / 3);
+  });
+});
+
+describe("frontera: fallos de ejecución sí, lo que pedía ese vídeo no (revisión del coordinador, 29/11/2026)", () => {
+  beforeEach(truncateAll);
+  it("con las respuestas reales de Claude en producción (lote 15): 122 se queda en su vídeo; 113, 123 y 115 se aprenden", async () => {
+    expect(CORRECTION_INSTRUCTIONS).toContain("FALLOS DE EJECUCIÓN");
+    expect(CORRECTION_INSTRUCTIONS).toContain("te pedí que las 3 personas de pie fueran musulmanes");
+    const real: Array<{ video: number; text: string; respuesta: string }> = JSON.parse(readFileSync(new URL("./fixtures/correcciones-lote15-claude.json", import.meta.url), "utf8"));
+    const { user, product } = await fixture();
+    const [batch] = await getDb().insert(schema.batches).values({ name: "Lote 15", createdBy: user.id }).returning();
+    const result = new Map<string, string>();
+    for (const r of real) {
+      const v = await createVideo(user, product.id, { batchId: batch.id });
+      await reject(v.id, user.id, r.text, 1);
+      const [signal] = await collectSignals({ videoId: v.id });
+      result.set(r.text, await learnFromCorrection(signal, { gateway: createGateway({ client: fakeMessages([{ text: r.respuesta }]).client }) }));
+    }
+    expect(result.get(LOTE15.v122)).toBe("solo_este_video");
+    expect(result.get(LOTE15.v113)).toBe("preferencia");
+    expect(result.get(LOTE15.v123)).toBe("preferencia");
+    expect(["preferencia", "refuerzo"]).toContain(result.get(LOTE15.v115a));
+    expect(result.get(LOTE15.v116)).toBe("solo_este_video");
+    // Nada de lo aprendido habla de la gente de ese vídeo.
+    for (const p of await getDb().select().from(schema.learnedPreferences)) expect(p.directive.toLowerCase()).not.toContain("musulm");
   });
 });

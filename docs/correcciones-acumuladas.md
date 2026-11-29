@@ -45,6 +45,18 @@
 5. **Medida:** en «Indicadores», «Tus correcciones por vídeo» por semana y producto, con tendencia (▲ si baja), junto a
    los créditos por vídeo terminado.
 
+## Frontera (revisión del coordinador, 29/11/2026)
+
+- **Se aprenden como preferencia de su producto solo los fallos de ejecución** que pueden repetirse: manos o dedos de
+  más, se ve falso o hecho con IA, el fondo o las personas de la referencia sin cambiar, el producto deformado o mal
+  puesto, texto mal escrito, la caja cortada.
+- **Lo que dice QUÉ debe salir en ese vídeo** (quién aparece, cuántas personas, su origen, la ropa, los colores, el
+  sitio, las acciones, lo que pedía la tarjeta) es «solo este vídeo»: va en las correcciones acumuladas de ese vídeo y
+  no se aprende.
+- Caso real: vídeo 122, «te pedí que las 3 personas que están paradas fueran musulmanes». Antes se convertía en una
+  preferencia que habría metido a esa gente en todos los U-Bahn de KreuzKapuze; ahora se queda en ese vídeo.
+- Prueba con las respuestas reales de Claude: `tests/fixtures/correcciones-lote15-claude.json`.
+
 ## Prueba en seco (29/11/2026)
 
 - **En producción:** el Claude real (Haiku) convirtió sus correcciones reales del lote 15 con estas instrucciones.
