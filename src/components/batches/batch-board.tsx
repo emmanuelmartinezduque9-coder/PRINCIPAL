@@ -701,7 +701,12 @@ export function BatchBoard({ batchId }: { batchId: number }) {
           <ReportButton target={{ stage: "lote", batchId: data.batch.id }} className="h-7" />
         </div>
       </PageHeader>
-      <p role="status" className="text-sm font-medium">{data.rows.filter(unfinished).length} vídeos pendientes de terminar</p>
+      {/* Ningún vídeo olvidado: con el lote ya enviado, cuántos faltan (la acción de cada uno va en su fila). */}
+      {auto.status !== "borrador" && data.rows.some(unfinished) ? (
+        <p role="status" className="text-sm font-medium">
+          {data.rows.filter(unfinished).length === 1 ? "Falta 1 vídeo por terminar" : `Faltan ${data.rows.filter(unfinished).length} vídeos por terminar`}
+        </p>
+      ) : null}
 
       {!data.batch.mine ? (
         <p role="status" className="flex items-center gap-2.5 rounded-xl bg-info/10 px-4 py-3 text-sm ring-1 ring-info/20">
