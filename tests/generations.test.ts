@@ -19,6 +19,10 @@ import { createFakeHiggsfield, type FakeHiggsfield } from "@/connectors/higgsfie
 import { getPool } from "@/db/client";
 import { stopWorker } from "@/jobs/boss";
 import "@/jobs/video-jobs";
+import { jobHandler } from "@/jobs/registry";
+import type { JobContext } from "@/jobs/steps";
+import { batchView } from "@/server/videos/batches";
+import { frameRegenerable } from "@/components/batches/labels";
 import { setAssignments } from "@/server/access";
 import { login, resetLoginAttempts, type AuthUser } from "@/server/auth";
 import { setPersonDisabled } from "@/server/people";
@@ -1403,6 +1407,30 @@ describe("rehacer a mano desde la tarjeta del dueño", () => {
     expect(await quoteGeneration(dueno, v.id, "frame", deps)).toMatchObject({ round: 5, regenerationsLeft: 1 });
     const { generationId } = await requestGeneration(dueno, v.id, "frame", { expectedCredits: 4 }, deps);
     expect((await getPool().query("select owner_override from generations where id = $1", [generationId])).rows[0].owner_override).toBe(false);
+  });
+
+  it("tras generar no hay rechazo automático: el trabajo de finalizar deja la imagen para que la vea el dueño", async () => {
+    const id = await sendFrame();
+    await finish(id);
+    await getPool().query("update videos set avatar_mode = 'automatico' where id = $1", [v.id]);
+    await jobHandler("video.finalizar")!({ generationId: id }, { jobName: "video.finalizar", userId: ana.id, productId: producto.id } as JobContext);
+    expect(await rowOf(id)).toMatchObject({ status: "done", rejectReason: null });
+    expect(await countGenerations()).toBe(1);
+  });
+
+  it("tras rechazarla él, la revisión ofrece «Volver a generar» y lo hace con su motivo, sin límite de rondas", async () => {
+    const batchId = await cardVideo("frame", true);
+    await rejectRound(dueno, v.id, "frame", "La cara no es la de la foto");
+    const rowOfView = async () => (await batchView(dueno, batchId)).rows.find((r) => r.id === v.id)!;
+    const before = JSON.parse(JSON.stringify(await rowOfView()));
+    expect(frameRegenerable(before)).toBe(true);
+    // Sin motivo nuevo (el botón de un clic): se usa el suyo.
+    await redoFromCard(dueno, batchId, v.id, "frame", "", deps);
+    const { rows } = await getPool().query("select round, owner_override, status, reject_reason from generations where video_id = $1 and kind = 'frame' order by id", [v.id]);
+    expect(rows.at(-2).reject_reason).toBe("La cara no es la de la foto");
+    expect(rows.at(-1)).toMatchObject({ round: 4, owner_override: true, status: "intent" });
+    // El vídeo no se queda sin acción: hay una ronda nueva en camino y el botón ya no sale.
+    expect(frameRegenerable(JSON.parse(JSON.stringify(await rowOfView())))).toBe(false);
   });
 
   it("un colaborador no puede activar el override, ni desde el núcleo", async () => {

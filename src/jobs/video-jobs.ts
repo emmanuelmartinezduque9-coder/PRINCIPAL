@@ -71,9 +71,10 @@ defineJob<{ generationId: number }>(
   async ({ generationId }) => {
     if (typeof generationId !== "number") throw new StepFailedError("Datos del trabajo no válidos.");
     await finalizeGeneration(generationId);
-    // Paso del efecto del producto (si hace falta) y su comprobación, antes de que siga el vídeo.
-    const { checkFramePeople } = await import("@/server/videos/frame-people-check");
-    if (await checkFramePeople(generationId)) await afterFrameDone(generationId);
+    // Paso del efecto del producto (si hace falta), antes de que siga el vídeo. Nada más: la imagen
+    // inicial se le enseña SIEMPRE al dueño, sin rechazos ni regeneraciones automáticas por calidad
+    // (orden de Emmanuel, 29/11/2026). Solo los fallos técnicos de Higgsfield se reintentan.
+    await afterFrameDone(generationId);
     // El vídeo (o su lote) sigue sin esperar al seguimiento.
     await kickVideoOfGeneration(generationId);
   },
