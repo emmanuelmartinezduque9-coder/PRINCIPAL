@@ -29,7 +29,7 @@ export function cookieArgs(file = COOKIES_FILE, exists = existsSync) {
   return exists(file) ? ["--cookies", file] : ["--cookies-from-browser", "brave"];
 }
 
-export const VERSION = "1.11.0";
+export const VERSION = "1.12.0";
 
 /** Sitios de los que se descarga, con sus subdominios. La misma lista que el servidor. */
 export const LINK_HOSTS = ["instagram.com", "tiktok.com", "youtube.com", "youtu.be", "facebook.com", "fb.watch"];
@@ -644,7 +644,7 @@ export async function runOnce(config, deps) {
       ? await searchPinterest(deps, task, file)
       : profile
         ? await readProfile(config, deps, task, file)
-        : await download(config, deps, task, song ? ytDlpAudioArgs(url, dir) : ytDlpArgs(url, file));
+        : await downloadWithSession(config, deps, task, (cookies) => (song ? ytDlpAudioArgs(url, dir, cookies) : ytDlpArgs(url, file, cookies)));
     if (downloaded.lost) return lost();
     if (downloaded.local) {
       // Cosa de este Mac, no del enlace: no se da por fallido.
@@ -671,6 +671,33 @@ export async function runOnce(config, deps) {
   } finally {
     await deps.fs.rm(dir, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+/** Instagram no entrega el vídeo sin una cuenta (adulta) con sesión: reels con límite de edad, cuentas restringidas. */
+export function needsSession(error) {
+  return /empty media response|HTTP Error 401|login required|log ?in|age[- ]restricted|restricted|not available/i.test(String(error ?? ""));
+}
+
+/** Otras sesiones que probar, en orden, después de la de siempre: Brave con la sesión del dueño, la de perfiles y sin sesión. */
+export function sessionFallbacks(first = cookieArgs(), exists = existsSync) {
+  const options = [["--cookies-from-browser", "brave"], ...(exists(INSTAGRAM_SESSION_FILE) ? [["--cookies", INSTAGRAM_SESSION_FILE]] : []), []];
+  return options.filter((o) => o.join(" ") !== first.join(" "));
+}
+
+/**
+ * Descarga con la sesión de siempre y, si Instagram pide una cuenta (reel solo para mayores de 25, vídeos 31 y
+ * 32 de EisWerk del 29/11/2026), lo vuelve a intentar solo con las otras sesiones de este Mac antes de rendirse.
+ */
+async function downloadWithSession(config, deps, task, argsFor) {
+  let result = await download(config, deps, task, argsFor(cookieArgs()));
+  if (result.ok || result.lost || result.local || !needsSession(result.error)) return result;
+  for (const cookies of sessionFallbacks()) {
+    deps.log(scrub(config, `Instagram pide una sesión: se reintenta con ${cookies.length ? cookies.join(" ").replace(os.homedir(), "~") : "ninguna"}.`));
+    const retry = await download(config, deps, task, argsFor(cookies));
+    if (retry.ok || retry.lost || retry.local) return retry;
+    result = retry;
+  }
+  return result;
 }
 
 /**

@@ -517,8 +517,8 @@ describe("canciones", () => {
     };
   }
 
-  it("el Mac es de la versión 1.11.0 (publica en el móvil, trae enlaces, lee perfiles, busca en Pinterest, mide datos de mercado y hace las llamadas del dueño con Claude Code o Codex)", () => {
-    expect(VERSION).toBe("1.11.0");
+  it("el Mac es de la versión 1.12.0 (reintenta con sesión los reels restringidos, publica en el móvil, trae enlaces, lee perfiles, busca en Pinterest, mide datos de mercado y hace las llamadas del dueño con Claude Code o Codex)", () => {
+    expect(VERSION).toBe("1.12.0");
   });
 
   it("saca el audio como MP3 con una lista de argumentos fija y el enlace detrás de `--`", () => {
@@ -1047,5 +1047,18 @@ describe("cookies", () => {
     const { cookieArgs } = await import("../agente-mac/lib.mjs");
     expect(cookieArgs("/x/c.txt", () => true)).toEqual(["--cookies", "/x/c.txt"]);
     expect(cookieArgs("/x/c.txt", () => false)).toEqual(["--cookies-from-browser", "brave"]);
+  });
+});
+
+describe("reels que piden una sesión de Instagram (EisWerk 31 y 32, 29/11/2026)", () => {
+  it("reconoce el fallo de sesión y prueba Brave, la sesión de perfiles y sin sesión", async () => {
+    const { needsSession, sessionFallbacks } = await import("../agente-mac/lib.mjs");
+    expect(needsSession("ERROR: [Instagram] DgLhnDWuF4_: Instagram sent an empty media response.")).toBe(true);
+    expect(needsSession("HTTP Error 401: Unauthorized")).toBe(true);
+    expect(needsSession("yt-dlp no dejó ningún archivo")).toBe(false);
+    const fallbacks = sessionFallbacks(["--cookies", "/x/cookies.txt"], () => true);
+    expect(fallbacks[0]).toEqual(["--cookies-from-browser", "brave"]);
+    expect(fallbacks.at(-1)).toEqual([]);
+    expect(sessionFallbacks(["--cookies-from-browser", "brave"], () => false)).toEqual([[]]);
   });
 });
