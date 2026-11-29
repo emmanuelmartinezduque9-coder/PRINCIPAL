@@ -48,6 +48,7 @@ export async function learningByBatch(viewer: AuthUser) {
   const apps = await db.select().from(schema.preferenceApplications).where(inArray(schema.preferenceApplications.videoId, ids));
   const prefs = await db.select().from(schema.learnedPreferences);
   const names = await productNamesByIds(prefs.filter((p) => p.scope === "producto").map((p) => Number(p.scopeValue)));
+  const analyses = await db.select().from(schema.videoAnalyses).where(inArray(schema.videoAnalyses.videoId, ids)).orderBy(asc(schema.videoAnalyses.version));
   const correction = (s: typeof signals[number]) => s.polarity === -1 && s.kind !== "candidata_descartada";
   return batches.map((batch) => {
     const rows = videos.filter((v) => v.batchId === batch.id);
@@ -58,7 +59,19 @@ export async function learningByBatch(viewer: AuthUser) {
       const own = batchSignals.filter((s) => s.videoId === v.id);
       return !own.some(correction) && own.some((s) => s.kind === "aprobado" && s.stage === "imagen") && own.some((s) => s.kind === "aprobado" && s.stage === "clip");
     }).length;
-    return { batchId: batch.id, name: batch.name, videos: rows.length, corrections: corrections.length, correctionsPerVideo: rows.length ? corrections.length / rows.length : 0, repeated, firstPass: rows.length ? firstPass / rows.length : null,
+    // Solo el último desglose terminado de cada vídeo; los anteriores no duplican la muestra.
+    const cohorts = [true, false].map((withExamples) => {
+      const group = rows.filter((v) => {
+        const analysis = analyses.filter((a) => a.videoId === v.id && a.status === "done").at(-1);
+        return analysis && (analysis.exampleIds.length > 0) === withExamples;
+      });
+      const approved = group.filter((v) => {
+        const own = batchSignals.filter((s) => s.videoId === v.id);
+        return !own.some(correction) && own.some((s) => s.kind === "aprobado" && s.stage === "imagen") && own.some((s) => s.kind === "aprobado" && s.stage === "clip");
+      }).length;
+      return { withExamples, videos: group.length, approved, firstPass: group.length ? approved / group.length : null };
+    });
+    return { exampleCohorts: cohorts, batchId: batch.id, name: batch.name, videos: rows.length, corrections: corrections.length, correctionsPerVideo: rows.length ? corrections.length / rows.length : 0, repeated, firstPass: rows.length ? firstPass / rows.length : null,
       learned: prefs.filter((p) => p.firstBatchId === batch.id && (viewer.role === "dueno" || p.sourceSignalIds.some((id) => visible.some((s) => s.id === id)))).map((preference) => ({ preference: { ...preference, scopeLabel: preference.scope === "producto" ? names.get(Number(preference.scopeValue)) ?? preference.scopeValue : preference.scopeValue }, appliedIn: apps.filter((a) => a.preferenceId === preference.id && a.batchId !== null && a.batchId > batch.id).map(({ videoId, batchId, stage, outcome }) => ({ videoId, batchId, stage, outcome })) })),
       videoDetail: rows.map((v) => ({ videoId: v.id, productId: v.productId, title: v.title, signals: visible.filter((s) => s.videoId === v.id).map((s) => ({ ...s, label: signalLabel(s) })), applied: apps.filter((a) => a.videoId === v.id).map((a) => ({ ...a, directive: prefs.find((p) => p.id === a.preferenceId)?.directive ?? "" })) })),
     };

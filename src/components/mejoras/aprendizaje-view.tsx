@@ -180,6 +180,9 @@ function BatchCard({ batch, products }: { batch: Batch; products: Record<number,
         </span>
       </div>
 
+      <p className="text-xs text-muted-foreground">
+        {batch.exampleCohorts.map((c) => `${c.withExamples ? "Con" : "Sin"} ejemplos: ${c.videos} vídeos · ${c.approved} aprobados a la primera (${pct(c.firstPass)})`).join(" · ")}
+      </p>
       {batch.learned.length === 0 ? (
         <p className="text-sm text-muted-foreground">De este lote no ha salido ninguna preferencia nueva.</p>
       ) : (

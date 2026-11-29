@@ -840,6 +840,7 @@ export const videoAnalyses = pgTable(
     result: jsonb("result"),
     /** La referencia (recorte subido a Higgsfield) de la que sale el desglose: si el vídeo cambia de referencia, ya no vale. */
     referenceMediaId: text("reference_media_id"),
+    exampleIds: jsonb("example_ids").$type<number[]>().notNull().default([]),
     ruleVersions: jsonb("rule_versions").$type<Record<string, number>>(),
     /**
      * Las indicaciones del vídeo con las que se hizo (copia de `videos`): si cambian después, el
@@ -1851,6 +1852,39 @@ export const publications = pgTable("publications", {
   check("publications_status_valid", sql`${t.status} in ('en_cola', 'publicando', 'publicada', 'fallida', 'cancelada')`),
 ]);
 
+
+/** Instantáneas de resultados: ejemplos concretos, nunca reglas nuevas. */
+export const approvedExamples = pgTable("approved_examples", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  sourceKey: text("source_key").notNull().unique(),
+  stage: text("stage").notNull(),
+  outcome: text("outcome").notNull(),
+  reason: text("reason"),
+  videoId: bigint("video_id", { mode: "number" }).notNull().references(() => videos.id, { onDelete: "cascade" }),
+  productId: bigint("product_id", { mode: "number" }).notNull(),
+  batchId: bigint("batch_id", { mode: "number" }),
+  generationId: bigint("generation_id", { mode: "number" }),
+  resultId: bigint("result_id", { mode: "number" }),
+  editRunId: bigint("edit_run_id", { mode: "number" }),
+  cardKind: text("card_kind").notNull(),
+  note: text("note"),
+  adaptation: text("adaptation"),
+  prompt: text("prompt").notNull(),
+  references: jsonb("references").$type<Array<{ papel: string; origen: unknown }>>().notNull().default([]),
+  model: text("model"),
+  settings: jsonb("settings").$type<Record<string, unknown>>().notNull().default({}),
+  songId: bigint("song_id", { mode: "number" }),
+  variantId: bigint("variant_id", { mode: "number" }),
+  sceneTypes: jsonb("scene_types").$type<string[]>().notNull().default([]),
+  card: jsonb("card").$type<Record<string, unknown>>().notNull().default({}),
+  caseStatus: text("case_status"),
+  createdAt: instant("created_at").notNull().defaultNow(),
+}, (t) => [
+  index("approved_examples_product_stage").on(t.productId, t.stage),
+  check("approved_examples_stage_valid", sql`${t.stage} in ('imagen', 'clip', 'montaje')`),
+  check("approved_examples_outcome_valid", sql`${t.outcome} in ('aprobado', 'rechazado')`),
+  check("approved_examples_case_valid", sql`${t.caseStatus} is null or (${t.stage} = 'montaje' and ${t.outcome} = 'aprobado' and ${t.caseStatus} in ('propuesto', 'creado', 'descartado'))`),
+]);
 
 /** Hechos del dueño: origen único tanto en la acción como en el barrido. */
 export const learningSignals = pgTable("learning_signals", {
