@@ -22,7 +22,7 @@ import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { PHONE_LOOK, PLACE_IS_REFERENCE, readPinterestImage, readyPinterestRefs, requirePinterestRefs } from "@/server/videos/pinterest";
 import { checkImagePrompt, checkVideoPrompt, PROMPT_BLACKLIST, PROMPT_ERROR } from "@/server/videos/prompt-check";
 import type { Video } from "@/server/videos/videos";
-import { MAX_SHOTS, normalizeShots, shotClipSeconds, shotsOf, type ShotPlace } from "@/server/videos/tomas";
+import { MAX_SHOTS, multiShotsOf, normalizeShots, shotClipSeconds, type ShotPlace } from "@/server/videos/tomas";
 
 export { MAX_SHOTS, MIN_SHOT_MS, normalizeShots, shotClipSeconds, shotsOf, type ShotPlace } from "@/server/videos/tomas";
 
@@ -306,21 +306,21 @@ async function shotsNow(video: Video): Promise<{ shots: ShotPlace[]; result: Rec
   const done = await latestDoneAnalysis(video);
   if (!done || done.staleReason !== null) throw new HttpError(409, NO_ANALYSIS);
   const result = (done.result as Record<string, unknown> | null) ?? {};
-  const shots = shotsOf(result, video.segmentDurationMs);
+  const shots = multiShotsOf(video.kind, result, video.segmentDurationMs);
   if (!shots) throw new HttpError(409, NO_ANALYSIS);
   return { shots, result, analysis: done };
 }
 
 /** Las tomas del último desglose hecho del vídeo, o `null` (sin desglose, o de otro tipo). */
 export async function currentShots(video: Pick<Video, "id" | "kind" | "segmentDurationMs">): Promise<ShotPlace[] | null> {
-  if (!isDesdeCero(video)) return null;
+  if (!isDesdeCero(video) && video.kind !== "solo_gancho") return null;
   const [done] = await getDb()
     .select({ result: schema.videoAnalyses.result })
     .from(schema.videoAnalyses)
     .where(and(eq(schema.videoAnalyses.videoId, video.id), eq(schema.videoAnalyses.status, "done")))
     .orderBy(desc(schema.videoAnalyses.version))
     .limit(1);
-  return shotsOf((done?.result as Record<string, unknown> | null) ?? null, video.segmentDurationMs);
+  return multiShotsOf(video.kind, (done?.result as Record<string, unknown> | null) ?? null, video.segmentDurationMs);
 }
 
 // ───────────────────────── Referencias de cada toma ─────────────────────────
@@ -514,7 +514,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const startJob = await approvedJobId(video.id, "frame", video.approvedFrameResultId);
   if (!startJob) throw new HttpError(409, NO_FRAME);
   const opening = index === 0;
-  const list = [...shotRefs(shot, refs, video, [], true), ...(opening ? [] : (await readyPinterestRefs(video.id, index)).slice(0, 2).map((sha256): Ref => ({ source: { kind: "pinterest", sha256 }, role: "pinterest" })))];
+  const list = [...shotRefs(shot, refs, video, [], true), ...(opening || !isDesdeCero(video) ? [] : (await readyPinterestRefs(video.id, index)).slice(0, 2).map((sha256): Ref => ({ source: { kind: "pinterest", sha256 }, role: "pinterest" })))];
   const manifest: ManifestItem[] = [
     { index: 1, tag: "@Image1", source: { kind: "approved_frame" }, role: opening ? "imagen_aprobada" : "referencia" },
     ...list.map((ref, i) => ({ index: i + 2, tag: `@Image${i + 2}`, source: ref.source, role: ref.role, ...(ref.personId ? { person: cast.find((p) => p.id === ref.personId) } : {}) }) as ManifestItem),

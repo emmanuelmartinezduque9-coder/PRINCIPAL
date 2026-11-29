@@ -82,3 +82,70 @@ export function shotClipSeconds(durationMs: number): number {
   return Math.min(SEEDANCE_MAX_S, Math.max(SEEDANCE_MIN_S, Math.ceil(durationMs / 1000)));
 }
 
+
+// ───────────────────────── Cuerpo generado de un «Solo gancho» ─────────────────────────
+
+/**
+ * Orden de Emmanuel (29/11/2026, vídeo 125 de ReifenGlanz): cuando la tarjeta de un «Solo gancho» pide que el resto
+ * del vídeo se genere («el gancho con Genjutsu y el resto con Seedance 2.5 mostrando cómo saca el producto…»), el
+ * desglose devuelve ese cuerpo en tomas (`Analysis.generatedBody`). El gancho se hace como siempre (su imagen y su
+ * clip); cada toma del cuerpo es un clip de Seedance 2.5 (`clip:N`, N ≥ 1) sin imagen propia, con su Topaz, y el
+ * montaje las pone como cuerpo, en lugar de los cuerpos de la biblioteca.
+ */
+export interface BodyShot {
+  durationS: number;
+  description: string;
+  place: string;
+  action: string;
+  keepObjects: string[];
+  peopleIds: string[];
+  productVisible: boolean;
+  packagingVisible: boolean;
+  workingVisible: boolean;
+  search: string;
+  videoPrompt: string;
+}
+
+/** Lo que dura como mucho y como poco una toma del cuerpo generado. */
+export const BODY_SHOT_MIN_S = 1.5;
+export const BODY_SHOT_MAX_S = 8;
+
+/**
+ * Las tomas del vídeo de un «Solo gancho» con cuerpo generado, en el mismo formato que «Desde cero»: la 0 es el gancho
+ * (de 0 al final del tramo) y las siguientes, el cuerpo a continuación. `null` si no lleva cuerpo generado.
+ */
+export function bodyShotsOf(result: Record<string, unknown> | null | undefined, segmentMs: number | null): ShotPlace[] | null {
+  const body = result?.generatedBody as BodyShot[] | null | undefined;
+  if (!Array.isArray(body) || body.length === 0 || !segmentMs) return null;
+  const hook: ShotPlace = { startS: 0, endS: segmentMs / 1000, place: "hook", action: "gancho", keepObjects: [], ownerEnvironment: false, imagePrompt: "", videoPrompt: "" };
+  const out: ShotPlace[] = [hook];
+  let at = segmentMs / 1000;
+  for (const shot of body.slice(0, MAX_SHOTS)) {
+    const length = Math.min(BODY_SHOT_MAX_S, Math.max(BODY_SHOT_MIN_S, Number(shot.durationS) || 3));
+    out.push({
+      startS: at,
+      endS: at + length,
+      place: shot.place,
+      action: shot.action,
+      keepObjects: shot.keepObjects ?? [],
+      ownerEnvironment: false,
+      imagePrompt: "",
+      videoPrompt: shot.videoPrompt,
+      description: shot.description,
+      peopleIds: shot.peopleIds ?? [],
+      productVisible: shot.productVisible,
+      packagingVisible: shot.packagingVisible,
+      workingVisible: shot.workingVisible,
+      search: shot.search,
+    });
+    at += length;
+  }
+  return out;
+}
+
+/** Las tomas de un vídeo con varias (un «Desde cero», o un «Solo gancho» con cuerpo generado), o `null`. */
+export function multiShotsOf(kind: string, result: Record<string, unknown> | null | undefined, segmentMs: number | null): ShotPlace[] | null {
+  if (kind === "desde_cero") return shotsOf(result, segmentMs);
+  if (kind === "solo_gancho") return bodyShotsOf(result, segmentMs);
+  return null;
+}

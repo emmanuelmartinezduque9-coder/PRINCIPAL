@@ -176,3 +176,31 @@ describe("Desde cero: UNA sola imagen por vídeo (orden de Emmanuel, 29/11/2026)
     expect(text).toContain("NO tienen imagen propia");
   });
 });
+
+describe("Solo gancho con el resto generado (orden de Emmanuel, 29/11/2026, vídeo 125)", () => {
+  const body = (durationS: number, description: string) => ({
+    durationS, description, place: "German country road at night", action: "rueda", keepObjects: [], peopleIds: [],
+    productVisible: true, packagingVisible: false, workingVisible: true, search: "carretera alemana de noche", videoPrompt: "{ARTICLE} glows.",
+  });
+
+  it("el gancho es la toma 0 y el cuerpo va detrás, cada toma con su duración", async () => {
+    const { bodyShotsOf, multiShotsOf } = await import("@/server/videos/tomas");
+    const result = { generatedBody: [body(3, "saca de la caja"), body(3, "la pone en la bici"), body(2.5, "amarillo"), body(2.5, "azul"), body(2.5, "rojo")] };
+    const shots = bodyShotsOf(result, 4_000)!;
+    expect(shots).toHaveLength(6);
+    expect(shots.map((s) => [s.startS, s.endS])).toEqual([[0, 4], [4, 7], [7, 10], [10, 12.5], [12.5, 15], [15, 17.5]]);
+    expect(shots[3].description).toBe("amarillo");
+    expect(multiShotsOf("solo_gancho", result, 4_000)).toHaveLength(6);
+    expect(multiShotsOf("solo_gancho", { generatedBody: null }, 4_000)).toBeNull();
+    expect(multiShotsOf("replicar", result, 4_000)).toBeNull();
+  });
+
+  it("el desglose de un «Solo gancho» sabe cuándo generar el cuerpo y cumplirlo tal cual", async () => {
+    const { analysisInstructions, GENERATED_BODY } = await import("@/server/videos/analysis");
+    const text = analysisInstructions(briefOf({ ...baseVideo, kind: "solo_gancho", adaptation: null, clipModel: "hf_mult_motion_control", segmentDurationMs: 4_000 }));
+    expect(text).toContain(GENERATED_BODY);
+    expect(GENERATED_BODY).toContain("amarillo, luego azul y luego rojo");
+    expect(GENERATED_BODY).toContain("NO tienen imagen propia");
+    expect(analysisInstructions(briefOf({ ...baseVideo, kind: "replicar", adaptation: null }))).toContain("generatedBody: null.");
+  });
+});

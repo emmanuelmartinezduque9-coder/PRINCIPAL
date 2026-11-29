@@ -68,14 +68,14 @@ async function generationsOf(videoId: number): Promise<{ frames: Generation[]; c
  */
 async function placesOf(video: Video): Promise<Array<{ index: number; video: Video; frames: Generation[]; clips: Generation[]; upscales: Generation[] }>> {
   // «Desde cero» (`desde-cero.ts`): una imagen, un clip y un Topaz por toma.
-  if (video.kind === "desde_cero") {
+  if (video.kind === "desde_cero" || video.kind === "solo_gancho") {
     const { currentShots, shotVideo, shotKind } = await import("@/server/videos/desde-cero");
     const shots = await currentShots(video);
     if (shots) {
       const rows = await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, video.id)).orderBy(asc(schema.generations.id));
       return shots.map((_, index) => {
         const of = (base: "frame" | "clip" | "upscale") => rows.filter((g) => g.kind === shotKind(base, index));
-        return { index, video: shotVideo(video, shots, index), frames: of("frame"), clips: of("clip"), upscales: of("upscale") };
+        return { index, video: index === 0 && video.kind === "solo_gancho" ? video : shotVideo(video, shots, index), frames: of("frame"), clips: of("clip"), upscales: of("upscale") };
       });
     }
   }

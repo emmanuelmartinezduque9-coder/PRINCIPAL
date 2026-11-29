@@ -202,7 +202,8 @@ export function registerRequestBuilder(kind: BaseGenerationKind, build: RequestB
 async function buildRequest(user: AuthUser, video: Video, kind: GenerationKind, deps: GenDeps, ownerOverride = false) {
   if (!ownerOverride) await requireBatchRunning(video.id);
   // «Desde cero» (`desde-cero.ts`): una imagen, un clip con Seedance 2.5 y un Topaz por toma (`frame:N`…).
-  if (video.kind === "desde_cero") {
+  // Y las tomas del cuerpo generado de un «Solo gancho» (`clip:N`, `upscale:N`; `tomas.ts`).
+  if (video.kind === "desde_cero" || (video.kind === "solo_gancho" && kind.includes(":"))) {
     const { buildDesdeCeroRequest } = await import("@/server/videos/desde-cero");
     return buildDesdeCeroRequest(user, video, kind, deps).catch(asHttp) as Promise<Awaited<ReturnType<RequestBuilder>>>;
   }
@@ -591,7 +592,7 @@ export async function submitGeneration(generationId: number, deps: GenDeps = {})
   // Los sufijos (`frame:N`…) solo se envían en «Desde cero»; en los demás son de antes del 25/11/2026.
   if (pending.kind.includes(":")) {
     const [owner] = await getDb().select({ kind: schema.videos.kind }).from(schema.videos).where(eq(schema.videos.id, pending.videoId));
-    if (owner?.kind !== "desde_cero") return;
+    if (owner?.kind !== "desde_cero" && owner?.kind !== "solo_gancho") return;
   }
   const claimedAt = clock(deps);
   const deadlineMs = deps.submitDeadlineMs ?? SUBMIT_DEADLINE_MS;

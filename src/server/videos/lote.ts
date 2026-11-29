@@ -21,7 +21,7 @@ import { expectsEffectPass } from "@/server/videos/efecto";
 // Registra el constructor de la imagen inicial (`frame`) en las generaciones.
 import { approveFrame, rejectFrame } from "@/server/videos/frame";
 import { tramoKind } from "@/server/videos/tramos";
-import { shotClipSeconds, shotsOf } from "@/server/videos/tomas";
+import { multiShotsOf, shotClipSeconds } from "@/server/videos/tomas";
 import { baseKindOf, type BaseGenerationKind, BLOCKED, JOB_NOT_FOUND, MAX_REGENERATIONS, TIMED_OUT, upscaleEstimate, quoteGeneration, rejectRound, SYSTEM_REJECT_PREFIX, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
 import { clipModelProblem, getVideoFor, setVideoSong, referenceOutdated, REFERENCE_OUTDATED, staleness, updateVideoChoices, withProductNotes, type Video } from "@/server/videos/videos";
 import { CLIP_MODEL_LABEL, CLIP_MODELS, resolveClipModel, SEEDANCE, sourceProblem } from "@/lib/clip-models";
@@ -150,12 +150,13 @@ async function rowsOf(user: AuthUser, batch: Batch, options: { withSkipped?: boo
     const own = analyses.filter((a) => a.videoId === video.id);
     const ofKind = (kind: string) => gens.filter((g) => g.videoId === video.id && g.kind === kind);
     const row: Row = { video, tramo: 0, frames: ofKind("frame"), clips: ofKind("clip"), upscales: ofKind("upscale"), analyses: own };
-    const done = video.kind === "desde_cero" ? own.find((a) => a.status === "done") : undefined;
-    const shots = done ? shotsOf((done.result as Record<string, unknown> | null) ?? null, video.segmentDurationMs) : null;
+    // «Desde cero» y el «Solo gancho» con cuerpo generado: una fila por toma (la 0 del gancho es el vídeo tal cual).
+    const done = video.kind === "desde_cero" || video.kind === "solo_gancho" ? own.find((a) => a.status === "done") : undefined;
+    const shots = done ? multiShotsOf(video.kind, (done.result as Record<string, unknown> | null) ?? null, video.segmentDurationMs) : null;
     if (shots) {
       const { shotVideo } = await import("@/server/videos/desde-cero");
       row.parts = shots.map((_, index) => ({
-        video: shotVideo(video, shots, index),
+        video: index === 0 && video.kind === "solo_gancho" ? video : shotVideo(video, shots, index),
         tramo: index,
         frames: ofKind(tramoKind("frame", index)),
         clips: ofKind(tramoKind("clip", index)),
@@ -282,7 +283,7 @@ const modelOf = (g: Generation) => (g.request as { model?: string } | null)?.mod
  */
 const blockedClips = (row: Row) => {
   // «Desde cero» genera siempre con Seedance, aunque la columna guarde otro modelo.
-  const current = row.video.kind === "desde_cero" ? SEEDANCE : resolveClipModel(row.video.clipModel, row.video.segmentDurationMs);
+  const current = row.video.kind === "desde_cero" || (row.tramo ?? 0) > 0 ? SEEDANCE : resolveClipModel(row.video.clipModel, row.video.segmentDurationMs);
   return row.clips.filter((g) => g.status === "failed" && g.error === BLOCKED && modelOf(g) === current).length;
 };
 
@@ -300,7 +301,7 @@ const partClipStage = (row: Row, batch: Batch): Stage => {
   if (stage !== "failed" || !last || last.error !== BLOCKED) return stage;
   // Bloqueado con la imagen aprobada aún sin rehacer: primero se rehace la imagen (`sanitizeAfterBlock`).
   // En «Desde cero» la toma se repite con el prompt saneado por su constructor (`desde-cero.ts`).
-  const frameHandled = row.video.kind === "desde_cero" || row.video.ownerAnswers.some((answer) => answer.key === `sys:imagen-bloqueada-${row.video.approvedFrameResultId ?? 0}`);
+  const frameHandled = row.video.kind === "desde_cero" || (row.tramo ?? 0) > 0 || row.video.ownerAnswers.some((answer) => answer.key === `sys:imagen-bloqueada-${row.video.approvedFrameResultId ?? 0}`);
   return !frameHandled || blockedClips(row) <= MAX_BLOCKED_RETRIES ? "need" : stage;
 };
 
@@ -324,7 +325,7 @@ const BLOCKED_NOTES = [
  */
 async function sanitizeAfterBlock(user: AuthUser, row: Row): Promise<boolean> {
   // «Desde cero»: el reintento lleva el prompt saneado de la toma (`desde-cero.ts`), sin rehacer el desglose.
-  if (row.video.kind === "desde_cero") return false;
+  if (row.video.kind === "desde_cero" || (row.tramo ?? 0) > 0) return false;
   const last = row.clips.at(-1);
   if (!last || last.status !== "failed" || last.error !== BLOCKED) return false;
   const [latest] = row.analyses;
@@ -811,8 +812,11 @@ async function quoteRows(user: AuthUser, rows: Row[], deps: GenDeps): Promise<Ba
       balance = frame.balance;
       // «Desde cero»: una imagen, un clip de Seedance y un Topaz por toma.
       if (row.parts) {
-        let clips = 0;
-        for (const part of row.parts) {
+        // El gancho de un «Solo gancho» con cuerpo generado va con su modelo (Genjutsu…); sus tomas, con Seedance.
+        let clips = row.video.kind === "solo_gancho"
+          ? (await estimateClipCredits(user, row.video, deps)) + upscaleEstimate(Math.round((row.video.segmentDurationMs ?? 4_000) / 1000))
+          : 0;
+        for (const part of row.video.kind === "solo_gancho" ? row.parts.slice(1) : row.parts) {
           const seconds = shotClipSeconds(part.video.segmentDurationMs ?? 4_000);
           clips += (await estimateClipCredits(user, { ...row.video, clipModel: SEEDANCE, segmentDurationMs: seconds * 1000 }, deps)) + upscaleEstimate(seconds);
         }

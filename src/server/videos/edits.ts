@@ -200,9 +200,21 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   const clips: EditSpec["clips"] = [];
   if (video.kind === "solo_gancho" || (video.kind === "adaptacion_concepto" && video.bodyClipIds.length > 0)) {
     clips.push({ role: "hook", jobId: clip.jobId, url: clip.url });
+    // «Solo gancho» con cuerpo generado (orden de Emmanuel, 29/11/2026): sus tomas de Seedance, cada una con lo que
+    // dura, en lugar de los cuerpos de la biblioteca.
+    const { currentShots } = await import("@/server/videos/desde-cero");
+    const generated = video.kind === "solo_gancho" ? await currentShots(video) : null;
+    if (generated) {
+      for (const [index, shot] of generated.entries()) {
+        if (index === 0) continue;
+        const found = await downloadableClip(video, index);
+        if (!found) throw new HttpError(409, NO_CLIP);
+        clips.push({ role: "body", jobId: found.jobId, url: found.url, trim: { fromS: 0, toS: Math.round((shot.endS - shot.startS) * 100) / 100 } });
+      }
+    }
     // Sin cuerpos elegidos en la tarjeta: los del producto (un «Solo gancho» lleva su cuerpo).
     const chosen = video.bodyClipIds.length > 0 ? video : { ...video, bodyClipIds: await productBodyIds(video.productId) };
-    for (const body of await bodiesOfVideo(chosen, { raw: true })) {
+    for (const body of generated ? [] : await bodiesOfVideo(chosen, { raw: true })) {
       if (!servableClipUrl(body.videoUrl)) throw new HttpError(409, BODY_NOT_SERVABLE);
       clips.push({ role: "body", bodyId: body.id, jobId: body.jobId, url: body.videoUrl, ...(video.bodyClipTrims?.[body.id] ? { trim: video.bodyClipTrims[body.id] } : {}) });
     }
