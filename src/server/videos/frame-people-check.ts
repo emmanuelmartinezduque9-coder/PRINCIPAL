@@ -32,7 +32,7 @@ export async function inspectFramePeople(input: {
 }, gateway: LlmGateway = getGateway()) {
   const answer = await gateway.call({
     tier: "medium", stepKey: input.key, userId: input.userId, productId: input.productId,
-    rules: [], maxTokens: 2200,
+    rules: [], maxTokens: 6000,
     instructions: "Compara las caras de TODAS las personas visibles de la imagen generada contra TODAS las del primer fotograma original, también cruzadas entre posiciones. sameReferencePerson=true si sobrevive cualquier identidad original (cambiar gafas, ropa o pelo no cambia identidad). Las identidades nuevas deben coincidir una a una con su foto de avatar real, sin mezclar ni inventar caras, y distintas entre sí: si dos avatares son la misma persona, avatarsMatch=false (avatarsMatch). Comprueba número, papeles y posiciones de apertura (castMatches); no añadas personas que entran después. Comprueba TODOS los requisitos por persona y las notas del dueño: piel oscura cuando pide mujer negra; la vestimenta musulmana visible en los tres hombres indicados, no en el padre. No infieras etnia, nacionalidad ni creencias reales de una foto: solo apariencia visible. requirementsMet=false si algo obligatorio falta o no se puede comprobar; avatarsMatch=false si hay duda. La composición, pose o acción coincidentes no prueban identidad coincidente. Explica el fallo concreto en español; si no hay fallo, dilo.",
     content: [textPart(`Notas del dueño: ${input.notes}\nReparto: ${JSON.stringify(input.people)}`),
       textPart("PRIMER FOTOGRAMA ORIGINAL — ninguna de estas caras puede sobrevivir:"), imagePart(input.source, "image/jpeg"),

@@ -298,7 +298,7 @@ export async function classifyAvatarRequirements<T extends AvatarSummary>(librar
     const image = await readAvatarImage(avatar.id);
     const answer = await (gateway ?? getGateway()).call({
       tier: "small", stepKey: `avatar-visible-v1:${image.sha256}:${missing.map((r) => requirementTag(r)).sort().join(":")}`,
-      ...context, rules: [], maxTokens: 1800,
+      ...context, rules: [], maxTokens: 4000,
       instructions: "Comprueba SOLO requisitos visuales observables en esta foto real: tono de piel, pelo, ropa, accesorios. No infieras etnia, nacionalidad ni creencias religiosas. Una petición de representación musulmana se comprueba como vestimenta musulmana visible, nunca como religión de la persona. matches=false si no se ve claramente o hay duda. Devuelve exactamente una entrada por requisito solicitado, conservando su texto literal.",
       content: [textPart(JSON.stringify(missing)), imagePart(image.data, image.mime as "image/jpeg")],
       schema: z.object({ evidence: z.array(z.object({ requirement: z.string(), matches: z.boolean() })) }),

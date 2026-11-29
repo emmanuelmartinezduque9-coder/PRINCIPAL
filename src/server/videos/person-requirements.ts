@@ -15,7 +15,7 @@ export async function personRequirements(people: ReferencePerson[], texts: Array
   const key = `person-requirements-v1:${context.analysisId}:${fingerprint}`;
   const compute = () => (gateway ?? getGateway()).call({
     tier: "medium", stepKey: key, userId: context.userId, productId: context.productId,
-    rules: [], maxTokens: 3000,
+    rules: [], maxTokens: 8000,
     instructions: "Extrae requisitos DUROS de las indicaciones para CADA persona del reparto, con su id exacto. Aspecto/tono de piel, pelo, vestimenta y accesorios son requisitos, no estilo opcional. No atribuyas creencias ni etnia por una foto: 'negra' se expresa 'piel oscura'; 'musulmanes' se expresa 'vestimenta musulmana visible'. Conserva el alcance, número y papel pedidos: 'los 3 hombres que molestan al padre' afecta SOLO a los tres acosadores, no al padre. 'busca un avatar negra' afecta a la mujer protagonista. No generalices a personas no afectadas. Devuelve una entrada por cada id, incluso si requirements está vacío. Si faltan personas para cumplir el número indicado, devuelve complete=false; nunca aceptar un reparto incompleto.",
     content: [textPart(JSON.stringify({ people, notes }))],
     schema: z.object({ complete: z.boolean(), people: z.array(z.object({ personId: z.string(), requirements: z.array(z.string().min(1)) })) }),

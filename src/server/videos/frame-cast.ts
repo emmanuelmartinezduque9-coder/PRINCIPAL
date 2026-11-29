@@ -45,7 +45,7 @@ export async function ensureAutomaticCast(user: AuthUser, video: Video): Promise
   const image = await readVideoFrame(user, video.id, 0);
   const opening = await runStep({ jobName: "video.desglose", userId: user.id, productId: video.productId }, `opening-cast-v2:${done.id}`, async () => {
     const answer = await getGateway().call({
-      tier: "medium", stepKey: `opening-cast-v2:${done.id}`, userId: user.id, productId: video.productId, rules: [], maxTokens: 3000,
+      tier: "medium", stepKey: `opening-cast-v2:${done.id}`, userId: user.id, productId: video.productId, rules: [], maxTokens: 8000,
       instructions: "Enumera CADA persona visible con cara reconocible en este primer fotograma, incluidas secundarias, para sustituir cada identidad por una foto real distinta. Conserva los ids de las personas del reparto existente si coinciden; añade ids únicos para las omitidas. notes describe posición, papel y acción para distinguir personas; no pidas conservar la identidad. No omitas niños ni personas sentadas detrás. No inventes personas ni infieras etnia o religión.",
       content: [textPart(JSON.stringify({ people: people ?? [], notes: [brief.note, brief.adaptation, brief.answers, brief.productNotes] })), imagePart(await makeThumbnail(image.data, "image", 1024), "image/jpeg")],
       schema: z.object({ people: z.array(z.object({ id: z.string(), gender: z.enum(["mujer", "hombre"]), approxAge: z.number().int().min(0).max(120), notes: z.string() })) }),
