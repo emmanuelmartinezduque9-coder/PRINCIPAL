@@ -22,7 +22,7 @@ import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { PHONE_LOOK, PLACE_IS_REFERENCE, readPinterestImage, readyPinterestRefs, requirePinterestRefs } from "@/server/videos/pinterest";
 import { checkImagePrompt, checkVideoPrompt, PROMPT_BLACKLIST, PROMPT_ERROR } from "@/server/videos/prompt-check";
 import type { Video } from "@/server/videos/videos";
-import { MAX_SHOTS, multiShotsOf, normalizeShots, shotClipSeconds, type ShotPlace } from "@/server/videos/tomas";
+import { MAX_SHOTS, multiShotsOf, normalizeShots, shotClipSeconds, type BodyScene, type ShotPlace } from "@/server/videos/tomas";
 
 export { MAX_SHOTS, MIN_SHOT_MS, normalizeShots, shotClipSeconds, shotsOf, type ShotPlace } from "@/server/videos/tomas";
 
@@ -514,29 +514,38 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const startJob = await approvedJobId(video.id, "frame", video.approvedFrameResultId);
   if (!startJob) throw new HttpError(409, NO_FRAME);
   const opening = index === 0;
-  const list = [...shotRefs(shot, refs, video, [], true), ...(opening ? [] : await shotPinterest(video, index)).map((sha256): Ref => ({ source: { kind: "pinterest", sha256 }, role: "pinterest" }))];
+  // El resto generado de un vídeo con réplica: UN clip con todas sus escenas (orden de Emmanuel, 29/11/2026), con una
+  // foto real del entorno de cada escena (la de su búsqueda en Pinterest).
+  const scenes = !opening && !isDesdeCero(video) ? shot.scenes ?? null : null;
+  const pins = opening ? [] : scenes
+    ? [...new Set((await Promise.all(scenes.map((_, i) => shotPinterest(video, i + 1)))).map((refs) => refs[0]).filter(Boolean))].slice(0, MAX_SCENE_PLACES)
+    : await shotPinterest(video, index);
+  const list = [...shotRefs(shot, refs, video, [], true), ...pins.map((sha256): Ref => ({ source: { kind: "pinterest", sha256 }, role: "pinterest" }))];
   const manifest: ManifestItem[] = [
     { index: 1, tag: "@Image1", source: { kind: "approved_frame" }, role: opening ? "imagen_aprobada" : "referencia" },
     ...list.map((ref, i) => ({ index: i + 2, tag: `@Image${i + 2}`, source: ref.source, role: ref.role, ...(ref.personId ? { person: cast.find((p) => p.id === ref.personId) } : {}) }) as ManifestItem),
   ];
   if (manifest.some((m) => m.source.kind === "avatar_pending")) throw new HttpError(409, "Aún no está elegida la persona real de esta toma.");
   const personTag = new Map(manifest.filter((m) => m.person).map((m) => [m.person!.id, m.tag]));
-  const durationMs = seen.segmentDurationMs!;
+  const durationMs = scenes ? Math.round(scenes.at(-1)!.endS * 1000) : seen.segmentDurationMs!;
   const clipSeconds = shotClipSeconds(durationMs);
   const used = durationMs / 1000;
-  const timing = clipSeconds * 1000 > durationMs + 400
+  const timing = !scenes && clipSeconds * 1000 > durationMs + 400
     ? ` Only the first ${used.toFixed(1)} s of this clip are used in the edit: the whole action happens within those ${used.toFixed(1)} seconds, starting already in motion; after that the shot only holds the final state.`
     : "";
   const { reason, blocked } = await lastReject(video.id, kind);
   const extra = [reason ? `Owner correction for this new clip: ${reason.replace(/^Corrección automática: (del dueño: )?/, "")}` : "", blocked ? SANITIZE : ""].filter(Boolean).join(" ");
   // Una frase dicha: el clip lleva el audio nativo de Seedance (la voz se separa y se mezcla sobre la canción al montar).
-  const speech = shot.speech?.trim() ?? "";
+  const speech = scenes ? scenes.map((scene) => scene.speech?.trim() ?? "").filter(Boolean).join(" ") : shot.speech?.trim() ?? "";
   const who = (shot.speakers ?? []).map((id) => personTag.get(id)).filter(Boolean) as string[];
   const spoken = speech
     ? `\n\nSpoken line (the only sound that matters): ${who.length ? `${join(who)} ${who.length > 1 ? "say it together" : "says it"}` : "the person filming says it"} out loud, clearly and naturally, in the language of the line, with mouths in sync: "${speech}". No other words, no music, no background song.`
     : "";
   const openingRole = opening ? "" : "@Image1 is the opening image of this video: it only fixes the people's faces, outfits and the product; this shot is a NEW scene in a different place and moment, described below, so do not copy its background, framing or pose. ";
-  const prompt = `${openingRole}${rolesParagraph(manifest, cast, true)}\n\n${resolvePlaceholders(shot.videoPrompt, manifest, personTag).trim()}${timing}${spoken}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}`;
+  const { phaseOrders } = await import("@/server/videos/card-plan");
+  const cardOrders = scenes ? phaseOrders(result.cardPlan as Parameters<typeof phaseOrders>[0], "clip") : "";
+  const action = scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${resolvePlaceholders(shot.videoPrompt, manifest, personTag).trim()}${timing}${spoken}`;
+  const prompt = `${openingRole}${rolesParagraph(manifest, cast, true)}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}`;
   const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
   if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
   const medias: HfMediaRef[] = [{ role: opening ? "start_image" : "image_references", value: startJob }];
@@ -566,6 +575,36 @@ async function shotPinterest(video: Video, index: number): Promise<string[]> {
   await requirePinterestRefs(video.id, tramo);
   return (await readyPinterestRefs(video.id, tramo)).slice(0, 2);
 }
+
+/** Fotos de entorno, como mucho, en el clip de varias escenas (una por escena). */
+const MAX_SCENE_PLACES = 4;
+
+/**
+ * El prompt de varias escenas en UN clip de Seedance, con el formato de la regla «Vídeo con Seedance 2.5» (copiada de
+ * Codex, `reglas/video-seedance.md`, «Varios planos y tiempos en una generación» y «Plantilla del prompt»): el bloque
+ * contra el plano único continuo al principio y cada plano con su ventana de tiempo y su frase dicha, en orden.
+ */
+export function multiShotPrompt(scenes: BodyScene[], manifest: ManifestItem[], personTag: Map<string, string>): string {
+  const total = scenes.at(-1)!.endS;
+  const lines = scenes.map((scene, i) => {
+    const who = (scene.speakers ?? []).map((id) => personTag.get(id)).filter(Boolean) as string[];
+    const said = scene.speech?.trim()
+      ? ` In this shot ${who.length ? `${join(who)} ${who.length > 1 ? "say together" : "says"}` : "the person filming says"} out loud, clearly, with mouths in sync: "${scene.speech.trim()}".`
+      : "";
+    return `Shot ${i + 1}, ${secs(scene.startS)}–${secs(scene.endS)} s: ${resolvePlaceholders(scene.videoPrompt, manifest, personTag).trim()}${said}`;
+  });
+  return [
+    MULTI_SHOT_BLOCK,
+    `A vertical UGC product video of ${secs(total)} seconds and ${scenes.length} shots, with hard cuts at ${scenes.slice(1).map((scene) => `${secs(scene.startS)} s`).join(", ") || "none"}. Each time window is the budget of that shot: its whole action happens inside it.`,
+    ...lines,
+  ].join("\n\n");
+}
+
+const secs = (s: number) => (Math.round(s * 10) / 10).toFixed(1);
+
+/** Bloque de la regla de Seedance contra el «plano único continuo», al principio del prompt de varias escenas. */
+export const MULTI_SHOT_BLOCK =
+  "This must be a clearly edited sequence of several shots, with visible cuts between them. Do not generate one single continuous take. Each shot has a different camera angle and framing.";
 
 /** Cómo se ve cada toma generada: un vídeo real grabado con iPhone, como las imágenes (`PHONE_LOOK`). */
 export const VIDEO_PHONE_LOOK =

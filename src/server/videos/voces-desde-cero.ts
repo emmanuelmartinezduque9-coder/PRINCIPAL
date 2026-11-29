@@ -22,6 +22,8 @@ export interface SpokenPart {
   offsetMs: number;
   durationMs: number;
   speech: { text: string; gender: "hombre" | "mujer" };
+  /** Desde dónde del clip se usa (una escena del clip de Seedance de varias escenas); 0 si desde el principio. */
+  sourceStartMs?: number;
 }
 
 const ffmpeg = (args: string[]) => runProgram("ffmpeg", ["-v", "error", "-nostdin", "-y", ...args], { timeoutMs: 5 * 60_000 });
@@ -66,7 +68,7 @@ export async function buildVoiceTrack(input: {
 async function nativeVoice(part: SpokenPart, i: number, input: { dir: string; language: string; doblar: (args: string[]) => Promise<DoblarResult> }): Promise<string | null> {
   const audio = path.join(input.dir, `toma-${i}-audio.wav`);
   // Hasta 1,5 s más que la toma: una frase puede acabar justo después del corte.
-  const cut = await ffmpeg(["-i", part.file, "-vn", "-t", ((part.durationMs + 1500) / 1000).toFixed(3), "-ac", "2", "-ar", "48000", audio]);
+  const cut = await ffmpeg(["-ss", ((part.sourceStartMs ?? 0) / 1000).toFixed(3), "-i", part.file, "-vn", "-t", ((part.durationMs + 1500) / 1000).toFixed(3), "-ac", "2", "-ar", "48000", audio]);
   if (cut.code !== 0) return null;
   const sep = path.join(input.dir, `toma-${i}-separar`);
   const parts = await input.doblar(["separar", audio, sep, "--destino", input.language]).catch(() => ({ ok: false }) as DoblarResult);

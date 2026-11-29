@@ -54,10 +54,23 @@ const LIVE = sql<number>`(case when ${schema.dubs.status} in ('submitting', 'sub
  * Si el montaje dobla el diálogo: SIEMPRE, salvo que el dueño lo apague en la tarjeta (regla fija del 24/11/2026).
  * Doblar no gasta si no hace falta: sin diálogo o con el diálogo ya en el idioma del anuncio, no se envía nada.
  */
-export async function dubDialogueOf(video: { dubDialogue: boolean | null }): Promise<boolean> {
+export async function dubDialogueOf(video: { dubDialogue: boolean | null; note?: string | null; adaptation?: string | null; kind?: string }): Promise<boolean> {
   // Orden del dueño (29/11/2026): solo se traduce con «Traducción» marcada en la tarjeta o en la fila del lote; sin
-  // marcar, el vídeo va con su audio original intacto.
-  return video.dubDialogue === true;
+  // marcar, el vídeo va con su audio original intacto. Y se marca sola si la tarjeta pide el diálogo en un idioma
+  // («el diálogo de los policías tiene que ser en alemán», vídeo 143): la tarjeta manda; siempre con ElevenLabs.
+  return video.dubDialogue === true || cardAsksDubbing([video.note, video.kind === "adaptacion_concepto" || video.kind === "desde_cero" ? video.adaptation : null]);
+}
+
+const LANGUAGES = "alem[aá]n|italiano|franc[eé]s|ingl[eé]s|español|castellano|portugu[eé]s|polaco|sueco|finland[eé]s|turco|neerland[eé]s|holand[eé]s";
+const SPEECH = String.raw`di[aá]logos?|hablan?|hablen|hable|dicen|dice|digan|diga|voz|voces|frases?|conversaci[oó]n|preguntan?|pregunt[aá]ndole|responden?|doblaje|doblad[oa]s?|trad[uú]c[\wáéíóú]*`;
+
+/**
+ * ¿Pide la tarjeta que se hable en un idioma? («el diálogo de los policías tiene que ser en alemán», «que hablen en
+ * italiano», «la voz en alemán», «tradúcelo al alemán»). En la misma frase, sin interpretar más.
+ */
+export function cardAsksDubbing(texts: Array<string | null | undefined>): boolean {
+  const near = new RegExp(String.raw`(?:${SPEECH})[^.!?\n]{0,120}?\b(?:en|al)\s+(?:${LANGUAGES})(?![\wáéíóú])|\b(?:en|al)\s+(?:${LANGUAGES})(?![\wáéíóú])[^.!?\n]{0,60}?(?:${SPEECH})`, "i");
+  return texts.some((text) => !!text && near.test(text));
 }
 
 export interface DubContext {

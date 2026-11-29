@@ -731,7 +731,7 @@ describe("indicaciones del vídeo: tipo, adaptación, cambios específicos y qui
     expect(await analysisRow(analysisId)).toMatchObject(superseded);
   });
 
-  it("«Solo gancho» con el resto generado (vídeo 125): las tomas del cuerpo guardan las órdenes del clip del plan", async () => {
+  it("«Solo gancho» con el resto generado (vídeo 125): el plan se guarda y sus órdenes del clip van UNA vez en el clip único de Seedance", async () => {
     await readyVideo();
     await updateVideoChoices(ana, v.id, { kind: "solo_gancho", hookSeconds: 4, note: "El resto con Seedance: tres paisajes amarillo, azul y rojo" });
     await getPool().query("update videos set segment_duration_ms = 4000 where id = $1", [v.id]);
@@ -743,7 +743,11 @@ describe("indicaciones del vídeo: tipo, adaptación, cambios específicos y qui
     const saved = (await getPool().query("select result from video_analyses where id = $1", [analysisId])).rows[0].result as Analysis;
     expect(saved.cardPlan).toMatchObject({ bodySource: "generated" });
     expect(saved.generatedBody).toHaveLength(3);
-    for (const body of saved.generatedBody!) expect(body.videoPrompt).toContain("Tres clips del cuerpo: amarillo, azul y rojo");
+    // Un clip por modelo (29/11/2026): las escenas se guardan limpias y las órdenes del clip se añaden una sola vez al
+    // prompt de varias escenas (`desde-cero.ts`), no repetidas en cada escena.
+    for (const body of saved.generatedBody!) expect(body.videoPrompt).not.toContain("Tres clips del cuerpo");
+    const { phaseOrders } = await import("@/server/videos/card-plan");
+    expect(phaseOrders(saved.cardPlan, "clip")).toContain("Tres clips del cuerpo: amarillo, azul y rojo");
   });
 
   it("si cambian entre pedirlo y empezar, se mandan (y se guardan) las del momento de la llamada", async () => {

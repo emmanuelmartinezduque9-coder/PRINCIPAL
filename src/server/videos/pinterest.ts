@@ -275,9 +275,9 @@ export async function startPinterestAfterAnalysis(videoId: number, analysisId: n
   const [analysis] = await getDb().select({ result: schema.videoAnalyses.result }).from(schema.videoAnalyses).where(eq(schema.videoAnalyses.id, analysisId));
   // Las tomas generadas aparte (réplica, adaptación o gancho con el resto generado): cada una busca su entorno real.
   if (video.kind !== "desde_cero") {
-    const { multiShotsOf, pinterestTramoOf } = await import("@/server/videos/tomas");
-    const body = multiShotsOf(video.kind, (analysis?.result as Record<string, unknown> | null) ?? null, video.segmentDurationMs) ?? [];
-    for (let i = 1; i < body.length; i++) await ensurePinterestRun(videoId, analysisId, { tramo: pinterestTramoOf(video.kind, i) });
+    const { bodyScenesOf, pinterestTramoOf } = await import("@/server/videos/tomas");
+    const scenes = bodyScenesOf((analysis?.result as Record<string, unknown> | null) ?? null)?.scenes ?? [];
+    for (let i = 1; i <= scenes.length; i++) await ensurePinterestRun(videoId, analysisId, { tramo: pinterestTramoOf(video.kind, i) });
   }
   const tramos = await tramosOf(video, (analysis?.result as Record<string, unknown> | null) ?? null);
   if (tramos) {

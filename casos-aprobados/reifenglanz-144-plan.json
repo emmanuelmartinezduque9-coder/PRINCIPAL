@@ -1,6 +1,6 @@
 {
   "caso": "reifenglanz-144-plan",
-  "titulo": "Vídeo 14 (vídeo 144, lote 17): Genjutsu solo los dos primeros planos y tres tomas de Seedance",
+  "titulo": "Vídeo 14 (vídeo 144, lote 17): Genjutsu solo los dos primeros planos y UN clip de Seedance con cuatro escenas",
   "aprobado": {
     "fecha": "2026-11-29",
     "palabras": "orden de Emmanuel del 29/11: el plan de producción decide qué se replica y qué se genera antes de gastar",
@@ -26,13 +26,17 @@
   "comprobaciones": [
     {
       "tipo": "plan-produccion",
-      "que": "Tramo replicado calculado con los cortes y tomas de Seedance en el orden de la tarjeta",
+      "que": "Tramo replicado calculado con los cortes y UN clip de Seedance con las cuatro escenas en el orden de la tarjeta (corrección de Emmanuel del 29/11: «poniendo el producto en la bicicleta» es la primera escena)",
       "estado": "protegido",
       "modelo": "hf_mult_motion_control",
       "limiteVisualS": null,
       "cuerpoModelo": [
         {
-          "descripcion": "el camión pasa por su lado sin cruzarse: lo ve por el producto",
+          "descripcion": "pone el producto en la bicicleta",
+          "durationS": 3
+        },
+        {
+          "descripcion": "pasa por el mismo lugar y el camión pasa por su lado sin cruzarse",
           "durationS": 4
         },
         {
@@ -53,7 +57,8 @@
           "whole": false
         },
         "tomas": [
-          "el camión pasa por su lado sin cruzarse: lo ve por el producto",
+          "pone el producto en la bicicleta",
+          "pasa por el mismo lugar y el camión pasa por su lado sin cruzarse",
           "de lado, ruedas en azul",
           "de lado, ruedas en amarillo"
         ]

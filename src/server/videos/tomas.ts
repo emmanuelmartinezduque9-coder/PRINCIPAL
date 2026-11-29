@@ -13,7 +13,7 @@ export const MIN_SHOT_MS = 600;
 const SNAP_MS = 450;
 /** Seedance no hace clips de menos de 4 s ni de más de 15. */
 const SEEDANCE_MIN_S = 4;
-const SEEDANCE_MAX_S = 15;
+const SEEDANCE_MAX_S_INTERNAL = 15;
 
 /** Lo que una toma lleva además de lo de un sitio (`AnalysisPlace`). */
 export interface ShotPlace extends AnalysisPlace {
@@ -31,6 +31,8 @@ export interface ShotPlace extends AnalysisPlace {
   speech?: string;
   /** Quién la dice (ids de `people`); vacío si es la voz de quien graba en primera persona. */
   speakers?: string[];
+  /** El resto generado: todas sus escenas, con sus segundos dentro del único clip de Seedance (`bodyScenesOf`). */
+  scenes?: BodyScene[];
 }
 
 // ───────────────────────── Tomas ─────────────────────────
@@ -64,7 +66,7 @@ export function normalizeShots<T extends { startS: number; endS: number }>(shots
   // empalme dure lo mismo que la referencia y los cortes y el drop no se muevan.
   return out.flatMap((shot) => {
     const ms = Math.round((shot.endS - shot.startS) * 1000);
-    const pieces = Math.ceil(ms / (SEEDANCE_MAX_S * 1000));
+    const pieces = Math.ceil(ms / (SEEDANCE_MAX_S_INTERNAL * 1000));
     if (pieces <= 1) return [shot];
     return Array.from({ length: pieces }, (_, i) => ({ ...shot, startS: shot.startS + (i * ms) / pieces / 1000, endS: i === pieces - 1 ? shot.endS : shot.startS + ((i + 1) * ms) / pieces / 1000 }));
   });
@@ -79,7 +81,7 @@ export function shotsOf(result: Record<string, unknown> | null | undefined, segm
 
 /** Segundos que se piden a Seedance para una toma (lo que sobra se corta al empalmar). */
 export function shotClipSeconds(durationMs: number): number {
-  return Math.min(SEEDANCE_MAX_S, Math.max(SEEDANCE_MIN_S, Math.ceil(durationMs / 1000)));
+  return Math.min(SEEDANCE_MAX_S_INTERNAL, Math.max(SEEDANCE_MIN_S, Math.ceil(durationMs / 1000)));
 }
 
 
@@ -113,39 +115,62 @@ export interface BodyShot {
 export const BODY_SHOT_MIN_S = 1.5;
 export const BODY_SHOT_MAX_S = 8;
 
+/** Lo más que dura una generación de Seedance 2.5 (todas las escenas del resto van en ella). */
+export const SEEDANCE_MAX_S = SEEDANCE_MAX_S_INTERNAL;
+
+/** Una escena del clip de Seedance: sus segundos dentro del clip y lo que pide. */
+export type BodyScene = BodyShot & { startS: number; endS: number };
+
 /**
- * Las tomas del vídeo de un «Solo gancho» con cuerpo generado, en el mismo formato que «Desde cero»: la 0 es el gancho
- * (de 0 al final del tramo) y las siguientes, el cuerpo a continuación. `null` si no lleva cuerpo generado.
+ * Las escenas del resto generado, en orden y con sus segundos DENTRO del único clip de Seedance (orden de Emmanuel,
+ * 29/11/2026: un clip por modelo y vídeo, «nunca clip por clip»). Si piden más de lo que dura una generación, se
+ * acortan en proporción hasta caber (`overflowS` dice cuánto sobraba). `null` sin resto generado.
+ */
+export function bodyScenesOf(result: Record<string, unknown> | null | undefined): { scenes: BodyScene[]; totalS: number; overflowS: number } | null {
+  const body = result?.generatedBody as BodyShot[] | null | undefined;
+  if (!Array.isArray(body) || body.length === 0) return null;
+  const asked = body.slice(0, MAX_SHOTS).map((shot) => Math.min(BODY_SHOT_MAX_S, Math.max(BODY_SHOT_MIN_S, Number(shot.durationS) || 3)));
+  const wanted = asked.reduce((a, b) => a + b, 0);
+  const scale = wanted > SEEDANCE_MAX_S ? SEEDANCE_MAX_S / wanted : 1;
+  let at = 0;
+  const scenes = body.slice(0, MAX_SHOTS).map((shot, i) => {
+    const length = Math.round(asked[i] * scale * 100) / 100;
+    const scene = { ...shot, speech: shot.speech?.trim() ?? "", speakers: shot.speakers ?? [], startS: at, endS: Math.round((at + length) * 100) / 100 };
+    at = scene.endS;
+    return scene;
+  });
+  return { scenes, totalS: at, overflowS: Math.max(0, Math.round((wanted - SEEDANCE_MAX_S) * 100) / 100) };
+}
+
+/**
+ * Un vídeo con el resto generado, en el formato de «Desde cero»: la toma 0 es la parte replicada o adaptada (o el
+ * gancho) y la toma 1 es el ÚNICO clip de Seedance con todas las escenas dentro (`scenes`). `null` sin resto generado.
  */
 export function bodyShotsOf(result: Record<string, unknown> | null | undefined, segmentMs: number | null): ShotPlace[] | null {
-  const body = result?.generatedBody as BodyShot[] | null | undefined;
-  if (!Array.isArray(body) || body.length === 0 || !segmentMs) return null;
+  const body = bodyScenesOf(result);
+  if (!body || !segmentMs) return null;
   const hook: ShotPlace = { startS: 0, endS: segmentMs / 1000, place: "hook", action: "gancho", keepObjects: [], ownerEnvironment: false, imagePrompt: "", videoPrompt: "" };
-  const out: ShotPlace[] = [hook];
-  let at = segmentMs / 1000;
-  for (const shot of body.slice(0, MAX_SHOTS)) {
-    const length = Math.min(BODY_SHOT_MAX_S, Math.max(BODY_SHOT_MIN_S, Number(shot.durationS) || 3));
-    out.push({
-      startS: at,
-      endS: at + length,
-      place: shot.place,
-      action: shot.action,
-      keepObjects: shot.keepObjects ?? [],
-      ownerEnvironment: false,
-      imagePrompt: "",
-      videoPrompt: shot.videoPrompt,
-      description: shot.description,
-      peopleIds: shot.peopleIds ?? [],
-      productVisible: shot.productVisible,
-      packagingVisible: shot.packagingVisible,
-      workingVisible: shot.workingVisible,
-      search: shot.search,
-      speech: shot.speech?.trim() ?? "",
-      speakers: shot.speakers ?? [],
-    });
-    at += length;
-  }
-  return out;
+  const first = body.scenes[0];
+  const rest: ShotPlace = {
+    startS: segmentMs / 1000,
+    endS: segmentMs / 1000 + body.totalS,
+    place: body.scenes.map((scene) => scene.place).join(" / "),
+    action: body.scenes.map((scene) => scene.action).join(" → "),
+    keepObjects: [...new Set(body.scenes.flatMap((scene) => scene.keepObjects ?? []))],
+    ownerEnvironment: false,
+    imagePrompt: "",
+    videoPrompt: "",
+    description: body.scenes.map((scene, i) => `${i + 1}) ${scene.description}`).join(" "),
+    peopleIds: [...new Set(body.scenes.flatMap((scene) => scene.peopleIds ?? []))],
+    productVisible: body.scenes.some((scene) => scene.productVisible),
+    packagingVisible: body.scenes.some((scene) => scene.packagingVisible),
+    workingVisible: body.scenes.some((scene) => scene.workingVisible),
+    search: first.search,
+    speech: "",
+    speakers: [],
+    scenes: body.scenes,
+  };
+  return [hook, rest];
 }
 
 /**
@@ -176,7 +201,40 @@ export const pinterestTramoOf = (kind: string, index: number) => (kind === "desd
  */
 export interface ProductionPlan {
   replicated: { fromS: number; toS: number; planes: number; model: string; whole: boolean } | null;
-  generated: Array<{ index: number; model: "seedance_2_5"; durationS: number; clipSeconds: number; description: string; speech: string }>;
+  /**
+   * Los clips de Seedance: en «Desde cero», uno por toma; en los demás tipos, UNO solo con todas las escenas dentro
+   * (`scenes`, con sus segundos en el clip y la frase de la tarjeta que cubre cada una).
+   */
+  generated: Array<{
+    index: number; model: "seedance_2_5"; durationS: number; clipSeconds: number; description: string; speech: string; covers: string[];
+    scenes?: Array<{ scene: number; startS: number; endS: number; description: string; speech: string; covers: string[] }>;
+    /** Segundos que pedían de más las escenas sobre lo que dura una generación (se acortaron en proporción). */
+    overflowS?: number;
+  }>;
+  /** Trazabilidad (29/11/2026): las frases literales de la tarjeta que cubre la parte replicada o adaptada. */
+  replicatedCovers: string[];
+  /** Las acciones que la tarjeta pide y que no están en ninguna toma o escena (se le pregunta al dueño). */
+  uncovered: string[];
+}
+
+/** Una frase de la tarjeta y dónde se ve (0: la parte replicada o adaptada; N: la escena N del clip de Seedance). */
+export interface CardCoverage {
+  phrase: string;
+  shot: number | null;
+}
+
+const folded = (text: string) => text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9ñ]+/g, " ").trim();
+
+/**
+ * Las acciones de la tarjeta sin toma (ninguna acción pedida puede perderse, orden de Emmanuel 29/11/2026, vídeo 144):
+ * las que el desglose deja sin toma, o con una toma que no existe. Solo cuentan frases que están de verdad en la tarjeta.
+ */
+export function coverageGaps(coverage: CardCoverage[] | null | undefined, shotCount: number, cardText: string): string[] {
+  const card = folded(cardText);
+  return (coverage ?? [])
+    .filter((item) => item.phrase && card.includes(folded(item.phrase)))
+    .filter((item) => item.shot === null || !Number.isInteger(item.shot) || item.shot < 0 || item.shot >= shotCount)
+    .map((item) => item.phrase);
 }
 
 /** El plan de producción de un desglose (función pura: sin base de datos ni gasto). */
@@ -185,19 +243,59 @@ export function productionPlanOf(
   result: Record<string, unknown> | null | undefined,
   resolvedModel: string,
 ): ProductionPlan {
-  const shots = multiShotsOf(video.kind, result, video.segmentDurationMs);
   const segmentMs = video.segmentDurationMs ?? 0;
-  const generated = (video.kind === "desde_cero" ? shots ?? [] : (shots ?? []).slice(1)).map((shot, i) => ({
-    index: video.kind === "desde_cero" ? i : i + 1,
-    model: "seedance_2_5" as const,
-    durationS: Math.round((shot.endS - shot.startS) * 100) / 100,
-    clipSeconds: shotClipSeconds(Math.round((shot.endS - shot.startS) * 1000)),
-    description: shot.description ?? shot.action,
-    speech: shot.speech ?? "",
-  }));
-  if (video.kind === "desde_cero") return { replicated: null, generated };
+  const coverage = (result?.cardCoverage as CardCoverage[] | null | undefined) ?? [];
+  const coversOf = (n: number) => coverage.filter((item) => item.shot === n).map((item) => item.phrase);
+  if (video.kind === "desde_cero") {
+    const generated = (shotsOf(result, video.segmentDurationMs) ?? []).map((shot, i) => ({
+      index: i, model: "seedance_2_5" as const, durationS: Math.round((shot.endS - shot.startS) * 100) / 100,
+      clipSeconds: shotClipSeconds(Math.round((shot.endS - shot.startS) * 1000)), description: shot.description ?? shot.action, speech: shot.speech ?? "", covers: coversOf(i),
+    }));
+    const uncovered = coverage.filter((item) => item.shot === null || !generated.some((shot) => shot.index === item.shot)).map((item) => item.phrase);
+    return { replicated: null, generated, replicatedCovers: [], uncovered };
+  }
+  const body = bodyScenesOf(result);
+  const generated = body
+    ? [{
+        index: 1, model: "seedance_2_5" as const, durationS: body.totalS, clipSeconds: shotClipSeconds(Math.round(body.totalS * 1000)),
+        description: body.scenes.map((scene, i) => `${i + 1}) ${scene.description}`).join(" "), speech: body.scenes.map((scene) => scene.speech).filter(Boolean).join(" "),
+        covers: body.scenes.flatMap((_, i) => coversOf(i + 1)),
+        scenes: body.scenes.map((scene, i) => ({ scene: i + 1, startS: scene.startS, endS: scene.endS, description: scene.description, speech: scene.speech ?? "", covers: coversOf(i + 1) })),
+        overflowS: body.overflowS,
+      }]
+    : [];
+  const sceneCount = body?.scenes.length ?? 0;
+  const uncovered = coverage.filter((item) => item.shot === null || !Number.isInteger(item.shot) || item.shot < 0 || item.shot > sceneCount).map((item) => item.phrase);
   const limit = Number(result?.replicarHastaS);
   const toMs = Number.isFinite(limit) && limit > 0 ? Math.min(segmentMs, Math.round(limit * 1000)) : segmentMs;
   const planes = [...(video.cutsMs ?? []), segmentMs].filter((ms) => ms > 0 && ms <= toMs + 1).length;
-  return { replicated: { fromS: 0, toS: toMs / 1000, planes, model: resolvedModel, whole: toMs >= segmentMs }, generated };
+  return { replicated: { fromS: 0, toS: toMs / 1000, planes, model: resolvedModel, whole: toMs >= segmentMs }, generated, replicatedCovers: coversOf(0), uncovered };
+}
+
+/**
+ * Los tramos del clip de Seedance que entran en el montaje, uno por escena y en orden (orden de Emmanuel, 29/11/2026):
+ * cada escena dura en el vídeo lo que el plano de la referencia que le toca después de la parte replicada (su ritmo y
+ * sus cortes), o lo suyo si la referencia ya no tiene más planos; nunca más de lo que dura la escena (el vídeo no se
+ * alarga). Se toma desde un poco después del corte de la escena, para no arrastrar el plano anterior.
+ */
+/** Lo mínimo que dura una escena en el montaje, para que se entienda su acción. */
+export const SCENE_MIN_S = 1.2;
+
+export function sceneTrims(
+  scenes: Array<{ startS: number; endS: number; speech?: string }>,
+  cutsMs: number[],
+  segmentMs: number,
+  hookS: number,
+): Array<{ fromS: number; toS: number; sceneStartS: number; sceneEndS: number; speech: string }> {
+  const edges = [...cutsMs, segmentMs].filter((ms) => ms > hookS * 1000 + 100 && ms <= segmentMs).sort((a, b) => a - b);
+  const planes = edges.map((end, i) => (end - (i === 0 ? hookS * 1000 : edges[i - 1])) / 1000);
+  return scenes.map((scene, i) => {
+    const length = scene.endS - scene.startS;
+    const lead = Math.min(0.25, length * 0.1);
+    const room = length - lead;
+    // Un plano de la referencia muy corto (0,8 s en el 144) no deja ver una acción: como poco SCENE_MIN_S.
+    const target = planes[i] !== undefined ? Math.min(Math.max(planes[i], SCENE_MIN_S), room) : room;
+    const fromS = Math.round((scene.startS + lead) * 100) / 100;
+    return { fromS, toS: Math.round((fromS + Math.max(0.5, target)) * 100) / 100, sceneStartS: scene.startS, sceneEndS: scene.endS, speech: scene.speech?.trim() ?? "" };
+  });
 }

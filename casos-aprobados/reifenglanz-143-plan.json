@@ -23,7 +23,7 @@
   "comprobaciones": [
     {
       "tipo": "plan-produccion",
-      "que": "Tramo replicado calculado con los cortes y tomas de Seedance en el orden de la tarjeta. El diálogo en alemán de los policías va en el tramo adaptado (doblaje con ElevenLabs), no en las tomas generadas.",
+      "que": "Tramo replicado calculado con los cortes y escenas de un solo clip de Seedance en el orden de la tarjeta. El diálogo en alemán de los policías va en el tramo adaptado (doblaje con ElevenLabs), no en las tomas generadas.",
       "estado": "protegido",
       "modelo": "hf_mult_motion_control",
       "limiteVisualS": 7.9,

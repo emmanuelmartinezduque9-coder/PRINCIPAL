@@ -58,3 +58,23 @@ generadas. Ninguna generación de pago en la prueba.
 Comprobado otra vez en producción sin gastar (copia del 144, borrada): mismo plan (2 planos Genjutsu + 3 tomas
 Seedance, 61 créditos) y prompts con la plantilla de Seedance (ventanas de tiempo, manos, producto rígido, iPhone,
 Berlín).
+
+## Un clip por modelo, trazabilidad y «Traducción» sola (Emmanuel, 29/11/2026, sustituye lo anterior)
+
+- **Un clip por modelo y vídeo** («nunca clip por clip»): si la tarjeta mezcla modelos, es un clip de Genjutsu (el tramo
+  recortado) y UN SOLO clip de Seedance 2.5 con todas las escenas dentro (`clip:1`, su Topaz `upscale:1`). Una sola
+  imagen creada por vídeo (la de apertura); a Seedance se le adjuntan además fotos reales (una de Pinterest por escena,
+  producto, caja, personas reales), nunca otra imagen generada.
+- **Formato del prompt de varias escenas:** el de `reglas/video-seedance.md` (copiada de Codex), apartados «Varios planos
+  y tiempos en una generación» y «Plantilla del prompt»: el bloque contra el plano único continuo al principio y
+  «Shot N, a–b s: …» por escena (`multiShotPrompt`). No existe otra skill de Seedance de varias tomas en
+  `/Volumes/T7/AUTOMATIZACION SEGA`, `~/.claude/skills` ni `~/.codex/skills`.
+- **Duración:** una generación de Seedance 2.5 dura como mucho 15 s. Si las escenas piden más, se acortan en
+  proporción y el plan lo dice (`overflowS`); nunca se parte en una generación por escena.
+- **Montaje:** el clip de Seedance se corta por escenas (los tiempos del prompt, llevados al corte real detectado,
+  `shiftToCut`) y cada escena se recorta al plano que le toca de la referencia tras la parte replicada (`sceneTrims`;
+  como poco 1,2 s para que se entienda, nunca más que la escena). El vídeo nunca se alarga.
+- **Ninguna acción se pierde:** cada acción enumerada en la tarjeta es una escena propia, en el orden del texto
+  (144: 1) pone el producto en la bici; 2) el camión pasa por su lado; 3) de lado, azul; 4) de lado, amarillo).
+  `cardCoverage` dice qué frase literal cubre cada escena; una acción sin escena se pregunta (`cobertura`).
+- **«Traducción» sola** si la tarjeta pide el diálogo en un idioma (`cardAsksDubbing`), siempre con ElevenLabs.
