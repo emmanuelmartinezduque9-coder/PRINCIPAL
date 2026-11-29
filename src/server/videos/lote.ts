@@ -173,7 +173,7 @@ async function rowsOf(user: AuthUser, batch: Batch, options: { withSkipped?: boo
 const partsOf = (row: Row): Row[] => row.parts ?? [row];
 
 /** El peor estado de varias tomas (el vídeo está como su toma más atrasada). */
-const STAGE_ORDER: Stage[] = ["maxed", "failed", "need", "busy", "done", "approved"];
+const STAGE_ORDER: Stage[] = ["correction", "maxed", "failed", "need", "busy", "done", "approved"];
 const worstStage = (stages: Stage[]): Stage => stages.reduce((a, b) => (STAGE_ORDER.indexOf(b) < STAGE_ORDER.indexOf(a) ? b : a));
 
 const ACTIVE_ANALYSIS = ["queued", "running", "paused"];
@@ -182,14 +182,15 @@ const SPENT = ["submitted", "done", "failed"];
 
 /**
  * En qué punto está un tipo de generación de una fila:
- * - `need`: hay que pedirla (no hay ninguna, se rechazó y quedan rondas, o falló antes del último
+ * - `need`: hay que pedirla (no hay ninguna, una corrección interna o falló antes del último
  *   «Continuar»);
  * - `busy`: apuntada, enviándose, enviada o en duda;
  * - `failed`: falló (o no se envió) después del último «Continuar»: pausa;
- * - `maxed`: rechazada sin rondas: pausa;
+ * - `correction`: rechazo del dueño; espera una corrección enviada desde su tarjeta.
+ * - `maxed`: fallo técnico sin rondas;
  * - `done`: terminada sin rechazar (la imagen, por revisar); `approved`: imagen aprobada.
  */
-export type Stage = "need" | "busy" | "failed" | "maxed" | "done" | "approved";
+export type Stage = "correction" | "need" | "busy" | "failed" | "maxed" | "done" | "approved";
 
 export function stageOf(
   gens: readonly (Pick<Generation, "status" | "rejectReason" | "finishedAt" | "intentAt"> & { error?: string | null; ownerOverride?: boolean })[],
@@ -200,6 +201,8 @@ export function stageOf(
   if (approved) return "approved";
   if (!last) return "need";
   if (BUSY_GENERATION.includes(last.status)) return "busy";
+  // El rechazo del dueño espera una petición explícita con su corrección, sin límite de rondas.
+  if (last.rejectReason && !last.rejectReason.startsWith(SYSTEM_REJECT_PREFIX)) return "correction";
   // Un bloqueo del filtro de Higgsfield no es una ronda gastada: lo devuelve y tiene sus propios reintentos.
   // Tampoco un rechazo que hizo la aplicación para aplicar una corrección.
   const spent = gens.filter(
@@ -342,7 +345,8 @@ async function sanitizeAfterBlock(user: AuthUser, row: Row): Promise<boolean> {
       await rejectFrame(
         user,
         row.video.id,
-        "Higgsfield bloqueó el clip: la imagen lleva un cuadro o póster con una persona o una figura reconocible; se rehace sin él.",
+        // Rechazo de la aplicación (no del dueño): la imagen nueva sale sola, como hasta ahora.
+        `${SYSTEM_REJECT_PREFIX}Higgsfield bloqueó el clip: la imagen lleva un cuadro o póster con una persona o una figura reconocible; se rehace sin él.`,
         "frame",
       );
       await requestAnalysis(user, row.video.id);
@@ -1358,7 +1362,9 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
     batch = (await moveBatch(batch, "clips")) ?? batch;
   }
   // «Listo» cuando cada clip está hecho y subido a 1080p (o Topaz falló del todo: se monta con el de 480p).
-  if (batch.status === "clips" && rows.every((row) => clipStage(row, batch) === "done" && upscaleSettled(row, batch))) {
+  // Un vídeo fuera o pendiente de él no frena el montaje de los demás: el lote no pasa a «montado» mientras
+  // quede alguno (`settleBatch`) y el tablero los cuenta.
+  if (batch.status === "clips" && rows.length > 0 && rows.every((row) => !row.video.ownerRedo && clipStage(row, batch) === "done" && upscaleSettled(row, batch))) {
     const done = await moveBatch(batch, "listo");
     if (done) await runReadyHooks(done.id);
     return;

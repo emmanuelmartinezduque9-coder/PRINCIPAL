@@ -14,7 +14,7 @@ import { archiveSweep } from "@/server/videos/archive";
 import { CHUNK_BYTES } from "@/server/videos/upload";
 import { createVideo, getVideoFor, updateVideoChoices, videoView, type Video } from "@/server/videos/videos";
 import { addVideoToBatch, batchView, createBatch } from "@/server/videos/batches";
-import { editTextsFor, editVideoResponse, relaunchEditsWithoutClaude, setEditTexts, settleEditedBatches, standardCta, startBatchEdits, startEdit, type EditSpec } from "@/server/videos/edits";
+import { editTextsFor, editVideoResponse, relaunchEditsWithoutClaude, setEditTexts, settleBatch, settleEditedBatches, standardCta, startBatchEdits, startEdit, type EditSpec } from "@/server/videos/edits";
 import { LlmCapReachedError, type LlmGateway } from "@/llm/gateway";
 import type { CardPlan } from "@/server/videos/card-plan";
 import { currentCardPlan } from "@/server/videos/card-plan-current";
@@ -698,7 +698,7 @@ describe("el lote", () => {
   }
   const statusOf = async (batchId: number) => (await getDb().select().from(schema.batches).where(eq(schema.batches.id, batchId)))[0].status;
 
-  it("al quedar listo, un montaje por vídeo (sin Mac); con todos terminados (bien o con su motivo), «montado»", async () => {
+  it("al quedar listo, un montaje por vídeo (sin Mac); con un montaje fallido sigue pendiente", async () => {
     const { batch, list } = await batchOf(2);
     await startBatchEdits(batch.id, T0);
     await startBatchEdits(batch.id, T0);
@@ -707,10 +707,20 @@ describe("el lote", () => {
     expect(await runEdit((await claimRun(new Date()))!, deps())).toBe("done");
     expect(await statusOf(batch.id)).toBe("listo");
     expect(await runEdit((await claimRun(new Date()))!, deps())).toBe("failed");
-    expect(await statusOf(batch.id)).toBe("montado");
+    expect(await statusOf(batch.id)).toBe("listo");
     const view = await batchView(dueno, batch.id);
     expect(view.rows.map((row) => row.edit.status)).toEqual(["hecho", "fallido"]);
     expect(view.rows.map((row) => row.id)).toEqual(list.map((video) => video.id));
+  });
+
+  it.each(["fuera", "rechazado", "peticion", "fallido", "terminado"] as const)("no olvida pendientes al cerrar el lote: %s", async (state) => {
+    const { batch, list } = await batchOf(1);
+    const video = list[0];
+    await getDb().update(schema.videos).set({ editStatus: state === "fallido" ? "fallido" : "hecho",
+      autoSkipped: state === "fuera", ownerRedo: state === "peticion" ? { kind: "clip", afterId: 0 } : null }).where(eq(schema.videos.id, video.id));
+    if (state === "rechazado") await getDb().update(schema.generations).set({ rejectReason: "Corregir la cámara" }).where(eq(schema.generations.videoId, video.id));
+    await settleBatch(batch.id);
+    expect(await statusOf(batch.id)).toBe(state === "terminado" ? "montado" : "listo");
   });
 
   it("un vídeo cuyo clip no se puede descargar queda fallido con el motivo; los demás se montan", async () => {

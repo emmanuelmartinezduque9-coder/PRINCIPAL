@@ -22,7 +22,7 @@ import {
 import { analysisImageManifest, assembleFramePrompt, resolveFrameCitations } from "@/server/videos/frame-manifest";
 import { imageManifest, type ManifestItem } from "@/server/videos/manifest";
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
-import { addApprovedToBank, approvedFramePrompt, christmasTvSeen, hasManualEnvironment, readPinterestImage, requirePinterestRefs } from "@/server/videos/pinterest";
+import { addApprovedToBank, approvedFramePrompt, christmasTvSeen, hasManualEnvironment, lastOwnerRejection, readPinterestImage, requirePinterestRefs } from "@/server/videos/pinterest";
 import { NO_FLOATING_LOGOS } from "@/server/videos/localization";
 import { checkFramePrompt, checkImagePrompt, PROMPT_ERROR } from "@/server/videos/prompt-check";
 import {
@@ -226,7 +226,8 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
   // bloqueara los clips. Toda imagen inicial lo prohíbe, escriba lo que escriba el desglose.
   const core = `${written}${tv ? ` ${tv}` : ""} ${ownerRoom ? NO_PEOPLE_PICTURES_OWNER_ROOM : NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}`;
   // Después, las correcciones aprendidas de los reportes («Mejoras»), literales, y las órdenes del plan de la tarjeta.
-  const prompt = `${core}${await learnedSuffix("frame", video.productId)}${(await preferencesFor("imagen", { videoId: video.id, tramo })).text}${phaseOrders(cardPlanOf((await latestDoneAnalysis(video))?.result), "imagen")}`;
+  const correction = await lastOwnerRejection(video.id, tramo);
+  const prompt = `${core}${await learnedSuffix("frame", video.productId)}${(await preferencesFor("imagen", { videoId: video.id, tramo })).text}${phaseOrders(cardPlanOf((await latestDoneAnalysis(video))?.result), "imagen")}${correction ? `\n\nOwner correction for this new image: ${correction}` : ""}`;
   // Antes de gastar: vocabulario, y el prompt contra el manifiesto (números, papeles, frases incompatibles).
   // Lo que añaden las órdenes del dueño manda: ahí solo se comprueban los números.
   const errors = [

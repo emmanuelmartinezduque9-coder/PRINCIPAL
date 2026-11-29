@@ -14,7 +14,7 @@ import { getBatchFor } from "@/server/videos/batches";
  * Sin límite de rondas. Sin motivo nuevo («Volver a generar» tras rechazar él la imagen, orden de Emmanuel del
  * 29/11/2026), el intento nuevo lleva el motivo con el que la rechazó.
  */
-export async function redoFromCard(user: AuthUser, batchId: number, videoId: number, kind: unknown, reason: unknown, deps: GenDeps = {}) {
+export async function redoFromCard(user: AuthUser, batchId: number | null, videoId: number, kind: unknown, reason: unknown, deps: GenDeps = {}) {
   if (user.role !== "dueno") throw new HttpError(403, "Solo el dueño puede rehacer a mano.");
   const video = await getVideoFor(user, videoId);
   requireVideoOwner(user, video);
@@ -47,10 +47,10 @@ export async function redoFromCard(user: AuthUser, batchId: number, videoId: num
       ...(kind === "frame" ? { approvedFrameResultId: null } : {}),
       approvedClipResultId: null, editStatus: null, editRunId: null, updatedAt: new Date() }).where(eq(schema.videos.id, videoId));
   } });
-  const batch = await getBatchFor(user, batchId);
-  const maxPause = batch.status === "pausado" && batch.pause?.videoId === videoId && batch.pause.reason.includes("llegado al máximo");
-  if (maxPause || ["listo", "montado"].includes(batch.status)) {
-    await getDb().update(schema.batches).set({ status: kind === "frame" ? "imagenes" : "clips", pause: null }).where(and(eq(schema.batches.id, batchId), eq(schema.batches.status, batch.status), batch.pause ? eq(schema.batches.pause, batch.pause) : isNull(schema.batches.pause)));
+  const batch = batchId === null ? null : await getBatchFor(user, batchId);
+  const maxPause = batch?.status === "pausado" && batch.pause?.videoId === videoId && batch.pause.reason.includes("llegado al máximo");
+  if (batch && (maxPause || ["listo", "montado"].includes(batch.status))) {
+    await getDb().update(schema.batches).set({ status: kind === "frame" ? "imagenes" : "clips", pause: null }).where(and(eq(schema.batches.id, batch.id), eq(schema.batches.status, batch.status), batch.pause ? eq(schema.batches.pause, batch.pause) : isNull(schema.batches.pause)));
   }
   await advanceOwnerRedo(videoId, deps);
 }

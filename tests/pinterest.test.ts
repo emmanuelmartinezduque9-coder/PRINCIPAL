@@ -437,7 +437,7 @@ describe("una corrección automática no gasta regeneraciones", () => {
     const at = new Date();
     const round = (rejectReason: string | null) => ({ status: "done", rejectReason, finishedAt: at, intentAt: at, error: null });
     const owner = [round("No me gusta"), round("Tampoco"), round("Otra vez no")];
-    expect(stageOf(owner, false, at)).toBe("maxed");
+    expect(stageOf(owner, false, at)).toBe("correction");
     expect(stageOf([round("No me gusta"), round("Tampoco"), round(`${SYSTEM_REJECT_PREFIX}alas de mariposa`)], false, at)).toBe("need");
   });
 });

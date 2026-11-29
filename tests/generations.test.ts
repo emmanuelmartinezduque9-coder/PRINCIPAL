@@ -1370,7 +1370,9 @@ describe("rehacer a mano desde la tarjeta del dueño", () => {
   it.each(["frame", "clip"] as const)("%s: con máximo agotado, la tarjeta guarda la corrección y vuelve a incluir", async (kind) => {
     const batchId = await cardVideo(kind, true, "maximum");
     await redoFromCard(dueno, batchId, v.id, kind, "Cambia la luz a natural", deps);
-    const { rows } = await getPool().query("select id, round, owner_override, status, reject_reason from generations where video_id = $1 and kind = $2 order by id", [v.id, kind]);
+    const { rows } = await getPool().query("select id, round, owner_override, status, reject_reason, request from generations where video_id = $1 and kind = $2 order by id", [v.id, kind]);
+    expect(rows).toHaveLength(4);
+    // Aquí los constructores son de mentira: que la corrección llegue al prompt real lo fija tests/flujo-automatico.test.ts.
     expect(rows.at(-2).reject_reason).toBe("Cambia la luz a natural");
     expect(rows.at(-1)).toMatchObject({ round: 4, owner_override: true, status: "intent" });
     expect((await getVideoFor(dueno, v.id)).autoSkipped).toBe(false);
@@ -1379,7 +1381,7 @@ describe("rehacer a mano desde la tarjeta del dueño", () => {
     expect(await statusOf(Number(rows.at(-1).id))).toBe("submitted");
     // La nueva ronda manual no añade una regeneración al cómputo automático.
     expect(stageOf([{ status: "done", rejectReason: "Cambiar", intentAt: new Date(), finishedAt: new Date() },
-      { status: "done", rejectReason: "Otra luz", ownerOverride: true, intentAt: new Date(), finishedAt: new Date() }], false, new Date())).toBe("need");
+      { status: "done", rejectReason: "Otra luz", ownerOverride: true, intentAt: new Date(), finishedAt: new Date() }], false, new Date())).toBe("correction");
   });
 
   it.each(["frame", "clip"] as const)("%s: supera el presupuesto autorizado y envía solo lo pedido durante una pausa manual", async (kind) => {
@@ -1395,7 +1397,7 @@ describe("rehacer a mano desde la tarjeta del dueño", () => {
 
   it("varias peticiones manuales conservan las regeneraciones automáticas disponibles", async () => {
     const batchId = await cardVideo("frame", false);
-    for (let i = 0; i < 3; i++) {
+    for (let i = 0; i < 8; i++) {
       await redoFromCard(dueno, batchId, v.id, "frame", `Corrección ${i}`, deps);
       const { rows } = await getPool().query("select id from generations where video_id = $1 order by id desc limit 1", [v.id]);
       const id = Number(rows[0].id);
@@ -1404,7 +1406,7 @@ describe("rehacer a mano desde la tarjeta del dueño", () => {
       await advanceOwnerRedo(v.id, deps);
     }
     await rejectRound(dueno, v.id, "frame", "Otra luz");
-    expect(await quoteGeneration(dueno, v.id, "frame", deps)).toMatchObject({ round: 5, regenerationsLeft: 1 });
+    expect(await quoteGeneration(dueno, v.id, "frame", deps)).toMatchObject({ round: 10, regenerationsLeft: 1 });
     const { generationId } = await requestGeneration(dueno, v.id, "frame", { expectedCredits: 4 }, deps);
     expect((await getPool().query("select owner_override from generations where id = $1", [generationId])).rows[0].owner_override).toBe(false);
   });

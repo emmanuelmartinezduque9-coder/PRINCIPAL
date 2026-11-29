@@ -17,7 +17,7 @@ import { linkLabel } from "@/lib/links";
 import { EditReferenceButton, EditReferenceField } from "./edit-reference";
 import { Indications } from "./indications";
 import type { BatchRowJson, BatchViewJson } from "./labels";
-import { OwnerRedo, RegenerateFrame } from "./owner-redo";
+import { OwnerRedo } from "./owner-redo";
 import { translationHint } from "@/lib/translation-language";
 import { Switch } from "@/components/ui/switch";
 
@@ -148,7 +148,10 @@ export function GroupHeader({ batchId, group, editable, variants }: { batchId: n
   );
 }
 
-/** «Duplicar» y «Quitar» de una fila (quitar solo sin generaciones, y preguntando antes). */
+/**
+ * «Rehacer», «Volver a incluir», «Duplicar» y «Quitar» de una fila (quitar solo sin generaciones, y preguntando antes).
+ * «Volver a generar» la imagen rechazada va en la columna Imagen, debajo de su estado, no aquí (29/11/2026).
+ */
 export function RowActions({ batchId, row }: { batchId: number; row: BatchRowJson }) {
   const client = useQueryClient();
   const { uploads } = useReferenceUploads();
@@ -174,10 +177,9 @@ export function RowActions({ batchId, row }: { batchId: number; row: BatchRowJso
 
   return (
     <>
-      <RegenerateFrame batchId={batchId} row={row} />
       <OwnerRedo batchId={batchId} row={row} />
       {row.skipped ? (
-        <Button variant="outline" className="h-8 gap-1.5 px-2.5 text-sm" disabled={busy !== null} onClick={() => void run("include")}>
+        <Button variant="outline" className="h-auto min-h-8 w-full gap-1.5 whitespace-normal px-2 py-1 text-sm" disabled={busy !== null} onClick={() => void run("include")}>
           {busy === "include" ? <Loader2 className="animate-spin" aria-hidden /> : null}
           Volver a incluir
         </Button>
@@ -309,7 +311,7 @@ export function RowTranslation({ batchId, row }: { batchId: number; row: BatchRo
   }
   if (row.song) return null;
   return (
-    <label htmlFor={id} className="mt-2 flex min-h-10 w-fit items-center gap-2 rounded-md border bg-muted/30 px-3 text-sm font-medium">
+    <label htmlFor={id} className="mt-2 flex min-h-10 w-fit max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md border bg-muted/30 px-3 py-1.5 text-sm font-medium">
       <Switch id={id} checked={row.dubDialogue} disabled={!row.mine || saving} onCheckedChange={(next) => void change(next)} />
       Traducción <span className="text-xs font-normal text-muted-foreground">· {translationHint(row.translationLanguage)}</span>
       {/* Cambiarla en un vídeo ya montado rehace solo el montaje (29/11/2026). */}

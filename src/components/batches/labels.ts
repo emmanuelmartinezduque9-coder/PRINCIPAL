@@ -260,7 +260,7 @@ export const videoHref = (row: Pick<BatchRowJson, "productId" | "id">) => `/prod
  * que sigue lista no cuenta: la fila se puede seguir trabajando.
  */
 export function needsReview(row: BatchRowJson, upload: LocalUpload = { kind: "idle" }): boolean {
-  if (ready.review(row)) return true;
+  if (ready.review(row) || pendingAction(row) === "Escribir corrección" || row.skipped) return true;
   if (failedLink(row) && row.referenceStatus !== "ready" && upload.kind !== "uploading") return true;
   if ([row.frame.current?.status, row.clip.current?.status].includes("unknown")) return true;
   // Sin el desglose: un fallo suyo se repite solo y no es nada que mirar (orden del 24/11/2026).
@@ -286,3 +286,21 @@ export const RISK_LABELS: Record<BatchRowJson["risks"][number]["kind"], string> 
   marca_ajena: "Marca ajena",
   otro: "Otro",
 };
+
+/** Un vídeo pendiente siempre cuenta, incluso fuera del envío o con un montaje anterior. */
+export function unfinished(row: BatchRowJson): boolean {
+  return row.skipped || row.redoPending || row.edit.status !== "hecho" ||
+    Boolean(row.frame.current?.rejectReason || row.clip.current?.rejectReason);
+}
+
+/** Acción pendiente del vídeo; los trabajos en curso llevan a su detalle. */
+export function pendingAction(row: BatchRowJson): string | null {
+  if (!unfinished(row)) return null;
+  if (row.skipped) return "Volver a incluir";
+  if (row.redoPending) return "Ver avance";
+  if (row.frame.current?.rejectReason || row.clip.current?.rejectReason) return "Escribir corrección";
+  if (row.needsAdaptation || row.analysis?.status === "paused") return "Responder";
+  if (ready.review(row)) return "Revisar imagen";
+  if (row.edit.status === "fallido") return "Responder";
+  return "Ver avance";
+}
