@@ -16,10 +16,10 @@ import { linkOf } from "@/lib/links";
 import { analysisStaleness, answersText, checkKindInput, cleanNote, isAvatarMode, type AvatarMode, type VideoKind } from "@/server/videos/brief";
 import { bodiesOfVideo, checkVideoBodies, checkVideoBodyTrims, type VideoBody } from "@/server/videos/bodies";
 import { analysisCostMicros, costsOfVideo, type VideoCosts } from "@/server/videos/costs";
-import { clipManifest, imageManifest, type ManifestItem, type ManifestRefs, clipPromptFor } from "@/server/videos/manifest";
+import { clipManifest, imageManifest, implicitVariant, type ManifestItem, type ManifestRefs, clipPromptFor } from "@/server/videos/manifest";
 import { listReferences, referencesView } from "@/server/videos/referencias";
 import { pinterestView, readyPinterest, withPinterestRoles, type PinterestView } from "@/server/videos/pinterest";
-import { getVariantFor } from "@/server/variants";
+import { getVariantFor, listVariants } from "@/server/variants";
 import { checkImagePrompt, checkVideoPrompt, type PromptIssue } from "@/server/videos/prompt-check";
 import { generationView, type GenerationView } from "@/server/videos/generations";
 import type { EditView } from "@/server/videos/edits";
@@ -651,10 +651,12 @@ export async function manifestRefsFor(user: AuthUser, video: Video, options: { f
   const allPhotos = await listProductPhotos(user, video.productId);
   const photos = product.kind === "cancion" ? allPhotos.filter((photo) => !["articulo", "embalaje", "funcionamiento"].includes(photo.role)) : allPhotos;
   let variant: ManifestRefs["variant"] = null;
+  let variantId: number | null = null;
   if (product.kind !== "cancion" && video.variantId !== null) {
     try {
       const found = await getVariantFor(user, video.productId, video.variantId);
       variant = { articlePhotoIds: found.articlePhotoIds, packagingPhotoId: found.packagingPhotoId };
+      variantId = found.id;
     } catch (error) {
       if (!(error instanceof HttpError && error.status === 404)) throw error;
     }
@@ -671,11 +673,22 @@ export async function manifestRefsFor(user: AuthUser, video: Video, options: { f
   const castAnalysis = options.forAnalysis ? null : await latestDoneAnalysis(video);
   const cast = castAnalysis?.staleReason === null ? castAnalysis.result as { people?: import("@/lib/video-people").ReferencePerson[]; autoAvatars?: import("@/lib/video-people").AutoPersonAvatar[] } : null;
   let importedOpening = false;
+  let approvedVariantId: number | null = null;
   if (video.approvedFrameResultId !== null) {
     const [approved] = await getDb().select({ request: schema.generations.request }).from(schema.generationResults)
       .innerJoin(schema.generations, eq(schema.generations.id, schema.generationResults.generationId))
       .where(and(eq(schema.generationResults.id, video.approvedFrameResultId), eq(schema.generations.videoId, video.id)));
-    importedOpening = Boolean((approved?.request as { importada?: unknown } | null)?.importada);
+    const request = approved?.request as { importada?: unknown; variantId?: unknown } | null;
+    importedOpening = Boolean(request?.importada);
+    approvedVariantId = typeof request?.variantId === "number" ? request.variantId : null;
+  }
+  // Sin variante elegida: UNA sola (la de la imagen aprobada o la primera), nunca todas (vídeo 111).
+  if (product.kind !== "cancion" && variant === null) {
+    const found = implicitVariant(await listVariants(user, video.productId), approvedVariantId);
+    if (found) {
+      variant = { articlePhotoIds: found.articlePhotoIds, packagingPhotoId: found.packagingPhotoId };
+      variantId = found.id;
+    }
   }
   // Las fotos de Pinterest del último desglose (no en el propio desglose: aún no existen).
   const manualBackgrounds = options.forAnalysis ? (await listReferences(video.id)).filter((ref) => ref.role === "fondo").map((ref) => ref.sha256) : [];
@@ -688,6 +701,7 @@ export async function manifestRefsFor(user: AuthUser, video: Video, options: { f
     importedOpening,
     photos,
     variant,
+    variantId,
     avatar,
     pinterest: options.forAnalysis ? manualBackgrounds : ready.refs,
     manualEnvironmentRefs: options.forAnalysis ? manualBackgrounds : "manualEnvironmentRefs" in ready ? ready.manualEnvironmentRefs : [],

@@ -283,15 +283,15 @@ describe("variantes del producto", () => {
     await updateVideoChoices(ana, v.id, { avatarPhotoId: avatar });
 
     const sources = (view: Awaited<ReturnType<typeof videoView>>) => view.imageManifest.map((item) => [item.role, item.source]);
+    // Sin variante elegida, UNA sola: la primera del producto (vídeo 111, 29/11/2026), nunca todas las fotos.
     expect(sources(await videoView(ana, v.id))).toEqual([
       ["composicion", { kind: "reference_frame" }],
       ["avatar", { kind: "photo", photoId: avatar }],
-      ["articulo", { kind: "photo", photoId: articulo1 }],
-      ["articulo", { kind: "photo", photoId: articulo2 }],
       ["articulo", { kind: "photo", photoId: rosaB }],
-      ["embalaje", { kind: "photo", photoId: embalaje1 }],
+      ["articulo", { kind: "photo", photoId: rosaA }],
       ["embalaje", { kind: "photo", photoId: rosaCaja }],
     ]);
+    void articulo1; void articulo2; void embalaje1;
 
     await as(ana);
     expect((await putVideo(json("PUT", { variantId: rosa.id }), videoParams(v.id))).status).toBe(200);
@@ -312,6 +312,45 @@ describe("variantes del producto", () => {
     // Borrar la variante devuelve el vídeo a las fotos de siempre.
     await deleteVariant(ana, producto.id, rosa.id);
     expect((await getVideoFor(ana, v.id)).variantId).toBeNull();
+  });
+
+  // Vídeo 111 (EisWerk, lote 15, 29/11/2026): sin variante elegida, la imagen y el clip llevaron las fotos de TODAS
+  // las variantes (menta, turquesa, fresa…). Solo van UNA variante y su caja: la de la imagen aprobada o la primera.
+  it("sin variante elegida, imagen y clip llevan una sola variante y su caja, la misma que la imagen aprobada", async () => {
+    const menta = (await addProductPhoto(ana, producto.id, images.a, "articulo")).id;
+    const mentaCaja = (await addProductPhoto(ana, producto.id, images.b, "embalaje")).id;
+    const fresa = (await addProductPhoto(ana, producto.id, images.c, "articulo")).id;
+    const fresa2 = (await addProductPhoto(ana, producto.id, images.d, "articulo")).id;
+    const fresaCaja = (await addProductPhoto(ana, producto.id, images.e, "embalaje")).id;
+    const turquesa = (await addProductPhoto(ana, producto.id, images.f, "articulo")).id;
+    await createVariant(ana, producto.id, { name: "menta", articlePhotoIds: [menta], packagingPhotoId: mentaCaja });
+    const vFresa = await createVariant(ana, producto.id, { name: "fresa", articlePhotoIds: [fresa, fresa2], packagingPhotoId: fresaCaja });
+    await createVariant(ana, producto.id, { name: "turquesa", articlePhotoIds: [turquesa], packagingPhotoId: null });
+    const v = await createVideo(ana, producto.id);
+    expect(v.variantId).toBeNull();
+
+    const photoIds = (items: Array<{ role: string; source: { kind: string } }>) =>
+      items.filter((item) => item.role === "articulo" || item.role === "embalaje").map((item) => (item.source as unknown as { photoId: number }).photoId);
+    // Antes de tener imagen: la primera variante (menta) y su caja, nada de las otras.
+    const before = await videoView(ana, v.id);
+    expect(photoIds(before.imageManifest)).toEqual([menta, mentaCaja]);
+    expect(photoIds(before.clipManifest)).toEqual([menta, mentaCaja]);
+    expect((await manifestRefsFor(ana, await getVideoFor(ana, v.id))).variantId).not.toBeNull();
+
+    // La imagen aprobada apunta en su petición la variante que llevó (aquí, fresa): el clip usa esa.
+    const { getDb, schema } = await import("@/db/client");
+    const { eq } = await import("drizzle-orm");
+    const [gen] = await getDb().insert(schema.generations).values({
+      videoId: v.id, kind: "frame", round: 1, userId: ana.id, count: 1, quotedCredits: 0, status: "done",
+      request: { model: "nano_banana_2_1", prompt: "x", aspectRatio: "9:16", resolution: "2k", medias: [], variantId: vFresa.id },
+    }).returning({ id: schema.generations.id });
+    const [result] = await getDb().insert(schema.generationResults).values({ generationId: gen.id, index: 0, jobId: "job-fresa", ok: true })
+      .returning({ id: schema.generationResults.id });
+    await getDb().update(schema.videos).set({ approvedFrameResultId: result.id }).where(eq(schema.videos.id, v.id));
+    const after = await videoView(ana, v.id);
+    expect(photoIds(after.clipManifest)).toEqual([fresa, fresa2, fresaCaja]);
+    expect(photoIds(after.clipManifest)).not.toContain(menta);
+    expect(photoIds(after.clipManifest)).not.toContain(turquesa);
   });
 });
 

@@ -32,6 +32,8 @@ export interface HfImageRequest {
   aspectRatio: "9:16" | "1:1" | "3:4";
   resolution: "2k";
   medias: HfMediaRef[];
+  /** Solo para el registro (no se envía): la variante del producto que llevó la imagen inicial. */
+  variantId?: number;
 }
 
 /** Seedance 2.5 desde la imagen aprobada (sin audio; con audio nativo solo en las tomas habladas de «Desde cero»). */

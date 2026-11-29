@@ -20,10 +20,10 @@ import { makeThumbnail } from "@/server/media/ffmpeg";
 import type { PinCandidate, searchPins } from "@/server/pinterest-searches";
 import { readProductPhoto } from "@/server/photos";
 import { getProductFor } from "@/server/products";
-import { getVariantFor } from "@/server/variants";
+import { getVariantFor, listVariants } from "@/server/variants";
 import { MAX_VARIANT_REWRITES, variantMismatch } from "@/server/videos/variante-check";
 import { loadRules, RULE_SLUGS } from "@/server/rules";
-import type { ManifestItem } from "@/server/videos/manifest";
+import { implicitVariant, type ManifestItem } from "@/server/videos/manifest";
 import { placeOf, tramoKind, tramosOf, type Tramo } from "@/server/videos/tramos";
 
 /**
@@ -779,20 +779,25 @@ async function lastOwnerRejection(videoId: number, tramo = 0): Promise<string | 
   return reason.startsWith("Corrección automática:") ? null : reason;
 }
 
-/** La variante elegida en la tarjeta del vídeo (nombre y fotos), o `null` si usa las fotos de siempre. */
+/**
+ * La variante elegida en la tarjeta del vídeo (nombre y fotos) o, sin elegir, la única que llevan la
+ * imagen y el clip (`implicitVariant`, la primera del producto; vídeo 111, 29/11/2026): el escritor
+ * nunca ve fotos de otras variantes. `null` si el producto no tiene variantes.
+ */
 async function videoVariant(videoId: number): Promise<{ id: number; name: string; articlePhotoIds: number[]; packagingPhotoId: number | null } | null> {
   const [video] = await getDb()
     .select({ productId: schema.videos.productId, variantId: schema.videos.variantId, createdBy: schema.videos.createdBy })
     .from(schema.videos)
     .where(eq(schema.videos.id, videoId));
-  if (!video || video.variantId === null) return null;
+  if (!video) return null;
   const user = await getActiveUser(video.createdBy);
   if (!user) return null;
   try {
-    return await getVariantFor(user, video.productId, video.variantId);
+    if (video.variantId !== null) return await getVariantFor(user, video.productId, video.variantId);
   } catch {
-    return null;
+    // La elegida ya no existe: como `manifestRefsFor`, la implícita.
   }
+  return implicitVariant(await listVariants(user, video.productId), null);
 }
 
 /**

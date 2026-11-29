@@ -16,7 +16,7 @@ import type { VariantInfo } from "@/server/variants";
 import type { Analysis } from "@/server/videos/analysis";
 import type { Brief } from "@/server/videos/brief";
 import type { GenDeps, GenerationKind } from "@/server/videos/generations";
-import { localizationGuide, type Market } from "@/server/videos/localization";
+import { localizationGuide, NO_FLOATING_LOGOS, type Market } from "@/server/videos/localization";
 import type { ManifestItem, ManifestRefs } from "@/server/videos/manifest";
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { PHONE_LOOK, PLACE_IS_REFERENCE, readPinterestImage, readyPinterestRefs, requirePinterestRefs } from "@/server/videos/pinterest";
@@ -498,7 +498,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     const { reason } = await lastReject(video.id, kind);
     const correction = reason ? `\n\nCorrection from the owner for this new image (it overrides everything else): ${reason.replace(/^Corrección automática: (del dueño: )?/, "")}` : "";
     const { NO_PEOPLE_PICTURES } = await import("@/server/videos/frame");
-    const prompt = `${resolvePlaceholders(shot.imagePrompt, manifest, personTag).trim()}\n\n${rolesParagraph(manifest, cast, false)} ${PHONE_LOOK} Vertical 9:16, no text overlays. ${NO_PEOPLE_PICTURES}${correction}${await learnedSuffix("frame", video.productId)}`;
+    const prompt = `${resolvePlaceholders(shot.imagePrompt, manifest, personTag).trim()}\n\n${rolesParagraph(manifest, cast, false)} ${PHONE_LOOK} Vertical 9:16, no text overlays. ${NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}${correction}${await learnedSuffix("frame", video.productId)}`;
     const errors = checkImagePrompt(prompt, manifest).filter((issue) => issue.level === "error");
     if (errors.length > 0) throw new HttpError(400, errors.map((issue) => issue.message).join(" "), PROMPT_ERROR);
     const { getImageModel } = await import("@/server/videos/frame");
@@ -536,7 +536,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     ? `\n\nSpoken line (the only sound that matters): ${who.length ? `${join(who)} ${who.length > 1 ? "say it together" : "says it"}` : "the person filming says it"} out loud, clearly and naturally, in the language of the line, with mouths in sync: "${speech}". No other words, no music, no background song.`
     : "";
   const openingRole = opening ? "" : "@Image1 is the opening image of this video: it only fixes the people's faces, outfits and the product; this shot is a NEW scene in a different place and moment, described below, so do not copy its background, framing or pose. ";
-  const prompt = `${openingRole}${rolesParagraph(manifest, cast, true)}\n\n${resolvePlaceholders(shot.videoPrompt, manifest, personTag).trim()}${timing}${spoken}\n\nRealistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music.${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}`;
+  const prompt = `${openingRole}${rolesParagraph(manifest, cast, true)}\n\n${resolvePlaceholders(shot.videoPrompt, manifest, personTag).trim()}${timing}${spoken}\n\nRealistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}`;
   const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
   if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
   const medias: HfMediaRef[] = [{ role: opening ? "start_image" : "image_references", value: startJob }];
