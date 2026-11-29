@@ -1,0 +1,144 @@
+{
+  "caso": "haarzauber-23-doblaje-96",
+  "titulo": "Doblaje del vídeo 96 (HaarZauber Vídeo 23, lote 14): solo el diálogo con ElevenLabs, la canción intacta",
+  "aprobado": {
+    "fecha": "2026-11-29",
+    "palabras": "está muy bien este resultado",
+    "resultado": "docs/traduccion-95-98/montajes_96_292.mp4",
+    "montaje": 292
+  },
+  "video": {
+    "id": 96,
+    "titulo": "Vídeo 23",
+    "producto": "HaarZauber",
+    "lote": 14,
+    "tipo": "replicar",
+    "nota": null,
+    "adaptacion": null,
+    "respuestas": [
+      {
+        "key": "c146:variante",
+        "answer": "Fotos de siempre",
+        "inBrief": true,
+        "question": "¿Qué variante sale?"
+      }
+    ],
+    "cancion": null,
+    "variante": null,
+    "modeloClip": "hf_mult_motion_control",
+    "audio": "original",
+    "doblarDialogo": true,
+    "duracionMs": 20505,
+    "duracionReferenciaMs": 20505,
+    "cortesMs": [
+      8450,
+      14250
+    ],
+    "segundosGancho": 4
+  },
+  "resultadoAprobado": {
+    "proveedor": "elevenlabs",
+    "creditosHiggsfield": 0,
+    "notasMontaje": [
+      "No se dobla (letra de una canción): «I'm gonna dance my heart out till the dawn, but I won't be done when morning comes.», «Doing it all night, all summer.», «Gonna spend it like no other.»",
+      "Diálogo de la referencia en «en»: se dobla al alemán",
+      "Diálogo en alemán: la voz doblada ya hecha, mezclada otra vez (sin otro doblaje)",
+      "Diálogo traducido al alemán; la música es la original",
+      "Comprobado en el vídeo montado (Whisper): «Meine Haare sind schon wieder platt. Ich möchte nur ein bisschen Schwung und mehr Volumen hier oben.» (de) · «Bringen wir diese vorderen Strähnen mal in Form.» (de) · «Oh, das ist viel besser. Schau dir diese kleinen Locken an.» (de)"
+    ]
+  },
+  "comprobaciones": [
+    {
+      "tipo": "doblaje-solo-dialogo",
+      "que": "Las tres frases de la pista de voz se doblan; las tres de la canción (pista de música) no",
+      "estado": "protegido",
+      "frases": [
+        {
+          "prob": 1,
+          "tipo": "habla",
+          "desde": 1.55,
+          "hasta": 5.69,
+          "pista": "voz",
+          "texto": "My hair's gone flat again. I just want a little curl and some lift up here.",
+          "idioma": "en",
+          "no_habla": 0,
+          "confianza": -0.12,
+          "conversacional": true
+        },
+        {
+          "prob": 1,
+          "tipo": "habla",
+          "desde": 6.35,
+          "hasta": 8.21,
+          "pista": "voz",
+          "texto": "Let's give these front pieces a little life.",
+          "idioma": "en",
+          "no_habla": 0,
+          "confianza": -0.12,
+          "conversacional": true
+        },
+        {
+          "prob": 1,
+          "tipo": "habla",
+          "desde": 17.73,
+          "hasta": 20.11,
+          "pista": "voz",
+          "texto": "Oh, that's much better. Look at those little curls.",
+          "idioma": "en",
+          "no_habla": 0,
+          "confianza": -0.12,
+          "conversacional": true
+        },
+        {
+          "prob": 0.69,
+          "tipo": "canto",
+          "desde": 0.2,
+          "hasta": 15.75,
+          "pista": "music",
+          "texto": "I'm gonna dance my heart out till the dawn, but I won't be done when morning comes.",
+          "idioma": "en",
+          "no_habla": 0,
+          "confianza": -0.51,
+          "conversacional": false
+        },
+        {
+          "prob": 0.54,
+          "tipo": "canto",
+          "desde": 13.4,
+          "hasta": 16.85,
+          "pista": "music",
+          "texto": "Doing it all night, all summer.",
+          "idioma": "en",
+          "no_habla": 0,
+          "confianza": -0.51,
+          "conversacional": false
+        },
+        {
+          "prob": 0.33,
+          "tipo": "canto",
+          "desde": 17.15,
+          "hasta": 20,
+          "pista": "music",
+          "texto": "Gonna spend it like no other.",
+          "idioma": "vi",
+          "no_habla": 0,
+          "confianza": -0.51,
+          "conversacional": false
+        }
+      ],
+      "esperado": [
+        "habla",
+        "habla",
+        "habla",
+        "canto",
+        "canto",
+        "canto"
+      ]
+    },
+    {
+      "tipo": "sin-higgsfield-doblaje",
+      "que": "Higgsfield nunca dobla: submitDubbing falla siempre (se dobla con ElevenLabs)",
+      "estado": "protegido"
+    }
+  ]
+}

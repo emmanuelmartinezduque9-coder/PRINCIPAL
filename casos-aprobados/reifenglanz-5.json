@@ -1,0 +1,56 @@
+{
+  "caso": "reifenglanz-5",
+  "titulo": "ReifenGlanz Vídeo 5 (lote 14): corregir solo el primer plano",
+  "aprobado": {
+    "fecha": "2026-11-28",
+    "palabras": "PERFECTO",
+    "resultado": "docs/reifenglanz-lote14/ReifenGlanz-video-5.mp4",
+    "montaje": 277
+  },
+  "video": {
+    "id": 109,
+    "titulo": "Vídeo 5",
+    "producto": "ReifenGlanz",
+    "lote": 14,
+    "tipo": "replicar",
+    "nota": null,
+    "adaptacion": null,
+    "respuestas": [],
+    "cancion": null,
+    "variante": null,
+    "modeloClip": "hf_mult_motion_control",
+    "audio": "original",
+    "doblarDialogo": null,
+    "duracionMs": 19112,
+    "duracionReferenciaMs": 19112,
+    "cortesMs": [
+      4700,
+      6200,
+      11000,
+      12733,
+      14333
+    ],
+    "segundosGancho": 4
+  },
+  "resultadoAprobado": {
+    "planoCorregido": {
+      "desdeS": 0,
+      "hastaS": 4.7
+    },
+    "motivo": "Genjutsu cambió la ropa de ciclismo por ropa de casa en el primer plano",
+    "resto": "el resto del clip aprobado (457) sin tocar, empalmado detrás"
+  },
+  "comprobaciones": [
+    {
+      "tipo": "limite-replica",
+      "que": "El primer plano de la referencia es exactamente 0–4,7 s (primer corte real): es el tramo que se regenera",
+      "estado": "protegido",
+      "texto": "replica solo hasta el plano 1",
+      "limiteVisualS": null,
+      "esperadoS": 4.7
+    }
+  ],
+  "sinAutomatizar": [
+    "Regenerar solo ese plano con Genjutsu desde la imagen aprobada y empalmarlo con el resto del clip: se hizo a mano; la web todavía no tiene un paso que rehaga un solo plano."
+  ]
+}
