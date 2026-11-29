@@ -463,6 +463,7 @@ ANTES_S, DESPUES_S = 0.25, 0.5  # margen de la voz doblada alrededor de cada ven
 HUECO_ANTES_S, HUECO_DESPUES_S = 0.12, 0.2  # lo que se quita de la voz original alrededor de cada frase
 FUNDIDO_MEZCLA_S = 0.06
 TECHO = 0.98
+UMBRAL_HABLADA_DB = -42.0  # por encima, en la pista de voz (o en la doblada), hay alguien hablando
 
 
 def mezclar(carpeta, doblaje, salida, ventanas=None):
@@ -508,7 +509,23 @@ def mezclar(carpeta, doblaje, salida, ventanas=None):
             m[i0:i1] = np.maximum(m[i0:i1], w)
         return m
 
-    hueco = mascara(HUECO_ANTES_S, HUECO_DESPUES_S)[:, None]
+    # El hueco solo donde de verdad suena voz hablada (la original de la pista de voz o la doblada): Whisper alarga a veces
+    # una frase sobre segundos de canción (vídeo 98: «That's exactly the little lift I wanted» de 12,2 a 22 s, hablada de
+    # 20 a 22). Fuera de eso, aunque esté en la ventana, sigue el original.
+    hablada = ajustar(leer(carpeta / 'speech.wav'))
+    paso = int(0.02 * RATE)
+    def activa(x):
+        k = len(x) // paso
+        db = 20 * np.log10(np.sqrt(np.mean(np.square(x[:k * paso].mean(axis=1).reshape(k, paso)), axis=1)) + 1e-9)
+        on = db > UMBRAL_HABLADA_DB
+        margen = int(0.25 / 0.02)
+        on = np.convolve(on.astype(float), np.ones(2 * margen + 1), 'same') > 0
+        m = np.repeat(on.astype(np.float32), paso)
+        return np.pad(m, (0, n - len(m)))[:n]
+    voz_activa = np.maximum(activa(hablada), activa(voz))
+    suave = max(1, int(FUNDIDO_MEZCLA_S * RATE))
+    voz_activa = np.convolve(voz_activa, np.ones(suave) / suave, 'same').astype(np.float32)
+    hueco = (mascara(HUECO_ANTES_S, HUECO_DESPUES_S) * voz_activa)[:, None]
     doblada = mascara(ANTES_S, DESPUES_S)[:, None]
     salida_audio = original * (1 - hueco) + fondo * hueco + voz * doblada
     # Solo donde hay doblaje puede pasarse de nivel: ahí, y solo ahí, se recorta suave. El resto es el original tal cual.

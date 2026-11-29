@@ -128,6 +128,30 @@ class Mezcla(unittest.TestCase):
             banda = lambda c: espectro[(frec > c - 15) & (frec < c + 15)].max()
             self.assertGreater(banda(900), 5 * banda(440))
 
+    def test_una_ventana_larga_solo_abre_hueco_donde_se_habla(self):
+        # Vídeo 98: Whisper alargó la frase sobre segundos de canción; ahí sigue el original.
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            carpeta = d / 'stems'
+            carpeta.mkdir()
+            tono(carpeta / 'mix.wav', 440, 6.0, volumen=0.3)
+            tono(carpeta / 'music.wav', 220, 6.0, volumen=0.1)
+            tono(carpeta / 'sfx.wav', 220, 6.0, volumen=0.0001)
+            x = np.zeros((6 * RATE, 2), '<f4')
+            t = np.arange(RATE) / RATE
+            x[4 * RATE:5 * RATE] = (0.2 * np.sin(2 * np.pi * 300 * t))[:, None]   # se habla solo de 4 a 5 s
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(RATE), '-ac', '2', '-i', 'pipe:0', '-c:a', 'pcm_f32le',
+                            str(carpeta / 'speech.wav')], input=x.tobytes(), check=True)
+            y = np.zeros((6 * RATE, 2), '<f4')
+            y[4 * RATE:5 * RATE] = (0.2 * np.sin(2 * np.pi * 900 * t))[:, None]
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(RATE), '-ac', '2', '-i', 'pipe:0', '-c:a', 'pcm_f32le',
+                            str(d / 'doblaje.wav')], input=y.tobytes(), check=True)
+            self.assertEqual(doblar.main(['mezclar', str(carpeta), str(d / 'doblaje.wav'), str(d / 'm.m4a'), '--ventanas', '1:5.5']), 0)
+            m = leer(d / 'm.m4a')[:, 0]
+            o = leer(carpeta / 'mix.wav')[:, 0]
+            seg = slice(int(1.5 * RATE), int(3.3 * RATE))   # dentro de la ventana, pero sin voz: el original
+            self.assertGreater(np.corrcoef(m[seg], o[seg])[0, 1], 0.99)
+
     def test_un_doblaje_de_otra_duracion_no_se_mezcla(self):
         tono(self.dir / 'corta.wav', 700, 2)
         video_con(self.dir / 'corta.wav', self.dir / 'dub.mp4', 2)
