@@ -18,7 +18,7 @@ describe("Pinterest: solo fotos reales elegidas con visión", () => {
     expect(await findRealAvatar(input, { search, fetchImage, gateway: { call } as unknown as LlmGateway })).toEqual({ id: 90 });
     expect(search.mock.calls[0][0]).toContain("deutsche German Frau woman 25 selfie iphone");
     expect(fetchImage).toHaveBeenCalledTimes(1);
-    expect(call.mock.calls[0][0].instructions).toContain("Rechaza IA");
+    expect(call.mock.calls.at(-1)![0].instructions).toContain("Rechaza IA");
     expect(mock.store).toHaveBeenCalledWith(1, photo, expect.objectContaining({ group: "mujer", ageYears: 26, tags: expect.arrayContaining(["aleman", "de", "foto_real"]), description: expect.stringContaining(candidate.imageUrl) }));
   });
   it("si visión rechaza todas, no guarda ni genera una cara", async () => {
@@ -38,7 +38,7 @@ it("lleva estilo de público y referencia a Pinterest, visión y etiquetas guard
   const call = vi.fn().mockResolvedValue({ data: { n: 1, age: 26, description: "Ciclista con maillot" } });
   await findRealAvatar({ ...input, target: { ...input.target, style } }, { search, fetchImage: async () => photo, gateway: { call } as unknown as LlmGateway });
   expect(search.mock.calls[0][0]).toContain(style);
-  expect(JSON.stringify(call.mock.calls[0][0].content)).toContain(style);
+  expect(JSON.stringify(call.mock.calls.at(-1)![0].content)).toContain(style);
   expect(mock.store.mock.calls[0][2].tags).toContain("deportista");
 });
 

@@ -1558,8 +1558,8 @@ async function personQueries(input: { target: import("@/lib/avatar-choice").Avat
   try {
     const answer = await (deps.gateway ?? getGateway()).call({
       tier: "small", stepKey: `${input.key}:consultas-persona`, userId: input.userId, productId: input.productId, rules: [], maxTokens: 300,
-      instructions: "Escribe 2 búsquedas de Pinterest en inglés, de 3 a 7 palabras cada una, para encontrar una foto real tipo selfie de iPhone de UNA persona con el sexo, la edad aproximada y TODOS los requisitos visibles obligatorios indicados (p. ej. «older Black woman selfie», «muslim man beard selfie»). Sin nacionalidad, sin ropa ni detalles de la escena y sin palabras de estudio o modelo.",
-      content: [textPart(JSON.stringify({ sex: input.target.group, sexWords: sex, age: input.target.age, requirements: input.target.hardRequirements }))],
+      instructions: "Escribe 2 búsquedas de Pinterest en inglés, de 3 a 7 palabras cada una, para encontrar una foto real tipo selfie de iPhone de UNA persona con el sexo, la edad aproximada y TODOS los requisitos visibles obligatorios indicados (p. ej. «older Black woman selfie», «athletic man 35 selfie»). Del campo look usa como mucho un rasgo de complexión (deportista, atlético); ignora el resto. Sin nacionalidad, sin ropa ni detalles de la escena y sin palabras de estudio o modelo.",
+      content: [textPart(JSON.stringify({ sex: input.target.group, sexWords: sex, age: input.target.age, requirements: input.target.hardRequirements ?? [], look: input.target.style?.slice(0, 200) ?? null }))],
       schema: z.object({ queries: z.array(z.string().min(3).max(80)).min(1).max(3) }),
     });
     return answer.data?.queries.slice(0, 2) ?? [];
@@ -1586,7 +1586,9 @@ export async function findRealAvatar(input: {
   const query = `${country} ${sex} ${input.target.age ?? 30}${input.target.style ? " " + input.target.style : ""}${input.target.hardRequirements?.length ? " " + input.target.hardRequirements.join("; ") : ""} selfie iphone candid portrait`;
   // Con requisitos de la tarjeta (p. ej. «mujer negra»), la consulta mezclada en español con la nota entera no daba
   // ninguna foto válida (vídeo 26, 29/11/2026): se piden búsquedas cortas en inglés y se prueban en orden.
-  const queries = input.target.hardRequirements?.length ? [...await personQueries(input, sex, deps), query] : [query];
+  // Siempre búsquedas cortas en inglés: la consulta larga en español arrastraba el texto del público del producto
+  // («compran ciclistas aficionados y padres…») y Pinterest no daba ningún retrato (vídeo 7 del lote 15).
+  const queries = [...await personQueries(input, sex, deps), query];
   const shown: Array<{ candidate: PinCandidate; jpeg: Buffer }> = [];
   for (const q of queries) {
     const state = await search(q, { now: deps.now });
