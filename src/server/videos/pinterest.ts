@@ -1553,6 +1553,21 @@ export async function sweepPinterest(now: Date = new Date()): Promise<number> {
 }
 
 /** Real portraits only: shares Pinterest search, vertical filters and photo decoding with environments. */
+/** Dos búsquedas cortas en inglés para una persona real con los requisitos visibles obligatorios de la tarjeta. */
+async function personQueries(input: { target: import("@/lib/avatar-choice").AvatarTarget; userId: number; productId: number; key: string }, sex: string, deps: PinterestDeps): Promise<string[]> {
+  try {
+    const answer = await (deps.gateway ?? getGateway()).call({
+      tier: "small", stepKey: `${input.key}:consultas-persona`, userId: input.userId, productId: input.productId, rules: [], maxTokens: 300,
+      instructions: "Escribe 2 búsquedas de Pinterest en inglés, de 3 a 7 palabras cada una, para encontrar una foto real tipo selfie de iPhone de UNA persona con el sexo, la edad aproximada y TODOS los requisitos visibles obligatorios indicados (p. ej. «older Black woman selfie», «muslim man beard selfie»). Sin nacionalidad, sin ropa ni detalles de la escena y sin palabras de estudio o modelo.",
+      content: [textPart(JSON.stringify({ sex: input.target.group, sexWords: sex, age: input.target.age, requirements: input.target.hardRequirements }))],
+      schema: z.object({ queries: z.array(z.string().min(3).max(80)).min(1).max(3) }),
+    });
+    return answer.data?.queries.slice(0, 2) ?? [];
+  } catch {
+    return [];
+  }
+}
+
 export async function findRealAvatar(input: {
   target: import("@/lib/avatar-choice").AvatarTarget;
   countries: string[];
@@ -1569,15 +1584,22 @@ export async function findRealAvatar(input: {
   const search = deps.search ?? (await import("@/server/pinterest-searches")).searchPins;
   const fetchImage = deps.fetchImage ?? fetchBytes;
   const query = `${country} ${sex} ${input.target.age ?? 30}${input.target.style ? " " + input.target.style : ""}${input.target.hardRequirements?.length ? " " + input.target.hardRequirements.join("; ") : ""} selfie iphone candid portrait`;
-  const state = await search(query, { now: deps.now });
-  if (state.status !== "ready") throw new Error(`Pinterest avatar: ${state.status}; se reintentará la búsqueda real.`);
+  // Con requisitos de la tarjeta (p. ej. «mujer negra»), la consulta mezclada en español con la nota entera no daba
+  // ninguna foto válida (vídeo 26, 29/11/2026): se piden búsquedas cortas en inglés y se prueban en orden.
+  const queries = input.target.hardRequirements?.length ? [...await personQueries(input, sex, deps), query] : [query];
   const shown: Array<{ candidate: PinCandidate; jpeg: Buffer }> = [];
-  for (const candidate of phoneShapedFirst(state.candidates).slice(0, MAX_CANDIDATES)) {
-    try {
-      const jpeg = await makeThumbnail(await fetchImage(candidate.imageUrl), "image", STORED_SIDE);
-      if (input.excludedHashes?.includes(sha256(jpeg))) continue;
-      shown.push({ candidate, jpeg });
-    } catch { /* Try the next actual photograph. */ }
+  for (const q of queries) {
+    const state = await search(q, { now: deps.now });
+    if (state.status !== "ready") throw new Error(`Pinterest avatar: ${state.status}; se reintentará la búsqueda real.`);
+    for (const candidate of phoneShapedFirst(state.candidates).slice(0, MAX_CANDIDATES)) {
+      if (shown.length >= MAX_CANDIDATES || shown.some((s) => s.candidate.imageUrl === candidate.imageUrl)) continue;
+      try {
+        const jpeg = await makeThumbnail(await fetchImage(candidate.imageUrl), "image", STORED_SIDE);
+        if (input.excludedHashes?.includes(sha256(jpeg))) continue;
+        shown.push({ candidate, jpeg });
+      } catch { /* Try the next actual photograph. */ }
+    }
+    if (shown.length >= 6) break;
   }
   if (!shown.length) throw new Error("Pinterest no tiene retratos reales verticales válidos; no se inventan caras.");
   const answer = await (deps.gateway ?? getGateway()).call({
