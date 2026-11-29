@@ -140,7 +140,7 @@ export function musicPhraseIsSpeech(f: { pista?: string; confianza?: number | nu
 const RESCUE_MARGIN_S = 0.25;
 
 /** Cuántas veces se vuelve a doblar un trozo que quedó en el idioma original. */
-export const MAX_REPAIRS = 2;
+export const MAX_REPAIRS = 4;
 
 /** Una frase que oyó Whisper, con lo seguro que está de que es habla (`no_habla` = `no_speech_prob`). */
 export interface Phrase {
@@ -673,21 +673,28 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       checked = check.ok && check.comprobado === true;
       left = check.quedan ?? [];
       if (!checked || attempt >= MAX_REPAIRS) break;
-      const reason = "seguía en el idioma original";
+      let reason = "seguía en el idioma original";
       if (left.length === 0) {
         // Y que la traducción tenga sentido (lote 11, vídeo 64: «Okay. Best gift ever.» salió «Ähm, okay, ich werde das
         // Geschenk aller Zeiten»): Claude compara cada frase de diálogo con lo que se oye doblado en su sitio.
         const original = (row.raw as { frases?: Array<Phrase & { tipo?: string }> } | null)?.frases ?? [];
-        const wrong = await badTranslations(ctx, userId, target, original, (check as { frases?: Phrase[] }).frases ?? []);
+        const wrong = (await badTranslations(ctx, userId, target, original, (check as { frases?: Phrase[] }).frases ?? []))
+          .filter((w) => dialogue.some(([a, b]) => w.desde < b && a < w.hasta));
         if (!wrong.length) break;
-        // Una traducción mala no se vuelve a pedir: esa frase se queda con el audio original (orden del 29/11/2026:
-        // «si una frase es dudosa, mejor no doblarla»).
-        undubbed.push(...wrong);
-        dialogue = dialogue.filter(([a, b]) => !wrong.some((w) => w.desde < b && a < w.hasta));
-        if (!dialogue.length) break;
-        const remixed = await ctx.doblar(["mezclar", stems, voice, output, ...windowArgs()]);
-        if (!remixed.ok) break;
-        continue;
+        // Una traducción mala se pide UNA vez más (solo ese trozo); si vuelve a salir mal, esa frase se queda con el audio
+        // original (orden del 29/11/2026: «si una frase es dudosa, mejor no doblarla»).
+        const retried = (w: { desde: number; hasta: number }) => repairs.some((r) => r.motivo === "la traducción no tenía sentido" && r.desde < w.hasta && w.desde < r.hasta);
+        const giveUp = wrong.filter(retried);
+        if (giveUp.length) {
+          undubbed.push(...giveUp);
+          dialogue = dialogue.filter(([a, b]) => !giveUp.some((w) => w.desde < b && a < w.hasta));
+          if (!dialogue.length) break;
+          const remixed = await ctx.doblar(["mezclar", stems, voice, output, ...windowArgs()]);
+          if (!remixed.ok) break;
+          if (giveUp.length === wrong.length) continue;
+        }
+        left = wrong.filter((w) => !retried(w));
+        reason = "la traducción no tenía sentido";
       }
       const leak = left[0];
       const piece = await ctx.doblar(["tramo", stems, String(leak.desde), String(leak.hasta), path.join(ctx.dir, `tramo-${attempt}.mp4`), ...(ctx.referenceVideo ? ["--video", ctx.referenceVideo] : [])]);

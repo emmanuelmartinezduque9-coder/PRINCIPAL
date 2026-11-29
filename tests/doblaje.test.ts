@@ -441,16 +441,15 @@ describe("que no quede nada en el idioma original", () => {
     expect(dub.raw).toMatchObject({ comprobado: true, quedan: [], reparaciones: [{ desde: 11.5, hasta: 13.2 }] });
   });
 
-  it("si la traducción no tiene sentido, esa frase no se dobla: se queda el original, sin pedir otra (orden del 29/11/2026)", async () => {
+  it("si la traducción no tiene sentido, ese trozo se pide una vez más; si sigue mal, se queda el original (orden del 29/11/2026)", async () => {
     const video = await videoWithAudio({ dubDialogue: true });
     const bad = Buffer.from("MALA-TRADUCCION-INGLES");
     await getDb().update(schema.videoReferenceAudio).set({ data: bad, size: bad.length }).where(eq(schema.videoReferenceAudio.videoId, video.id));
     const { outcome, row } = await mount(video.id);
     expect(outcome).toBe("done");
-    expect(dubCalls()).toHaveLength(1); // solo el vídeo entero
-    expect(row.notes).toContain("Sin doblar (la traducción no quedaba bien; se queda el original): «Three, two, one»");
-    // Era la única frase: la edición va con el audio original intacto.
-    expect(row.notes).toContain(`audio:${bad.toString()}`);
+    // La segunda vez el trozo salió bien («Drei, zwei, eins»): el vídeo entero y el trozo.
+    expect(dubCalls()).toHaveLength(2);
+    expect(row.notes).toContain("Vuelto a doblar: «Three, two, one» (0.5–1.8 s, la traducción no tenía sentido)");
   });
 
   it("una vez al arrancar, los vídeos con un doblaje sin comprobar vuelven a montarse", async () => {
