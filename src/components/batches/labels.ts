@@ -65,6 +65,24 @@ export const ready = {
   },
 };
 
+/**
+ * La imagen está rechazada y no viene otra en camino: el dueño tiene ahí mismo «Volver a generar» (orden de
+ * Emmanuel, 29/11/2026: tras rechazarla, nunca un vídeo parado sin acción). No cuenta el paso del efecto, que es la
+ * segunda parte del mismo intento y lo pide el flujo solo.
+ */
+export function frameRegenerable(row: BatchRowJson): boolean {
+  const current = row.frame.current;
+  return (
+    row.ownerCanRedo &&
+    !row.redoPending &&
+    !frameLocked(row) &&
+    row.frame.approvedResultId === null &&
+    current?.status === "done" &&
+    current.rejectReason !== null &&
+    !/paso del efecto \(\d\)$/.test(current.rejectReason)
+  );
+}
+
 /** Con un clip apuntado o hecho, la imagen aprobada ya no cambia. */
 export function frameLocked(row: BatchRowJson): boolean {
   return row.clip.current !== null && row.clip.current.rejectReason === null && !CLIP_RELEASES_FRAME.includes(row.clip.current.status);

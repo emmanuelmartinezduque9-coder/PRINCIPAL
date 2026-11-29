@@ -443,7 +443,7 @@ describe("una corrección automática no gasta regeneraciones", () => {
 });
 
 describe("paso del efecto del producto (foto «Funcionando»)", () => {
-  it("tras la imagen principal se pide sola la edición del efecto; si la comprobación falla se repite una vez y no más", async () => {
+  it("tras la imagen principal se pide sola la edición del efecto, y esa edición se le enseña al dueño sin repetirla sola", async () => {
     const { afterFrameDone, EFFECT_PROMPT_START } = await import("@/server/videos/efecto");
     const { vi } = await import("vitest");
     const working = (await addProductPhoto(ana, producto.id, Buffer.concat([jpeg, Buffer.from("efecto")]), "funcionamiento")).id;
@@ -468,7 +468,6 @@ describe("paso del efecto del producto (foto «Funcionando»)", () => {
         }
       }
     };
-    const verdicts = (matches: boolean) => createGateway({ client: fakeMessages([{ text: JSON.stringify({ matches, reason: "forma" }) }]).client });
 
     // 1. La imagen principal: al terminar, pasa sola al paso del efecto (sin gastar una regeneración).
     const main = await requestGeneration(ana, v.id, "frame", { expectedCredits: 999 }, deps);
@@ -490,23 +489,12 @@ describe("paso del efecto del producto (foto «Funcionando»)", () => {
     await finish();
     await finalizeGeneration(effect1.generationId, deps);
 
-    // 3. La comprobación dice que no tiene la forma: se repite una vez, desde la misma imagen principal.
-    await afterFrameDone(effect1.generationId, { gateway: verdicts(false) });
+    // 3. El resultado del paso del efecto se le enseña al dueño tal cual: sin comprobación ni repetición sola
+    // (orden de Emmanuel, 29/11/2026: una imagen por intento y siempre la ve él).
+    await afterFrameDone(effect1.generationId);
     const [e1After] = await getDb().select().from(schema.generations).where(eq(schema.generations.id, effect1.generationId));
-    expect(e1After.rejectReason).toBe("Corrección automática: paso del efecto (2)");
-    const effect2 = await requestGeneration(ana, v.id, "frame", { expectedCredits: 999 }, deps);
-    const [e2] = await getDb().select().from(schema.generations).where(eq(schema.generations.id, effect2.generationId));
-    const req2 = e2.request as { prompt: string; medias: Array<{ value: string }> };
-    expect(req2.medias[0].value).toBe(req1.medias[0].value);
-    expect(req2.prompt).toContain("The previous attempt kept the old shape");
-    await submitGeneration(effect2.generationId, deps);
-    await finish();
-    await finalizeGeneration(effect2.generationId, deps);
-
-    // 4. Segundo intento: aunque falle, no se repite más; la candidata queda para el dueño.
-    await afterFrameDone(effect2.generationId, { gateway: verdicts(false) });
-    const [e2After] = await getDb().select().from(schema.generations).where(eq(schema.generations.id, effect2.generationId));
-    expect(e2After.rejectReason).toBeNull();
+    expect(e1After.rejectReason).toBeNull();
+    expect(await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, v.id))).toHaveLength(2);
     vi.unstubAllGlobals();
   });
 });

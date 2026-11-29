@@ -2,13 +2,13 @@
 
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { RotateCcw } from "lucide-react";
+import { Loader2, RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { RejectDialog } from "@/components/videos/reject-dialog";
 import { api } from "@/lib/api";
-import type { BatchRowJson } from "./labels";
+import { frameRegenerable, type BatchRowJson } from "./labels";
 
 type RedoKind = "frame" | "clip";
 const LABEL: Record<RedoKind, string> = { frame: "Rehacer imagen", clip: "Rehacer vídeo" };
@@ -67,5 +67,41 @@ export function OwnerRedo({ batchId, row }: { batchId: number; row: BatchRowJson
         />
       ))}
     </>
+  );
+}
+
+/**
+ * «Volver a generar» a la vista en cuanto el dueño rechaza la imagen (orden de Emmanuel, 29/11/2026): un clic, un
+ * intento nuevo con el motivo con el que la rechazó, sin límite de rondas. Antes, al rechazar no salía nada y el vídeo
+ * se quedaba parado.
+ */
+export function RegenerateFrame({ batchId, row, className }: { batchId: number; row: BatchRowJson; className?: string }) {
+  const [pending, setPending] = useState(false);
+  const client = useQueryClient();
+  if (!frameRegenerable(row)) return null;
+  async function regenerate() {
+    setPending(true);
+    try {
+      await api(`/api/lotes/${batchId}/videos/${row.id}/rehacer`, { method: "POST", body: JSON.stringify({ kind: "frame", reason: "" }) });
+      await client.invalidateQueries({ queryKey: ["batch", batchId] });
+    } catch (error) {
+      toast.error(error instanceof Error ? error.message : "No se pudo volver a generar.");
+    } finally {
+      setPending(false);
+    }
+  }
+  return (
+    <Button
+      variant="default"
+      className={className ?? "h-8 gap-1.5 px-2.5 text-sm"}
+      disabled={pending}
+      onClick={(event) => {
+        event.stopPropagation();
+        void regenerate();
+      }}
+    >
+      {pending ? <Loader2 className="animate-spin" aria-hidden /> : <RotateCcw aria-hidden />}
+      Volver a generar
+    </Button>
   );
 }

@@ -1,5 +1,5 @@
 "use client";
-import { OwnerRedo } from "./owner-redo";
+import { OwnerRedo, RegenerateFrame } from "./owner-redo";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ImageOff, Loader2, SearchX, ThumbsUp } from "lucide-react";
@@ -100,6 +100,7 @@ function ReviewItem({
           )}
         </div>
         {rejected ? <p className="text-sm text-muted-foreground">{current.rejectReason}</p> : null}
+        <RegenerateFrame batchId={batchId} row={row} className="mt-auto h-9 w-fit gap-2 px-3" />
         {canAct ? (
           <RejectDialog
             label="Rechazar"
