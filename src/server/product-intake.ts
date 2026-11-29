@@ -1,3 +1,4 @@
+import { downloadJsonFromMac, UrlDownloadPending } from "@/server/url-download";
 import dns from "node:dns/promises";
 import fs from "node:fs/promises";
 import net from "node:net";
@@ -143,7 +144,7 @@ export function isPrivateAddress(address: string): boolean {
  * nunca a una dirección privada, sin seguir redirecciones a ciegas, con tope de tiempo y tamaño.
  * `null` si no se pudo.
  */
-async function fetchPublic(target: string, maxBytes: number, deps: IntakeDeps, redirects = 3): Promise<{ bytes: Buffer; type: string } | null> {
+export async function fetchPublic(target: string, maxBytes: number, deps: IntakeDeps, redirects = 3, attempt = 0): Promise<{ bytes: Buffer; type: string } | null> {
   if (deps.fetchPublic) return deps.fetchPublic(target, maxBytes);
   let url: URL;
   try {
@@ -164,6 +165,16 @@ async function fetchPublic(target: string, maxBytes: number, deps: IntakeDeps, r
       const next = response.headers.get("location");
       return next && redirects > 0 ? fetchPublic(new URL(next, url).href, maxBytes, deps, redirects - 1) : null;
     }
+    if (response.status === 429 || response.status === 403) {
+      if (attempt < 2) {
+        await new Promise((resolve) => setTimeout(resolve, 500 * 2 ** attempt));
+        return fetchPublic(target, maxBytes, deps, redirects, attempt + 1);
+      }
+      if (deps.ownerId && /\/products(?:\/[^/]+)?\.json$/.test(url.pathname)) {
+        const bytes = await (deps.downloadJsonFromMac ?? downloadJsonFromMac)(target, deps.ownerId);
+        return bytes ? { bytes, type: "application/json" } : null;
+      }
+    }
     if (!response.ok || !response.body) return null;
     const chunks: Buffer[] = [];
     let size = 0;
@@ -173,7 +184,8 @@ async function fetchPublic(target: string, maxBytes: number, deps: IntakeDeps, r
       chunks.push(Buffer.from(chunk));
     }
     return { bytes: Buffer.concat(chunks), type: response.headers.get("content-type") ?? "" };
-  } catch {
+  } catch (error) {
+    if (error instanceof UrlDownloadPending) throw error;
     return null;
   }
 }
@@ -209,6 +221,8 @@ function decodeEntities(text: string): string {
 // ───────────────────────── Crear ─────────────────────────
 
 export interface IntakeDeps {
+  ownerId?: number;
+  downloadJsonFromMac?: typeof downloadJsonFromMac;
   gateway?: LlmGateway;
   higgsfield?: HiggsfieldPort;
   store?: ObjectStore | null;
@@ -336,9 +350,13 @@ export async function advanceIntake(intakeId: number, deps: IntakeDeps = {}): Pr
       await save(row.id, { status: "fallido", message: "La cuenta que pidió el alta está desactivada." }, nowOf(deps));
       return;
     }
+    deps = { ...deps, ownerId: owner.id };
     if (row.status === "trayendo") row = await stepFetch(row, deps);
     if (row.status === "analizando") row = await stepAnalyze(row, owner, deps);
     if (row.status === "mockup" || row.mockupStatus === "enviado") row = await stepMockup(row, owner, deps);
+  } catch (error) {
+    if (!(error instanceof UrlDownloadPending)) throw error;
+    await save(row.id, { message: "Esperando a tu Mac para traer las fotos de la tienda…" }, nowOf(deps));
   } finally {
     await getDb().update(intakes).set({ leaseUntil: null }).where(eq(intakes.id, intakeId));
   }
@@ -463,6 +481,7 @@ const intakeSchema = z.object({
   anguloActual: z.string(),
   emoji: z.string(),
   marca: z.object({ nombre: z.string(), porQue: z.string(), alternativas: z.array(z.string()) }),
+  fotosTienda: z.array(z.object({ numero: z.number().int(), role: z.enum(["articulo", "embalaje", "otro"]) })).optional(),
   referencia: z.object({ tipo: z.enum(["fotograma", "foto_tienda", "foto_subida", "miniatura", "ninguna"]), numero: z.number().int() }),
   promptMockup: z.string(),
   /**
@@ -496,6 +515,7 @@ interface ShopProduct {
   text: string;
   price: string | null;
   image: string | null;
+  images: string[];
   url: string;
 }
 
@@ -563,12 +583,11 @@ async function gatherInputs(row: Intake, owner: AuthUser, deps: IntakeDeps): Pro
     const shopify = await shopifyProducts(link, deps);
     if (shopify.length > 0) {
       inputs.shop.products = shopify;
-      for (const product of shopify) {
+      for (const url of shopify[0].images) {
         if (inputs.shop.images.length >= SHOP_IMAGES) break;
-        if (!product.image) continue;
-        const image = await fetchPublic(product.image, MAX_IMAGE_BYTES, deps);
+        const image = await fetchPublic(url, MAX_IMAGE_BYTES, deps);
         const mime = image ? imageMimeOf(image.bytes.subarray(0, 16)) : null;
-        if (image && (mime === "image/jpeg" || mime === "image/png" || mime === "image/webp")) inputs.shop.images.push({ url: product.image, bytes: image.bytes, mime });
+        if (image && (mime === "image/jpeg" || mime === "image/png" || mime === "image/webp")) inputs.shop.images.push({ url, bytes: image.bytes, mime });
       }
       break;
     }
@@ -597,10 +616,14 @@ export async function shopifyProducts(link: string, deps: IntakeDeps): Promise<S
   } catch {
     return [];
   }
-  const response = await fetchPublic(`${origin}/products.json?limit=8`, MAX_SHOP_PAGE_BYTES, deps);
+  const handle = new URL(link).pathname.match(/\/products\/([^/]+)/)?.[1]?.replace(/\.json$/, "");
+  const response = (handle ? await fetchPublic(`${origin}/products/${handle}.json`, MAX_SHOP_PAGE_BYTES, deps) : null)
+    ?? await fetchPublic(`${origin}/products.json?limit=8`, MAX_SHOP_PAGE_BYTES, deps);
   if (!response) return [];
+
   try {
-    const json = JSON.parse(response.bytes.toString("utf8")) as { products?: Array<Record<string, unknown>> };
+    const json = JSON.parse(response.bytes.toString("utf8")) as { product?: Record<string, unknown>; products?: Array<Record<string, unknown>> };
+    if (json.product) json.products = [json.product];
     if (!Array.isArray(json.products)) return [];
     return json.products.slice(0, 8).map((p) => {
       const images = Array.isArray(p.images) ? (p.images as Array<{ src?: unknown }>) : [];
@@ -610,6 +633,7 @@ export async function shopifyProducts(link: string, deps: IntakeDeps): Promise<S
         type: typeof p.product_type === "string" ? p.product_type.slice(0, 100) : "",
         text: typeof p.body_html === "string" ? p.body_html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 400) : "",
         price: typeof variants[0]?.price === "string" ? variants[0].price : null,
+        images: images.flatMap((i) => typeof i.src === "string" ? [new URL(i.src, origin).href] : []),
         image: typeof images[0]?.src === "string" ? (images[0].src as string) : null,
         url: typeof p.handle === "string" ? `${origin}/products/${p.handle}` : origin,
       };
@@ -631,6 +655,7 @@ function intakeInstructions(row: Intake, language: string, brands: string[]): st
     `El enlace es ${kindText[row.kind as IntakeKind]}. Mercado: ${COUNTRY_NAME[row.country] ?? row.country} (idioma ${LANGUAGE_NAME[language] ?? language}).`,
     "Aplica las reglas «Alta de producto desde un enlace» y «Nombres de marca». Usa la búsqueda en internet para identificar el artículo concreto y comprobar datos; mira primero el propio enlace con web_fetch.",
     `Marcas que Emmanuel ya usa (no repitas sus raíces salvo que sea la misma familia): ${brands.join(", ") || "ninguna"}.`,
+    "En `fotosTienda` clasifica cada foto numerada de la tienda: `numero` y `role` (`articulo` si muestra el producto limpio, `embalaje` si muestra la caja, `otro` para anuncios, personas o imágenes ajenas). Elige como referencia la foto de artículo más limpia.",
     "Campos: `producto` (qué es, en español, corto), `queHace` (una frase sencilla en español), `mecanismo`, `nicho`, `audiencia` (quién compra y quién usa), `anguloActual` (con qué motivo se vende en la fuente), `emoji` (uno), `marca` (la mejor opción y dos alternativas, en el idioma del mercado, con el porqué en español), `referencia` (la imagen numerada donde mejor se ve el producto entero y limpio para el mockup: `fotograma`, `foto_tienda`, `foto_subida` o `miniatura` con su número empezando en 1, o `ninguna`; mejor una foto limpia de la tienda que un fotograma), `promptMockup` (en inglés, según la regla), `fuentes` (direcciones que de verdad consultaste y qué sacaste de cada una).",
     `Texto impreso en el producto (regla de Emmanuel del 24/11/2026): si el producto lleva texto impreso, bordado o grabado en un idioma que no es el del mercado (${LANGUAGE_NAME[language] ?? language}), adáptalo SIEMPRE, sin preguntar: tradúcelo a un ${LANGUAGE_NAME[language] ?? language} natural y del estilo de la prenda, no palabra por palabra (p. ej. «Child of God / John 1:12» → «Kind Gottes / Johannes 1,12», con las citas como se escriben en ese país). Ponlo en \`textoImpreso\` (original → adaptado) y en \`promptMockup\` pide ese texto ya adaptado, escrito exactamente, con la misma tipografía, tamaño, color y colocación. Los logotipos y nombres de marca no se traducen. Sin texto, \`textoImpreso\` vacío.`,
     `Recursos de la marca (se generan solos después): \`ideaMarca\` = en inglés, la ilustración del emblema circular de la marca y su paleta, con carácter y relacionada con el producto o su mundo (p. ej. «A filled dark midnight-blue hood silhouette frames a warm gold cross and a restrained ivory halo; midnight blue, warm gold and cream»); \`descriptorCaja\` = qué es el producto en 3–6 palabras en ${LANGUAGE_NAME[language] ?? language}, para imprimir en la caja (p. ej. «Hoodie mit integrierter Gesichtsmaske»), sin promesas.`,
@@ -649,10 +674,10 @@ async function stepAnalyze(row: Intake, owner: AuthUser, deps: IntakeDeps): Prom
   }
   const ctx = { jobName: INTAKE_JOB, userId: owner.id, productId: product.id };
   let answer: { data: IntakeAnswer; webSources: string[]; costMicros: number; inputs: { frames: number; shop: number; shopUrls: string[] } };
-  let inputs: Inputs | null = null;
+  const inputs = await gatherInputs(row, owner, deps);
   try {
     answer = await runStep(ctx, `${INTAKE_JOB}:${row.id}:ficha`, async () => {
-      inputs = await gatherInputs(row, owner, deps);
+
       const brands = (await allProductNames()).filter((n) => n !== PLACEHOLDER_NAME);
       const content: LlmContent = [textPart(`Enlace: ${row.url}`)];
       if (inputs.frames.length > 0) {
@@ -711,11 +736,31 @@ async function stepAnalyze(row: Intake, owner: AuthUser, deps: IntakeDeps): Prom
 
   if (!data.identificado) {
     await setProductFacts(product.id, { name: "Producto sin identificar", summary: "No se pudo identificar el producto del enlace." });
-    return save(row.id, { status: "fallido", result, message: "No se ha podido identificar el producto. Pulsa «Volver a analizar» para intentarlo otra vez." }, now);
+    return save(row.id, { status: "fallido", result, message: inputs.shop.images.length === 0 && inputs.uploaded.length === 0 && inputs.frames.length === 0 ? "Sube una foto del producto" : "No se ha podido identificar el producto. Pulsa «Volver a analizar» para intentarlo otra vez." }, now);
   }
 
-  // La imagen de referencia del mockup se guarda como foto del producto (papel «Otra»).
-  result.referenciaFotoId = await saveReference(owner, product.id, row, data, deps);
+  // Las fuentes descubiertas por el análisis también pueden ser fichas de Shopify.
+  const productLinks = data.fuentes.map((f) => f.url).filter((url) => /\/products\/[^/]+/.test(url));
+  if (inputs.shop.images.length === 0 && inputs.uploaded.length === 0 && productLinks.length) {
+    const discovered = await gatherInputs({ ...row, kind: "web", url: productLinks[0] }, owner, deps);
+    inputs.shop = discovered.shop;
+  }
+  const savedShop: Array<number | null> = [];
+  let firstArticle: number | null = null;
+  // Con fotos subidas por el dueño no se guardan las de la tienda: no se duplican (las suyas mandan).
+  for (const [index, image] of (inputs.uploaded.length ? [] : inputs.shop.images).entries()) {
+    const jpeg = await makeThumbnail(image.bytes, "image", 2048);
+    const role = data.fotosTienda?.find((p) => p.numero === index + 1)?.role ?? (/(?:packaging|verpackung|embalaje|box)[_\-./]/i.test(image.url) ? "embalaje" : "articulo");
+    if (role === "otro") { savedShop.push(null); continue; }
+    const id = (await addProductPhoto(owner, product.id, jpeg, role)).id;
+    savedShop.push(role === "articulo" ? id : null);
+    if (role === "articulo") firstArticle ??= id;
+  }
+  // La referencia elegida por el análisis tiene prioridad entre las fotos disponibles.
+  result.referenciaFotoId = data.referencia.tipo === "foto_tienda"
+    ? savedShop[data.referencia.numero - 1] ?? firstArticle ?? null
+    : await saveReference(owner, product.id, row, data, deps);
+  result.referenciaFotoId ??= firstArticle;
 
   await setProductFacts(product.id, {
     name: data.marca.nombre || PLACEHOLDER_NAME,
@@ -727,7 +772,7 @@ async function stepAnalyze(row: Intake, owner: AuthUser, deps: IntakeDeps): Prom
   });
   const next: Partial<typeof intakes.$inferInsert> = result.referenciaFotoId
     ? { status: "mockup", message: "Generando el mockup sobre fondo gris…" }
-    : { status: "listo", mockupStatus: "omitido", mockupNote: "No había una imagen clara del producto para el mockup: sube una foto y pulsa «Generar mockup».", message: null };
+    : { status: "listo", mockupStatus: "omitido", mockupNote: null, message: "Sube una foto del producto" };
   return save(row.id, { ...next, result }, now);
 
   async function saveReference(user: AuthUser, productId: number, intake: Intake, answerData: IntakeAnswer, d: IntakeDeps): Promise<number | null> {
@@ -739,11 +784,11 @@ async function stepAnalyze(row: Intake, owner: AuthUser, deps: IntakeDeps): Prom
     if (ref.tipo === "foto_subida") return fresh.uploaded[ref.numero - 1]?.id ?? fresh.uploaded[0]?.id ?? null;
     if (ref.tipo === "fotograma") bytes = fresh.frames[ref.numero - 1]?.jpeg ?? fresh.frames[0]?.jpeg ?? null;
     else if (ref.tipo === "miniatura") bytes = fresh.thumbs[ref.numero - 1]?.bytes ?? null;
-    else if (ref.tipo === "foto_tienda") bytes = fresh.shop.images[ref.numero - 1]?.bytes ?? fresh.shop.images[0]?.bytes ?? null;
+    else if (ref.tipo === "foto_tienda") return null;
     if (!bytes) return null;
     try {
       const jpeg = await makeThumbnail(bytes, "image", 2048);
-      const photo = await addProductPhoto(user, productId, jpeg, "otro");
+      const photo = await addProductPhoto(user, productId, jpeg, "articulo");
       return photo.id;
     } catch (error) {
       console.warn(`[altas] No se pudo guardar la referencia del alta ${intake.id}:`, error instanceof Error ? error.message : error);

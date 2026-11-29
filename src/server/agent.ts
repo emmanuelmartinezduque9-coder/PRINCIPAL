@@ -1,3 +1,4 @@
+import { URL_TASK, claimUrlDownload, finishUrlDownload, type ClaimedUrlDownload } from "@/server/url-download";
 import { claimPhoneTask, appendPhoneChunk, finishPhoneTask, failPhoneTask, type ClaimedPhoneTask } from "@/server/phone-agent";
 import { appendMarketChunk, claimMarketTask, failMarketTask, finishMarketTask, MARKET_TASK, type ClaimedMarketData, type MarketResult } from "@/server/market-data";
 import { appendProfileChunk, claimProfileTask, failProfileTask, finishProfileTask, PROFILE_TASK, type ClaimedProfileFetch, type ProfileFetchResult } from "@/server/link-profiles";
@@ -83,7 +84,7 @@ export const MAX_LEASE_AGE_MS = 30 * 60_000;
  * productos (1.5.0); `pinterest` = buscar en Pinterest las referencias de una imagen cuando Pinterest
  * no deja a la nube (1.6.0). El montaje en el Mac (`montaje`, 1.3.x) se retiró el 23/11/2026: ahora monta la nube.
  */
-export const OPTIONAL_TASKS = ["enlace_medio", "perfil", "pinterest", "datos", "movil"] as const;
+export const OPTIONAL_TASKS = ["enlace_medio", "perfil", "pinterest", "datos", "movil", "url_json"] as const;
 export type OptionalTask = (typeof OPTIONAL_TASKS)[number];
 /**
  * Lo más que espera una tarea en la cola desde que se pegó el enlace, con el Mac vivo: da para que
@@ -399,6 +400,7 @@ export type ClaimedTask =
   /** `perfil`: leer el perfil de una cuenta (Instagram con Brave, TikTok con yt-dlp) y entregarlo en JSON. */
   | ClaimedProfileFetch
   /** `datos`: datos de mercado reales (Amazon, anuncios de Meta, TikTok, YouTube) de unas consultas. */
+  | ClaimedUrlDownload
   | ClaimedMarketData
   /** `pinterest`: pedir una búsqueda de Pinterest desde el Mac y entregar la respuesta (JSON). */
   | ClaimedPinterestSearch
@@ -432,6 +434,7 @@ export async function claimTask(
     // Ni buscar en Pinterest (anterior a 1.6.0).
     options.can?.includes("pinterest") ? undefined : ne(agentTasks.kind, PINTEREST_TASK),
     // Ni datos de mercado (anterior a 1.7.0).
+    options.can?.includes("url_json") ? undefined : ne(agentTasks.kind, URL_TASK),
     options.can?.includes("datos") ? undefined : ne(agentTasks.kind, MARKET_TASK),
   );
   // Un reintento automático espera a su hora.
@@ -458,6 +461,11 @@ export async function claimTask(
     if (candidate.kind === MEDIA_FETCH_TASK) {
       const fetched = await claimMediaFetchTask(candidate.id, queued, leaseValues(agentId, now));
       if (fetched) return fetched;
+      continue;
+    }
+    if (candidate.kind === URL_TASK) {
+      const task = await claimUrlDownload(candidate.id, queued, leaseValues(agentId, now));
+      if (task) return task;
       continue;
     }
     if (candidate.kind === MARKET_TASK) {
@@ -619,6 +627,7 @@ export async function finishTask(agentId: number, taskId: number, result: TaskRe
   // Una llamada a Claude se cierra (y se guarda) en `claude-mac`.
   if (found.kind === "phone_publish") return finishPhoneTask(agentId, taskId, result, now);
   if (found.kind === CLAUDE_CODE_TASK) return finishClaudeCodeTask(agentId, taskId, result as ClaudeCodeResult, now);
+  if (found.kind === URL_TASK) return finishUrlDownload(agentId, taskId, result, now);
   if (!("totalBytes" in result) && result.ok) throw new HttpError(400, "Resultado no válido.");
   // Un vídeo de enlace para el montaje se cierra (y se guarda) en `link-media`.
   if (found.kind === MEDIA_FETCH_TASK) return finishMediaFetchTask(agentId, taskId, result as MediaFetchResult, { now: () => now });

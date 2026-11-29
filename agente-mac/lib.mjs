@@ -1,3 +1,4 @@
+import { downloadShopJson } from "./url-json.mjs";
 import { publishPhone } from "./telefonos.mjs";
 // Agente del Mac de PRINCIPAL: la parte que se puede probar sin red ni yt-dlp.
 // Sin dependencias: solo Node 22 o más. Todo lo que toca el mundo (red, procesos, disco, reloj)
@@ -613,6 +614,14 @@ export async function runOnce(config, deps) {
     log("La web ha retirado esta tarea; se deja.");
     return "failed";
   };
+
+  if (task.kind === "url_json") {
+    try {
+      const body = await downloadShopJson(task.url);
+      await finish({ ok: true, resultado: body });
+      return "done";
+    } catch (error) { return giveUp(error.message); }
+  }
 
   // Una canción trae el audio (MP3); un perfil, sus datos (JSON); lo demás (`referencia`, `enlace_medio`), el vídeo.
   const song = task.kind === "cancion";
