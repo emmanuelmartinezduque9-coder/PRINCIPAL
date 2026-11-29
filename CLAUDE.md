@@ -45,7 +45,10 @@ Emmanuel no lee análisis ni avisos: para eso están las reglas del motor (`regl
    saldo o se pasa del tope, Higgsfield sin conectar, un fallo que no se repite solo porque cuesta)
    y sigue solo en cuanto responde. Nunca preguntas por preguntar ni riesgos.
 6. La única parada rutinaria es mirar la imagen (regla 2 del motor: «tras la aprobación visual,
-   clips y ediciones sin otra ronda»); un rechazo se regenera solo dentro de sus rondas.
+   clips y ediciones sin otra ronda»). **Rechazar es corregir** (orden de Emmanuel, 29/11/2026; sustituye a «un
+   rechazo se regenera solo dentro de sus rondas»): cada imagen o clip se genera una vez y se le enseña; si la
+   rechaza, escribe la corrección en la caja «¿Qué corrijo?» y sale un solo intento nuevo con esa corrección. Nada
+   se regenera a sus espaldas tras un rechazo suyo, y los demás vídeos del lote siguen hasta el final.
 
 Las pruebas `tests/flujo-automatico.test.ts` fijan estas reglas: si una cambia, falla.
 
