@@ -197,12 +197,13 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
   const busy = places.some((p) => p.frames.concat(p.clips, p.upscales).some((g) => ["intent", "submitting", "submitted", "unknown"].includes(g.status)));
 
   // 3. Imagen inicial única (salvo compatibilidad): se pide sola y espera la aprobación visual.
-  for (const place of places) {
+  // Una sola imagen por vídeo: la del primer sitio o toma.
+  for (const place of places.slice(0, 1)) {
     const frame = frameStageOf(place.video, place.frames);
     if (frame === "need") return busy ? undefined : requestAuto(user, video, kindAt("frame", place.index), deps);
     if (frame === "failed" || frame === "maxed") return stop(video.id, frameStopReason(frame, place.frames));
   }
-  if (places.some((place) => frameStageOf(place.video, place.frames) !== "approved")) return;
+  if (frameStageOf(places[0].video, places[0].frames) !== "approved") return;
 
   // 4. Clips por entorno, en cuanto el frame está aprobado.
   for (const place of places) {

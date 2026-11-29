@@ -161,3 +161,18 @@ describe("Imagen con aspecto de iPhone 17 Pro Max (29/11/2026)", () => {
     expect(PHONE_LOOK).toMatch(/no yellow/);
   });
 });
+
+describe("Desde cero: UNA sola imagen por vídeo (orden de Emmanuel, 29/11/2026)", () => {
+  it("todas las tomas cuelgan de la imagen de apertura aprobada; ninguna tiene imagen propia", async () => {
+    const { shotVideo } = await import("@/server/videos/desde-cero");
+    const video = { id: 1, kind: "desde_cero", approvedFrameResultId: 77, approvedClipResultId: null, tramoApprovals: { "frame:2": 99 } } as unknown as Parameters<typeof shotVideo>[0];
+    const shots = normalizeShots([shot(0), shot(3), shot(6)].map((s) => ({ ...s, ownerEnvironment: false })), 9_000);
+    expect([0, 1, 2].map((i) => shotVideo(video, shots, i).approvedFrameResultId)).toEqual([77, 77, 77]);
+  });
+
+  it("el desglose escribe un solo prompt de imagen y describe las demás tomas en su clip", () => {
+    const text = desdeCeroInstructions(briefOf(baseVideo), MARKETS.DE);
+    expect(text).toContain("SOLO en la primera toma");
+    expect(text).toContain("NO tienen imagen propia");
+  });
+});

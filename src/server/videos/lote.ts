@@ -242,7 +242,8 @@ function retryable(list: readonly Generation[]): boolean {
 }
 
 const partFrameStage = (row: Row, batch: Batch) => stageOf(row.frames, row.video.approvedFrameResultId !== null, retryAfterOf(batch));
-const frameStage = (row: Row, batch: Batch): Stage => worstStage(partsOf(row).map((part) => partFrameStage(part, batch)));
+// Una sola imagen por vídeo (también «Desde cero»): la de la fila del vídeo.
+const frameStage = (row: Row, batch: Batch): Stage => partFrameStage(row, batch);
 
 /** Intentos de Topaz por clip antes de montar con el de 480p (con aviso). */
 export const MAX_UPSCALE_ATTEMPTS = 3;
@@ -815,7 +816,7 @@ async function quoteRows(user: AuthUser, rows: Row[], deps: GenDeps): Promise<Ba
           const seconds = shotClipSeconds(part.video.segmentDurationMs ?? 4_000);
           clips += (await estimateClipCredits(user, { ...row.video, clipModel: SEEDANCE, segmentDurationMs: seconds * 1000 }, deps)) + upscaleEstimate(seconds);
         }
-        return { videoId: row.video.id, frame: frame.credits * row.parts.length, clip: clips, error: null };
+        return { videoId: row.video.id, frame: frame.credits, clip: clips, error: null };
       }
       // El clip y su subida a 1080p con Topaz (que Higgsfield no presupuesta: va la previsión).
       const clipOnly = await estimateClipCredits(user, row.video, deps);
@@ -1369,7 +1370,8 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
   let skipped = false;
   for (const row of rows) {
     for (const part of partsOf(row)) {
-      const frame = partFrameStage(part, batch);
+      // Las tomas siguientes de «Desde cero» no tienen imagen propia: cuelgan de la de apertura.
+      const frame = (part.tramo ?? 0) > 0 ? partFrameStage(row, batch) : partFrameStage(part, batch);
       if (await skipFor(part, "frame", frame)) skipped = true;
       else if (frame === "approved" && (await skipFor(part, "clip", partClipStage(part, batch)))) skipped = true;
       if (skipped) break;
@@ -1414,7 +1416,8 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
         if (slots <= 0) return;
         if (row.video.ownerRedo) break;
         const wants = (s: Stage, list: Generation[]) => s === "need" || (s === "failed" && retryable(list));
-        if (kind === "frame" && (!wants(partFrameStage(part, batch), part.frames) || waitingAnalysis.has(row.video.id))) continue;
+        // Una sola imagen por vídeo: en «Desde cero» solo la primera toma la pide.
+        if (kind === "frame" && ((part.tramo ?? 0) > 0 || !wants(partFrameStage(part, batch), part.frames) || waitingAnalysis.has(row.video.id))) continue;
         if (kind === "clip" && (frameStage(row, batch) !== "approved" || !wants(partClipStage(part, batch), part.clips))) continue;
         if (kind === "upscale" && partUpscaleStage(part, batch) !== "need") continue;
         if (all(row).some((g) => BUSY_GENERATION.includes(g.status))) break;
@@ -1440,7 +1443,7 @@ export async function approveAllFrames(user: AuthUser, batchId: number): Promise
   const batch = await ownBatch(user, batchId);
   const rows = await rowsOf(user, batch);
   let approved = 0;
-  for (const part of rows.flatMap(partsOf)) {
+  for (const part of rows) {
     const row = part;
     if (partFrameStage(row, batch) !== "done") continue;
     const last = row.frames.at(-1)!;
@@ -1452,7 +1455,7 @@ export async function approveAllFrames(user: AuthUser, batchId: number): Promise
       .limit(1);
     if (!result) continue;
     try {
-      await approveFrame(user, row.video.id, result.id, tramoKind("frame", row.tramo ?? 0));
+      await approveFrame(user, row.video.id, result.id, "frame");
       approved += 1;
     } catch (error) {
       if (!(error instanceof HttpError)) throw error;

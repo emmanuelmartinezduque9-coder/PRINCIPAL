@@ -266,11 +266,10 @@ const noClipOf = (kind: GenerationKind, frameKind: GenerationKind = "frame"): Ge
 /** El clip que sale de una imagen (`frame:2` → `clip:2`). */
 const clipKindOf = (frameKind: GenerationKind): GenerationKind => frameKind.replace(/^frame/, "clip") as GenerationKind;
 
-/** Solo «Desde cero» lleva una imagen por toma (`frame:N`); los demás, una sola. */
+/** Una sola imagen por vídeo en todos los tipos (también «Desde cero» desde el 29/11/2026). */
 async function requireKindFor(videoId: number, kind: GenerationKind): Promise<void> {
-  if (kind === "frame") return;
-  const [video] = await getDb().select({ kind: schema.videos.kind }).from(schema.videos).where(eq(schema.videos.id, videoId));
-  if (video?.kind !== "desde_cero") throw new HttpError(409, "Este vídeo lleva una sola imagen");
+  void videoId;
+  if (kind !== "frame") throw new HttpError(409, "Este vídeo lleva una sola imagen");
 }
 
 export async function approveFrame(user: AuthUser, videoId: number, resultId: number, kind: GenerationKind = "frame"): Promise<void> {

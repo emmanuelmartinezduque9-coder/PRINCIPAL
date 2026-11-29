@@ -138,22 +138,10 @@ export interface PlaceFrameView {
 
 /** Las aperturas de los sitios extra de un vídeo, para la pantalla (vacío con un solo sitio). */
 export async function placeFrameViews(video: Video, viewerId: number): Promise<PlaceFrameView[]> {
-  // Solo «Desde cero» enseña varias imágenes: la de cada toma (la primera es la de siempre).
-  if (video.kind !== "desde_cero") return [];
-  const result = await latestResult(video.id);
-  const shots = shotsOf(result, video.segmentDurationMs);
-  if (!shots || shots.length < 2) return [];
-  const { generationView } = await import("@/server/videos/generations");
-  const { shotVideo } = await import("@/server/videos/desde-cero");
-  return Promise.all(
-    shots.slice(1).map(async (shot, i) => ({
-      tramo: i + 1,
-      place: shot.description ?? shot.place,
-      startMs: Math.round(shot.startS * 1000),
-      referenceFrameIndex: 0,
-      frame: await generationView(shotVideo(video, shots, i + 1), tramoKind("frame", i + 1), viewerId),
-    })),
-  );
+  // Una sola imagen por vídeo en todos los tipos (también «Desde cero» desde el 29/11/2026).
+  void video;
+  void viewerId;
+  return [];
 }
 
 /** El sitio pedido por la pantalla (`tramo` del cuerpo): 0 si no viene, `NaN` si no vale. */

@@ -54,3 +54,10 @@ Código: `src/server/videos/desde-cero.ts`, `src/server/videos/tomas.ts`; prueba
 - **Imágenes con aspecto de iPhone 17 Pro Max** para todos los tipos (`PHONE_LOOK` en `pinterest.ts`): balance de blancos
   neutro, colores vivos y fieles, HDR limpio, nítida, sin dominante amarilla ni piel de plástico; y el sitio ES el de la
   foto de Pinterest (`PLACE_IS_REFERENCE`), no una versión inventada.
+
+## Una sola imagen por vídeo (Emmanuel, 29/11/2026)
+
+«Desde cero» también genera UNA sola imagen, la de apertura (`frame`, una por intento), como los demás tipos (regla 4).
+Ya no hay `frame:N`. Cada toma sigue teniendo su clip de Seedance y su Topaz (para respetar el ritmo de la referencia):
+la primera arranca de la imagen aprobada; las demás llevan esa imagen solo como referencia de caras, ropa y producto, su
+escena (sitio, acción, ropa) descrita en el prompt y las fotos reales de Pinterest de su sitio. Caso: vídeo 123 del lote 15.
