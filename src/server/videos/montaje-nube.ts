@@ -882,7 +882,9 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     const bytes = key ? null : await fs.readFile(output);
     const avisos = Array.isArray(result.avisos) ? result.avisos.filter((a): a is string => typeof a === "string") : [];
     const check = cleanSelfCheck({ ...(result.autocomprobacion as object), referencia: !!editRef?.breakdown });
-    if (check) check.avisos = [...new Set([...avisos, ...check.avisos])].slice(0, 20);
+    // Lo de «Desde cero» que pasa después del montador (de dónde salió cada voz) también queda apuntado.
+    const voiceNotes = notes.filter((note) => note.startsWith("Desde cero:"));
+    if (check) check.avisos = [...new Set([...avisos, ...check.avisos, ...voiceNotes])].slice(0, 20);
     const finished = await getDb().transaction(async (tx) => {
       const [row] = await tx
         .update(runs)
