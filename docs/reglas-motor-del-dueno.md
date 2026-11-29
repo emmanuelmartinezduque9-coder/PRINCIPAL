@@ -97,7 +97,7 @@ Añadidas tras los vídeos de prueba del 23/11 (EisWerk, vídeo 2): el paso «De
 * **Sin avisos.** Los riesgos del desglose son instrucciones internas que el motor aplica en los prompts. No se enseñan como avisos ni paran el flujo; como mucho, plegados en «Detalles técnicos».
 * **Una imagen por cada sitio distinto de la referencia** (cambiada el 24/11/2026; antes, una por vídeo). Como el motor de Codex: un frame por clip, y cada sitio es un clip. Con un solo sitio, una. Más candidatas solo si Emmanuel lo especifica en la tarjeta o en el lote. Ver el punto 13.
 * **Solo preguntas obligatorias.** El flujo se para únicamente con una pregunta concreta que solo él puede decidir (avatar obligatorio sin elegir, variante, canción, falta un archivo, no hay saldo o se pasa del presupuesto) y sigue solo en cuanto responde. Nunca preguntas por preguntar.
-* La aprobación visual de la imagen (punto 2) sigue siendo la única parada rutinaria; tras ella, clip y montaje van sin otra ronda. Un rechazo se regenera solo dentro de sus rondas.
+* La aprobación visual de la imagen (punto 2) sigue siendo la única parada rutinaria; tras ella, clip y montaje van sin otra ronda. Rechazar es corregir (orden de Emmanuel, 29/11/2026): tras un rechazo suyo nada se regenera solo; escribe la corrección y sale un único intento nuevo con ella.
 
 ## 11. Doblaje del diálogo por defecto (Emmanuel, 24/11/2026)
 
