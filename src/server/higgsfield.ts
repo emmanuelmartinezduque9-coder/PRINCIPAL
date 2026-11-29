@@ -136,7 +136,9 @@ export async function finishConnection(user: AuthUser, origin: string, query: UR
     return code ? `higgsfield=error&motivo=${code}` : "higgsfield=error";
   }
   try {
+    const before = (await credentialStatus(user.id, HIGGSFIELD_KIND)).meta.email;
     await completeAuth(user.id, origin, { code: query.get("code") ?? "", state: query.get("state") ?? "" });
+    await forgetUploadsIfAccountChanged(user.id, before);
     return "higgsfield=conectado";
   } catch (error) {
     if (error instanceof HiggsfieldOAuthError) return error.code ? `higgsfield=error&motivo=${error.code}` : "higgsfield=error";
@@ -150,8 +152,28 @@ export async function finishConnection(user: AuthUser, origin: string, query: UR
 }
 
 export async function disconnectHiggsfield(user: AuthUser): Promise<void> {
-  if (higgsfieldFakeMode()) return deleteCredential(user.id, HIGGSFIELD_KIND);
-  await disconnect(user.id);
+  if (higgsfieldFakeMode()) await deleteCredential(user.id, HIGGSFIELD_KIND);
+  else await disconnect(user.id);
+  // Lo próximo que se conecte puede ser otra cuenta: sus archivos se suben de nuevo.
+  await forgetUploads(user.id);
+}
+
+/**
+ * Olvida los archivos subidos al Higgsfield de esta persona (`higgsfield_media`): sus identificadores son de la cuenta
+ * que estaba conectada y no existen en otra. Se vuelven a subir solos al usarlos (`ensureMedia`); subir no gasta créditos.
+ */
+export async function forgetUploads(userId: number): Promise<void> {
+  await getDb().delete(schema.higgsfieldMedia).where(eq(schema.higgsfieldMedia.userId, userId));
+}
+
+/**
+ * Tras conectar (orden de Emmanuel, 29/11/2026: cambia de cuenta de Higgsfield al recargar créditos): si la cuenta es
+ * otra, o no se puede saber, se olvidan los archivos de la anterior. Solo se conservan con la misma dirección.
+ */
+export async function forgetUploadsIfAccountChanged(userId: number, beforeEmail: unknown): Promise<void> {
+  const after = (await credentialStatus(userId, HIGGSFIELD_KIND)).meta.email;
+  const same = typeof beforeEmail === "string" && typeof after === "string" && beforeEmail.toLowerCase() === after.toLowerCase();
+  if (!same) await forgetUploads(userId);
 }
 
 /**

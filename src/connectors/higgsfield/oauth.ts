@@ -433,12 +433,6 @@ export async function completeAuth(
   await withLock(userId, async (tx) => {
     const previous = await readCredential<StoredSecret>(userId, HIGGSFIELD_KIND, tx).catch(() => null);
     await saveTokens(tx, userId, result.tokens, pending.clientId, now);
-    // Otra cuenta de Higgsfield (orden de Emmanuel, 29/11/2026: cambia de cuenta al recargar créditos): los archivos
-    // subidos a la anterior no existen en la nueva, así que se olvidan y se suben otra vez al usarlos. Subir no gasta
-    // créditos. Solo se conservan si las dos direcciones se conocen y son la misma cuenta.
-    const before = (previous?.meta.email as string | undefined)?.toLowerCase() ?? null;
-    const after = emailFromIdToken(result.tokens.id_token)?.toLowerCase() ?? null;
-    if (!before || !after || before !== after) await forgetUploads(tx, userId);
     const old = previous?.secret.refreshToken;
     if (old && old !== result.tokens.refresh_token) {
       await revoke(f, metadata, old, "refresh_token", previous.secret.clientId);
@@ -545,12 +539,5 @@ export async function disconnect(userId: number, deps?: OAuthDeps): Promise<void
     }
     await deleteCredential(userId, HIGGSFIELD_KIND, tx);
     await tx.delete(schema.oauthPending).where(eq(schema.oauthPending.userId, userId));
-    // Lo próximo que se conecte puede ser otra cuenta: sus archivos se suben de nuevo.
-    await forgetUploads(tx, userId);
   });
-}
-
-/** Olvida los archivos subidos al Higgsfield de esta persona (`higgsfield_media`): son de la cuenta anterior. */
-async function forgetUploads(tx: Tx, userId: number): Promise<void> {
-  await tx.delete(schema.higgsfieldMedia).where(eq(schema.higgsfieldMedia.userId, userId));
 }
