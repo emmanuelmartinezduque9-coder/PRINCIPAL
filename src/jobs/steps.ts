@@ -1,6 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import crypto from "node:crypto";
-import { and, eq, gte, inArray, isNotNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, eq, gte, inArray, isNotNull, like, lt, ne, or, sql } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { getDb, schema } from "@/db/client";
 import { LlmCapReachedError } from "@/llm/gateway";
@@ -625,4 +625,10 @@ export async function listPausedJobs(user: AuthUser): Promise<PausedJob[]> {
   return rows
     .filter((row) => active.get(row.userId))
     .map(({ cause, ...job }) => ({ ...job, scope: cause === "global" || cause === "persona" || cause === "saldo" ? cause : null }));
+}
+
+/** Resultados guardados de los pasos terminados cuya clave empieza por `prefix` (solo lectura; para «Comprobación»). */
+export async function doneStepResults(prefix: string): Promise<Array<{ key: string; result: unknown }>> {
+  return getDb().select({ key: schema.jobSteps.key, result: schema.jobSteps.result }).from(schema.jobSteps)
+    .where(and(like(schema.jobSteps.key, `${prefix}%`), eq(schema.jobSteps.status, "done")));
 }
