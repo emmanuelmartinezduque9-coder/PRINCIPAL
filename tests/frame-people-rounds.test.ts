@@ -16,3 +16,11 @@ it("los rechazos de personas que quedaron de antes siguen contando como rondas g
   expect(stageOf(Array.from({ length: 1 + MAX_REGENERATIONS }, () => round), false, new Date(0))).toBe("maxed");
   expect(stageOf(Array.from({ length: 1 + MAX_REGENERATIONS }, () => ({ ...round, rejectReason: `${SYSTEM_REJECT_PREFIX}paso del efecto (1)` })), false, new Date(0))).toBe("need");
 });
+
+it("cualquier número de rechazos del dueño espera su corrección, incluso en rondas manuales", () => {
+  const round = { status: "done", rejectReason: "Cambiar la luz", intentAt: new Date(0), finishedAt: new Date(0) };
+  for (const count of [1, 3, 30, 100]) {
+    expect(stageOf(Array.from({ length: count }, () => round), false, new Date(0))).toBe("correction");
+    expect(stageOf([{ ...round, ownerOverride: true }], false, new Date(0))).toBe("correction");
+  }
+});

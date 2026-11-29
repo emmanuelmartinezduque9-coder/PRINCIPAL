@@ -15,8 +15,8 @@ import { GenerationNotice, Generating } from "./generation-status";
 import { AutoNotice } from "./auto-status";
 import { canRequestRound, RUNNING_STATUSES, secondsLabel, thumbUrl, type VideoJson, type VideoViewJson } from "./labels";
 import { onRadioKeyDown, radioTabIndex } from "./radio-keys";
-import { RejectDialog } from "./reject-dialog";
-import { NoRegenerationsLeft, RegenerationsLeft } from "./step-frame";
+import { CorrectionForm } from "./correction-form";
+import { NoRegenerationsLeft } from "./step-frame";
 import { useGenerationActions } from "./use-generation";
 import { ReportButton } from "@/components/mejoras/report-button";
 
@@ -226,7 +226,7 @@ export function StepClip({
 }) {
   const { video, clip, mine } = view;
   const current = clip.current;
-  const { approve, reject } = useGenerationActions(video.id, "clip");
+  const { approve, reject } = useGenerationActions(video.id, "clip", video.batchId);
   const result = current?.status === "done" ? current.results.find((r) => r.ok && r.url) : undefined;
   const reviewing = result !== undefined && current!.rejectReason === null;
   // Sin rondas posibles y nada que aprobar: «Has usado las 2 regeneraciones…».
@@ -257,9 +257,9 @@ export function StepClip({
           <AutoNotice view={view} step="clip" />
         )}
 
-        {reviewing && mine ? (
+        {result && mine ? (
           <div className="panel flex flex-col gap-3 p-5">
-            {approved ? null : (
+            {approved || !reviewing ? null : (
               <Button
                 className="h-11 gap-2"
                 disabled={approve.isPending}
@@ -271,8 +271,7 @@ export function StepClip({
                 Aprobar
               </Button>
             )}
-            <RejectDialog label="Rechazar" title="¿Por qué no vale?" pending={reject.isPending} onReject={(reason) => reject.mutateAsync(reason)} />
-            <RegenerationsLeft left={clip.regenerationsLeft} />
+            <CorrectionForm pending={reject.isPending || video.ownerRedo !== null} onSend={(reason) => reject.mutateAsync(reason)} />
           </div>
         ) : null}
 
@@ -290,7 +289,7 @@ export function StepClip({
         {view.hook ? <HookLength hook={view.hook} /> : null}
         {hookOnly || video.kind === "adaptacion_concepto" ? <Bodies bodies={view.bodies} /> : null}
 
-        {mine && closed && !canRequest ? <NoRegenerationsLeft what="clip" /> : null}
+        {mine && closed && !canRequest && !current?.rejectReason ? <NoRegenerationsLeft what="clip" /> : null}
         <ReportButton target={{ stage: "clip", videoId: video.id, generationId: current?.id ?? null }} className="self-start" />
       </aside>
     </div>

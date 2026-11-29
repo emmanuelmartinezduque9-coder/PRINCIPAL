@@ -662,8 +662,14 @@ export async function settleBatch(batchId: number | null): Promise<void> {
   if (batchId === null) return;
   const [batch] = await getDb().select().from(schema.batches).where(eq(schema.batches.id, batchId));
   if (batch?.status !== "listo") return;
-  const list = await batchVideos(batch);
-  if (list.length === 0 || !list.every((video) => video.editStatus === "hecho" || video.editStatus === "fallido")) return;
+  const list = await getDb().select().from(videos).where(and(eq(videos.batchId, batch.id), eq(videos.createdBy, batch.createdBy)));
+  if (list.length === 0 || !list.every((video) => !video.autoSkipped && !video.ownerRedo && video.editStatus === "hecho")) return;
+  const generations = await getDb().select().from(schema.generations)
+    .where(inArray(schema.generations.videoId, list.map((video) => video.id))).orderBy(schema.generations.id);
+  if (list.some((video) => ["frame", "clip"].some((kind) => {
+    const last = generations.filter((generation) => generation.videoId === video.id && generation.kind === kind).at(-1);
+    return last && (last.rejectReason !== null || last.status !== "done");
+  }))) return;
   await getDb()
     .update(schema.batches)
     .set({ status: "montado" })

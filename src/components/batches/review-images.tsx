@@ -1,5 +1,5 @@
 "use client";
-import { OwnerRedo, RegenerateFrame } from "./owner-redo";
+import { OwnerRedo, CardCorrection } from "./owner-redo";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Check, ImageOff, Loader2, SearchX, ThumbsUp } from "lucide-react";
@@ -17,7 +17,6 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { frameUrl, thumbUrl, type GenerationResult } from "@/components/videos/labels";
 import { PinterestRefs } from "@/components/videos/pinterest-refs";
 import { PlaceFrames, placePending } from "@/components/videos/place-frames";
-import { RejectDialog } from "@/components/videos/reject-dialog";
 import { ResultImage } from "@/components/videos/result-image";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -39,11 +38,8 @@ function ReviewItem({
   row,
   focused,
   saving,
-  rejecting,
   onFocus,
   onApprove,
-  onReject,
-  onRejectOpen,
   onZoom,
   onPlaceChanged,
 }: {
@@ -53,11 +49,8 @@ function ReviewItem({
   focused: boolean;
   /** Lo que se está guardando de este vídeo: la candidata que se aprueba o el rechazo. */
   saving: number | "reject" | undefined;
-  rejecting: boolean;
   onFocus: () => void;
   onApprove: (resultId: number) => void;
-  onReject: (reason: string) => Promise<unknown>;
-  onRejectOpen: (open: boolean) => void;
   onZoom: (result: GenerationResult) => void;
 }) {
   const ref = useRef<HTMLLIElement>(null);
@@ -72,6 +65,7 @@ function ReviewItem({
 
   return (
     <li
+      id={`review-${row.id}`}
       ref={ref}
       onClick={onFocus}
       aria-current={focused ? "true" : undefined}
@@ -100,17 +94,7 @@ function ReviewItem({
           )}
         </div>
         {rejected ? <p className="text-sm text-muted-foreground">{current.rejectReason}</p> : null}
-        <RegenerateFrame batchId={batchId} row={row} className="mt-auto h-9 w-fit gap-2 px-3" />
-        {canAct ? (
-          <RejectDialog
-            label="Rechazar"
-            title="¿Por qué no valen?"
-            pending={rejecting}
-            onOpenChange={onRejectOpen}
-            onReject={onReject}
-            className="mt-auto h-9 w-fit gap-2 px-3"
-          />
-        ) : null}
+        <CardCorrection batchId={batchId} row={row} kind="frame" />
         <OwnerRedo batchId={batchId} row={row} />
         {locked ? <p className="text-xs text-muted-foreground">Ya tiene clip.</p> : null}
       </div>
@@ -207,9 +191,6 @@ export function ReviewImages({ batchId }: { batchId: number }) {
   const rows = (query.data?.rows ?? []).filter(reviewable);
   const [focusId, setFocusId] = useState<number | null>(null);
   const [saving, setSaving] = useState<Record<number, number | "reject">>({});
-  const [rejecting, setRejecting] = useState(false);
-  const [rejectFor, setRejectFor] = useState<number | null>(null);
-  const [dialogOpen, setDialogOpen] = useState(false);
   const [zoomed, setZoomed] = useState<GenerationResult | null>(null);
 
   // Un vídeo que se está guardando ya no cuenta como «por revisar» (aunque el tablero aún no se haya vuelto a pedir).
@@ -264,25 +245,9 @@ export function ReviewImages({ batchId }: { batchId: number }) {
     }
   }
 
-  async function reject(row: BatchRowJson, reason: string) {
-    setRejecting(true);
-    try {
-      await api(`/api/videos/${row.id}/imagen/rechazar`, { method: "POST", body: JSON.stringify({ reason }) });
-      mark(row.id, "reject");
-      advance(row);
-    } catch (error) {
-      toast.error(message(error, "No se pudo rechazar."));
-      throw error;
-    } finally {
-      setRejecting(false);
-    }
-    await refresh();
-    mark(row.id, undefined);
-  }
-
   useEffect(() => {
     function onKey(event: KeyboardEvent) {
-      if (dialogOpen || rejectFor !== null || zoomed || event.metaKey || event.ctrlKey || event.altKey) return;
+      if (zoomed || event.metaKey || event.ctrlKey || event.altKey) return;
       const target = event.target as HTMLElement | null;
       if (target && (target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName))) return;
       const row = rows[index];
@@ -300,7 +265,7 @@ export function ReviewImages({ batchId }: { batchId: number }) {
         }
       } else if (row && open(row) && (event.key === "r" || event.key === "R")) {
         event.preventDefault();
-        setRejectFor(row.id);
+        document.getElementById(`review-${row.id}`)?.querySelector<HTMLInputElement>("[data-correction]")?.focus();
       }
     }
     window.addEventListener("keydown", onKey);
@@ -364,11 +329,8 @@ export function ReviewImages({ batchId }: { batchId: number }) {
               row={row}
               focused={row.id === focused}
               saving={saving[row.id]}
-              rejecting={rejecting}
               onFocus={() => setFocusId(row.id)}
               onApprove={(resultId) => void approve(row, resultId)}
-              onReject={(reason) => reject(row, reason)}
-              onRejectOpen={setDialogOpen}
               onPlaceChanged={refresh}
               onZoom={setZoomed}
             />
@@ -404,16 +366,6 @@ export function ReviewImages({ batchId }: { batchId: number }) {
         </ActionBar>
       ) : null}
 
-      {/* Rechazo abierto con la tecla R para el vídeo enfocado. */}
-      {rejectFor !== null ? (
-        <RejectDialogFor
-          row={rows.find((row) => row.id === rejectFor)}
-          pending={rejecting}
-          onClose={() => setRejectFor(null)}
-          onReject={(row, reason) => reject(row, reason)}
-        />
-      ) : null}
-
       <Dialog open={zoomed !== null} onOpenChange={(open) => (open ? null : setZoomed(null))}>
         <DialogContent className="w-auto max-w-[calc(100%-2rem)] p-2 sm:max-w-fit">
           <DialogTitle className="sr-only">Candidata ampliada</DialogTitle>
@@ -423,32 +375,6 @@ export function ReviewImages({ batchId }: { batchId: number }) {
           ) : null}
         </DialogContent>
       </Dialog>
-    </div>
-  );
-}
-
-function RejectDialogFor({
-  row,
-  pending,
-  onClose,
-  onReject,
-}: {
-  row: BatchRowJson | undefined;
-  pending: boolean;
-  onClose: () => void;
-  onReject: (row: BatchRowJson, reason: string) => Promise<unknown>;
-}) {
-  if (!row) return null;
-  return (
-    <div className="sr-only">
-      <RejectDialog
-        label={`Rechazar ${row.title}`}
-        title={`¿Por qué no valen? · ${row.title}`}
-        pending={pending}
-        open
-        onOpenChange={(open) => (open ? null : onClose())}
-        onReject={(reason) => onReject(row, reason).then(onClose)}
-      />
     </div>
   );
 }

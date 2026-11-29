@@ -2,11 +2,12 @@
 
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Loader2, RotateCcw } from "lucide-react";
+import { RotateCcw } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { RejectDialog } from "@/components/videos/reject-dialog";
+import { CorrectionForm } from "@/components/videos/correction-form";
 import { api } from "@/lib/api";
 import { frameRegenerable, type BatchRowJson } from "./labels";
 
@@ -70,38 +71,25 @@ export function OwnerRedo({ batchId, row }: { batchId: number; row: BatchRowJson
   );
 }
 
-/**
- * «Volver a generar» a la vista en cuanto el dueño rechaza la imagen (orden de Emmanuel, 29/11/2026): un clic, un
- * intento nuevo con el motivo con el que la rechazó, sin límite de rondas. Antes, al rechazar no salía nada y el vídeo
- * se quedaba parado.
- */
-export function RegenerateFrame({ batchId, row, className }: { batchId: number; row: BatchRowJson; className?: string }) {
-  const [pending, setPending] = useState(false);
+/** Corrección visible junto a la imagen o clip que se está revisando. */
+export function CardCorrection({ batchId, row, kind }: { batchId: number; row: BatchRowJson; kind: RedoKind }) {
   const client = useQueryClient();
-  if (!frameRegenerable(row)) return null;
-  async function regenerate() {
-    setPending(true);
+  const current = row[kind].current;
+  if (!row.ownerCanRedo || row.redoPending || current?.status !== "done") return null;
+  return <CorrectionForm pending={false} onSend={async (reason) => {
     try {
-      await api(`/api/lotes/${batchId}/videos/${row.id}/rehacer`, { method: "POST", body: JSON.stringify({ kind: "frame", reason: "" }) });
-      await client.invalidateQueries({ queryKey: ["batch", batchId] });
+      await api(`/api/lotes/${batchId}/videos/${row.id}/rehacer`, { method: "POST", body: JSON.stringify({ kind, reason }) });
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "No se pudo volver a generar.");
+      toast.error(error instanceof Error ? error.message : "No se pudo rehacer.");
+      throw error;
     } finally {
-      setPending(false);
+      await client.invalidateQueries({ queryKey: ["batch", batchId] });
     }
-  }
-  return (
-    <Button
-      variant="default"
-      className={className ?? "h-8 gap-1.5 px-2.5 text-sm"}
-      disabled={pending}
-      onClick={(event) => {
-        event.stopPropagation();
-        void regenerate();
-      }}
-    >
-      {pending ? <Loader2 className="animate-spin" aria-hidden /> : <RotateCcw aria-hidden />}
-      Volver a generar
-    </Button>
-  );
+  }} />;
+}
+
+/** Acción única que lleva al campo visible de la tarjeta. */
+export function RegenerateFrame({ row, className }: { batchId: number; row: BatchRowJson; className?: string }) {
+  if (!frameRegenerable(row) || row.skipped) return null;
+  return <Button className={className} onClick={() => document.getElementById(`correction-${row.id}`)?.querySelector<HTMLInputElement>("[data-correction]")?.focus()}>Escribir corrección</Button>;
 }

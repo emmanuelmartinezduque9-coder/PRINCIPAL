@@ -1,3 +1,5 @@
+import { redoFromCard } from "@/server/videos/owner-redo";
+import { getVideoFor } from "@/server/videos/videos";
 import "@/jobs/video-jobs"; // define `lote.avanzar`
 import { rejectFrame } from "@/server/videos/frame";
 import { kickVideo } from "@/server/videos/autopilot";
@@ -14,8 +16,13 @@ export async function POST(request: Request, { params }: { params: Promise<{ vid
     // Con varios sitios en la referencia, `tramo` dice de qué sitio es la apertura (0 o nada: la inicial).
     const tramo = tramoParam(body?.tramo);
     if (Number.isNaN(tramo)) throw new HttpError(400, "Sitio no válido.");
+    if (body?.redo === true && tramo === 0) {
+      const video = await getVideoFor(user!, parseId(videoId));
+      await redoFromCard(user!, video.batchId, video.id, "frame", body.reason);
+      return Response.json({ ok: true });
+    }
     await rejectFrame(user!, parseId(videoId), typeof body?.reason === "string" ? body.reason : "", tramoKind("frame", tramo));
-    // Si el vídeo es de un lote que va solo: con todas aprobadas empiezan los clips; un rechazo se regenera.
+    // Si el vídeo es de un lote que va solo: con todas aprobadas empiezan los clips; un rechazo espera la corrección del dueño.
     await kickVideo(parseId(videoId));
     return Response.json({ ok: true });
   });

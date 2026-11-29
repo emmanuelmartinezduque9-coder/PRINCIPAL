@@ -48,6 +48,8 @@ import {
   rowProblem,
   rowState,
   videoHref,
+  unfinished,
+  pendingAction,
   type BatchRowJson,
   type BatchViewJson,
   type LocalUpload,
@@ -55,6 +57,7 @@ import {
   type Tone,
 } from "./labels";
 import { batchZipUrl, downloadInBackground, FinishedDownloads } from "./finished-downloads";
+import { CardCorrection, RegenerateFrame } from "./owner-redo";
 import { RowThumb } from "./row-thumb";
 import { ClipModelSelect, clipModelHint } from "@/components/videos/clip-model-picker";
 import { CLIP_MODEL_LABEL, type ClipModelChoice } from "@/lib/clip-models";
@@ -216,7 +219,7 @@ function RowModel({ row, onDone }: { row: BatchRowJson; onDone: () => void }) {
     );
   }
   return (
-    <span title={title} className="inline-flex">
+    <span title={title} className="inline-flex max-w-full min-w-0">
       <ClipModelSelect compact label={`Modelo del vídeo de ${row.title}`} value={row.clipModel} disabled={saving} onChange={(next) => void save(next)} />
     </span>
   );
@@ -453,7 +456,7 @@ function EditCell({ row, state, onDone }: { row: BatchRowJson; state: StepState;
   }
   if (!row.edit.canStart) return <StepChip state={state} />;
   return (
-    <span className="inline-flex items-center gap-0.5">
+    <span className="inline-flex flex-wrap items-center gap-0.5">
       <StepChip state={state} />
       <Tooltip>
       <TooltipTrigger asChild>
@@ -698,6 +701,7 @@ export function BatchBoard({ batchId }: { batchId: number }) {
           <ReportButton target={{ stage: "lote", batchId: data.batch.id }} className="h-7" />
         </div>
       </PageHeader>
+      <p role="status" className="text-sm font-medium">{data.rows.filter(unfinished).length} vídeos pendientes de terminar</p>
 
       {!data.batch.mine ? (
         <p role="status" className="flex items-center gap-2.5 rounded-xl bg-info/10 px-4 py-3 text-sm ring-1 ring-info/20">
@@ -733,18 +737,25 @@ export function BatchBoard({ batchId }: { batchId: number }) {
           return (
             <section key={group.productId} aria-label={group.name} className="panel overflow-hidden">
               <GroupHeader batchId={batchId} group={group} editable={data.batch.mine} variants={variants} />
-              {/* Columnas fijas: las tablas de todos los productos quedan alineadas. */}
-              <Table className="min-w-[68rem] table-fixed">
+              {/*
+                Columnas fijas: las tablas de todos los productos quedan alineadas. Cada columna tiene el ancho de lo que
+                lleva dentro y nada se sale de su celda (queja de Emmanuel, 29/11/2026: «Volver a generar» tapaba
+                «Rechazada», el coste se mezclaba con «Volver a incluir» y los iconos caían encima de las etiquetas).
+                Cabe sin barra horizontal desde un portátil de 1280 px (58rem de tabla).
+              */}
+              <Table className="min-w-[58rem] table-fixed">
                 <TableHeader>
                   <TableRow className="bg-sunken/50 hover:bg-sunken/50">
                     <TableHead className="w-16 pl-5" />
-                    <TableHead>Vídeo</TableHead>
-                    <TableHead className="w-24">Quién</TableHead>
-                    <TableHead className="w-24">Música</TableHead>
-                    <TableHead className="w-26">Imagen</TableHead>
-                    <TableHead className="w-36">Vídeo</TableHead>
+                    <TableHead className="w-56">Vídeo</TableHead>
+                    <TableHead className="w-16">Quién</TableHead>
+                    <TableHead className="w-16">Música</TableHead>
+                    <TableHead className="w-34">Imagen</TableHead>
+                    <TableHead className="w-32">Vídeo</TableHead>
                     <TableHead className="w-20 text-right">Coste</TableHead>
-                    <TableHead className="w-36 pr-5" />
+                    <TableHead className="w-32 pr-4">
+                      <span className="sr-only">Acciones</span>
+                    </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
@@ -773,7 +784,7 @@ export function BatchBoard({ batchId }: { batchId: number }) {
                             <RowThumb row={row} busy={upload.kind === "uploading"} className="h-20 w-[2.8rem] rounded-lg shadow-card" />
                           </Link>
                         </TableCell>
-                        <TableCell className="whitespace-normal">
+                        <TableCell className="min-w-0 whitespace-normal">
                           <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
                             <Link href={videoHref(row)} className="rounded font-medium outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50">
                               {row.title}
@@ -818,6 +829,9 @@ export function BatchBoard({ batchId }: { batchId: number }) {
                               {aside.link ? <RetryLink row={row} url={aside.link} onDone={refresh} /> : null}
                             </div>
                           ) : null}
+                          {row.mine && !row.skipped ? <div id={`correction-${row.id}`} className="mt-3 min-w-0">
+                            <CardCorrection batchId={batchId} row={row} kind={row.frame.approvedResultId !== null && row.clip.current ? "clip" : "frame"} />
+                          </div> : null}
                         </TableCell>
                         <TableCell>
                           <div className="flex items-center gap-2">
@@ -828,16 +842,26 @@ export function BatchBoard({ batchId }: { batchId: number }) {
                         <TableCell>
                           <MusicPicker compact value={row.song} readOnly={!row.songEditable} onChange={(song) => void chooseSong(row.id, song?.id ?? null)} />
                         </TableCell>
-                        {states.map((state, index) => (
-                          <TableCell key={index}>
-                            {index === states.length - 1 ? <EditCell row={row} state={state} onDone={refresh} /> : <StepChip state={state} />}
-                          </TableCell>
-                        ))}
-                        <TableCell className="text-right">
+                        {/* Imagen: su estado y, debajo, «Volver a generar» si está rechazada (cada uno en su línea). */}
+                        <TableCell>
+                          <div className="flex flex-col items-start gap-1.5">
+                            <StepChip state={states[0]} />
+                            {data.batch.mine && row.mine ? <RegenerateFrame batchId={batchId} row={row} className="h-7 gap-1 px-2 text-xs" /> : null}
+                          </div>
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex min-w-0 flex-col items-start gap-2">
+                            <EditCell row={row} state={states[1]} onDone={refresh} />
+                            {!row.skipped && pendingAction(row) !== "Escribir corrección" && pendingAction(row) ? <Link href={pendingAction(row) === "Revisar imagen" ? `/lotes/${batchId}/revisar` : videoHref(row)} className="text-sm text-brand-ink underline">{pendingAction(row)}</Link> : null}
+                            {pendingAction(row) === "Escribir corrección" && row.clip.current?.rejectReason ? <Button variant="outline" className="h-auto whitespace-normal" onClick={() => document.getElementById(`correction-${row.id}`)?.querySelector<HTMLInputElement>("[data-correction]")?.focus()}>Escribir corrección</Button> : null}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-right whitespace-normal">
                           <CostCell row={row} />
                         </TableCell>
-                        <TableCell className="pr-5">
-                          <div className="flex items-center justify-end gap-0.5">
+                        {/* Acciones de la fila en su propio grupo: si no caben en una línea, pasan a la siguiente. */}
+                        <TableCell className="pr-4 whitespace-normal">
+                          <div role="group" aria-label={`Acciones de ${row.title}`} className="flex flex-wrap items-center justify-end gap-0.5">
                             <ReferenceLinks video={row} compact />
                             {/* Descargar: el vídeo listo para subir (con la edición); el clip en bruto, en el vídeo. */}
                             {row.edit.latest ? (

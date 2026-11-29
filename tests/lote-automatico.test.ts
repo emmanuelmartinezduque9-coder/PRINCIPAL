@@ -353,8 +353,8 @@ describe("estados del envío", () => {
     expect(stageOf([g("unknown")], false, at)).toBe("busy");
     expect(stageOf([g("done")], false, at)).toBe("done");
     expect(stageOf([g("done")], true, at)).toBe("approved");
-    expect(stageOf([g("done", { rejectReason: "No" })], false, at)).toBe("need");
-    expect(stageOf([g("done", { rejectReason: "No" }), g("done", { rejectReason: "No" }), g("done", { rejectReason: "No" })], false, at)).toBe("maxed");
+    expect(stageOf([g("done", { rejectReason: "No" })], false, at)).toBe("correction");
+    expect(stageOf([g("done", { rejectReason: "No" }), g("done", { rejectReason: "No" }), g("done", { rejectReason: "No" })], false, at)).toBe("correction");
     expect(stageOf([g("failed", { finishedAt: after })], false, at)).toBe("failed");
     expect(stageOf([g("not_sent", { finishedAt: after })], false, at)).toBe("failed");
     expect(stageOf([g("not_sent", { finishedAt: before })], false, at)).toBe("need");
@@ -498,28 +498,19 @@ describe("presupuesto y dinero", () => {
     ]);
   });
 
-  it("el total comprometido nunca pasa de lo autorizado: una regeneración sin margen pausa", async () => {
+  it("un rechazo del dueño no regenera solo ni pausa por presupuesto: espera su corrección", async () => {
     const { batchId, videos } = await sentAndConfirmed(2);
     await cycle(batchId, 2);
     expect(await statusOf(batchId)).toBe("revision_imagenes");
     await approveFrame(ana, videos[1].id, await firstCandidate(videos[1].id));
     await rejectFrame(ana, videos[0].id, "La botella sale torcida");
     await advanceBatch(batchId, deps);
-    // 8 comprometidos + 4 de la nueva + 36 de los clips > 44.
-    const paused = await getBatchFor(ana, batchId);
-    expect(paused.pause).toMatchObject({ kind: "presupuesto", extraCredits: 4, from: "revision_imagenes" });
-    expect(await committed(batchId)).toBe(8);
-
-    await resumeBatch(ana, batchId, { extraCredits: 4 });
-    await cycle(batchId);
-    expect((await generations()).filter((g) => g.videoId === videos[0].id && g.kind === "frame").map((g) => g.round)).toEqual([1, 2]);
-    await approveFrame(ana, videos[0].id, await firstCandidate(videos[0].id));
-    await cycle(batchId, 3);
-    // Clips hechos: los montajes esperan en la cola de la nube.
-    expect(await statusOf(batchId)).toBe("listo");
-    // Más la subida a 1080p de cada clip.
-    expect(await committed(batchId)).toBe(48 + 2 * UPSCALE);
-    expect(await committed(batchId)).toBeLessThanOrEqual((await getBatchFor(ana, batchId)).budgetCredits!);
+    // Nada a sus espaldas: ni imagen nueva, ni pausa, ni el vídeo fuera del lote.
+    expect((await getBatchFor(ana, batchId)).pause).toBeNull();
+    // El aprobado sigue con su clip; el rechazado no pide nada hasta que él escriba la corrección.
+    expect((await generations()).filter((g) => g.videoId === videos[1].id && g.kind === "clip")).toHaveLength(1);
+    expect((await generations()).filter((g) => g.videoId === videos[0].id && g.kind === "frame").map((g) => g.round)).toEqual([1]);
+    expect((await getVideoFor(ana, videos[0].id)).autoSkipped).toBe(false);
   });
 
   it("sin saldo pausa con las cifras; tras recargar, «Continuar» sigue", async () => {
@@ -677,7 +668,7 @@ describe("clips", () => {
     ]);
   });
 
-  it("«Aprobar todas» aprueba de un clic y todos los clips salen a la vez; rechazar una regenera solo esa", async () => {
+  it("«Aprobar todas» aprueba de un clic y todos los clips salen a la vez; rechazar una espera su corrección y las demás siguen", async () => {
     // Un lote nuevo: se autoriza solo al enviarlo, con margen para regenerar.
     const { batchId, videos } = await batchWith(3, { automatic: true });
     await sendBatch(ana, batchId);
@@ -692,15 +683,44 @@ describe("clips", () => {
     expect(await statusOf(batchId)).toBe("revision_imagenes");
 
     await rejectFrame(ana, videos[2].id, "La mano sale rara");
+    for (let i = 0; i < 12; i++) await advanceBatch(batchId, deps);
+    expect((await getVideoFor(ana, videos[2].id)).autoSkipped).toBe(false);
+    expect((await generations()).filter((g) => g.videoId === videos[2].id)).toHaveLength(1);
     expect(await approveAllFrames(ana, batchId)).toEqual({ approved: 2 });
     await advanceBatch(batchId, deps);
-    // Los clips de las 2 aprobadas y la imagen nueva solo del rechazado, todo a la vez.
+    // Solo los clips de las aprobadas; la rechazada espera una petición explícita.
     expect((await active()).map((g) => [g.videoId, g.kind]).sort()).toEqual(
       [
         [videos[0].id, "clip"],
         [videos[1].id, "clip"],
-        [videos[2].id, "frame"],
       ].sort(),
     );
+  });
+});
+
+
+describe("rechazos del dueño: ninguna ronda a sus espaldas", () => {
+  it("muchos rechazos no generan, no excluyen y no dan el lote por listo", async () => {
+    const { batchId, videos } = await sentAndConfirmed(1);
+    await advanceBatch(batchId, deps);
+    await sendAndFinish();
+    for (let round = 2; round <= 20; round++) {
+      await getPool().query(`insert into generations (video_id, user_id, kind, round, status, count, quoted_credits, request, reject_reason)
+        values ($1, $2, 'frame', $3, 'done', 1, 4, '{}', 'Cambiar la luz')`, [videos[0].id, ana.id, round]);
+    }
+    await getPool().query("update batches set status = 'clips' where id = $1", [batchId]);
+    const before = (await generations()).length;
+    for (let i = 0; i < 10; i++) await advanceBatch(batchId, deps);
+    expect(await generations()).toHaveLength(before);
+    expect((await getVideoFor(ana, videos[0].id)).autoSkipped).toBe(false);
+    expect(await statusOf(batchId)).toBe("clips");
+  });
+
+  it("un vídeo fuera del envío sigue pendiente: no termina un lote vacío", async () => {
+    const { batchId, videos } = await sentAndConfirmed(1);
+    await getPool().query("update videos set auto_skipped = true where id = $1", [videos[0].id]);
+    await getPool().query("update batches set status = 'clips' where id = $1", [batchId]);
+    await advanceBatch(batchId, deps);
+    expect(await statusOf(batchId)).toBe("clips");
   });
 });
