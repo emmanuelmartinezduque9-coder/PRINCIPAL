@@ -129,7 +129,7 @@ const CITATION = /(?<![\p{L}\p{N}_])(image)\s*\[?\s*(\d+)\s*\]?/giu;
 const SENTENCE_SPLIT = /(?<=[.!?;]["'»”)\]]?)\s+(?=["'«“(]?[A-Z\u0000])/;
 
 /** Cada frase de cada párrafo; se quitan las que `drop` señala y los párrafos vacíos. */
-function filterSentences(text: string, drop: (sentence: string) => boolean): string {
+export function filterSentences(text: string, drop: (sentence: string) => boolean): string {
   return text
     .split(/\n\s*\n/)
     .map((paragraph) =>
