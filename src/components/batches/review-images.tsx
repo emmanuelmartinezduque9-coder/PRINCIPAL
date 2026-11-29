@@ -349,7 +349,7 @@ export function ReviewImages({ batchId }: { batchId: number }) {
               <Kbd>2</Kbd>
               <span className="mr-2">aprobar</span>
               <Kbd>R</Kbd>
-              <span>rechazar</span>
+              <span>corregir</span>
             </p>
           }
         >
