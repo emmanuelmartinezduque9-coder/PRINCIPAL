@@ -206,9 +206,10 @@ const gateway: LlmGateway = {
       return { text: "", data: data as T, model: "prueba", usage: {} as never, costMicros: 0, spendEntryId: 0, ruleVersions: {}, webSources: [] };
     }
     if (request.stepKey.includes(":traduccion:")) {
-      // Revisión de la traducción: lo que lleva «werde» no tiene sentido.
-      const lines = String((request.content as Array<{ text?: string }>)[0]?.text ?? "").split("\n");
-      const data = { frases: lines.map((l, i) => ({ n: i + 1, bien: !l.includes("werde"), motivo: "prueba" })) };
+      // Revisión de la traducción: si el texto doblado lleva «werde», ninguna frase está bien.
+      const text = String((request.content as Array<{ text?: string }>)[0]?.text ?? "");
+      const originals = text.split("\n").filter((l) => /^\d+\. /.test(l));
+      const data = { frases: originals.map((_, i) => ({ n: i + 1, bien: !text.includes("werde"), motivo: "prueba" })) };
       return { text: "", data: data as T, model: "prueba", usage: {} as never, costMicros: 0, spendEntryId: 0, ruleVersions: {}, webSources: [] };
     }
     if (request.stepKey.includes("letra-traducida")) {
