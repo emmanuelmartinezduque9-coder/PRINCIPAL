@@ -1024,7 +1024,9 @@ async function restoredWindows(videoId: number, audio: string, language: string)
     .where(and(eq(dubs.videoId, videoId), eq(dubs.sourceSha256, sha), eq(dubs.language, dubLanguageOf(language).code), eq(dubs.status, "done")))
     .orderBy(desc(dubs.id))
     .limit(1);
-  return ((row?.raw ?? null) as { restaurados?: Array<[number, number]> } | null)?.restaurados ?? [];
+  // También las frases que se dejaron sin doblar a propósito (su traducción no quedaba bien): no son «diálogo sin traducir».
+  const raw = (row?.raw ?? null) as { restaurados?: Array<[number, number]>; sinDoblar?: Array<{ desde: number; hasta: number }> } | null;
+  return [...(raw?.restaurados ?? []), ...(raw?.sinDoblar ?? []).map((f): [number, number] => [f.desde - 0.2, f.hasta + 0.2])];
 }
 
 /** Tramos [desde, hasta] de la referencia que ya estaban en el idioma del anuncio (de su última fila en `dubs`). */
