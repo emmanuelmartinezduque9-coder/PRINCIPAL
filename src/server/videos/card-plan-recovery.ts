@@ -1,4 +1,4 @@
-import { and, asc, eq, inArray } from "drizzle-orm";
+import { and, asc, eq, inArray, isNotNull, isNull, like } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { getActiveUser } from "@/server/auth";
 import { getProductFor } from "@/server/products";
@@ -6,10 +6,16 @@ import { requestAnalysis } from "@/server/videos/analysis";
 import { queueEdit } from "@/server/videos/edits";
 import { BLOCKED, MAX_REGENERATIONS, rejectRound, SYSTEM_REJECT_PREFIX, type GenerationKind } from "@/server/videos/generations";
 import type { cardRepairDecision } from "@/server/videos/card-plan-check";
+import { sameCardPlan } from "@/server/videos/card-plan";
+import { currentCardPlan } from "@/server/videos/card-plan-current";
+import type { EditSpec } from "@/server/videos/edits";
 
 type Decision = Exclude<ReturnType<typeof cardRepairDecision>, { kind: "pass" }>;
 type Run = typeof schema.editRuns.$inferSelect;
 export const CARD_QUESTION_PREFIX = "Plan de la tarjeta: ";
+/** Motivo de la reparación cuando de verdad cambió el plan de la tarjeta durante el montaje. */
+export const PLAN_CHANGED_REASON = "Las indicaciones de la tarjeta cambiaron durante el montaje; hay que aplicar el plan vigente antes de entregar.";
+const PLAN_CHANGED_MARK = "Las indicaciones de la tarjeta cambiaron durante el montaje";
 
 /** Rejecting with SYSTEM_REJECT_PREFIX would waive a paid round. These corrections MUST count. */
 export function cardRejectionReason(reason: string): string {
@@ -73,4 +79,43 @@ export async function recoverCardCompliance(run: Run, decision: Decision, now: D
     const detail = error instanceof Error ? error.message : String(error);
     await pause(run, `No se pudo repetir la fase afectada (${detail.slice(0, 130)}). ¿Qué cambio concreto quieres para resolverlo?`, now);
   }
+}
+
+/**
+ * Reparación (29/11/2026, lote 17, vídeos 143–145): hasta este arreglo, el montaje comparaba el plan de
+ * su ficha (leído de `jsonb`, con otro orden de claves) con el del desglose como texto y siempre daba
+ * «las indicaciones cambiaron»: rehacía el desglose y, a la segunda, paraba con una pregunta. Cada vídeo
+ * parado así cuyo plan en realidad no cambió vuelve solo al flujo (sin pregunta, sin otro desglose y sin
+ * gastar): se quita la parada para que el lote lo monte, y los rechazos que hizo esa falsa reparación
+ * dejan de contar como rondas pagadas. Un cambio real de la tarjeta no se toca.
+ */
+export async function releaseFalsePlanChangeStops(now: Date = new Date()): Promise<number[]> {
+  const db = getDb();
+  const stopped = await db.select().from(schema.videos).where(like(schema.videos.autoStop, `${CARD_QUESTION_PREFIX}%${PLAN_CHANGED_MARK}%`));
+  const released: number[] = [];
+  for (const video of stopped) {
+    const runs = await db.select({ spec: schema.editRuns.spec, error: schema.editRuns.error }).from(schema.editRuns).where(eq(schema.editRuns.videoId, video.id)).orderBy(asc(schema.editRuns.id));
+    const planned = runs.map((run) => (run.spec as EditSpec | null)?.cardPlan).filter((plan) => plan != null);
+    const current = await currentCardPlan(video);
+    if (!current || current.referenceChanged || planned.some((plan) => !sameCardPlan(plan, current.plan))) continue;
+    await db.transaction(async (tx) => {
+      const [freed] = await tx.update(schema.videos).set({ autoStop: null, editStatus: null, editError: null, updatedAt: now })
+        .where(and(eq(schema.videos.id, video.id), eq(schema.videos.autoStop, video.autoStop!))).returning({ id: schema.videos.id });
+      if (!freed) return;
+      await tx.update(schema.generations).set({ rejectReason: `${SYSTEM_REJECT_PREFIX}falso cambio del plan de la tarjeta durante el montaje (no cuenta)` })
+        .where(and(eq(schema.generations.videoId, video.id), like(schema.generations.rejectReason, `${CARD_QUESTION_PREFIX}${PLAN_CHANGED_MARK}%`)));
+      released.push(video.id);
+    });
+  }
+  // El lote estaba confirmado y solo volvió a «Preguntas» por esta parada: vuelve a «Clips», donde monta
+  // cada vídeo con su clip hecho (sin otro presupuesto ni otra ronda). Con otra pregunta de la tarjeta abierta, espera.
+  const batchIds = [...new Set(stopped.filter((video) => released.includes(video.id) && video.batchId !== null).map((video) => video.batchId!))];
+  for (const batchId of batchIds) {
+    const open = await db.select({ id: schema.videos.id }).from(schema.videos)
+      .where(and(eq(schema.videos.batchId, batchId), eq(schema.videos.autoSkipped, false), like(schema.videos.autoStop, `${CARD_QUESTION_PREFIX}%`)));
+    if (open.length) continue;
+    await db.update(schema.batches).set({ status: "clips" })
+      .where(and(eq(schema.batches.id, batchId), eq(schema.batches.status, "preguntas"), isNotNull(schema.batches.confirmedAt), isNull(schema.batches.pause)));
+  }
+  return released;
 }

@@ -1624,6 +1624,13 @@ export async function advanceRunningBatches(deps: GenDeps = {}): Promise<void> {
   } catch (error) {
     console.error("[lotes] No se pudieron devolver al lote los vídeos que salieron por la API de Claude:", error);
   }
+  // Vídeos parados por el falso «las indicaciones cambiaron durante el montaje» (lote 17): vuelven a montarse solos.
+  try {
+    const { releaseFalsePlanChangeStops } = await import("@/server/videos/card-plan-recovery");
+    for (const id of await releaseFalsePlanChangeStops()) console.warn(`[lotes] Vídeo ${id}: el plan de la tarjeta no había cambiado; vuelve a montarse sin pregunta.`);
+  } catch (error) {
+    console.error("[lotes] No se pudieron liberar los vídeos parados por un falso cambio del plan de la tarjeta:", error);
+  }
   // Solo las pausas por un fallo interno de prompt (`kind: "fallo"`); una pausa del dueño nunca se reanuda sola.
   try {
     await resumePromptPauses();

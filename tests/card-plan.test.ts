@@ -6,7 +6,7 @@ vi.mock("@/jobs/steps", () => ({ runStep: async (_ctx: unknown, key: string, fn:
   if (!saved.has(key)) saved.set(key, await fn());
   return saved.get(key);
 } }));
-import { allowsLibraryBody, bodyRangeFromPlan, CARD_PHASES, ensureCardPlan, phaseOrders, type CardPlan } from "@/server/videos/card-plan";
+import { allowsLibraryBody, bodyRangeFromPlan, CARD_PHASES, ensureCardPlan, phaseOrders, sameCardPlan, type CardPlan } from "@/server/videos/card-plan";
 const ctx = { jobName: "video.desglose", userId: 1, productId: 2 };
 const source = { kind: "solo_gancho", avatarMode: "automatico", note: null, adaptation: null, productNotes: null, answers: null, hookSeconds: 4 };
 beforeEach(() => saved.clear());
@@ -48,5 +48,15 @@ describe("plan de la tarjeta", () => {
     expect(prompt).toContain(`orden-${phase}`);
     expect(prompt).toContain(`verificar-${phase}`);
     for (const other of CARD_PHASES.filter((p) => p !== phase)) expect(prompt).not.toContain(`orden-${other}`);
+  });
+  it("lote 17 (vídeos 143–145): el plan de la ficha leído de jsonb (otro orden de claves) es el mismo plan", () => {
+    const fromZod: CardPlan = { version: 1, orders: [{ id: 1, text: "Dos policías alemanes preguntan a una ciclista", phases: ["desglose", "imagen", "clip"], verification: "Se ven dos policías" }], bodySource: "generated" };
+    // Así vuelve de Postgres la ficha de montaje (edit_runs 319–321): orders, version, bodySource.
+    const fromJsonb = JSON.parse('{"orders":[{"id":1,"text":"Dos policías alemanes preguntan a una ciclista","phases":["desglose","imagen","clip"],"verification":"Se ven dos policías"}],"version":1,"bodySource":"generated"}');
+    expect(JSON.stringify(fromJsonb)).not.toBe(JSON.stringify(fromZod));
+    expect(sameCardPlan(fromJsonb, fromZod)).toBe(true);
+    expect(sameCardPlan(undefined, undefined)).toBe(true);
+    expect(sameCardPlan(fromJsonb, { ...fromZod, bodySource: "library" })).toBe(false);
+    expect(sameCardPlan(fromJsonb, { ...fromZod, orders: [{ ...fromZod.orders[0], text: "Tres policías" }] })).toBe(false);
   });
 });

@@ -1,10 +1,11 @@
 import { answersText } from "@/server/videos/brief";
-import { bodyRangeFromPlan, cardPlanOf, phaseOrders } from "@/server/videos/card-plan";
+import { bodyRangeFromPlan, phaseOrders, sameCardPlan } from "@/server/videos/card-plan";
+import { currentCardPlan } from "@/server/videos/card-plan-current";
 import { checkMountedCardPlan, cardRepairDecision, readMountedEvidence, readClipProvenance, type CardCheck } from "@/server/videos/card-plan-check";
-import { recoverCardCompliance } from "@/server/videos/card-plan-recovery";
+import { PLAN_CHANGED_REASON, recoverCardCompliance } from "@/server/videos/card-plan-recovery";
 import { MAX_REGENERATIONS } from "@/server/videos/generations";
 import { bodyTrimFromNote } from "@/server/videos/body-note-trims";
-import { latestDoneAnalysis, productNotesOf } from "@/server/videos/videos";
+import { productNotesOf } from "@/server/videos/videos";
 import { batchPaused, ownerRedoPending } from "@/server/videos/batch-pause";
 import { createWriteStream } from "node:fs";
 import fs from "node:fs/promises";
@@ -412,17 +413,20 @@ async function refreshSelectedSong(run: Run, spec: EditSpec, now: Date): Promise
   return true;
 }
 
-/** A rendering can finish hours after its brief was edited; an old plan cannot approve it. */
-async function refreshCardPlan(run: Run, spec: EditSpec, now: Date): Promise<"same" | "deferred" | "failed"> {
+/**
+ * A rendering can finish hours after its brief was edited; an old plan cannot approve it. Only a real
+ * change counts: the plans are compared by content (`sameCardPlan`, never by key order), a missing plan
+ * is calculated once (`currentCardPlan`), and a stale brief that leaves the card text alone keeps its plan.
+ */
+async function refreshCardPlan(run: Run, spec: EditSpec, now: Date, gateway?: MontajeDeps["gateway"]): Promise<"same" | "deferred" | "failed"> {
   const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, run.videoId));
   if (!video) return "failed";
-  const latest = await latestDoneAnalysis(video);
-  if (latest?.staleReason || (spec.cardPlan && latest && JSON.stringify(spec.cardPlan) !== JSON.stringify(cardPlanOf(latest.result)))) {
-    await recoverCardCompliance(run, { kind: "repair", phase: "desglose", reason: "Las indicaciones de la tarjeta cambiaron durante el montaje; hay que aplicar el plan vigente antes de entregar." }, now);
+  const current = await currentCardPlan(video, gateway);
+  if (current?.referenceChanged || (spec.cardPlan && current && !sameCardPlan(spec.cardPlan, current.plan))) {
+    await recoverCardCompliance(run, { kind: "repair", phase: "desglose", reason: PLAN_CHANGED_REASON }, now);
     return "failed";
   }
-  const currentPlan = cardPlanOf(latest?.result);
-  if (!spec.cardPlan && currentPlan) {
+  if (!spec.cardPlan && current) {
     await getDb().update(runs).set({ spec: await currentSpec(run.videoId) }).where(eq(runs.id, run.id));
     await defer(run, 0, now);
     return "deferred";
@@ -442,7 +446,7 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
   const store = deps.store === undefined ? getObjectStore() : deps.store;
   const spec = run.spec as EditSpec;
   try {
-    const cardRefresh = await refreshCardPlan(run, spec, nowOf(deps));
+    const cardRefresh = await refreshCardPlan(run, spec, nowOf(deps), deps.gateway);
     if (cardRefresh !== "same") return cardRefresh;
     if (await refreshSelectedSong(run, spec, nowOf(deps))) return "deferred";
   } catch (error) {
@@ -924,7 +928,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
 
     if (await refreshSelectedSong(run, spec, nowOf(deps))) return "deferred";
 
-    const finalCardRefresh = await refreshCardPlan(run, spec, nowOf(deps));
+    const finalCardRefresh = await refreshCardPlan(run, spec, nowOf(deps), deps.gateway);
     if (finalCardRefresh !== "same") return finalCardRefresh;
 
     // Cada orden se comprueba sobre el MP4 final, después de voces y mezclas, antes de publicarlo.
@@ -945,7 +949,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         return "failed";
       }
       await getDb().update(runs).set({ notes: [...notes, ...checked.orders.map((order) => `Plan tarjeta #${order.id}: ${order.fulfilled ? "cumplida" : "incumplida"}: ${order.evidence}`)] }).where(eq(runs.id, run.id));
-      const previousRepairs = await getDb().select({ id: runs.id }).from(runs).where(and(eq(runs.videoId, spec.videoId), sql`${runs.error} like 'plan-tarjeta:reparacion:%'`));
+      const previousRepairs = await getDb().select({ id: runs.id }).from(runs).where(and(eq(runs.videoId, spec.videoId), sql`${runs.error} like 'plan-tarjeta:reparacion:%'`, sql`${runs.error} not like ${`%${PLAN_CHANGED_REASON.slice(0, 60)}%`}`));
       const decision = cardRepairDecision(checked, previousRepairs.length, MAX_REGENERATIONS);
       if (decision.kind !== "pass") {
         await recoverCardCompliance(run, decision, nowOf(deps));
@@ -954,7 +958,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       notes.push(...checked.orders.map((order) => `Plan tarjeta #${order.id}: cumplida: ${order.evidence}`));
     }
 
-    const checkedCardRefresh = await refreshCardPlan(run, spec, nowOf(deps));
+    const checkedCardRefresh = await refreshCardPlan(run, spec, nowOf(deps), deps.gateway);
     if (checkedCardRefresh !== "same") return checkedCardRefresh;
 
     // 4. Guardar.
