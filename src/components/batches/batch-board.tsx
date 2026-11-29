@@ -634,6 +634,7 @@ export function BatchBoard({ batchId }: { batchId: number }) {
         title={data.batch.name}
         actions={<>
           {videoReviewCount > 0 ? <Link href={`/lotes/${batchId}/revisar-videos`} className={buttonVariants()}>Revisar vídeos ({videoReviewCount})</Link> : null}
+          {rows.length > 0 ? <Link href={`/comprobacion?lote=${batchId}`} className={buttonVariants({ variant: "outline" })}>Comprobación</Link> : null}
           {data.batch.mine && rows.length > 0 && (anyBulk || toReview.length > 0 || onlyReview) ? (
             <DropdownMenu>
               <DropdownMenuTrigger asChild>
@@ -779,6 +780,9 @@ export function BatchBoard({ batchId }: { batchId: number }) {
                             </Link>
                             <KindChip row={row} />
                             <RowModel row={row} onDone={refresh} />
+                            <Link href={`/comprobacion?video=${row.id}`} className="text-xs text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground">
+                              Comprobación
+                            </Link>
                           </div>
                           {row.link ? (
                             <div className="mt-0.5 flex min-w-0">
