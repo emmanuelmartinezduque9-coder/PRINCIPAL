@@ -299,3 +299,61 @@ export function sceneTrims(
     return { fromS, toS: Math.round((fromS + Math.max(0.5, target)) * 100) / 100, sceneStartS: scene.startS, sceneEndS: scene.endS, speech: scene.speech?.trim() ?? "" };
   });
 }
+
+// ───────────────────────── Colores pedidos por escena ─────────────────────────
+
+/** Colores (de la luz, la variante…) en español e inglés, con su nombre en español. */
+const COLOR_WORDS: Array<[RegExp, string]> = [
+  [/\b(verdes?|green)\b/i, "verde"],
+  [/\b(roj[oa]s?|red)\b/i, "rojo"],
+  [/\b(amarill[oa]s?|yellow)\b/i, "amarillo"],
+  [/\b(azul(es)?|blue)\b/i, "azul"],
+  [/\b(naranjas?|orange)\b/i, "naranja"],
+  [/\b(morad[oa]s?|violetas?|lilas?|purple|violet)\b/i, "morado"],
+  [/\b(rosas?|rosad[oa]s?|pink)\b/i, "rosa"],
+  [/\b(blanc[oa]s?|white)\b/i, "blanco"],
+  [/\b(turquesas?|cian|cyan|turquoise)\b/i, "turquesa"],
+];
+const ANY_COLOR = new RegExp(COLOR_WORDS.map(([re]) => re.source.replace(/^\\b\(|\)\\b$/g, "")).join("|"), "gi");
+const ORDER_WORDS = /\b(primer[oa]?|segund[oa]|tercer[oa]?|cuart[oa]|últim[oa]|ultim[oa]|luego|después|despues|first|second|third|last|then)\b/i;
+
+const colorOf = (word: string) => COLOR_WORDS.find(([re]) => re.test(word))?.[1] ?? null;
+
+/** Los colores de un texto, en el orden en que aparecen. */
+export function colorsIn(text: string): string[] {
+  return [...text.matchAll(ANY_COLOR)].map((m) => colorOf(m[0])).filter((c): c is string => c !== null);
+}
+
+/**
+ * La secuencia de colores que la tarjeta pide por toma, en su orden («el primer clip verde, el segundo rojo y el
+ * tercero amarillo» → verde, rojo, amarillo; «en amarillo, luego azul y luego rojo»). Es la frase con dos o más
+ * colores y palabras de orden; `null` si la tarjeta no enumera colores.
+ */
+export function requestedColors(cardText: string): string[] | null {
+  const sentences = cardText.split(/(?<=[.!?\n])\s+/);
+  const lists = sentences.filter((s) => ORDER_WORDS.test(s)).map(colorsIn).filter((list) => list.length >= 2);
+  return lists.sort((a, b) => b.length - a.length)[0] ?? null;
+}
+
+/**
+ * Los colores de las escenas generadas, en orden: el de cada escena que nombra uno solo en su descripción (o, si no,
+ * en su prompt). Una escena sin color o con varios (un arcoíris) no cuenta.
+ */
+export function sceneColors(scenes: Array<{ description?: string; videoPrompt?: string }>): string[] {
+  return scenes.flatMap((scene) => {
+    const own = [...new Set(colorsIn(scene.description ?? ""))];
+    const list = own.length > 0 ? own : [...new Set(colorsIn(scene.videoPrompt ?? ""))];
+    return list.length === 1 ? list : [];
+  });
+}
+
+/**
+ * ¿Los colores de las escenas son EXACTAMENTE los que la tarjeta enumera, en su orden? (orden de Emmanuel, 29/11/2026,
+ * vídeo 143: nunca se genera con colores distintos de los pedidos). `null` si cuadra o si la tarjeta no enumera colores.
+ */
+export function colorMismatch(cardText: string, scenes: Array<{ description?: string; videoPrompt?: string }> | null | undefined): { expected: string[]; got: string[] } | null {
+  const expected = requestedColors(cardText);
+  if (!expected || !scenes?.length) return null;
+  const got = sceneColors(scenes);
+  return got.length === expected.length && got.every((c, i) => c === expected[i]) ? null : { expected, got };
+}

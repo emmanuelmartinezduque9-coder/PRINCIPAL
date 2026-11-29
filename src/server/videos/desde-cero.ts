@@ -517,6 +517,13 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   // El resto generado de un vídeo con réplica: UN clip con todas sus escenas (orden de Emmanuel, 29/11/2026), con una
   // foto real del entorno de cada escena (la de su búsqueda en Pinterest).
   const scenes = !opening && !isDesdeCero(video) ? shot.scenes ?? null : null;
+  // Nunca se genera con colores distintos de los que la tarjeta enumera (vídeo 143, 29/11/2026).
+  if (scenes) {
+    const { colorMismatch } = await import("@/server/videos/tomas");
+    const { cardTextOf } = await import("@/server/videos/analysis");
+    const wrong = colorMismatch(cardTextOf(video as unknown as Parameters<typeof cardTextOf>[0]), scenes);
+    if (wrong) throw new HttpError(409, `Los colores de las escenas no son los que pide la tarjeta (${wrong.expected.join(", ")}; salen ${wrong.got.join(", ") || "ninguno"}): responde la pregunta de los colores o repite el desglose.`);
+  }
   const pins = opening ? [] : scenes
     ? [...new Set((await Promise.all(scenes.map((_, i) => shotPinterest(video, i + 1)))).map((refs) => refs[0]).filter(Boolean))].slice(0, MAX_SCENE_PLACES)
     : await shotPinterest(video, index);

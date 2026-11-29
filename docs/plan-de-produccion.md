@@ -78,3 +78,12 @@ Berlín).
   (144: 1) pone el producto en la bici; 2) el camión pasa por su lado; 3) de lado, azul; 4) de lado, amarillo).
   `cardCoverage` dice qué frase literal cubre cada escena; una acción sin escena se pregunta (`cobertura`).
 - **«Traducción» sola** si la tarjeta pide el diálogo en un idioma (`cardAsksDubbing`), siempre con ElevenLabs.
+
+## Colores y orden comprobados en código antes de gastar (Emmanuel, 29/11/2026, vídeo 143)
+
+- `requestedColors` lee la secuencia que enumera la tarjeta («el primer clip verde, el segundo rojo y el tercero
+  amarillo» → verde, rojo, amarillo) y `colorMismatch` la compara con el color de cada escena (el de su descripción).
+- Si no cuadra, el desglose se rehace UNA vez diciendo qué pide y qué salió (paso `…:colores:1`); si sigue mal, una
+  sola pregunta («¿En qué toma va cada color?»). El clip de Seedance nunca se pide con colores distintos (409).
+- Lo que la tarjeta pone después de la parte replicada («después el segundo clip es…») va en el clip de Seedance: en el
+  143, la escena 1 saca el producto de la caja y lo pone en la bicicleta. Fijado en `casos-aprobados/reifenglanz-143-plan.json`.

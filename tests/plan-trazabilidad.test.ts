@@ -106,3 +106,23 @@ describe("La numeración de un grupo de tomas es la de ese grupo (vídeo 143)", 
     expect(GENERATED_BODY).toContain("la primera verde, la segunda roja y la tercera amarilla");
   });
 });
+
+describe("Colores pedidos por toma: comprobación determinista antes de gastar (vídeo 143)", () => {
+  it("lee la secuencia que enumera la tarjeta (143, 125 y 144)", async () => {
+    const { requestedColors } = await import("@/server/videos/tomas");
+    expect(requestedColors(nota143)).toEqual(["verde", "rojo", "amarillo"]);
+    expect(requestedColors("Uno, digamos, el primer clip con el color del producto en amarillo, luego azul y luego rojo.")).toEqual(["amarillo", "azul", "rojo"]);
+    expect(requestedColors(nota144)).toEqual(["azul", "amarillo"]);
+    expect(requestedColors("Que se vea la luz de colores de noche")).toBeNull();
+  });
+
+  it("detecta las escenas con otros colores u otro orden y acepta las correctas", async () => {
+    const { colorMismatch } = await import("@/server/videos/tomas");
+    const scenes = (...d: string[]) => d.map((description) => ({ description }));
+    // Lo que salió en una pasada real del 143: rojo, amarillo, amarillo.
+    expect(colorMismatch(nota143, scenes("coloca el producto", "Berlín, rueda roja", "Hamburgo, rueda amarilla", "Múnich, rueda amarilla"))).toEqual({ expected: ["verde", "rojo", "amarillo"], got: ["rojo", "amarillo", "amarillo"] });
+    expect(colorMismatch(nota143, scenes("saca de la caja y lo pone en la bici", "Berlín, rueda verde", "Hamburgo, rueda roja", "Múnich, rueda amarilla"))).toBeNull();
+    // Un prompt que describe un arcoíris no cuenta como color de escena; la descripción manda.
+    expect(colorMismatch(nota144, [{ description: "pone el producto" }, { description: "el camión pasa", videoPrompt: "blue to violet to pink ring" }, { description: "de lado, azul" }, { description: "de lado, amarillo" }])).toBeNull();
+  });
+});

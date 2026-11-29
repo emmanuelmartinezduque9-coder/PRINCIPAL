@@ -23,25 +23,25 @@
   "comprobaciones": [
     {
       "tipo": "plan-produccion",
-      "que": "Tramo replicado calculado con los cortes y escenas de un solo clip de Seedance en el orden de la tarjeta. El diálogo en alemán de los policías va en el tramo adaptado (doblaje con ElevenLabs), no en las tomas generadas.",
+      "que": "Primer plano adaptado y UN clip de Seedance: 1) saca el producto de la caja y lo pone en la bicicleta; 2–4) carretera en tres sitios con la rueda verde, roja y amarilla (en ese orden)",
       "estado": "protegido",
       "modelo": "hf_mult_motion_control",
       "limiteVisualS": 7.9,
       "cuerpoModelo": [
         {
           "descripcion": "saca el producto de la caja y lo pone en la bicicleta",
-          "durationS": 4
-        },
-        {
-          "descripcion": "carretera 1, ruedas en verde",
           "durationS": 3
         },
         {
-          "descripcion": "carretera 2, ruedas en rojo",
+          "descripcion": "carretera 1, rueda verde",
           "durationS": 3
         },
         {
-          "descripcion": "carretera 3, ruedas en amarillo",
+          "descripcion": "carretera 2, rueda roja",
+          "durationS": 3
+        },
+        {
+          "descripcion": "carretera 3, rueda amarilla",
           "durationS": 3
         }
       ],
@@ -55,11 +55,55 @@
         },
         "tomas": [
           "saca el producto de la caja y lo pone en la bicicleta",
-          "carretera 1, ruedas en verde",
-          "carretera 2, ruedas en rojo",
-          "carretera 3, ruedas en amarillo"
+          "carretera 1, rueda verde",
+          "carretera 2, rueda roja",
+          "carretera 3, rueda amarilla"
+        ],
+        "cubre": [
+          [
+            "sacando el producto de la caja",
+            "poniéndoselo en la bicicleta"
+          ],
+          [
+            "El primer clip con la rueda de color verde"
+          ],
+          [
+            "el segundo rojo"
+          ],
+          [
+            "el tercero amarillo"
+          ]
+        ],
+        "noEnLaReplica": [
+          "sacando el producto de la caja"
         ]
-      }
+      },
+      "cobertura": [
+        {
+          "phrase": "repliques la idea al principio comenzando con 2 policías alemanes",
+          "shot": 0
+        },
+        {
+          "phrase": "sacando el producto de la caja",
+          "shot": 1
+        },
+        {
+          "phrase": "poniéndoselo en la bicicleta",
+          "shot": 1
+        },
+        {
+          "phrase": "El primer clip con la rueda de color verde",
+          "shot": 2
+        },
+        {
+          "phrase": "el segundo rojo",
+          "shot": 3
+        },
+        {
+          "phrase": "el tercero amarillo",
+          "shot": 4
+        }
+      ]
     }
   ]
 }
