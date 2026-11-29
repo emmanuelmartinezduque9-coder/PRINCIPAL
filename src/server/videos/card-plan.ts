@@ -60,3 +60,22 @@ export function cardPlanOf(result: unknown): CardPlan | undefined {
   const parsed = cardPlanSchema.safeParse((result as { cardPlan?: unknown }).cardPlan);
   return parsed.success ? parsed.data : undefined;
 }
+
+/** JSON con las claves ordenadas: un plan leído de `jsonb` (otro orden de claves) es el mismo plan. */
+function canonicalJson(value: unknown): string {
+  const sort = (v: unknown): unknown => Array.isArray(v) ? v.map(sort)
+    : v && typeof v === "object" ? Object.fromEntries(Object.keys(v as object).sort().map((k) => [k, sort((v as Record<string, unknown>)[k])])) : v;
+  return JSON.stringify(sort(value)) ?? "null";
+}
+
+/**
+ * ¿Es el mismo plan? Compara el contenido, nunca el orden de las claves: la ficha de montaje vuelve de
+ * Postgres (`jsonb` reordena las claves: `orders, version, bodySource`) y el plan del desglose sale de
+ * zod (`version, orders, bodySource`). Compararlos con `JSON.stringify` daba siempre «cambió» y la
+ * reparación rehacía el desglose en bucle (lote 17, vídeos 143–145, 29/11/2026).
+ */
+export function sameCardPlan(a: unknown, b: unknown): boolean {
+  const parsedA = a == null ? null : cardPlanSchema.safeParse(a);
+  const parsedB = b == null ? null : cardPlanSchema.safeParse(b);
+  return canonicalJson(parsedA?.success ? parsedA.data : a ?? null) === canonicalJson(parsedB?.success ? parsedB.data : b ?? null);
+}

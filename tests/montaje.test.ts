@@ -16,6 +16,9 @@ import { createVideo, getVideoFor, updateVideoChoices, videoView, type Video } f
 import { addVideoToBatch, batchView, createBatch } from "@/server/videos/batches";
 import { editTextsFor, editVideoResponse, relaunchEditsWithoutClaude, setEditTexts, settleEditedBatches, standardCta, startBatchEdits, startEdit, type EditSpec } from "@/server/videos/edits";
 import { LlmCapReachedError, type LlmGateway } from "@/llm/gateway";
+import type { CardPlan } from "@/server/videos/card-plan";
+import { currentCardPlan } from "@/server/videos/card-plan-current";
+import { CARD_QUESTION_PREFIX, PLAN_CHANGED_REASON, releaseFalsePlanChangeStops } from "@/server/videos/card-plan-recovery";
 import {
   claimRun,
   CLAUDE_WAIT_MS,
@@ -725,3 +728,76 @@ describe("respuestas del vídeo montado", () => {
     await expect(editVideoResponse(dueno, video.id, null)).rejects.toMatchObject({ status: 404 });
   });
 });
+
+describe("plan de la tarjeta en el montaje (lote 17, vídeos 143–145)", () => {
+  const plan: CardPlan = { version: 1, orders: [], bodySource: "reference" };
+  const analysis = (video: Video, result: Record<string, unknown>) =>
+    getDb().insert(schema.videoAnalyses).values({ videoId: video.id, version: 1, status: "done", kind: video.kind, note: video.note, referenceMediaId: video.referenceMediaId, clipModel: video.clipModel, createdBy: dueno.id, result }).returning({ id: schema.videoAnalyses.id });
+  const analyses = (videoId: number) => getDb().select().from(schema.videoAnalyses).where(eq(schema.videoAnalyses.videoId, videoId));
+
+  it("un plan que no cambió (la ficha vuelve de jsonb con otro orden de claves) monta sin rehacer el desglose ni preguntar", async () => {
+    const video = await videoWithClip(dueno);
+    await analysis(video, { cardPlan: plan });
+    const { runId } = await startEdit(dueno, video.id);
+    expect(Object.keys((await specOf(runId)).cardPlan!)).toEqual(["orders", "version", "bodySource"]);
+    expect(await runEdit((await claimRun(new Date()))!, deps())).toBe("done");
+    expect(await runRow(runId)).toMatchObject({ status: "done", error: null });
+    expect(await analyses(video.id)).toHaveLength(1);
+    expect((await getVideoFor(dueno, video.id))).toMatchObject({ autoStop: null, editStatus: "hecho" });
+    expect((await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, video.id))).every((g) => g.rejectReason === null)).toBe(true);
+  });
+
+  it("un desglose anterior al plan: el plan se calcula una vez, se guarda en el desglose y se usa", async () => {
+    const video = await videoWithClip(dueno);
+    await analysis(video, {});
+    const { runId } = await startEdit(dueno, video.id);
+    expect((await specOf(runId)).cardPlan).toEqual(plan);
+    expect((await analyses(video.id))[0].result).toMatchObject({ cardPlan: plan });
+    expect(await runEdit((await claimRun(new Date()))!, deps())).toBe("done");
+    expect(await analyses(video.id)).toHaveLength(1);
+  });
+
+  it("con texto en la tarjeta y sin plan guardado: una sola llamada aunque se pida varias veces", async () => {
+    const video = await videoWithClip(dueno, { note: "La rueda verde, luego roja y luego amarilla" });
+    await analysis(await getVideoFor(dueno, video.id), {});
+    const written: CardPlan = { version: 1, bodySource: "reference", orders: [{ id: 1, text: "Verde, roja y amarilla", phases: ["clip"], verification: "Colores en orden" }] };
+    const call = vi.fn(async () => ({ data: written }));
+    const gateway = { call } as unknown as LlmGateway;
+    const fresh = await getVideoFor(dueno, video.id);
+    expect((await currentCardPlan(fresh, gateway))?.plan).toEqual(written);
+    expect((await currentCardPlan(fresh, gateway))?.plan).toEqual(written);
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it("los vídeos parados por el falso cambio vuelven solos al lote y la falsa reparación no cuenta como ronda", async () => {
+    const batch = await createBatch(dueno, "Lote 17");
+    const product = await makeProduct(dueno, { name: "ReifenGlanz" });
+    const stuck = await videoWithClip(dueno, { batchId: batch.id }, product);
+    const changed = await videoWithClip(dueno, { batchId: batch.id }, product);
+    await analysis(stuck, { cardPlan: plan });
+    await analysis(changed, { cardPlan: { ...plan, bodySource: "generated" } });
+    const stop = `${CARD_QUESTION_PREFIX}Se agotaron las rondas de desglose sin cumplir ${PLAN_CHANGED_REASON}. ¿Qué cambio concreto quieres para resolverlo?`;
+    for (const video of [stuck, changed]) {
+      // La ficha tal como vuelve de jsonb y la parada de producción.
+      await getDb().insert(schema.editRuns).values({ videoId: video.id, status: "failed", spec: JSON.parse('{"cardPlan":{"orders":[],"version":1,"bodySource":"reference"}}'), requestedBy: dueno.id, error: stop });
+      await getDb().update(schema.videos).set({ autoStop: stop, editStatus: "fallido", editError: stop }).where(eq(schema.videos.id, video.id));
+      await getDb().update(schema.generations).set({ rejectReason: `${CARD_QUESTION_PREFIX}${PLAN_CHANGED_REASON}` }).where(eq(schema.generations.videoId, video.id));
+    }
+    await getDb().update(schema.batches).set({ status: "preguntas", confirmedAt: T0 }).where(eq(schema.batches.id, batch.id));
+
+    expect(await releaseFalsePlanChangeStops()).toEqual([stuck.id]);
+    expect(await getVideoFor(dueno, stuck.id)).toMatchObject({ autoStop: null, editStatus: null, editError: null });
+    expect((await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, stuck.id)))[0].rejectReason).toMatch(/^Corrección automática: /);
+    // Un cambio real del plan no se toca: sigue con su pregunta y el lote espera.
+    expect((await getVideoFor(dueno, changed.id)).autoStop).toBe(stop);
+    expect((await getDb().select().from(schema.batches).where(eq(schema.batches.id, batch.id)))[0].status).toBe("preguntas");
+    expect(await analyses(stuck.id)).toHaveLength(1);
+
+    // Resuelto el otro, el lote confirmado vuelve a «Clips» para montar.
+    await getDb().update(schema.videos).set({ autoStop: null }).where(eq(schema.videos.id, changed.id));
+    await getDb().update(schema.videos).set({ autoStop: stop }).where(eq(schema.videos.id, stuck.id));
+    expect(await releaseFalsePlanChangeStops()).toEqual([stuck.id]);
+    expect((await getDb().select().from(schema.batches).where(eq(schema.batches.id, batch.id)))[0].status).toBe("clips");
+  });
+});
+

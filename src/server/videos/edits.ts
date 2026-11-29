@@ -194,7 +194,9 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   const currentAnalysis = await latestDoneAnalysis(video);
   if (currentAnalysis?.staleReason) throw new HttpError(409, "Las indicaciones cambiaron: hay que repetir el desglose antes de montar.");
   const replicaAnalysis = await latestAnalysisResult(video.id);
-  const cardPlan = replicaAnalysis?.cardPlan;
+  // El plan vigente (el del desglose; si el desglose es anterior al plan, calculado una vez y guardado).
+  const { currentCardPlan } = await import("@/server/videos/card-plan-current");
+  const cardPlan = (await currentCardPlan(video))?.plan;
   const proposedLimit = replicaAnalysis?.replicarHastaS;
   const replicaLimit = proposedLimit != null && Number.isFinite(proposedLimit) && proposedLimit > 0 ? proposedLimit : null;
   if (replicaLimit != null && Number.isFinite(replicaLimit) && replicaLimit > 0) {
