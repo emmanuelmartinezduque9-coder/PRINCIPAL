@@ -167,13 +167,21 @@ describe("petición de la imagen inicial", () => {
     const manifestMediaIds = ["media-1", "media-2", "media-3", "media-4"];
     expect(request).toEqual({
       model: "nano_banana_2_1",
-      // La foto de entorno que elige el dueño manda (conserva todos sus objetos) y, siempre, la regla fija
-      // de fondos sin personas al final.
-      prompt: `${v.imagePrompt!.trim()}\n\n${ownerEnvironmentParagraph("image 4")} ${NO_PEOPLE_PICTURES_OWNER_ROOM} ${NO_FLOATING_LOGOS}`,
+      prompt: expect.any(String),
       aspectRatio: "9:16",
       resolution: "2k",
       medias: manifestMediaIds.map((value) => ({ role: "image_references", value })),
     });
+    // El prompt del desglose y UN párrafo de adjuntos sacado del manifiesto final (un papel por número):
+    // la foto de entorno que elige el dueño manda (conserva todos sus objetos) y, siempre, la regla fija
+    // de fondos sin personas al final.
+    const prompt = (request as { prompt: string }).prompt;
+    expect(prompt.startsWith(`${v.imagePrompt!.trim()}\n\nAttached images, each with one role: Image 1 is the source frame, used ONLY for composition`)).toBe(true);
+    expect(prompt).toContain("image 2 is only the identity of the person");
+    expect(prompt).toContain("image 3 is the exact selected product of the chosen variant");
+    expect(prompt).toContain(ownerEnvironmentParagraph("image 4"));
+    expect(prompt.endsWith(`${ownerEnvironmentParagraph("image 4")} ${NO_PEOPLE_PICTURES_OWNER_ROOM} ${NO_FLOATING_LOGOS}`)).toBe(true);
+    expect(prompt).not.toContain("overrides any earlier");
     expect(DEFAULT_IMAGE_MODEL).toBe("nano_banana_2_1");
     expect(uploads().map(({ filename, contentType, type }) => ({ filename, contentType, type }))).toEqual([
       { filename: `fotograma-${v.id}.jpg`, contentType: "image/jpeg", type: "image" },

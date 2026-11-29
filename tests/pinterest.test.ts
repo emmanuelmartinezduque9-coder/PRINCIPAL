@@ -219,7 +219,11 @@ describe("el papel de las fotos en el prompt", () => {
     const manifest = imageManifest({ ...v, environmentPhotoId: null }, { photos: [], variant: null, avatar: null, pinterest: ["a".repeat(64), "b".repeat(64)] });
     expect(manifest.map((m) => m.role)).toEqual(["composicion", "pinterest", "pinterest"]);
     const prompt = withPinterestRoles(PROMPT, manifest);
-    expect(prompt).toContain("image 2 and image 3 are real everyday phone photos of this kind of place, chosen and approved by the owner");
+    // Una sola referencia principal de entorno por toma; la otra, solo textura (auditoría del 29/11/2026).
+    expect(prompt).toContain("image 2 is a real everyday phone photo of this kind of place, chosen and approved by the owner as the main environment reference");
+    expect(prompt).toContain("The place IS the place in image 2:");
+    expect(prompt).toContain("image 3 is realism reference only for photographic texture");
+    expect(prompt).not.toContain("image 2 and image 3");
     expect(prompt).toContain("Do not copy any person, face, text, logo, watermark");
   });
 

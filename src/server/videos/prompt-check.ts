@@ -1,3 +1,4 @@
+import { frameSlots, incompatiblePhrases, SLOT_ROLE_NAMES, type FrameSlot, type FrameSlotRole } from "@/server/videos/frame-manifest";
 import { isSourceVideoManifest, type ManifestItem } from "@/server/videos/manifest";
 
 /**
@@ -37,7 +38,7 @@ export const PROMPT_ERROR = "prompt";
  * Por el texto de los mensajes de esta comprobación.
  */
 export function isPromptProblem(message: string): boolean {
-  return /Falta decir para qué sirve|no existe: este clip lleva|cita las imágenes como|Escribe las referencias exactamente|es una palabra vetada|Escribe el prompt en párrafos|No pongas direcciones|El prompt está vacío/.test(message);
+  return /Falta decir para qué sirve|no existe: este clip lleva|no existe: esta imagen lleva|se usa como|tiene dos papeles|Frase incompatible con las referencias|cita las imágenes como|Escribe las referencias exactamente|es una palabra vetada|Escribe el prompt en párrafos|No pongas direcciones|El prompt está vacío/.test(message);
 }
 
 export interface PromptIssue {
@@ -100,6 +101,122 @@ export function checkImagePrompt(prompt: string, manifest: ManifestItem[]): Prom
     if (!new RegExp(`(?<![\\p{L}\\p{N}_])image\\s+${item.index}(?!\\d)`, "iu").test(text)) {
       issues.push({ level: "aviso", message: `No dices para qué sirve la imagen ${item.index}.` });
     }
+  }
+  return issues;
+}
+
+// ───────────────────────── Imagen inicial contra su manifiesto ─────────────────────────
+
+type ClaimRole = "producto" | "funcionamiento" | "caja" | "persona" | "entorno" | "textura";
+
+const CLAIM_NAMES: Record<ClaimRole, string> = {
+  producto: "el producto",
+  funcionamiento: "el producto funcionando",
+  caja: "la caja",
+  persona: "la identidad de una persona",
+  entorno: "el entorno principal",
+  textura: "solo textura/realismo",
+};
+
+/** Qué papeles del manifiesto admite cada papel que el prompt le da a un número. */
+const ALLOWED: Record<ClaimRole, FrameSlotRole[]> = {
+  producto: ["producto"],
+  funcionamiento: ["funcionamiento"],
+  caja: ["caja"],
+  persona: ["avatar"],
+  entorno: ["entorno"],
+  textura: ["textura", "entorno"],
+};
+
+const N = String.raw`image\s*\[?\s*(\d+)\s*\]?`;
+/** «image 2 and image 5», «image 2, image 3 and image 4». */
+const MORE = String.raw`((?:\s*(?:,|and)\s*image\s*\[?\s*\d+\s*\]?)*)`;
+
+/** Las formas en que un prompt le da un papel a «image N» (las de los generadores y las de los prompts fallidos). */
+const CLAIMS: Array<{ role: ClaimRole; pattern: RegExp }> = [
+  { role: "funcionamiento", pattern: new RegExp(`${N}\\s*shows\\s+the\\s+exact\\s+selected\\s+product\\s+working`, "giu") },
+  { role: "producto", pattern: new RegExp(`${N}\\s*(?:is|shows)\\s+the\\s+(?:exact\\s+)?selected\\s+product(?!\\s+working)`, "giu") },
+  { role: "producto", pattern: new RegExp(`\\b(?:exact|selected)\\s+product\\s+(?:of|in|from)\\s+${N}`, "giu") },
+  { role: "caja", pattern: new RegExp(`${N}\\s*is\\s+its\\s+exact\\s+retail\\s+(?:packaging|box)`, "giu") },
+  { role: "caja", pattern: new RegExp(`\\bretail\\s+(?:packaging|box)\\s+(?:of|in|from)\\s+${N}`, "giu") },
+  { role: "persona", pattern: new RegExp(`\\b(?:man|woman|person|boy|girl|child|driver|lady|guy|avatar)\\s+(?:in|of|from)\\s+${N}`, "giu") },
+  { role: "persona", pattern: new RegExp(`\\b(?:identity|face)\\b[^.;]{0,40}?\\bfrom\\s+(?:the\\s+(?:avatar|portrait)\\s+(?:in\\s+)?)?${N}`, "giu") },
+  { role: "persona", pattern: new RegExp(`${N}\\s*is\\s+(?:only\\s+)?the\\s+identity`, "giu") },
+  { role: "entorno", pattern: new RegExp(`\\b(?:place|background|environment|room|setting|scenery)\\s+(?:is\\s+)?(?:the\\s+place\\s+)?(?:in|of|from)\\s+${N}${MORE}`, "giu") },
+  { role: "entorno", pattern: new RegExp(`\\bbackground\\s+is\\s+${N}`, "giu") },
+  { role: "entorno", pattern: new RegExp(`${N}\\s*is\\s+the\\s+(?:main\\s+environment|exact\\s+requested\\s+background)`, "giu") },
+  { role: "textura", pattern: new RegExp(`${N}\\s*is\\s+(?:a\\s+)?realism\\s+reference`, "giu") },
+];
+
+const NEGATION = /(?<![\p{L}])(?:no|not|never|without|nor|don't)(?![\p{L}])/iu;
+
+/** Lo que va de la última frase o cláusula hasta `at`: si niega («never from image 1»), no es un papel. */
+function negated(text: string, at: number): boolean {
+  const before = text.slice(0, at);
+  const start = Math.max(before.lastIndexOf("."), before.lastIndexOf(";"), before.lastIndexOf(":"), before.lastIndexOf("!"), before.lastIndexOf("?"));
+  return NEGATION.test(before.slice(start + 1));
+}
+
+/** Cada papel que el prompt le da a un número de imagen. */
+export function imageRoleClaims(text: string): Array<{ n: number; role: ClaimRole; quote: string }> {
+  const claims: Array<{ n: number; role: ClaimRole; quote: string }> = [];
+  for (const { role, pattern } of CLAIMS) {
+    for (const match of text.matchAll(pattern)) {
+      if (negated(text, match.index!)) continue;
+      const numbers = [Number(match[1]), ...[...(match[2] ?? "").matchAll(/\d+/g)].map((m) => Number(m[0]))];
+      for (const n of numbers) claims.push({ n, role, quote: match[0].trim() });
+    }
+  }
+  return claims;
+}
+
+const CITED = /(?<![\p{L}\p{N}_])image\s*\[?\s*(\d+)\s*\]?/giu;
+
+/**
+ * Validador de la imagen inicial ANTES de gastar (auditoría del 29/11/2026): comprueba el prompt contra
+ * el manifiesto final de lo que se adjunta de verdad, no solo el vocabulario. Errores:
+ * - un número que no existe en los adjuntos, o un adjunto sin papel en el prompt;
+ * - un número al que el prompt le da un papel que no es el suyo (o un papel sin su adjunto);
+ * - un número con dos papeles distintos;
+ * - frases incompatibles con el manifiesto («replicate image 1 exactly», «keep the original clothing»
+ *   con avatares, «keep the same aisle» con entorno nuevo, «overrides any earlier instruction»).
+ * Con `phrases: false` no mira las frases (para el texto que añaden las órdenes del dueño, que mandan).
+ */
+export function checkFramePrompt(prompt: string, manifest: ManifestItem[], options: { phrases?: boolean } = {}): PromptIssue[] {
+  const text = prompt.trim();
+  if (!text) return [{ level: "error", message: EMPTY }];
+  const slots: FrameSlot[] = frameSlots(manifest);
+  const byIndex = new Map(slots.map((slot) => [slot.index, slot]));
+  const issues: PromptIssue[] = [];
+  const error = (message: string) => {
+    if (!issues.some((issue) => issue.message === message)) issues.push({ level: "error", message });
+  };
+  const cited = new Set<number>();
+  for (const match of text.matchAll(CITED)) {
+    const n = Number(match[1]);
+    cited.add(n);
+    if (!byIndex.has(n)) error(`image ${n} no existe: esta imagen lleva ${slots.length} ${slots.length === 1 ? "referencia" : "referencias"}.`);
+  }
+  for (const slot of slots) if (!cited.has(slot.index)) error(`Falta decir para qué sirve la image ${slot.index} (${SLOT_ROLE_NAMES[slot.role]}).`);
+  const hasAvatar = slots.some((slot) => slot.role === "avatar");
+  const hasEnvironment = slots.some((slot) => slot.role === "entorno");
+  const rolesOf = new Map<number, Set<ClaimRole>>();
+  for (const claim of imageRoleClaims(text)) {
+    const slot = byIndex.get(claim.n);
+    if (!slot) continue; // ya avisado: no existe
+    rolesOf.set(claim.n, (rolesOf.get(claim.n) ?? new Set()).add(claim.role));
+    // Sin avatares, las personas son las de image 1 («sin sustitución»); sin entorno nuevo, su sitio también.
+    if (slot.role === "composicion" && ((claim.role === "persona" && !hasAvatar) || (claim.role === "entorno" && !hasEnvironment))) continue;
+    if (ALLOWED[claim.role].includes(slot.role)) continue;
+    const missing = !slots.some((s) => ALLOWED[claim.role].includes(s.role));
+    error(`image ${claim.n} se usa como ${CLAIM_NAMES[claim.role]} («${claim.quote}»), pero lo que se adjunta como image ${claim.n} es ${SLOT_ROLE_NAMES[slot.role]}.${missing ? ` No se adjunta ${CLAIM_NAMES[claim.role]}.` : ""}`);
+  }
+  for (const [n, roles] of rolesOf) {
+    // image 1 sin avatares ni entorno nuevo aporta a la vez personas y sitio («sin sustitución»).
+    if (byIndex.get(n)?.role !== "composicion" && roles.size > 1) error(`image ${n} tiene dos papeles en el prompt: ${[...roles].map((role) => CLAIM_NAMES[role]).join(" y ")}.`);
+  }
+  if (options.phrases !== false) {
+    for (const phrase of incompatiblePhrases(text, slots)) error(`Frase incompatible con las referencias: «${phrase}».`);
   }
   return issues;
 }

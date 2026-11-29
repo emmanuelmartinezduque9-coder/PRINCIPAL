@@ -19,11 +19,12 @@ import {
   type GenerationKind,
   type RequestBuilder,
 } from "@/server/videos/generations";
-import { imageManifest, openingPeoplePrompt, remapPeopleReferences, type ManifestItem } from "@/server/videos/manifest";
+import { analysisImageManifest, assembleFramePrompt, resolveFrameCitations } from "@/server/videos/frame-manifest";
+import { imageManifest, type ManifestItem } from "@/server/videos/manifest";
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
-import { addApprovedToBank, christmasTvSeen, framePromptFor, hasManualEnvironment, readPinterestImage, requirePinterestRefs } from "@/server/videos/pinterest";
+import { addApprovedToBank, approvedFramePrompt, christmasTvSeen, hasManualEnvironment, readPinterestImage, requirePinterestRefs } from "@/server/videos/pinterest";
 import { NO_FLOATING_LOGOS } from "@/server/videos/localization";
-import { checkImagePrompt, PROMPT_ERROR } from "@/server/videos/prompt-check";
+import { checkFramePrompt, checkImagePrompt, PROMPT_ERROR } from "@/server/videos/prompt-check";
 import {
   BRIEF_CHANGED,
   DEFAULT_FRAME_COUNT,
@@ -201,15 +202,19 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
   // Regla fija del dueño: sin referencia de entorno puesta a mano, siempre con fotos de Pinterest
   // (también al regenerar). Si aún no están, se buscan y esto espera (409).
   if (!hasManualEnvironment(imageManifest(video, { ...refs, pinterest: [] }))) await requirePinterestRefs(video.id, tramo);
-  const manifest = imageManifest(video, await manifestRefsFor(user, video));
-  // Con la sala elegida, el prompt reescrito con el método aprobado (la sala descrita elemento a elemento).
-  // Regla fija (23/11/2026, lote 3): un póster con una persona famosa en la pared hizo que Higgsfield
-  // bloqueara los clips. Toda imagen inicial lo prohíbe, escriba lo que escriba el desglose.
-  // Después, las correcciones aprendidas de los reportes («Mejoras»), literales: así se sabe qué imagen las llevó.
+  const finalRefs = await manifestRefsFor(user, video);
+  // El manifiesto final, construido UNA vez: los archivos que de verdad se adjuntan, en su orden, cada
+  // uno con un papel y su número (`frame-manifest.ts`). Todo el prompt se resuelve contra él.
+  const manifest = imageManifest(video, finalRefs);
+  if (manifest.some((item) => item.source.kind === "avatar_pending")) throw new HttpError(400, NO_AUTO_AVATAR);
+  // Con la sala elegida, el prompt reescrito con el método aprobado (la sala descrita elemento a elemento),
+  // con sus marcadores puestos contra este manifiesto. Si no lo hay, el del desglose: sus números son los
+  // del manifiesto del desglose y se traducen al final en una sola pasada (lo que no se adjunta se quita).
+  const approved = await approvedFramePrompt(video.id, video.imagePrompt!, manifest, tramo);
+  const body = approved ?? resolveFrameCitations(video.imagePrompt!, analysisImageManifest(video, finalRefs), manifest);
+  // Sin frases incompatibles con el manifiesto y con UN párrafo de adjuntos (un papel por número, el reparto con su ropa).
+  const written = assembleFramePrompt(body, manifest, { approved: approved !== null, people: finalRefs.people });
   const ownerRoom = manifest.some((item) => item.ownerSelected || item.role === "entorno");
-  const beforeCast = imageManifest(video, { ...refs, people: undefined, autoAvatars: undefined });
-  const imageText = refs.people?.length ? remapPeopleReferences(video.imagePrompt!, beforeCast, manifest) : video.imagePrompt!;
-  const written = (await framePromptFor(video.id, imageText, manifest, tramo)).trim() + openingPeoplePrompt(manifest, refs.people);
   // Regla del dueño (26/11/2026): en un salón navideño con tele, la tele encendida con una película de
   // Navidad; si Higgsfield bloqueó el intento anterior, una escena navideña genérica (`tele-navidad.ts`).
   const tv = christmasTvLine(written, {
@@ -217,9 +222,18 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
     blockedBefore: await lastWasBlocked(video.id, tramoKind("frame", tramo)),
     seen: await christmasTvSeen(video.id, tramo),
   });
-  const prompt = `${written}${tv ? ` ${tv}` : ""} ${ownerRoom ? NO_PEOPLE_PICTURES_OWNER_ROOM : NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}${await learnedSuffix("frame", video.productId)}${(await preferencesFor("imagen", { videoId: video.id, tramo })).text}${phaseOrders(cardPlanOf((await latestDoneAnalysis(video))?.result), "imagen")}`;
-  if (manifest.some((item) => item.source.kind === "avatar_pending")) throw new HttpError(400, NO_AUTO_AVATAR);
-  const errors = checkImagePrompt(prompt, manifest).filter((issue) => issue.level === "error");
+  // Regla fija (23/11/2026, lote 3): un póster con una persona famosa en la pared hizo que Higgsfield
+  // bloqueara los clips. Toda imagen inicial lo prohíbe, escriba lo que escriba el desglose.
+  const core = `${written}${tv ? ` ${tv}` : ""} ${ownerRoom ? NO_PEOPLE_PICTURES_OWNER_ROOM : NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}`;
+  // Después, las correcciones aprendidas de los reportes («Mejoras»), literales, y las órdenes del plan de la tarjeta.
+  const prompt = `${core}${await learnedSuffix("frame", video.productId)}${(await preferencesFor("imagen", { videoId: video.id, tramo })).text}${phaseOrders(cardPlanOf((await latestDoneAnalysis(video))?.result), "imagen")}`;
+  // Antes de gastar: vocabulario, y el prompt contra el manifiesto (números, papeles, frases incompatibles).
+  // Lo que añaden las órdenes del dueño manda: ahí solo se comprueban los números.
+  const errors = [
+    ...checkImagePrompt(prompt, manifest),
+    ...checkFramePrompt(core, manifest),
+    ...checkFramePrompt(prompt, manifest, { phrases: false }),
+  ].filter((issue, i, all) => issue.level === "error" && all.findIndex((other) => other.message === issue.message) === i);
   if (errors.length > 0) throw new HttpError(400, errors.map((issue) => issue.message).join(" "), PROMPT_ERROR);
 
   const model = await getImageModel();
