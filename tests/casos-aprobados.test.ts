@@ -97,7 +97,8 @@ const verificar: Record<Tipo, (c: Comprobacion, caso: Caso) => Promise<void> | v
     }
     // Los colores que enumera la tarjeta, en su orden, son los de las escenas (comprobación determinista antes de gastar).
     const card = [v.nota, v.tipo === "adaptacion_concepto" ? v.adaptacion : null].filter(Boolean).join("\n");
-    expect(colorMismatch(card, (c.cuerpoModelo as Array<{ descripcion: string }>).map((s) => ({ description: s.descripcion })))).toBeNull();
+    const conLuz = c.cuerpoModelo as Array<{ descripcion: string; luz?: string | null }>;
+    expect(colorMismatch(card, conLuz.map((s) => ({ description: s.descripcion, ...(conLuz.some((x) => "luz" in x) ? { lightColor: s.luz ?? null } : {}) })))).toBeNull();
   },
   /** Hasta dónde se replica la referencia (clip y montaje usan este mismo valor). */
   "limite-replica"(c, caso) {

@@ -87,3 +87,6 @@ Berlín).
   sola pregunta («¿En qué toma va cada color?»). El clip de Seedance nunca se pide con colores distintos (409).
 - Lo que la tarjeta pone después de la parte replicada («después el segundo clip es…») va en el clip de Seedance: en el
   143, la escena 1 saca el producto de la caja y lo pone en la bicicleta. Fijado en `casos-aprobados/reifenglanz-143-plan.json`.
+- **Sin falsos positivos (revisión del coordinador):** la comprobación usa el campo `lightColor` de cada escena (el color
+  de la luz o del producto que pide la tarjeta para ella; `null` si no pide), nunca el texto libre: «carril bici rojo» o
+  «camión blanco» no cuentan. En un desglose anterior sin ese campo, solo falla si lo pedido no aparece en orden.

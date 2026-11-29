@@ -109,6 +109,11 @@ export interface BodyShot {
   /** La frase que dicen en voz alta, ya en el idioma del anuncio; vacía si nadie habla. */
   speech?: string;
   speakers?: string[];
+  /**
+   * El color de la luz o del producto que la tarjeta pide PARA ESTA escena (verde, rojo…); `null` si no pide ninguno.
+   * Nunca el del entorno, la ropa u otros objetos: es lo que comprueba `colorMismatch`.
+   */
+  lightColor?: string | null;
 }
 
 /** Lo que dura como mucho y como poco una toma del cuerpo generado. */
@@ -335,25 +340,36 @@ export function requestedColors(cardText: string): string[] | null {
   return lists.sort((a, b) => b.length - a.length)[0] ?? null;
 }
 
-/**
- * Los colores de las escenas generadas, en orden: el de cada escena que nombra uno solo en su descripción (o, si no,
- * en su prompt). Una escena sin color o con varios (un arcoíris) no cuenta.
- */
-export function sceneColors(scenes: Array<{ description?: string; videoPrompt?: string }>): string[] {
-  return scenes.flatMap((scene) => {
-    const own = [...new Set(colorsIn(scene.description ?? ""))];
-    const list = own.length > 0 ? own : [...new Set(colorsIn(scene.videoPrompt ?? ""))];
-    return list.length === 1 ? list : [];
-  });
-}
+type ColorScene = { description?: string; videoPrompt?: string; lightColor?: string | null };
 
 /**
- * ¿Los colores de las escenas son EXACTAMENTE los que la tarjeta enumera, en su orden? (orden de Emmanuel, 29/11/2026,
- * vídeo 143: nunca se genera con colores distintos de los pedidos). `null` si cuadra o si la tarjeta no enumera colores.
+ * Los colores pedidos que llevan las escenas, en orden, según su campo `lightColor` (el del desglose desde el
+ * 29/11/2026): solo el color de la luz o del producto de cada escena, nunca el del entorno («carril bici rojo»,
+ * «camión blanco»). `null` si las escenas no traen ese campo (un desglose anterior).
  */
-export function colorMismatch(cardText: string, scenes: Array<{ description?: string; videoPrompt?: string }> | null | undefined): { expected: string[]; got: string[] } | null {
+export function sceneColors(scenes: ColorScene[]): string[] | null {
+  if (!scenes.some((scene) => scene.lightColor !== undefined)) return null;
+  return scenes.flatMap((scene) => (scene.lightColor ? [colorOf(scene.lightColor) ?? scene.lightColor.toLowerCase()] : []));
+}
+
+/** ¿Están los colores de `wanted` dentro de `got`, en ese orden (aunque haya otros entre medias)? */
+const inOrder = (wanted: string[], got: string[]) => {
+  let at = 0;
+  for (const color of got) if (color === wanted[at]) at += 1;
+  return at === wanted.length;
+};
+
+/**
+ * ¿Las escenas llevan EXACTAMENTE los colores que la tarjeta enumera, en su orden? (orden de Emmanuel, 29/11/2026,
+ * vídeo 143: nunca se genera con colores distintos de los pedidos). Con `lightColor`, la secuencia tiene que ser igual;
+ * en un desglose anterior sin ese campo, solo falla si lo pedido no aparece en el texto de las escenas en ese orden (el
+ * texto nombra también colores del entorno). `null` si cuadra o si la tarjeta no enumera colores.
+ */
+export function colorMismatch(cardText: string, scenes: ColorScene[] | null | undefined): { expected: string[]; got: string[] } | null {
   const expected = requestedColors(cardText);
   if (!expected || !scenes?.length) return null;
-  const got = sceneColors(scenes);
-  return got.length === expected.length && got.every((c, i) => c === expected[i]) ? null : { expected, got };
+  const field = sceneColors(scenes);
+  if (field) return field.length === expected.length && field.every((c, i) => c === expected[i]) ? null : { expected, got: field };
+  const text = scenes.flatMap((scene) => colorsIn(`${scene.description ?? ""}`));
+  return inOrder(expected, text) ? null : { expected, got: text };
 }

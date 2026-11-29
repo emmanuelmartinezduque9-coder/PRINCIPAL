@@ -30,19 +30,23 @@
       "cuerpoModelo": [
         {
           "descripcion": "saca el producto de la caja y lo pone en la bicicleta",
-          "durationS": 3
+          "durationS": 3,
+          "luz": null
         },
         {
           "descripcion": "carretera 1, rueda verde",
-          "durationS": 3
+          "durationS": 3,
+          "luz": "verde"
         },
         {
           "descripcion": "carretera 2, rueda roja",
-          "durationS": 3
+          "durationS": 3,
+          "luz": "rojo"
         },
         {
           "descripcion": "carretera 3, rueda amarilla",
-          "durationS": 3
+          "durationS": 3,
+          "luz": "amarillo"
         }
       ],
       "esperado": {

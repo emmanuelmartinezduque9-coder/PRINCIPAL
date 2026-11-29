@@ -116,13 +116,34 @@ describe("Colores pedidos por toma: comprobación determinista antes de gastar (
     expect(requestedColors("Que se vea la luz de colores de noche")).toBeNull();
   });
 
-  it("detecta las escenas con otros colores u otro orden y acepta las correctas", async () => {
+  // Descripciones reales de dos pasadas contra producción (29/11/2026).
+  const real144 = [
+    "Plano cercano lateral de la rueda delantera: el joven enrosca la luz de válvula ReifenGlanz en la válvula.",
+    "Mismo carril bici rojo del casi accidente, ahora con aro de luz en la rueda y el camión pasando por su lado sin cruzarse.",
+    "Plano lateral de la bici con las dos ruedas iluminadas en azul.",
+    "Segundo plano lateral con las ruedas en amarillo en otro lugar.",
+  ];
+  const bad143 = ["coloca el producto", "Berlín, rueda roja", "Hamburgo, rueda amarilla", "Múnich, rueda amarilla"];
+
+  it("con lightColor (el color de la luz por escena) solo cuenta ese campo, nunca el entorno: el 144 real da bien", async () => {
     const { colorMismatch } = await import("@/server/videos/tomas");
-    const scenes = (...d: string[]) => d.map((description) => ({ description }));
-    // Lo que salió en una pasada real del 143: rojo, amarillo, amarillo.
-    expect(colorMismatch(nota143, scenes("coloca el producto", "Berlín, rueda roja", "Hamburgo, rueda amarilla", "Múnich, rueda amarilla"))).toEqual({ expected: ["verde", "rojo", "amarillo"], got: ["rojo", "amarillo", "amarillo"] });
-    expect(colorMismatch(nota143, scenes("saca de la caja y lo pone en la bici", "Berlín, rueda verde", "Hamburgo, rueda roja", "Múnich, rueda amarilla"))).toBeNull();
-    // Un prompt que describe un arcoíris no cuenta como color de escena; la descripción manda.
-    expect(colorMismatch(nota144, [{ description: "pone el producto" }, { description: "el camión pasa", videoPrompt: "blue to violet to pink ring" }, { description: "de lado, azul" }, { description: "de lado, amarillo" }])).toBeNull();
+    const with144 = real144.map((description, i) => ({ description, lightColor: [null, null, "azul", "amarillo"][i] }));
+    expect(colorMismatch(nota144, with144)).toBeNull();
+    // Aunque el desglose ponga el color con mayúscula o en inglés.
+    expect(colorMismatch(nota144, real144.map((description, i) => ({ description, lightColor: [null, null, "Blue", "amarillo"][i] })))).toBeNull();
+    const with143 = bad143.map((description, i) => ({ description, lightColor: [null, "rojo", "amarillo", "amarillo"][i] }));
+    expect(colorMismatch(nota143, with143)).toEqual({ expected: ["verde", "rojo", "amarillo"], got: ["rojo", "amarillo", "amarillo"] });
+    const good143 = ["saca de la caja y lo pone en la bici", "Berlín", "Hamburgo", "Múnich"].map((description, i) => ({ description, lightColor: [null, "verde", "rojo", "amarillo"][i] }));
+    expect(colorMismatch(nota143, good143)).toBeNull();
   });
+
+  it("en un desglose anterior sin lightColor solo falla si lo pedido no aparece en orden en el texto (sin falsos positivos)", async () => {
+    const { colorMismatch } = await import("@/server/videos/tomas");
+    // «carril bici rojo» no cuenta como fallo: azul y amarillo aparecen en orden.
+    expect(colorMismatch(nota144, real144.map((description) => ({ description })))).toBeNull();
+    expect(colorMismatch(nota144, [{ description: "camión blanco a su lado" }, { description: "de lado, azul" }, { description: "de lado, amarillo" }])).toBeNull();
+    // La pasada mala del 143 sí falla.
+    expect(colorMismatch(nota143, bad143.map((description) => ({ description })))).not.toBeNull();
+  });
+
 });
