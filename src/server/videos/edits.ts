@@ -75,6 +75,8 @@ export interface EditSpec {
     jobId: string | null;
     url: string;
     trim?: { fromS: number; toS: number };
+    /** Una toma generada con una frase dicha (va hablada sobre la canción, `voces-desde-cero.ts`). */
+    speech?: { text: string; gender: "hombre" | "mujer" };
     /**
      * «Desde cero» (`desde-cero.ts`): el clip de cada toma, en orden, con lo que dura en el vídeo. El montaje los
      * empalma (cortando lo que Seedance generó de más) y ese empalme es el clip. `jobId` y `url` son los de la primera.
@@ -85,6 +87,8 @@ export interface EditSpec {
   musicOnly?: boolean;
   /** Con «Solo gancho», lo que dura de verdad el gancho (el clip generado puede ser más largo). */
   hookMs: number | null;
+  /** El gancho entra entero de 0 a `hookMs` (el tramo replicado de un vídeo con tomas generadas). */
+  hookExact?: boolean;
   /** La canción de la biblioteca (con su drop). `null`: audio original. */
   song: { id: number; title: string; dropMs: number | null; startMs: number; durationMs: number } | null;
   /**
@@ -205,18 +209,18 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   const clip = await downloadableClip(video);
   if (!clip) throw new HttpError(409, NO_CLIP);
   const clips: EditSpec["clips"] = [];
-  if (video.kind === "solo_gancho" || (video.kind === "adaptacion_concepto" && video.bodyClipIds.length > 0)) {
+  // Cualquier tipo cuya tarjeta pide generar el resto (vídeos 125, 143 y 144): el tramo replicado y detrás sus tomas de
+  // Seedance, en su orden y cada una con lo que dura, en lugar de los cuerpos de la biblioteca.
+  const { currentShots } = await import("@/server/videos/desde-cero");
+  const generated = video.kind !== "desde_cero" ? await currentShots(video) : null;
+  if (generated || video.kind === "solo_gancho" || (video.kind === "adaptacion_concepto" && video.bodyClipIds.length > 0)) {
     clips.push({ role: "hook", jobId: clip.jobId, url: clip.url });
-    // «Solo gancho» con cuerpo generado (orden de Emmanuel, 29/11/2026): sus tomas de Seedance, cada una con lo que
-    // dura, en lugar de los cuerpos de la biblioteca.
-    const { currentShots } = await import("@/server/videos/desde-cero");
-    const generated = video.kind === "solo_gancho" ? await currentShots(video) : null;
     if (generated) {
       for (const [index, shot] of generated.entries()) {
         if (index === 0) continue;
         const found = await downloadableClip(video, index);
         if (!found) throw new HttpError(409, NO_CLIP);
-        clips.push({ role: "body", jobId: found.jobId, url: found.url, trim: { fromS: 0, toS: Math.round((shot.endS - shot.startS) * 100) / 100 } });
+        clips.push({ role: "body", jobId: found.jobId, url: found.url, trim: { fromS: 0, toS: Math.round((shot.endS - shot.startS) * 100) / 100 }, ...(shot.speech ? { speech: { text: shot.speech, gender: "hombre" as const } } : {}) });
       }
     }
     // El plan de la tarjeta pide un cuerpo generado: si el desglose no lo trajo, nunca se rellena con la biblioteca.
@@ -269,7 +273,11 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     kind: video.kind,
     product: { name: product.name, language: product.language, countries: product.countries, kind: product.kind },
     clips,
-    hookMs: video.kind === "adaptacion_concepto" && clips.some((clip) => clip.role === "body")
+    // Con tomas generadas, el tramo replicado entra entero y exacto (el clip ya viene recortado a él).
+    ...(generated ? { hookExact: true } : {}),
+    hookMs: generated
+      ? (replicaLimit != null ? Math.round(replicaLimit * 1000) : video.kind === "solo_gancho" ? hookTiming(video)?.hookMs ?? null : video.segmentDurationMs)
+      : video.kind === "adaptacion_concepto" && clips.some((clip) => clip.role === "body")
       ? (video.editOverride?.ganchoHastaS ? Math.round(video.editOverride.ganchoHastaS * 1000) : video.segmentDurationMs)
       : (replicaLimit != null ? Math.round(replicaLimit * 1000) : hookTiming(video)?.hookMs ?? null),
     song: song ? { id: song.id, title: song.title, dropMs: personalized ? 0 : song.dropMs, startMs: personalized ? 0 : song.startMs, durationMs: song.durationMs } : null,

@@ -273,6 +273,12 @@ export async function startPinterestAfterAnalysis(videoId: number, analysisId: n
   // Con varios sitios en la referencia (`tramos.ts`), cada sitio busca las suyas; la referencia de
   // entorno del dueño solo cubre los sitios de su tipo.
   const [analysis] = await getDb().select({ result: schema.videoAnalyses.result }).from(schema.videoAnalyses).where(eq(schema.videoAnalyses.id, analysisId));
+  // Las tomas generadas aparte (réplica, adaptación o gancho con el resto generado): cada una busca su entorno real.
+  if (video.kind !== "desde_cero") {
+    const { multiShotsOf, pinterestTramoOf } = await import("@/server/videos/tomas");
+    const body = multiShotsOf(video.kind, (analysis?.result as Record<string, unknown> | null) ?? null, video.segmentDurationMs) ?? [];
+    for (let i = 1; i < body.length; i++) await ensurePinterestRun(videoId, analysisId, { tramo: pinterestTramoOf(video.kind, i) });
+  }
   const tramos = await tramosOf(video, (analysis?.result as Record<string, unknown> | null) ?? null);
   if (tramos) {
     for (const tramo of tramos) {
@@ -1203,7 +1209,7 @@ async function runPinterestOnce(runId: number, deps: PinterestDeps): Promise<voi
     .orderBy(schema.videoFrames.index)
     .limit(1);
   // «Desde cero»: la referencia solo da el ritmo; su fotograma no es la composición de nada.
-  const frameJpeg = frame && video.kind !== "desde_cero" ? await makeThumbnail(Buffer.from(frame.data), "image", 768) : null;
+  const frameJpeg = frame && video.kind !== "desde_cero" && run.tramo < 50 ? await makeThumbnail(Buffer.from(frame.data), "image", 768) : null;
   const month = (deps.now ?? new Date()).toLocaleDateString("es-ES", { month: "long" });
 
   const [batchProduct] =

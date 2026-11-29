@@ -1,0 +1,65 @@
+{
+  "caso": "reifenglanz-143-plan",
+  "titulo": "Vídeo 13 (vídeo 143, lote 17): la idea al principio (primer plano) y el resto con Seedance, verde/rojo/amarillo",
+  "aprobado": {
+    "fecha": "2026-11-29",
+    "palabras": "orden de Emmanuel del 29/11: el plan de producción decide qué se replica y qué se genera antes de gastar",
+    "resultado": "plan (sin vídeo aún)"
+  },
+  "video": {
+    "id": 143,
+    "titulo": "Vídeo 13 (vídeo 143, lote 17)",
+    "producto": "ReifenGlanz",
+    "tipo": "adaptacion_concepto",
+    "nota": null,
+    "adaptacion": "Quiero que tomes la idea de este video y que repliques la idea al principio comenzando con 2 policías alemanes preguntándole a una ciclista mujer qué es lo que tiene en la bicicleta. La mujer no dice nada y con un botón, le da el botón, coge como un aparato del bolsillo, le da el botón y se encienden las luces de la rueda. Después el segundo clip es sacando el producto de la caja, poniéndoselo en la bicicleta y 3 tomas en diferentes lugares mostrando el producto en funcionamiento de ciclistas usándolo en la carretera, mostrando cómo alumbra las ruedas. El primer clip con la rueda de color verde, el segundo rojo y el tercero amarillo, que sean 3 lugares diferentes. Obviamente el diálogo de los policías tiene que ser en alemán.",
+    "duracionMs": 13957,
+    "cortesMs": [
+      8100,
+      10500
+    ],
+    "segundosGancho": null
+  },
+  "comprobaciones": [
+    {
+      "tipo": "plan-produccion",
+      "que": "Tramo replicado calculado con los cortes y tomas de Seedance en el orden de la tarjeta. El diálogo en alemán de los policías va en el tramo adaptado (doblaje con ElevenLabs), no en las tomas generadas.",
+      "estado": "protegido",
+      "modelo": "hf_mult_motion_control",
+      "limiteVisualS": 7.9,
+      "cuerpoModelo": [
+        {
+          "descripcion": "saca el producto de la caja y lo pone en la bicicleta",
+          "durationS": 4
+        },
+        {
+          "descripcion": "carretera 1, ruedas en verde",
+          "durationS": 3
+        },
+        {
+          "descripcion": "carretera 2, ruedas en rojo",
+          "durationS": 3
+        },
+        {
+          "descripcion": "carretera 3, ruedas en amarillo",
+          "durationS": 3
+        }
+      ],
+      "esperado": {
+        "replicado": {
+          "fromS": 0,
+          "toS": 8.1,
+          "planes": 1,
+          "model": "hf_mult_motion_control",
+          "whole": false
+        },
+        "tomas": [
+          "saca el producto de la caja y lo pone en la bicicleta",
+          "carretera 1, ruedas en verde",
+          "carretera 2, ruedas en rojo",
+          "carretera 3, ruedas en amarillo"
+        ]
+      }
+    }
+  ]
+}

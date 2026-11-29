@@ -505,7 +505,8 @@ def montar(spec, work, fuente=None):
         objetivo = (spec.get('hookMs') or 0) / 1000 or (pistas or {}).get('gancho_s') or HOOK_MAX_S
         # La adaptación es la apertura completa, sin el recorte de un gancho corto.
         # Si la tarjeta pide cortarla antes («replica solo hasta que saca el buzo de la caja»: hookMs), hasta ahí.
-        if spec.get('kind') == 'adaptacion_concepto':
+        # Con tomas generadas aparte, el tramo replicado ya viene recortado: entra entero (vídeos 143 y 144).
+        if spec.get('kind') == 'adaptacion_concepto' or spec.get('hookExact'):
             hasta = int(round((spec.get('hookMs') or 0) / 1000 * m.FPS)) if spec.get('hookMs') else an['frames']
             gancho = (0, max(1, min(an['frames'], hasta)))
         else:
