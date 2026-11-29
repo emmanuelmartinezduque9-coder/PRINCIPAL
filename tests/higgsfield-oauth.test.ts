@@ -278,3 +278,37 @@ describe("desconectar", () => {
     expect((await credentialStatus(ana.id, "higgsfield")).connected).toBe(false);
   });
 });
+
+describe("cambio de cuenta de Higgsfield", () => {
+  const uploads = async (userId: number) =>
+    (await getPool().query("select media_id from higgsfield_media where user_id = $1 order by media_id", [userId])).rows.map((r) => r.media_id);
+  const upload = (userId: number, mediaId: string) =>
+    getPool().query("insert into higgsfield_media (user_id, sha256, type, media_id) values ($1, $2, 'image', $3)", [userId, `sha-${mediaId}`, mediaId]);
+
+  it("al volver a conectar la misma cuenta se conservan los archivos ya subidos", async () => {
+    await connect(ana, "ana@hf.test");
+    await upload(ana.id, "m-ana-1");
+    await connect(ana, "ANA@hf.test");
+    expect(await uploads(ana.id)).toEqual(["m-ana-1"]);
+  });
+
+  it("al conectar otra cuenta se olvidan los archivos de la anterior, solo los de esa persona", async () => {
+    await connect(ana, "ana@hf.test");
+    await connect(luis, "luis@hf.test");
+    await upload(ana.id, "m-ana-1");
+    await upload(luis.id, "m-luis-1");
+    await connect(ana, "ana-nueva@hf.test");
+    expect(await uploads(ana.id)).toEqual([]);
+    expect(await uploads(luis.id)).toEqual(["m-luis-1"]);
+  });
+
+  it("al desconectar se olvidan los archivos subidos de esa persona", async () => {
+    await connect(ana);
+    await connect(luis, "luis@hf.test");
+    await upload(ana.id, "m-ana-1");
+    await upload(luis.id, "m-luis-1");
+    await disconnect(ana.id, deps);
+    expect(await uploads(ana.id)).toEqual([]);
+    expect(await uploads(luis.id)).toEqual(["m-luis-1"]);
+  });
+});
