@@ -1,0 +1,208 @@
+{
+  "caso": "klangvondir-88",
+  "titulo": "KlangVonDir 88 (Vídeo 2): el nombre cae donde en la referencia, con intro instrumental",
+  "aprobado": {
+    "fecha": "2026-11-29",
+    "palabras": "aprobado por Emmanuel (canción «Für Hans-Jürgen»)",
+    "resultado": "docs/klangvondir-88-89/KlangVonDir-88-hermanos-aleman-v2.mp4",
+    "montaje": 297
+  },
+  "video": {
+    "id": 88,
+    "titulo": "Vídeo 2",
+    "producto": "KlangVonDir",
+    "lote": null,
+    "tipo": "replicar",
+    "nota": "Réplica del reel Df-cfb7AHpU (hermanos, 142 mil vistas) de tune_ofyou (de los más vistos y con intención de compra en comentarios). Canción personalizada en alemán nativo, sincronizada con las reacciones. Personas: avatares alemanes NUEVOS del mismo rango de edad que los de la referencia, nunca las caras de la referencia; interior y entorno distintos al original. Realismo: todo tiene que tener sentido físico de principio a fin. Si alguien suelta el volante o se gira para abrazar, el coche está parado o aparcado y lo que se ve por las ventanillas está quieto; nada se mueve en el fondo si la escena no lo permite; manos, cinturones, luz y objetos coherentes en todas las tomas.",
+    "adaptacion": null,
+    "respuestas": [],
+    "cancion": {
+      "id": 65,
+      "titulo": "Für Hans-Jürgen",
+      "duracionMs": 21900
+    },
+    "variante": null,
+    "modeloClip": "hf_mult_motion_control",
+    "audio": "cancion",
+    "doblarDialogo": null,
+    "duracionMs": 21850,
+    "duracionReferenciaMs": 21850,
+    "cortesMs": [
+      700,
+      2000,
+      3600,
+      4600,
+      6433,
+      7467,
+      11500,
+      12767,
+      14633,
+      16100,
+      18067
+    ],
+    "segundosGancho": 4
+  },
+  "resultadoAprobado": {
+    "timingEnviado": [
+      3700,
+      19420
+    ],
+    "timingReport": [
+      {
+        "atMs": 3700,
+        "text": "[Chorus]\nHans-Jürgen, dieses Lied ist für dich,\nmein Bruder, mein Halt, du trägst mich.\nDu bist meine Kraft, meine Wurzel im Land,\nein Leben lang reichst du mir die Hand.",
+        "actualMs": 3000,
+        "offsetMs": -700
+      },
+      {
+        "atMs": 19420,
+        "text": "[Verse]\nJeder Schritt, den wir gingen,\nim Regen, im Wind, auf allen Wegen,\nließ uns zusammen singen,\nund du warst immer mein Segen.",
+        "actualMs": 19500,
+        "offsetMs": 80
+      }
+    ],
+    "nombreReferenciaS": 3.54
+  },
+  "comprobaciones": [
+    {
+      "tipo": "cancion-sincronia",
+      "que": "El nombre de la canción nueva cae a ±0,6 s del nombre en la referencia (3,54 s), con al menos 3 s de intro instrumental, y la segunda sección en 19,4 s",
+      "estado": "protegido",
+      "transcripcion": {
+        "idioma": "es",
+        "texto": "José Luis, esta canción es para ti, por ser mi hermano, mi fuerza y mi raíz. Cada paso que dimos...",
+        "frases": [
+          {
+            "desde": 3.54,
+            "hasta": 18.62,
+            "texto": "José Luis, esta canción es para ti, por ser mi hermano, mi fuerza y mi raíz."
+          },
+          {
+            "desde": 19.42,
+            "hasta": 21.7,
+            "texto": "Cada paso que dimos..."
+          }
+        ],
+        "words": [
+          {
+            "word": "José",
+            "endMs": 4840,
+            "startMs": 3540
+          },
+          {
+            "word": "Luis,",
+            "endMs": 5420,
+            "startMs": 4840
+          },
+          {
+            "word": "esta",
+            "endMs": 7020,
+            "startMs": 5980
+          },
+          {
+            "word": "canción",
+            "endMs": 7660,
+            "startMs": 7020
+          },
+          {
+            "word": "es",
+            "endMs": 8300,
+            "startMs": 7660
+          },
+          {
+            "word": "para",
+            "endMs": 9060,
+            "startMs": 8300
+          },
+          {
+            "word": "ti,",
+            "endMs": 9900,
+            "startMs": 9060
+          },
+          {
+            "word": "por",
+            "endMs": 11460,
+            "startMs": 10800
+          },
+          {
+            "word": "ser",
+            "endMs": 11780,
+            "startMs": 11460
+          },
+          {
+            "word": "mi",
+            "endMs": 11960,
+            "startMs": 11780
+          },
+          {
+            "word": "hermano,",
+            "endMs": 13040,
+            "startMs": 11960
+          },
+          {
+            "word": "mi",
+            "endMs": 14400,
+            "startMs": 13680
+          },
+          {
+            "word": "fuerza",
+            "endMs": 15180,
+            "startMs": 14400
+          },
+          {
+            "word": "y",
+            "endMs": 15400,
+            "startMs": 15180
+          },
+          {
+            "word": "mi",
+            "endMs": 15780,
+            "startMs": 15400
+          },
+          {
+            "word": "raíz.",
+            "endMs": 18620,
+            "startMs": 15780
+          },
+          {
+            "word": "Cada",
+            "endMs": 19940,
+            "startMs": 19420
+          },
+          {
+            "word": "paso",
+            "endMs": 20580,
+            "startMs": 19940
+          },
+          {
+            "word": "que",
+            "endMs": 20880,
+            "startMs": 20580
+          },
+          {
+            "word": "dimos...",
+            "endMs": 21700,
+            "startMs": 20880
+          }
+        ]
+      },
+      "timingModelo": [
+        {
+          "atMs": 3540,
+          "text": "[Chorus]\nHans-Jürgen, dieses Lied ist für dich,\nmein Bruder, mein Halt, du trägst mich.\nDu bist meine Kraft, meine Wurzel im Land,\nein Leben lang reichst du mir die Hand.",
+          "section": "Chorus"
+        },
+        {
+          "atMs": 19420,
+          "text": "[Verse]\nJeder Schritt, den wir gingen,\nim Regen, im Wind, auf allen Wegen,\nließ uns zusammen singen,\nund du warst immer mein Segen.",
+          "section": "Verse"
+        }
+      ],
+      "duracionMs": 21900,
+      "nombreReferenciaS": 3.54,
+      "toleranciaS": 0.6,
+      "introMinS": 3,
+      "segundaSeccionS": 19.42
+    }
+  ]
+}

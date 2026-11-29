@@ -1,0 +1,88 @@
+{
+  "caso": "kreuzkapuze-16",
+  "titulo": "KreuzKapuze Vídeo 16 (lote 14): réplica hasta el reveal del buzo y solo los dos últimos planos del cuerpo",
+  "aprobado": {
+    "fecha": "2026-11-28",
+    "palabras": "EXACTAMENTE eso es lo que quiero que haga la automatización cuando pida órdenes, que las cumpla tal cual",
+    "resultado": "docs/kreuzkapuze-lote14/KreuzKapuze-video-16.mp4",
+    "montaje": 276
+  },
+  "video": {
+    "id": 104,
+    "titulo": "Vídeo 16",
+    "producto": "KreuzKapuze",
+    "lote": 14,
+    "tipo": "adaptacion_concepto",
+    "nota": null,
+    "adaptacion": "Quiero que hagas un packaging personalizado para los primeros clips del video y justo este, cuando hace el reveal del producto, adjuntas el cuerpo que te puse. Obviamente cuando saca el producto del plástico que rompió con Genjutsu, obviamente lo tienes que cambiar por mi producto. Y obviamente el packaging personalizado de mi marca. Y cambia también obviamente el fondo, como el lugar donde está apoyado, por como otra mesa diferente.\n\n\ndel cuerpo que te adjunte solo usa los dos ultimos clips que es donde se lo esta poniendo",
+    "respuestas": [],
+    "cancion": null,
+    "variante": null,
+    "modeloClip": "hf_mult_motion_control",
+    "audio": "original",
+    "doblarDialogo": null,
+    "duracionMs": 12425,
+    "duracionReferenciaMs": 12425,
+    "cortesMs": [
+      9133,
+      10100,
+      11100
+    ],
+    "segundosGancho": 4,
+    "cuerpos": [
+      {
+        "id": 90,
+        "etiqueta": "Demostración del producto",
+        "cortesS": [
+          2.917,
+          4.5,
+          6,
+          6.708,
+          8.042,
+          10.375
+        ],
+        "duracionS": 13.042
+      }
+    ]
+  },
+  "resultadoAprobado": {
+    "ganchoHastaS": 7.583,
+    "cuerpo": {
+      "id": 90,
+      "fromS": 8.042,
+      "toS": 13.042
+    },
+    "origenGancho": "edit_override.ganchoHastaS puesto a mano; el desglose no devolvió replicarHastaS"
+  },
+  "comprobaciones": [
+    {
+      "tipo": "tramo-cuerpo",
+      "que": "«del cuerpo que te adjunte solo usa los dos ultimos clips» → exactamente los dos últimos planos del cuerpo 90 (8,042–13,042 s), calculado con los cortes y sin Claude",
+      "estado": "protegido",
+      "nota": "del cuerpo que te adjunte solo usa los dos ultimos clips que es donde se lo esta poniendo",
+      "cuerpo": 90,
+      "esperado": {
+        "fromS": 8.042,
+        "toS": 13.042
+      }
+    },
+    {
+      "tipo": "limite-replica",
+      "que": "La réplica se corta al final del plano del reveal (7,583 s) con el texto real de la adaptación",
+      "estado": "pendiente",
+      "motivo": "Hoy normalizeReplicaLimit solo actúa si el texto dice «hasta» y lleva el límite al siguiente corte detectado (9,133 s): la adaptación real no dice «hasta» y 7,583 s no es un corte de cuts_ms. El 7,583 del vídeo aprobado se puso a mano.",
+      "limiteVisualS": 7.583,
+      "esperadoS": 7.583,
+      "textoDeLaTarjeta": true
+    },
+    {
+      "tipo": "limite-replica",
+      "que": "Con la redacción «replica solo hasta que saca el buzo de la caja» y el plano visto por el desglose (7,583 s) la réplica acaba en 7,583 s",
+      "estado": "pendiente",
+      "motivo": "El límite se ajusta al primer corte ≥ 7,583 s (9,133 s): el detector de cortes no vio el cambio de plano del reveal.",
+      "texto": "replica solo hasta que saca el buzo de la caja; del cuerpo usa solo los dos últimos clips",
+      "limiteVisualS": 7.583,
+      "esperadoS": 7.583
+    }
+  ]
+}

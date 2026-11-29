@@ -1,0 +1,106 @@
+{
+  "caso": "reifenglanz-125",
+  "titulo": "ReifenGlanz Vídeo 8 (vídeo 125, lote 15): solo el gancho y cuerpo generado con Seedance (caja, bici, amarillo/azul/rojo)",
+  "aprobado": {
+    "fecha": "2026-11-29",
+    "palabras": "orden de Emmanuel del 29/11 (Solo gancho con el resto generado)",
+    "resultado": "montaje 312",
+    "montaje": 312
+  },
+  "video": {
+    "id": 125,
+    "titulo": "Vídeo 8",
+    "producto": "ReifenGlanz",
+    "lote": 15,
+    "tipo": "solo_gancho",
+    "nota": "Quiero que replique solo el gancho del video de referencia. Quiero que el coche con el que se choca sea un Mercedes. Y después en la solución quiero que el gancho replícalo con Genjutsu Motion Transfer, pero el resto de video hazlo con Seedance 2.5 mostrando cómo saca el producto de la caja, lo pone en la bicicleta y muestra igual 3 clips en diferentes paisajes en funcionamiento también. Uno, digamos, el primer clip con el color del producto en amarillo, luego azul y luego rojo.",
+    "adaptacion": null,
+    "respuestas": [],
+    "cancion": {
+      "id": 63,
+      "titulo": "Training Season - Dua Lipa",
+      "dropMs": 63348
+    },
+    "variante": null,
+    "modeloClip": "hf_mult_motion_control",
+    "audio": "cancion",
+    "doblarDialogo": null,
+    "duracionMs": 4000,
+    "duracionReferenciaMs": 13260,
+    "cortesMs": [
+      3668
+    ],
+    "segundosGancho": 4
+  },
+  "comprobaciones": [
+    {
+      "tipo": "plan-tarjeta",
+      "que": "El plan de la tarjeta recibe la nota entera y, con cuerpo generado, el montaje no puede rellenar con biblioteca; las órdenes del clip llevan los colores en orden amarillo → azul → rojo",
+      "estado": "protegido",
+      "planModelo": {
+        "version": 1,
+        "bodySource": "generated",
+        "orders": [
+          {
+            "id": 1,
+            "text": "Replicar solo el gancho de la referencia con Genjutsu Motion Transfer",
+            "phases": [
+              "desglose",
+              "clip",
+              "montaje"
+            ],
+            "verification": "El gancho dura lo de la referencia y es Motion Transfer"
+          },
+          {
+            "id": 2,
+            "text": "El coche con el que se choca es un Mercedes",
+            "phases": [
+              "desglose",
+              "imagen",
+              "clip"
+            ],
+            "verification": "Se ve un Mercedes en el gancho"
+          },
+          {
+            "id": 3,
+            "text": "Cuerpo con Seedance 2.5: saca el producto de la caja, lo pone en la bicicleta y 3 clips en paisajes distintos funcionando: el primero amarillo, luego azul y luego rojo",
+            "phases": [
+              "desglose",
+              "clip",
+              "montaje"
+            ],
+            "verification": "Cinco tomas generadas en ese orden y los colores amarillo, azul, rojo"
+          }
+        ]
+      },
+      "colores": [
+        "amarillo",
+        "azul",
+        "rojo"
+      ]
+    },
+    {
+      "tipo": "cuerpo-generado",
+      "que": "Las tomas del cuerpo van detrás del gancho de 4 s, cada una con su duración, en el orden de la tarjeta",
+      "estado": "protegido",
+      "segmentoMs": 4000,
+      "tomas": [
+        "saca el producto de la caja",
+        "lo pone en la bicicleta",
+        "paisaje 1, luz amarilla",
+        "paisaje 2, luz azul",
+        "paisaje 3, luz roja"
+      ],
+      "duracionesS": [
+        3,
+        3,
+        2.5,
+        2.5,
+        2.5
+      ]
+    }
+  ],
+  "sinAutomatizar": [
+    "El resultado montado (312) no se ha escuchado ni revisado fotograma a fotograma contra estas órdenes (docs/plan-de-la-tarjeta.md)."
+  ]
+}
