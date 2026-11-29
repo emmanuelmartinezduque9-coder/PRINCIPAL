@@ -71,6 +71,11 @@ export interface ManifestRefs {
   importedOpening?: boolean;
   photos: PhotoInfo[];
   variant: { articlePhotoIds: number[]; packagingPhotoId: number | null } | null;
+  /**
+   * La variante que de verdad va en la imagen y el clip: la elegida o, sin elegir, la que lleva la
+   * imagen inicial aprobada (o la primera del producto). `null` si el producto no tiene variantes.
+   */
+  variantId?: number | null;
   avatar: { kind: "library"; avatarId: number } | { kind: "pending" } | null;
   /**
    * Las fotos de Pinterest listas para la imagen inicial (huellas, en orden). Regla fija del dueño:
@@ -90,6 +95,17 @@ export interface ManifestRefs {
   approvedMethod?: boolean;
   /** Referencias subidas a mano que van aparte de la sala y del realismo (ropa, otra), en orden. */
   manualExtras?: Array<{ sha256: string; role: string }>;
+}
+
+/**
+ * Orden de Emmanuel (29/11/2026, vídeo 111 de EisWerk, lote 15): para generar solo van la variante
+ * y la caja de esa misma variante, nunca fotos de otras variantes. Sin variante elegida en la
+ * tarjeta, UNA sola: la que llevó la imagen inicial aprobada (`approvedVariantId`, apuntada en su
+ * petición) o, antes de tener imagen (o si esa ya no existe), la primera del producto. Así la imagen
+ * y el clip usan siempre la misma. `null` si el producto no tiene variantes (fotos de siempre).
+ */
+export function implicitVariant<T extends { id: number }>(variants: T[], approvedVariantId: number | null | undefined): T | null {
+  return variants.find((variant) => variant.id === approvedVariantId) ?? variants[0] ?? null;
 }
 
 /** Solo fotos (sin variante ni avatar de la biblioteca) o todo. */

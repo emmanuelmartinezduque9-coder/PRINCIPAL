@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { NO_FLOATING_LOGOS } from "@/server/videos/localization";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -361,7 +362,8 @@ describe("petición del clip", () => {
     expect(request).toEqual({
       model: "seedance_2_5",
       mode: "omni_reference",
-      prompt: video.videoPrompt,
+      // Regla fija (vídeo 111, 29/11/2026): las marcas localizadas solo como objetos físicos, nunca un logo flotante.
+      prompt: `${video.videoPrompt}\n\n${NO_FLOATING_LOGOS}`,
       aspectRatio: "9:16",
       duration: 6,
       resolution: "480p",

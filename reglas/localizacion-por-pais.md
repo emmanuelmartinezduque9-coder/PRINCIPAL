@@ -13,7 +13,7 @@ diga el encargo (cambios de la tarjeta, adaptación, indicaciones del lote) mand
 - **Tiendas y cadenas.** La cadena equivalente conocida en el país según el tipo de tienda. En Alemania:
   Walmart o Costco → Kaufland; Target, Dollar Tree o HomeGoods → Action; Trader Joe's → Aldi; un
   supermercado → Lidl; Walgreens, CVS o Ulta → dm; Best Buy → MediaMarkt; Home Depot → OBI; Petco →
-  Fressnapf. Sin tienda indicada y con escena de tienda: Lidl, Action, Aldi o MediaMarkt según el producto. Logo auténtico en la cartelería física; nunca se afirma que el producto se venda allí.
+  Fressnapf. Sin tienda indicada y con escena de tienda: Lidl, Action, Aldi o MediaMarkt según el producto. Logo auténtico solo en la cartelería física de la escena (carteles del local, bolsas, cajas); nunca como logo superpuesto, insignia, marca de agua ni rótulo flotante (vídeo 111 de EisWerk, lote 15: un logo de Kaufland flotando arriba a la izquierda). La imagen inicial y el clip llevan siempre esa frase fija (`NO_FLOATING_LOGOS` en `localization.ts`). Nunca se afirma que el producto se venda allí.
 - **Moneda y precios.** A la moneda del país con su formato: «$12.99» → «12,99 €».
 - **Calles, rótulos de calle, matrículas, señales y carteles.** En el idioma y el estilo del país.
 - **Banderas.** Solo las del país de origen pasan a la del país de destino.

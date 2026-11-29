@@ -22,6 +22,7 @@ import {
 import { imageManifest, openingPeoplePrompt, remapPeopleReferences, type ManifestItem } from "@/server/videos/manifest";
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { addApprovedToBank, christmasTvSeen, framePromptFor, hasManualEnvironment, readPinterestImage, requirePinterestRefs } from "@/server/videos/pinterest";
+import { NO_FLOATING_LOGOS } from "@/server/videos/localization";
 import { checkImagePrompt, PROMPT_ERROR } from "@/server/videos/prompt-check";
 import {
   BRIEF_CHANGED,
@@ -216,7 +217,7 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
     blockedBefore: await lastWasBlocked(video.id, tramoKind("frame", tramo)),
     seen: await christmasTvSeen(video.id, tramo),
   });
-  const prompt = `${written}${tv ? ` ${tv}` : ""} ${ownerRoom ? NO_PEOPLE_PICTURES_OWNER_ROOM : NO_PEOPLE_PICTURES}${await learnedSuffix("frame", video.productId)}${(await preferencesFor("imagen", { videoId: video.id, tramo })).text}${phaseOrders(cardPlanOf((await latestDoneAnalysis(video))?.result), "imagen")}`;
+  const prompt = `${written}${tv ? ` ${tv}` : ""} ${ownerRoom ? NO_PEOPLE_PICTURES_OWNER_ROOM : NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}${await learnedSuffix("frame", video.productId)}${(await preferencesFor("imagen", { videoId: video.id, tramo })).text}${phaseOrders(cardPlanOf((await latestDoneAnalysis(video))?.result), "imagen")}`;
   if (manifest.some((item) => item.source.kind === "avatar_pending")) throw new HttpError(400, NO_AUTO_AVATAR);
   const errors = checkImagePrompt(prompt, manifest).filter((issue) => issue.level === "error");
   if (errors.length > 0) throw new HttpError(400, errors.map((issue) => issue.message).join(" "), PROMPT_ERROR);
@@ -226,7 +227,8 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
   // Una detrás de otra: el orden de las referencias es el del manifiesto.
   for (const item of manifest) medias.push({ role: "image_references", value: await mediaOf(user, video, item, deps) });
   return {
-    request: { model, prompt, aspectRatio: "9:16", resolution: "2k", medias },
+    // La variante que lleva (también sin elegir): el clip usará la misma (vídeo 111, 29/11/2026).
+    request: { model, prompt, aspectRatio: "9:16", resolution: "2k", medias, ...(refs.variantId != null ? { variantId: refs.variantId } : {}) },
     count: await frameCountOf(video),
     snapshot: videoSnapshot(video, FRAME_SNAPSHOT),
   };

@@ -225,6 +225,15 @@ export function localizeText(text: string, market: Market, items: readonly Local
   return localizePrices(out, market);
 }
 
+/**
+ * Frase fija de la imagen inicial y del clip (vídeo 111 de EisWerk, lote 15, 29/11/2026: «supermercado →
+ * Kaufland» acabó como un logo de Kaufland flotando arriba a la izquierda, como una marca de agua, y la
+ * referencia no tenía ningún logo). Las marcas y tiendas localizadas solo existen como objetos físicos
+ * de la escena; nunca superpuestas a la imagen.
+ */
+export const NO_FLOATING_LOGOS =
+  "Store names, chains and brands (including any localized ones) appear only as real physical objects inside the scene (the shop's own signs, shelf labels, bags, boxes, price tags), in perspective and lit like the rest of the scene. Never add a logo, emblem, badge, sticker, watermark or floating sign overlaid on the image, in a corner or on top of the frame.";
+
 /** Las equivalencias por defecto del mercado, como texto para las instrucciones de Claude. */
 export function localizationGuide(market: Market): string {
   const stores = FOREIGN_STORES.filter((store) => store.home !== market.code)
@@ -233,7 +242,7 @@ export function localizationGuide(market: Market): string {
   return [
     `País de destino del anuncio: ${market.countryEs} (${market.countryLocal}). La automatización tiene siempre presentes el producto y este país: todo lo de la referencia que sea de otro país se adapta solo a su equivalente más conocido aquí, aunque el encargo no lo pida. Lo que digan las indicaciones del encargo (cambios, adaptación, indicaciones del lote) manda sobre esto.`,
     `- Lugares: una ciudad, estado o país de fuera → ${market.city} (o el sitio de ${market.countryEs} que pida el encargo); en los rótulos con su gramática («in den USA» → «in ${market.city}»).`,
-    `- Tiendas y cadenas: la equivalente conocida en ${market.countryEs} según el tipo de tienda (${stores}). Sin tienda indicada y si la escena es de tienda: ${market.stores.supermercado}, ${market.stores.bazar}, ${market.stores.descuento} o ${market.stores.electronica} según el producto. Logo auténtico en la cartelería física; nunca se afirma que el producto se venda allí.`,
+    `- Tiendas y cadenas: la equivalente conocida en ${market.countryEs} según el tipo de tienda (${stores}). Sin tienda indicada y si la escena es de tienda: ${market.stores.supermercado}, ${market.stores.bazar}, ${market.stores.descuento} o ${market.stores.electronica} según el producto. Logo auténtico solo en la cartelería física de la escena (carteles del local, bolsas, cajas), nunca como logo superpuesto, insignia, marca de agua ni rótulo flotante; nunca se afirma que el producto se venda allí.`,
     `- Moneda y precios: ${market.currencySymbol}, con el formato de ${market.countryEs} (${market.currency("12,99")}).`,
     `- Calles, rótulos de calle, matrículas, señales y carteles: en el idioma y el estilo de ${market.countryEs}.`,
     `- Banderas: solo las del país de origen → ${market.flag} (la de ${market.countryEs}).`,
