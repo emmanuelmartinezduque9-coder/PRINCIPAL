@@ -750,6 +750,36 @@ describe("indicaciones del vídeo: tipo, adaptación, cambios específicos y qui
     expect(phaseOrders(saved.cardPlan, "clip")).toContain("Tres clips del cuerpo: amarillo, azul y rojo");
   });
 
+  it("colores por toma (vídeo 143): si no cuadran con la tarjeta se rehace el desglose una vez; si siguen mal, una sola pregunta", async () => {
+    const note = "Después 3 tomas en carretera. El primer clip con la rueda de color verde, el segundo rojo y el tercero amarillo.";
+    const shot = (description: string) => ({ durationS: 3, description, place: "German road", action: "rueda", keepObjects: [], peopleIds: [], productVisible: true, packagingVisible: false, workingVisible: true, search: "carretera", videoPrompt: `{ARTICLE} ${description}.` });
+    const wrong = reply({ ...REPLY, generatedBody: [shot("rueda roja"), shot("rueda amarilla"), shot("rueda amarilla")] });
+    const right = reply({ ...REPLY, generatedBody: [shot("rueda verde"), shot("rueda roja"), shot("rueda amarilla")] });
+    const plan = planReply([{ text: "Tres tomas: verde, roja y amarilla", phases: ["desglose", "clip"] }], "generated");
+
+    await readyVideo();
+    await updateVideoChoices(ana, v.id, { kind: "solo_gancho", hookSeconds: 4, note });
+    await getPool().query("update videos set segment_duration_ms = 4000 where id = $1", [v.id]);
+    let { analysisId } = await requestAnalysis(ana, v.id);
+    let fake = fakeMessages([plan, wrong, right]);
+    await runAnalysis(analysisId, { gateway: createGateway({ client: fake.client }) });
+    let saved = (await getPool().query("select result from video_analyses where id = $1", [analysisId])).rows[0].result as Analysis;
+    expect(fake.calls).toHaveLength(3);
+    expect(JSON.stringify(fake.calls[2].messages)).toContain("La tarjeta pide, en este orden: verde, rojo, amarillo");
+    expect(saved.generatedBody!.map((b) => b.description)).toEqual(["rueda verde", "rueda roja", "rueda amarilla"]);
+    expect((saved.questions ?? []).some((q) => q.id === "colores")).toBe(false);
+
+    // Sigue mal tras rehacerlo: no se rehace más (una vez) y queda UNA pregunta.
+    await updateVideoChoices(ana, v.id, { note: `${note} Sin música.` });
+    ({ analysisId } = await requestAnalysis(ana, v.id));
+    fake = fakeMessages([plan, wrong, wrong]);
+    await runAnalysis(analysisId, { gateway: createGateway({ client: fake.client }) });
+    saved = (await getPool().query("select result from video_analyses where id = $1", [analysisId])).rows[0].result as Analysis;
+    expect(fake.calls).toHaveLength(3);
+    expect(saved.questions!.filter((q) => q.id === "colores")).toHaveLength(1);
+    expect(saved.questions!.find((q) => q.id === "colores")!.text).toContain("verde, rojo, amarillo");
+  });
+
   it("si cambian entre pedirlo y empezar, se mandan (y se guardan) las del momento de la llamada", async () => {
     await readyVideo();
     const { analysisId } = await requestAnalysis(ana, v.id);

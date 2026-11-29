@@ -199,10 +199,34 @@ async function checkVariant(deps: { gateway?: LlmGateway }, ctx: JobContext, key
   return current;
 }
 
+/** El texto de la tarjeta que cuenta como orden: la nota y, en los tipos que la muestran, la adaptación o la idea. */
+export const cardTextOf = (brief: Pick<Brief, "kind" | "note" | "adaptation">) =>
+  [brief.note, brief.kind === "adaptacion_concepto" || brief.kind === "desde_cero" ? brief.adaptation : null].filter(Boolean).join("\n");
+
+/**
+ * Si los colores por escena del resto generado no son los que la tarjeta enumera, en su orden (`colorMismatch`), se
+ * rehace el desglose una vez diciendo cuáles pide y cuáles salieron. Es su propio paso (clave `…:colores:1`).
+ */
+async function checkCardColors(deps: { gateway?: LlmGateway }, ctx: JobContext, key: string, videoId: number, step: StepResult): Promise<StepResult> {
+  const { colorMismatch } = await import("@/server/videos/tomas");
+  const wrong = colorMismatch(cardTextOf(step.brief), step.result.generatedBody);
+  if (!wrong) return step;
+  const user = await getActiveUser(ctx.userId);
+  if (!user) return step;
+  const video = await getVideoFor(user, videoId);
+  console.warn(`[desglose] Vídeo ${videoId}: colores por escena ${wrong.got.join(", ") || "ninguno"}; la tarjeta pide ${wrong.expected.join(", ")}. Se rehace.`);
+  const rewriteKey = `${key}:colores:1`;
+  const note = textPart(`Los colores de las escenas de generatedBody no son los que pide la tarjeta. La tarjeta pide, en este orden: ${wrong.expected.join(", ")}. Tus escenas tienen: ${wrong.got.join(", ") || "ninguno"}. Rehaz el desglose: cada escena de color lleva su color en lightColor, en su description y en su videoPrompt, en ese orden exacto, y las demás escenas llevan lightColor null.`);
+  return runStep(ctx, rewriteKey, async (): Promise<StepResult> => {
+    const answer = await askDesglose(deps, ctx, rewriteKey, user, video, [note]);
+    return { result: answer.data!, brief: step.brief, ruleVersions: answer.ruleVersions, spendEntryId: answer.spendEntryId };
+  });
+}
+
 /** Las claves de gasto de un desglose: la suya y las de la comprobación de la variante y sus reescrituras. */
 export function analysisStepKeys(productId: number, analysisId: number): string[] {
   const key = analysisStepKey(productId, analysisId);
-  return [key, ...Array.from({ length: MAX_VARIANT_REWRITES }, (_, i) => [`${key}:variante:${i + 1}`, `${key}:reescritura:${i + 1}`]).flat()];
+  return [key, ...Array.from({ length: MAX_VARIANT_REWRITES }, (_, i) => [`${key}:variante:${i + 1}`, `${key}:reescritura:${i + 1}`]).flat(), `${key}:colores:1`];
 }
 
 /** Lado largo de las fotos del producto que se mandan a Claude. */
@@ -470,6 +494,7 @@ export const analysisSchema: z.ZodType<Analysis> = z.object({
         search: filled.describe("Qué foto real del sitio buscar en Pinterest, en español."),
         videoPrompt: filled.describe("Prompt del clip de Seedance 2.5 de esta toma, en inglés, con los marcadores {…}."),
         speech: z.string().optional().describe("Lo que dicen en voz alta, en el idioma del anuncio; vacío si nadie habla."),
+        lightColor: z.string().nullable().optional().describe("El color de la luz o del producto que la tarjeta pide para ESTA escena (verde, rojo, amarillo, azul…), en español; null si no pide color para ella. Nunca el del entorno, la ropa u otros objetos."),
         speakers: z.array(z.string()).optional().describe("Ids de people que lo dicen."),
       }),
     )
@@ -569,9 +594,9 @@ export const GENERATED_BODY = `generatedBody: SOLO si las indicaciones del dueñ
 
 Regla del dueño: UN clip por modelo y vídeo. Todo el resto es UN SOLO clip de Seedance 2.5 con varias escenas dentro (nunca un clip por escena): generatedBody es la lista de esas ESCENAS, en el orden del texto, y la aplicación las escribe como un prompt de varios planos con sus tiempos. Entre todas duran como mucho 15 s (lo que da una generación); cada escena de 2 a 4 s, a ritmo de anuncio.
 
-Ninguna acción que enumere la tarjeta puede perderse: cada acción pedida («poniendo el producto en la bicicleta», «mostrando cómo pasa el camión por su lado», «luego otras dos más de lado…») es UNA escena propia, en el mismo orden en que aparece en el texto, salvo que la tarjeta diga que van juntas. Ejemplo (vídeo 144): «poniendo el producto en la bicicleta y mostrando como al hombre pasando por el mismo lugar… el camión pasa por el lado… luego otras dos más de lado… la primera azul y la última amarilla» son CUATRO escenas: 1) pone el producto en la bicicleta; 2) pasa por el mismo lugar y el camión pasa por su lado sin cruzarse; 3) de lado, ruedas en azul; 4) de lado, ruedas en amarillo. Los colores o variantes por escena van tal cual («el primer clip en amarillo, luego azul y luego rojo» son tres escenas con ese color cada una). Cuando la tarjeta enumera un grupo de tomas y después dice «el primero… el segundo… el tercero…», esa numeración es la de ESE grupo, no la del vídeo entero. Ejemplo (vídeo 143): «3 tomas en diferentes lugares… mostrando cómo alumbra las ruedas. El primer clip con la rueda de color verde, el segundo rojo y el tercero amarillo, que sean 3 lugares diferentes» son tres escenas de carretera en tres sitios distintos: la primera verde, la segunda roja y la tercera amarilla (ni la parte replicada ni la de sacar el producto de la caja llevan esos colores).
+Ninguna acción que enumere la tarjeta puede perderse: cada acción pedida («poniendo el producto en la bicicleta», «mostrando cómo pasa el camión por su lado», «luego otras dos más de lado…») es UNA escena propia, en el mismo orden en que aparece en el texto, salvo que la tarjeta diga que van juntas. Ejemplo (vídeo 144): «poniendo el producto en la bicicleta y mostrando como al hombre pasando por el mismo lugar… el camión pasa por el lado… luego otras dos más de lado… la primera azul y la última amarilla» son CUATRO escenas: 1) pone el producto en la bicicleta; 2) pasa por el mismo lugar y el camión pasa por su lado sin cruzarse; 3) de lado, ruedas en azul; 4) de lado, ruedas en amarillo. Los colores o variantes por escena van tal cual («el primer clip en amarillo, luego azul y luego rojo» son tres escenas con ese color cada una). Cuando la tarjeta enumera un grupo de tomas y después dice «el primero… el segundo… el tercero…», esa numeración es la de ESE grupo, no la del vídeo entero. Ejemplo (vídeo 143): «3 tomas en diferentes lugares… mostrando cómo alumbra las ruedas. El primer clip con la rueda de color verde, el segundo rojo y el tercero amarillo, que sean 3 lugares diferentes» son tres escenas de carretera en tres sitios distintos: la primera verde, la segunda roja y la tercera amarilla (ni la parte replicada ni la de sacar el producto de la caja llevan esos colores). Todo lo que la tarjeta pone DESPUÉS de la parte replicada («después», «luego», «el segundo clip es…») va en generatedBody, nunca en la parte replicada: en el 143, «Después el segundo clip es sacando el producto de la caja, poniéndoselo en la bicicleta» es la escena 1 de Seedance y muestra las dos cosas (saca el producto de su caja y lo pone en la bicicleta), y en cardCoverage «sacando el producto de la caja» y «poniéndoselo en la bicicleta» van a la escena 1, no a 0.
 
-Cada escena: durationS, speech y speakers (lo que dicen en voz alta en esa escena, traducido al idioma del anuncio, y quién lo dice; vacío si nadie habla), description y action en español, place en inglés y localizado al país, keepObjects, peopleIds (de people; vacío si nadie o si son solo manos en primera persona), productVisible, packagingVisible, workingVisible, search (qué foto real del SITIO buscar en Pinterest) y videoPrompt de ESA escena en inglés (un párrafo de menos de 500 caracteres; sin tiempos: los pone la aplicación). La única imagen del vídeo es la de la parte replicada y solo da caras, ropa y producto: cada escena se describe entera desde su primer instante (sitio, luz, encuadre, quién sale y con qué ropa, el producto, la acción completa y su resultado visible, un movimiento de cámara y el estado final), como un vídeo vertical real grabado con iPhone. Cita al producto con {ARTICLE}, su caja con {PACKAGING}, el producto funcionando con {WORKING} y a cada persona con {PERSON:<id>}; nunca escribas números de imagen. Escribe cada escena con la regla «Vídeo con Seedance 2.5» que se entrega arriba (papel de cada referencia, una acción y un movimiento de cámara por plano, estado final, manos realistas, producto rígido a su escala real en la mano), con personas reales del país del producto y su ropa, el producto y la variante del encargo, y el entorno localizado. Si la tarjeta nombra una tienda, una marca de tienda o un sitio concreto (Lidl, dm, «el mismo lugar del camión»…), esa escena pasa EXACTAMENTE ahí, con su nombre: escríbelo en place, en search y en el videoPrompt; nunca lo cambies por otro ni por uno genérico. Sin música, subtítulos ni texto en pantalla.
+Cada escena: durationS, lightColor (el color de la luz o del producto que la tarjeta pide para ESA escena, en español, p. ej. «verde»; null si la tarjeta no pide color para ella; nunca el color del entorno, de la ropa o de otros objetos), speech y speakers (lo que dicen en voz alta en esa escena, traducido al idioma del anuncio, y quién lo dice; vacío si nadie habla), description y action en español, place en inglés y localizado al país, keepObjects, peopleIds (de people; vacío si nadie o si son solo manos en primera persona), productVisible, packagingVisible, workingVisible, search (qué foto real del SITIO buscar en Pinterest) y videoPrompt de ESA escena en inglés (un párrafo de menos de 500 caracteres; sin tiempos: los pone la aplicación). La única imagen del vídeo es la de la parte replicada y solo da caras, ropa y producto: cada escena se describe entera desde su primer instante (sitio, luz, encuadre, quién sale y con qué ropa, el producto, la acción completa y su resultado visible, un movimiento de cámara y el estado final), como un vídeo vertical real grabado con iPhone. Cita al producto con {ARTICLE}, su caja con {PACKAGING}, el producto funcionando con {WORKING} y a cada persona con {PERSON:<id>}; nunca escribas números de imagen. Escribe cada escena con la regla «Vídeo con Seedance 2.5» que se entrega arriba (papel de cada referencia, una acción y un movimiento de cámara por plano, estado final, manos realistas, producto rígido a su escala real en la mano), con personas reales del país del producto y su ropa, el producto y la variante del encargo, y el entorno localizado. Si la tarjeta nombra una tienda, una marca de tienda o un sitio concreto (Lidl, dm, «el mismo lugar del camión»…), esa escena pasa EXACTAMENTE ahí, con su nombre: escríbelo en place, en search y en el videoPrompt; nunca lo cambies por otro ni por uno genérico. Sin música, subtítulos ni texto en pantalla.
 
 Con generatedBody devuelve también cardCoverage: TODAS las acciones o cosas que la tarjeta pide ver, cada una copiada LITERALMENTE de la tarjeta, con dónde se ve: 0 = la parte replicada o adaptada; N = la escena N de generatedBody. shot null solo si de verdad no se puede mostrar.`;
 
@@ -1120,6 +1145,12 @@ export async function analysisExtras(
     extras.autoAvatars = await assignPeople({ ...context, audienceStyle: [product.audience, product.niche, product.angle].filter(Boolean).join("; "), fixedPrimaryId: brief.avatarLibraryId, preserveOpening: brief.avatarMode === "elegido" }, result.people,
       avatarTarget({ texts: [], personaRef: { ...result.people[0], present: true }, angleAudience: null }), product.countries);
   }
+  // Los colores por escena siguen sin ser los pedidos tras rehacer el desglose: una sola pregunta (nunca se genera así).
+  {
+    const { colorMismatch } = await import("@/server/videos/tomas");
+    const wrong = colorMismatch(cardTextOf(brief), result.generatedBody);
+    if (wrong) questions.push({ id: "colores", text: `La tarjeta pide los colores ${wrong.expected.join(", ")} en ese orden y el desglose sigue sacando ${wrong.got.join(", ") || "ninguno"}. ¿En qué toma va cada color?` });
+  }
   // Una acción de la tarjeta sin toma: una pregunta concreta (lo que el dueño pidió no se pierde en silencio).
   if (result.generatedBody?.length) {
     const { coverageGaps } = await import("@/server/videos/tomas");
@@ -1131,7 +1162,7 @@ export async function analysisExtras(
     if (!match) questions.push({ id: "variante", text: "¿Qué variante sale?", options: variants.map((variant) => variant.name) });
   }
   // Las de Claude se conservan; las de la aplicación van detrás (con sus ids `avatar` y `variante`).
-  const asked = (result.questions ?? []).filter((question) => question.id !== "avatar" && question.id !== "variante" && question.id !== "cobertura");
+  const asked = (result.questions ?? []).filter((question) => question.id !== "avatar" && question.id !== "variante" && question.id !== "cobertura" && question.id !== "colores");
   if (questions.length > 0) extras.questions = [...asked, ...questions];
   return { extras, autoAvatarId };
 }
@@ -1214,6 +1245,18 @@ export async function runAnalysis(analysisId: number, deps: { gateway?: LlmGatew
     }
     // Un fallo de la comprobación o de la reescritura no tumba el desglose: se queda el último bueno.
     console.warn(`[desglose] Vídeo ${row.videoId}: no se pudo comprobar la variante:`, error);
+  }
+
+  // Los colores que la tarjeta enumera por toma, comprobados en código (vídeo 143, 29/11/2026): si no cuadran, el
+  // desglose se rehace UNA vez con el motivo; si sigue mal, `analysisExtras` deja una sola pregunta.
+  try {
+    step = await checkCardColors(deps, ctx, key, row.videoId, step);
+  } catch (error) {
+    if (error instanceof JobPausedError) {
+      await trySetStatus(analysisId, "paused", PAUSED);
+      throw error;
+    }
+    console.warn(`[desglose] Vídeo ${row.videoId}: no se pudo rehacer el desglose por los colores:`, error);
   }
 
   // Fuera del paso: si esto falla, la cola lo repite y el paso devuelve lo guardado (Claude no cobra otra vez).

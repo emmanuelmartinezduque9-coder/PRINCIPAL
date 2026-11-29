@@ -32,7 +32,7 @@ import { pickAvatar, requirementTag, type ChoosableAvatar } from "@/lib/avatar-c
 import { lyricFragments, musicPhraseIsSpeech } from "@/server/videos/doblaje";
 import { createHiggsfieldPort, HIGGSFIELD_DUBBING_FORBIDDEN } from "@/connectors/higgsfield/adapter";
 import { normalizeReplicaLimit, type Analysis } from "@/server/videos/analysis";
-import { bodyShotsOf, multiShotsOf, productionPlanOf } from "@/server/videos/tomas";
+import { bodyShotsOf, colorMismatch, multiShotsOf, productionPlanOf } from "@/server/videos/tomas";
 import { briefOf } from "@/server/videos/brief";
 
 const DIR = path.resolve(__dirname, "../casos-aprobados");
@@ -89,6 +89,16 @@ const verificar: Record<Tipo, (c: Comprobacion, caso: Caso) => Promise<void> | v
     expect(plan.generated[0].model).toBe("seedance_2_5");
     expect(plan.generated[0].scenes!.map((scene) => scene.description)).toEqual(c.esperado.tomas);
     expect(plan.generated[0].clipSeconds).toBeLessThanOrEqual(15);
+    // Trazabilidad: qué frase de la tarjeta cubre cada escena (y ninguna de la parte de después cae en la réplica).
+    if (c.cobertura) {
+      const traced = productionPlanOf({ kind: v.tipo, clipModel: c.modelo, segmentDurationMs: v.duracionMs, cutsMs: v.cortesMs }, { ...(result as unknown as Record<string, unknown>), cardCoverage: c.cobertura }, c.modelo);
+      expect(traced.generated[0].scenes!.map((scene) => scene.covers)).toEqual(c.esperado.cubre);
+      for (const phrase of c.esperado.noEnLaReplica ?? []) expect(traced.replicatedCovers).not.toContain(phrase);
+    }
+    // Los colores que enumera la tarjeta, en su orden, son los de las escenas (comprobación determinista antes de gastar).
+    const card = [v.nota, v.tipo === "adaptacion_concepto" ? v.adaptacion : null].filter(Boolean).join("\n");
+    const conLuz = c.cuerpoModelo as Array<{ descripcion: string; luz?: string | null }>;
+    expect(colorMismatch(card, conLuz.map((s) => ({ description: s.descripcion, ...(conLuz.some((x) => "luz" in x) ? { lightColor: s.luz ?? null } : {}) })))).toBeNull();
   },
   /** Hasta dónde se replica la referencia (clip y montaje usan este mismo valor). */
   "limite-replica"(c, caso) {

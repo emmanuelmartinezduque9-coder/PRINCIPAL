@@ -33,19 +33,23 @@
       "cuerpoModelo": [
         {
           "descripcion": "pone el producto en la bicicleta",
-          "durationS": 3
+          "durationS": 3,
+          "luz": null
         },
         {
           "descripcion": "pasa por el mismo lugar y el camión pasa por su lado sin cruzarse",
-          "durationS": 4
+          "durationS": 4,
+          "luz": null
         },
         {
           "descripcion": "de lado, ruedas en azul",
-          "durationS": 3
+          "durationS": 3,
+          "luz": "azul"
         },
         {
           "descripcion": "de lado, ruedas en amarillo",
-          "durationS": 3
+          "durationS": 3,
+          "luz": "amarillo"
         }
       ],
       "esperado": {

@@ -423,7 +423,7 @@ const NO_VARIANT = "var:todas";
  */
 function choiceQuestion(video: Video, key: string, question: { id: string; text: string; options?: string[] }, context: AskContext): BatchQuestion | null {
   // Una acción de la tarjeta que quedó sin toma (`coverageGaps`): solo él decide dónde va; su respuesta vuelve al desglose.
-  if (question.id === "cobertura") return { videoId: video.id, key, kind: "claude", text: question.text, options: [], freeText: true, href: null };
+  if (question.id === "cobertura" || question.id === "colores") return { videoId: video.id, key, kind: "claude", text: question.text, options: [], freeText: true, href: null };
   if (question.id === "avatar") {
     const suggested = question.options ?? [];
     const rank = (name: string) => (suggested.includes(name) ? suggested.indexOf(name) : suggested.length);
