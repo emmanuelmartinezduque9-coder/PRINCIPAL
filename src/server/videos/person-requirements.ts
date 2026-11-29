@@ -8,20 +8,20 @@ import type { AssignmentContext } from "@/server/videos/avatar-assignment";
 
 /** Backfill cached pre-requirements analyses; requirements are scoped to stable person IDs. */
 export async function personRequirements(people: ReferencePerson[], texts: Array<string | null | undefined>, context: AssignmentContext, gateway?: LlmGateway): Promise<ReferencePerson[]> {
-  if (people.every((p) => p.hardRequirements !== undefined)) return people;
+  if (people.every((p) => p.hardRequirements !== undefined && p.wardrobe !== undefined)) return people;
   const notes = texts.filter(Boolean).join("\n");
-  if (!notes.trim()) return people.map((p) => ({ ...p, hardRequirements: [] }));
+  if (!notes.trim()) return people.map((p) => ({ ...p, hardRequirements: [], wardrobe: [] }));
   const fingerprint = createHash("sha256").update(JSON.stringify({ people, notes })).digest("hex").slice(0, 24);
-  const key = `person-requirements-v1:${context.analysisId}:${fingerprint}`;
+  const key = `person-requirements-v2:${context.analysisId}:${fingerprint}`;
   const compute = () => (gateway ?? getGateway()).call({
     tier: "medium", stepKey: key, userId: context.userId, productId: context.productId,
     rules: [], maxTokens: 8000,
-    instructions: "Extrae requisitos DUROS de las indicaciones para CADA persona del reparto, con su id exacto. Aspecto/tono de piel, pelo, vestimenta y accesorios son requisitos, no estilo opcional. No atribuyas creencias ni etnia por una foto: 'negra' se expresa 'piel oscura'; 'musulmanes' se expresa 'vestimenta musulmana visible'. Conserva el alcance, número y papel pedidos: 'los 3 hombres que molestan al padre' afecta SOLO a los tres acosadores, no al padre. 'busca un avatar negra' afecta a la mujer protagonista. No generalices a personas no afectadas. Devuelve una entrada por cada id, incluso si requirements está vacío. Si faltan personas para cumplir el número indicado, devuelve complete=false; nunca aceptar un reparto incompleto.",
+    instructions: "Extrae de las indicaciones, para CADA persona del reparto y con su id exacto, dos listas. requirements: SOLO rasgos del cuerpo que la foto real del avatar tiene que tener (tono de piel, pelo natural, complexión, edad aparente). wardrobe: ropa, uniforme, accesorios y papel (ciclista con maillot, policía alemana uniformada, vestimenta musulmana visible); se ponen al generar la imagen y nunca se exigen a la foto del avatar. No atribuyas creencias ni etnia por una foto: 'negra' se expresa 'piel oscura'; 'musulmanes' se expresa 'vestimenta musulmana visible'. Conserva el alcance, número y papel pedidos: 'los 3 hombres que molestan al padre' afecta SOLO a los tres acosadores, no al padre. 'busca un avatar negra' afecta a la mujer protagonista. No generalices a personas no afectadas. Devuelve una entrada por cada id, incluso si requirements está vacío. Si faltan personas para cumplir el número indicado, devuelve complete=false; nunca aceptar un reparto incompleto.",
     content: [textPart(JSON.stringify({ people, notes }))],
-    schema: z.object({ complete: z.boolean(), people: z.array(z.object({ personId: z.string(), requirements: z.array(z.string().min(1)) })) }),
+    schema: z.object({ complete: z.boolean(), people: z.array(z.object({ personId: z.string(), requirements: z.array(z.string().min(1)), wardrobe: z.array(z.string().min(1)).default([]) })) }),
   });
   const answer = gateway ? await compute() : await runStep({ jobName: "video.desglose", userId: context.userId, productId: context.productId }, key, compute);
   const data = answer.data;
   if (!data?.complete || data.people.length !== people.length || new Set(data.people.map((p) => p.personId)).size !== people.length || people.some((p) => !data.people.some((r) => r.personId === p.id))) throw new Error("Las indicaciones requieren un reparto completo por persona; hay que repetir el desglose.");
-  return people.map((p) => ({ ...p, hardRequirements: data.people.find((r) => r.personId === p.id)!.requirements }));
+  return people.map((p) => { const r = data.people.find((x) => x.personId === p.id)!; return { ...p, hardRequirements: r.requirements, wardrobe: r.wardrobe ?? [] }; });
 }

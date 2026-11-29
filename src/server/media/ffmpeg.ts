@@ -371,7 +371,9 @@ export async function makeThumbnail(input: Buffer, kind: "image" | "video", maxS
       ...inputArgs(demuxer, src),
       "-frames:v", "1",
       "-vf", scaleFilter(maxSide),
-      "-q:v", "4",
+      // El codificador MJPEG con varios hilos falla con fotogramas pequeños («ff_frame_thread_encoder_init failed»,
+      // vídeos 7, 9 y 10 del lote 15): la miniatura se codifica con uno.
+      "-q:v", "4", "-threads", "1",
       "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1",
     ], "No hemos podido preparar la miniatura.");
     if (stdout.length === 0) throw new MediaError("No hemos podido preparar la miniatura.");

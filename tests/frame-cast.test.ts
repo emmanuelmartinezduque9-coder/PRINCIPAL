@@ -24,7 +24,7 @@ beforeEach(() => {
 });
 it("repara el análisis terminado que solo tenía un autoAvatar antes de enviar la imagen", async () => {
   await ensureAutomaticCast(user, video);
-  expect(mock.extras).toHaveBeenCalledWith(expect.objectContaining({ people: people.map((p) => ({ ...p, hardRequirements: [] })) }), expect.anything(), expect.anything(), [], expect.objectContaining({ analysisId: 3, videoId: 115 }));
+  expect(mock.extras).toHaveBeenCalledWith(expect.objectContaining({ people: people.map((p) => ({ ...p, hardRequirements: [], wardrobe: [] })) }), expect.anything(), expect.anything(), [], expect.objectContaining({ analysisId: 3, videoId: 115 }));
   expect(mock.set).toHaveBeenCalledWith(expect.objectContaining({ autoAvatarId: 32, result: expect.anything() }));
 });
 it("añade las personas de apertura omitidas sin desplazar al protagonista original", async () => {
@@ -59,6 +59,15 @@ it("no reutiliza un avatar retirado aunque el reparto esté completo", async () 
 });
 it("con nota mantiene la reparación aunque ya existan avatares por persona", async () => {
   mock.done.mockResolvedValue({ id: 3, staleReason: null, result: { people: people.map((p) => ({ ...p, hardRequirements: [] })), autoAvatars: [{ personId: "madre", avatarId: 32 }, { personId: "hijo", avatarId: 33 }] } });
+  mock.call.mockResolvedValueOnce({ data: { people } }).mockResolvedValueOnce({ data: { complete: true, people: [{ personId: "madre", requirements: ["piel oscura"], wardrobe: [] }, { personId: "hijo", requirements: [], wardrobe: [] }] } });
   await ensureAutomaticCast(user, { ...video, note: "Busca un avatar negra" });
   expect(mock.call).toHaveBeenCalled();
+  expect(mock.extras.mock.calls[0][0].people[0]).toMatchObject({ hardRequirements: ["piel oscura"], wardrobe: [] });
+});
+
+it("la ropa y el papel de la nota no se exigen al avatar: van a wardrobe (vídeos 7 y 9 del lote 15)", async () => {
+  mock.done.mockResolvedValue({ id: 3, staleReason: null, result: { castVersion: 2, people: people.map((p) => ({ ...p, hardRequirements: ["uniforme de policía alemana"] })), autoAvatars: [] } });
+  mock.call.mockResolvedValueOnce({ data: { people } }).mockResolvedValueOnce({ data: { complete: true, people: [{ personId: "madre", requirements: [], wardrobe: ["uniforme de policía alemana"] }, { personId: "hijo", requirements: [], wardrobe: [] }] } });
+  await ensureAutomaticCast(user, { ...video, note: "dos policías alemanes" } as Video);
+  expect(mock.extras.mock.calls[0][0].people[0]).toMatchObject({ hardRequirements: [], wardrobe: ["uniforme de policía alemana"] });
 });
