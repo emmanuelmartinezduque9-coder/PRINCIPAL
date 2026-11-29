@@ -1,3 +1,4 @@
+import { cardPlanOf, phaseOrders } from "@/server/videos/card-plan";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -250,7 +251,7 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
     blockedBefore: await lastWasBlocked(video.id, "clip"),
     seen: await christmasTvSeen(video.id),
   });
-  const prompt = `${limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}`;
+  const prompt = `${limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}${phaseOrders(cardPlanOf(analysis.result), "clip")}`;
   const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
   if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
 

@@ -1,3 +1,4 @@
+import { allowsLibraryBody, type CardPlan } from "@/server/videos/card-plan";
 import { requireBatchRunning, ownerRedoPending } from "@/server/videos/batch-pause";
 import { and, desc, eq, inArray, max, sql } from "drizzle-orm";
 import { getDb, getSetting, schema, setSetting } from "@/db/client";
@@ -13,7 +14,7 @@ import { dubDialogueOf } from "@/server/videos/doblaje";
 import { localizeText, marketOf } from "@/server/videos/localization";
 import { getObjectStore } from "@/lib/object-store";
 import { downloadableClip, servableClipUrl } from "@/server/videos/clip";
-import { canChooseSong, effectiveEditReferenceUrl, getVideoFor, hookTiming, type Video } from "@/server/videos/videos";
+import { canChooseSong, effectiveEditReferenceUrl, getVideoFor, hookTiming, latestDoneAnalysis, type Video } from "@/server/videos/videos";
 
 /**
  * Montaje automático (el paso que sigue a los clips), en la nube: el proceso en segundo plano de
@@ -55,6 +56,7 @@ type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
 /** Lo que el montador recibe para montar un vídeo (va tal cual en `edit_runs.spec`). */
 export interface EditSpec {
   version: 2;
+  cardPlan?: CardPlan;
   videoId: number;
   title: string;
   kind: string;
@@ -189,7 +191,10 @@ async function referenceAudioSource(video: Video): Promise<"web" | { link: strin
  * canción, los rótulos y el resto. Se calcula antes de abrir la transacción.
  */
 async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
+  const currentAnalysis = await latestDoneAnalysis(video);
+  if (currentAnalysis?.staleReason) throw new HttpError(409, "Las indicaciones cambiaron: hay que repetir el desglose antes de montar.");
   const replicaAnalysis = await latestAnalysisResult(video.id);
+  const cardPlan = replicaAnalysis?.cardPlan;
   const proposedLimit = replicaAnalysis?.replicarHastaS;
   const replicaLimit = proposedLimit != null && Number.isFinite(proposedLimit) && proposedLimit > 0 ? proposedLimit : null;
   if (replicaLimit != null && Number.isFinite(replicaLimit) && replicaLimit > 0) {
@@ -212,6 +217,8 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
         clips.push({ role: "body", jobId: found.jobId, url: found.url, trim: { fromS: 0, toS: Math.round((shot.endS - shot.startS) * 100) / 100 } });
       }
     }
+    // El plan de la tarjeta pide un cuerpo generado: si el desglose no lo trajo, nunca se rellena con la biblioteca.
+    if (!generated && !allowsLibraryBody(cardPlan)) throw new HttpError(409, "El plan de la tarjeta exige un cuerpo generado; no se puede sustituir por clips de biblioteca.");
     // Sin cuerpos elegidos en la tarjeta: los del producto (un «Solo gancho» lleva su cuerpo).
     const chosen = video.bodyClipIds.length > 0 ? video : { ...video, bodyClipIds: await productBodyIds(video.productId) };
     for (const body of generated ? [] : await bodiesOfVideo(chosen, { raw: true })) {
@@ -240,6 +247,10 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     video = { ...video, songId };
   }
   const song = video.songId === null ? null : ((await songSummaries([video.songId])).get(video.songId) ?? null);
+  // Una elección del dueño nunca se degrada a audio original ni a una canción de respaldo.
+  if ((video.songId !== null || video.audioMode === "cancion") && !song) {
+    throw new HttpError(409, "¿Qué canción quieres usar? La canción elegida ya no está disponible en la biblioteca.");
+  }
   if (personalized && !song) throw new HttpError(409, "La canción personalizada aún no está lista.");
   const [lyrics] = song && personalized
     ? await getDb().select({ sections: schema.songLyrics.sections, words: schema.songLyrics.words }).from(schema.songLyrics).where(eq(schema.songLyrics.songId, song.id))
@@ -250,6 +261,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   const editReference = await effectiveEditReferenceUrl(video);
   return {
     version: 2,
+    ...(cardPlan ? { cardPlan } : {}),
     videoId: video.id,
     title: video.title,
     kind: video.kind,

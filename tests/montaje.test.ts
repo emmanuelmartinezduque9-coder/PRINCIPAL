@@ -69,6 +69,7 @@ let montadorDir: string;
 let fontPath: string;
 let mp4: Buffer;
 let mp3: Buffer;
+let otherMp3: Buffer;
 let store: LocalStore;
 const fetched: string[] = [];
 
@@ -96,6 +97,7 @@ beforeAll(async () => {
   sampleDir = fs.mkdtempSync(path.join(os.tmpdir(), "prueba-montaje-"));
   mp4 = fs.readFileSync(await makeSampleVideo(sampleDir, { seconds: 3 }));
   mp3 = fs.readFileSync(await makeSampleAudio(sampleDir, "mp3", { seconds: 12 }));
+  otherMp3 = fs.readFileSync(await makeSampleAudio(sampleDir, "mp3", { seconds: 13 }));
   montadorDir = path.join(sampleDir, "montador");
   fs.mkdirSync(montadorDir);
   fs.writeFileSync(path.join(montadorDir, "montar_auto.py"), FAKE_MONTADOR);
@@ -189,6 +191,68 @@ const editRows = (videoId: number) =>
     .orderBy(schema.edits.version);
 
 describe("ficha de montaje", () => {
+  it.each(["replicar", "adaptacion_concepto", "solo_gancho", "desde_cero"] as const)("%s conserva la canción elegida hasta el montador de la nube", async (kind) => {
+    const desdeCero = await import("@/server/videos/desde-cero");
+    const splice = vi.spyOn(desdeCero, "splicePlan").mockResolvedValue([{ index: 0, durationMs: 3000 }]);
+    try {
+      const { song } = await uploadSong(dueno, mp3, { title: `Elegida ${kind}`, dropMs: 2000 });
+      const video = await videoWithClip(dueno, { kind, songId: song.id, audioMode: "cancion" });
+      const { runId } = await startEdit(dueno, video.id);
+      expect(await specOf(runId)).toMatchObject({ song: { id: song.id }, referenceAudio: null });
+      const guarded = path.join(sampleDir, `cancion-elegida-${kind}-${runId}`);
+      fs.mkdirSync(guarded);
+      fs.writeFileSync(path.join(guarded, "doblar.py"), "raise RuntimeError('Una canción elegida no se dobla')");
+      fs.writeFileSync(path.join(guarded, "montar_auto.py"), FAKE_MONTADOR.replace("if spec.get('title')", `assert spec['song']['id'] == ${song.id}
+assert spec['song']['path'].endswith('.mp3')
+assert spec.get('referenceAudio') is None
+if spec.get('title')`));
+      expect(await runEdit((await claimRun(new Date()))!, deps({ montadorDir: guarded }))).toBe("done");
+    } finally { splice.mockRestore(); }
+  });
+
+  it("no sustituye por audio original una canción elegida que no está disponible", async () => {
+    const { song } = await uploadSong(dueno, mp3, { title: "Elegida" });
+    const video = await videoWithClip(dueno, { songId: song.id, audioMode: "cancion" });
+    // Simula una lectura incompleta de biblioteca sin violar la FK ni videos_audio_mode_song.
+    const songs = await import("@/server/songs");
+    const summary = vi.spyOn(songs, "songSummaries").mockResolvedValue(new Map());
+    try {
+      await expect(startEdit(dueno, video.id)).rejects.toThrow("¿Qué canción quieres usar?");
+    } finally { summary.mockRestore(); }
+  });
+
+  it("no publica un montaje con la canción anterior si la tarjeta cambia durante la descarga", async () => {
+    const { song: oldSong } = await uploadSong(dueno, mp3, { title: "Anterior" });
+    const { song: selected } = await uploadSong(dueno, otherMp3, { title: "Elegida durante montaje" });
+    expect(selected.id).not.toBe(oldSong.id);
+    const video = await videoWithClip(dueno, { songId: oldSong.id, audioMode: "cancion" });
+    const { runId } = await startEdit(dueno, video.id);
+    let changed = false;
+    const changeWhileDownloading: typeof fetch = async (...args) => {
+      if (!changed) {
+        changed = true;
+        await getDb().update(schema.videos).set({ songId: selected.id }).where(eq(schema.videos.id, video.id));
+      }
+      return fakeFetch(...args);
+    };
+    expect(await runEdit((await claimRun(new Date()))!, deps({ fetch: changeWhileDownloading }))).toBe("deferred");
+    expect(await editRows(video.id)).toHaveLength(0);
+    expect(await specOf(runId)).toMatchObject({ song: { id: selected.id } });
+    expect(await runEdit((await claimRun(new Date()))!, deps())).toBe("done");
+  });
+
+  it("una canción cambiada en la tarjeta mientras espera reemplaza la ficha congelada", async () => {
+    const { song: oldSong } = await uploadSong(dueno, mp3, { title: "Anterior" });
+    const { song: selected } = await uploadSong(dueno, otherMp3, { title: "Elegida ahora" });
+    expect(selected.id).not.toBe(oldSong.id);
+    const video = await videoWithClip(dueno, { songId: oldSong.id, audioMode: "cancion" });
+    const { runId } = await startEdit(dueno, video.id);
+    await getDb().update(schema.videos).set({ songId: selected.id }).where(eq(schema.videos.id, video.id));
+    expect(await runEdit((await claimRun(new Date()))!, deps())).toBe("deferred");
+    expect(await specOf(runId)).toMatchObject({ song: { id: selected.id }, referenceAudio: null });
+    expect(await runEdit((await claimRun(new Date()))!, deps())).toBe("done");
+  });
+
   it("canción personalizada: letra propia, audio desde 0 y sin doblaje ni audio original, también con ficha antigua", async () => {
     const product = await makeProduct(dueno, { name: "Suena" });
     await getDb().update(schema.products).set({ kind: "cancion" }).where(eq(schema.products.id, product.id));
@@ -276,7 +340,8 @@ if spec.get('title')`));
     const b1 = await body(dueno, product.id, "https://d1abc.cloudfront.net/b1.mp4", "Uno");
     const b2 = await body(dueno, product.id, "https://d1abc.cloudfront.net/b2.mp4", "Dos");
     const video = await videoWithClip(dueno, { kind: "adaptacion_concepto", segmentDurationMs: 12000, bodyClipIds: [b1, b2] }, product);
-    await getDb().insert(schema.videoAnalyses).values({ videoId: video.id, version: 1, status: "done", referenceMediaId: "ref", createdBy: dueno.id, result: { replicarHastaS: 4 } });
+    // Un desglose vigente (mismas indicaciones y referencia que el vídeo): el montaje no usa uno caducado.
+    await getDb().insert(schema.videoAnalyses).values({ videoId: video.id, version: 1, status: "done", kind: video.kind, referenceMediaId: video.referenceMediaId, clipModel: video.clipModel, createdBy: dueno.id, result: { replicarHastaS: 4, openingWithBodies: true } });
     const spec = await specOf((await startEdit(dueno, video.id, T0)).runId);
     expect(spec.hookMs).toBe(4000);
     expect(spec.clips.map((clip) => clip.role)).toEqual(["hook", "body", "body"]);

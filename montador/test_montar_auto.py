@@ -74,6 +74,17 @@ class Pistas(unittest.TestCase):
 
 
 class Plan(unittest.TestCase):
+    def test_cancion_elegida_manda_en_todos_los_tipos_aunque_la_referencia_tenga_audio(self):
+        for kind in ('replicar', 'solo_gancho', 'adaptacion_concepto', 'desde_cero'):
+            with self.subTest(kind=kind):
+                spec = dict(SPEC, kind=kind, song=dict(path='/elegida.mp3', dropMs=2000, startMs=1000),
+                            referenceAudio=dict(path='/referencia.m4a'))
+                clips = [('hook', '/w/0.mp4'), ('body', '/w/1.mp4')] if kind == 'solo_gancho' else [('clip', '/w/0.mp4')]
+                plan, _ = ma.construir_plan(spec, clips, '/w', '/f.ttf', gancho=(0, 96), con_audio=True)
+                self.assertEqual(plan['audio']['mode'], 'cancion')
+                self.assertEqual(plan['audio']['song'], '/elegida.mp3')
+
+
     def test_adaptacion_con_cuerpos_conserva_apertura_y_cta_final(self):
         clips = [('hook', '/w/0.mp4'), ('body', '/w/1.mp4'), ('body', '/w/2.mp4')]
         spec = dict(SPEC, kind='adaptacion_concepto', hookMs=12000)

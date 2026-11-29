@@ -383,7 +383,7 @@ export interface QuestionOption {
 export interface BatchQuestion {
   videoId: number;
   key: string;
-  kind: "claude" | "riesgo" | "cancion" | "avatar" | "biblioteca" | "variante" | "articulo" | "referencia" | "adaptacion" | "desglose" | "modelo";
+  kind: "cumplimiento" | "claude" | "riesgo" | "cancion" | "avatar" | "biblioteca" | "variante" | "articulo" | "referencia" | "adaptacion" | "desglose" | "modelo";
   text: string;
   options: QuestionOption[];
   /** Se puede responder escribiendo. */
@@ -478,6 +478,10 @@ function openClaudeQuestions(video: Video, analysis: AnalysisRow, context: AskCo
 async function askRow(user: AuthUser, row: Row, photos: PhotoInfo[], linkFailed: string | null, linkPending: boolean, context: AskContext): Promise<RowAsk> {
   const { video } = row;
   const ask = (q: Omit<BatchQuestion, "videoId">[]): RowAsk => ({ state: "questions", questions: q.map((x) => ({ ...x, videoId: video.id })) });
+
+  if (video.autoStop?.startsWith("Plan de la tarjeta: ")) {
+    return ask([{ key: "sys:cumplimiento", kind: "cumplimiento", text: video.autoStop.slice("Plan de la tarjeta: ".length), options: [], freeText: true, href: null }]);
+  }
 
   // La referencia: mientras se sube, se prepara o el Mac trae un enlace, se espera.
   const uploadingNow = video.referenceStatus === "uploading" && video.updatedAt.getTime() > Date.now() - UPLOAD_WAIT_MS;
@@ -619,7 +623,7 @@ export async function batchQuestions(user: AuthUser, batchId: number): Promise<B
  * colaborador pueden resolver (falta la foto del artículo, qué adaptación quiere). Todo lo demás (desglose,
  * avatar, variante, modelo, referencia) lo resuelve el lote solo y nunca se ve.
  */
-const OWNER_QUESTION_KINDS = new Set<BatchQuestion["kind"]>(["articulo", "adaptacion"]);
+const OWNER_QUESTION_KINDS = new Set<BatchQuestion["kind"]>(["articulo", "adaptacion", "cumplimiento"]);
 export const isOwnerQuestion = (question: Pick<BatchQuestion, "kind">) => OWNER_QUESTION_KINDS.has(question.kind);
 
 function cleanAnswer(value: unknown): string {
@@ -651,6 +655,10 @@ export async function answerQuestion(user: AuthUser, batchId: number, input: { v
   if (value === SKIP) {
     if (!question.options.some((o) => o.value === SKIP)) throw new HttpError(400, BAD_ANSWER);
     await getDb().update(schema.videos).set({ autoSkipped: true, updatedAt: new Date() }).where(eq(schema.videos.id, video.id));
+  } else if (question.kind === "cumplimiento") {
+    await saveAnswer(video.id, { key: `${question.key}:${Date.now()}`, question: question.text, answer: value, inBrief: true });
+    await getDb().update(schema.videos).set({ autoStop: null, editStatus: null, editError: null, updatedAt: new Date() }).where(eq(schema.videos.id, video.id));
+    await requestAnalysis(user, video.id);
   } else if (question.kind === "avatar") {
     if (!question.options.some((o) => o.value === value)) throw new HttpError(400, BAD_ANSWER);
     const photoId = value.startsWith("foto:") ? Number(value.slice(5)) : null;

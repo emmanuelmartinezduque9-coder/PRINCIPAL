@@ -1,3 +1,4 @@
+import { ensureCardPlan, phaseOrders, type CardPlan } from "@/server/videos/card-plan";
 import type { ReferencePerson, AutoPersonAvatar } from "@/lib/video-people";
 import { assignPeople, type AssignmentContext } from "@/server/videos/avatar-assignment";
 import { batchPaused, requireBatchRunning } from "@/server/videos/batch-pause";
@@ -82,9 +83,15 @@ const MAX_TOKENS = 16_000;
 async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, callKey: string, user: AuthUser, video: Video, extra: LlmContent) {
   const product = await getProductFor(user, video.productId);
   const brief = briefOf(await withProductNotes(video));
+  const cardPlan = await ensureCardPlan(ctx, video, brief, deps.gateway);
+  const planContent = textPart(phaseOrders(cardPlan, "desglose") + "\nPlan completo: " + JSON.stringify(cardPlan));
+  extra = [...(typeof extra === "string" ? [textPart(extra)] : extra), planContent];
   const variants = product.kind === "cancion" ? [] : await listVariants(user, video.productId);
   const refs = await manifestRefsFor(user, video, { forAnalysis: true });
-  if (brief.kind === "desde_cero") return askDesdeCero(deps, ctx, callKey, user, video, extra, { product, brief, variants, refs });
+  if (brief.kind === "desde_cero") {
+    const answer = await askDesdeCero(deps, ctx, callKey, user, video, extra, { product, brief, variants, refs });
+    return { ...answer, data: withCardPlan(answer.data, cardPlan) };
+  }
   const content = await buildContent(user, video, brief, product, refs, variants);
   const answer = await (deps.gateway ?? getGateway()).call({
     tier: "medium",
@@ -97,8 +104,22 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
     maxTokens: MAX_TOKENS,
     schema: analysisSchema,
   });
-  if (answer.data) answer.data = normalizeReplicaLimit(answer.data, video, brief);
+  if (answer.data) answer.data = withCardPlan(normalizeReplicaLimit(answer.data, video, brief), cardPlan);
   return { ...answer, brief };
+}
+
+/** Se conservan las órdenes también en los prompts persistidos, incluidos los de cada toma. */
+function withCardPlan(result: Analysis, cardPlan: CardPlan): Analysis {
+  return { ...result, cardPlan,
+    imagePrompt: result.imagePrompt + phaseOrders(cardPlan, "imagen"),
+    videoPrompt: result.videoPrompt + phaseOrders(cardPlan, "clip"),
+    places: result.places?.map((place) => ({ ...place,
+      imagePrompt: place.imagePrompt ? place.imagePrompt + phaseOrders(cardPlan, "imagen") : place.imagePrompt,
+      videoPrompt: place.videoPrompt ? place.videoPrompt + phaseOrders(cardPlan, "clip") : place.videoPrompt,
+    })) ?? result.places,
+    // Las tomas del cuerpo generado de un «Solo gancho» (`tomas.ts`) son clips: llevan las órdenes del clip.
+    generatedBody: result.generatedBody?.map((shot) => ({ ...shot, videoPrompt: shot.videoPrompt + phaseOrders(cardPlan, "clip") })) ?? result.generatedBody,
+  };
 }
 
 /**
@@ -204,8 +225,8 @@ const BAD_FRAME_USE = "Uso de la imagen no válido.";
 // ───────────────────────── Forma del desglose ─────────────────────────
 
 /** El modelo identifica el momento por visión; la aplicación fija el final en un corte real. */
-export function normalizeReplicaLimit(result: Analysis, video: Pick<Video, "cutsMs" | "segmentDurationMs">, brief: Pick<Brief, "note" | "adaptation" | "productNotes">): Analysis {
-  const instructions = [brief.note, brief.adaptation, brief.productNotes].filter(Boolean).join("\n");
+export function normalizeReplicaLimit(result: Analysis, video: Pick<Video, "cutsMs" | "segmentDurationMs">, brief: Pick<Brief, "note" | "adaptation" | "productNotes"> & Partial<Pick<Brief, "answers">>): Analysis {
+  const instructions = [brief.note, brief.adaptation, brief.productNotes, brief.answers].filter(Boolean).join("\n");
   const requested = /\bhasta\b/i.test(instructions);
   const numbered = instructions.match(/\bhasta\s+(?:el\s+|la\s+)?(?:clip|plano|toma)\s+(\d+)\b/i);
   const boundaries = [...new Set([...(video.cutsMs ?? []), video.segmentDurationMs ?? 0])]
@@ -224,6 +245,7 @@ export function normalizeReplicaLimit(result: Analysis, video: Pick<Video, "cuts
 }
 
 export interface Analysis {
+  cardPlan?: CardPlan;
   /** Final del último plano solicitado, ajustado a los cortes reales de la referencia. */
   replicarHastaS?: number | null;
   conceptLogic: string;

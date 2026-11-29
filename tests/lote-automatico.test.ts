@@ -34,7 +34,7 @@ import {
 import { getVideoFor, type Video } from "@/server/videos/videos";
 import { downloadableClip } from "@/server/videos/clip";
 import { POST as enviarRoute } from "@/app/api/lotes/[id]/enviar/route";
-import { fakeMessages, type FakeCall } from "./helpers/fake-llm";
+import { fakeMessages, fakeMessagesWithPlan, type FakeCall } from "./helpers/fake-llm";
 import { makeProduct, makeUser, TEST_PASSWORD, seedanceByDefault } from "./helpers/fixtures";
 import { truncateAll } from "./helpers/global-setup";
 import { instantPinterest } from "./helpers/pinterest";
@@ -159,7 +159,8 @@ async function runQueuedAnalyses(replyFor: (videoId: number) => Analysis = () =>
   const { rows } = await getPool().query("select id, video_id as \"videoId\" from video_analyses where status = 'queued' order by id");
   const all: FakeCall[] = [];
   for (const row of rows as Array<{ id: number; videoId: number }>) {
-    const { client, calls } = fakeMessages([{ text: JSON.stringify(replyFor(row.videoId)), usage: { inputTokens: 1000, outputTokens: 500 } }]);
+    // Con texto en la tarjeta (p. ej. una respuesta del sistema), la llamada del plan va antes y se responde sola.
+    const { client, calls } = fakeMessagesWithPlan([{ text: JSON.stringify(replyFor(row.videoId)), usage: { inputTokens: 1000, outputTokens: 500 } }]);
     await runAnalysis(row.id, { gateway: createGateway({ client }) });
     all.push(...calls);
   }

@@ -29,7 +29,7 @@ import { GET as avatarImageRoute } from "@/app/api/avatares/[avatarId]/imagen/ro
 import { GET as listVariantsRoute, POST as createVariantRoute } from "@/app/api/productos/[id]/variantes/route";
 import { POST as importVariantsRoute } from "@/app/api/productos/[id]/variantes/importar/route";
 import { PUT as putVideo } from "@/app/api/videos/[videoId]/route";
-import { fakeMessages, type FakeCall } from "./helpers/fake-llm";
+import { fakeMessages, fakeMessagesWithPlan, type FakeCall } from "./helpers/fake-llm";
 import { makeProduct, makeUser, TEST_PASSWORD, seedanceByDefault } from "./helpers/fixtures";
 import { truncateAll } from "./helpers/global-setup";
 import { instantPinterest } from "./helpers/pinterest";
@@ -348,7 +348,8 @@ async function readyReference(videoId: number): Promise<void> {
 async function analyse(videoId: number, extra: Partial<Analysis> = {}): Promise<FakeCall> {
   const { analysisId } = await requestAnalysis(ana, videoId);
   // Con variante elegida, el desglose comprueba con visión que describe esa variante (vídeo 71).
-  const { client, calls } = fakeMessages([reply(extra), { text: JSON.stringify({ matches: true, problem: null }) }]);
+  // Con texto en la tarjeta (cambios o respuestas), la llamada del plan va antes y se responde sola.
+  const { client, calls } = fakeMessagesWithPlan([reply(extra), { text: JSON.stringify({ matches: true, problem: null }) }]);
   await runAnalysis(analysisId, { gateway: createGateway({ client }) });
   return calls[0];
 }

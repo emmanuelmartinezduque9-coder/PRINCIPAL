@@ -1,3 +1,4 @@
+import { cardPlanOf, phaseOrders } from "@/server/videos/card-plan";
 import { christmasTvLine, lastWasBlocked } from "@/server/videos/tele-navidad";
 import { tramoKind } from "@/server/videos/tramos";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
@@ -215,7 +216,7 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
     blockedBefore: await lastWasBlocked(video.id, tramoKind("frame", tramo)),
     seen: await christmasTvSeen(video.id, tramo),
   });
-  const prompt = `${written}${tv ? ` ${tv}` : ""} ${ownerRoom ? NO_PEOPLE_PICTURES_OWNER_ROOM : NO_PEOPLE_PICTURES}${await learnedSuffix("frame", video.productId)}${(await preferencesFor("imagen", { videoId: video.id, tramo })).text}`;
+  const prompt = `${written}${tv ? ` ${tv}` : ""} ${ownerRoom ? NO_PEOPLE_PICTURES_OWNER_ROOM : NO_PEOPLE_PICTURES}${await learnedSuffix("frame", video.productId)}${(await preferencesFor("imagen", { videoId: video.id, tramo })).text}${phaseOrders(cardPlanOf((await latestDoneAnalysis(video))?.result), "imagen")}`;
   if (manifest.some((item) => item.source.kind === "avatar_pending")) throw new HttpError(400, NO_AUTO_AVATAR);
   const errors = checkImagePrompt(prompt, manifest).filter((issue) => issue.level === "error");
   if (errors.length > 0) throw new HttpError(400, errors.map((issue) => issue.message).join(" "), PROMPT_ERROR);

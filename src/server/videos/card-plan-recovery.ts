@@ -1,0 +1,76 @@
+import { and, asc, eq, inArray } from "drizzle-orm";
+import { getDb, schema } from "@/db/client";
+import { getActiveUser } from "@/server/auth";
+import { getProductFor } from "@/server/products";
+import { requestAnalysis } from "@/server/videos/analysis";
+import { queueEdit } from "@/server/videos/edits";
+import { BLOCKED, MAX_REGENERATIONS, rejectRound, SYSTEM_REJECT_PREFIX, type GenerationKind } from "@/server/videos/generations";
+import type { cardRepairDecision } from "@/server/videos/card-plan-check";
+
+type Decision = Exclude<ReturnType<typeof cardRepairDecision>, { kind: "pass" }>;
+type Run = typeof schema.editRuns.$inferSelect;
+export const CARD_QUESTION_PREFIX = "Plan de la tarjeta: ";
+
+/** Rejecting with SYSTEM_REJECT_PREFIX would waive a paid round. These corrections MUST count. */
+export function cardRejectionReason(reason: string): string {
+  return `Plan de la tarjeta: ${reason.replace(/[\r\n]+/g, " ")}`.slice(0, 500);
+}
+
+async function pause(run: Run, question: string, now: Date) {
+  await getDb().transaction(async (tx) => {
+    await tx.update(schema.editRuns).set({ status: "failed", error: `${CARD_QUESTION_PREFIX}${question}`.slice(0, 500), finishedAt: now }).where(and(eq(schema.editRuns.id, run.id), eq(schema.editRuns.status, "running")));
+    await tx.update(schema.videos).set({ autoStop: `${CARD_QUESTION_PREFIX}${question}`.slice(0, 500), autoSkipped: false, editStatus: "fallido", editError: question.slice(0, 300), updatedAt: now }).where(and(eq(schema.videos.id, run.videoId), eq(schema.videos.editRunId, run.id)));
+    const [video] = await tx.select({ batchId: schema.videos.batchId }).from(schema.videos).where(eq(schema.videos.id, run.videoId));
+    if (video?.batchId) await tx.update(schema.batches).set({ status: "preguntas" }).where(eq(schema.batches.id, video.batchId));
+  });
+}
+
+/** Return only the affected stage to the existing automatic pipeline; it retains caps and fresh quotes. */
+async function recover(run: Run, decision: Decision, now: Date): Promise<void> {
+  if (decision.kind === "question") return pause(run, decision.question, now);
+  const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, run.videoId));
+  const user = video ? await getActiveUser(video.createdBy) : null;
+  if (!video || !user) return pause(run, "No se puede repetir con la cuenta actual. ¿Quién debe hacerse cargo de este vídeo?", now);
+  const visual = ["desglose", "imagen", "clip"].includes(decision.phase);
+  if (visual) {
+    const all = await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, video.id)).orderBy(asc(schema.generations.id));
+    const base = decision.phase === "imagen" || decision.phase === "desglose" ? "frame" : "clip";
+    const kinds = [...new Set(all.filter((generation) => generation.kind.split(":")[0] === base).map((generation) => generation.kind))] as GenerationKind[];
+    if (!kinds.length) return pause(run, `No hay una generación que corregir para ${decision.phase}. ¿Qué cambio concreto quieres para resolver ${decision.reason.slice(0, 120)}?`, now);
+    const required = base === "frame" ? [...new Set([...kinds, ...all.filter((g) => g.kind.split(":")[0] === "clip").map((g) => g.kind)])] : kinds;
+    for (const kind of required) {
+      const counted = all.filter((generation) => generation.kind === kind && ["submitted", "done", "failed"].includes(generation.status) && !generation.ownerOverride && !(generation.status === "failed" && generation.error === BLOCKED) && (!generation.rejectReason?.startsWith(SYSTEM_REJECT_PREFIX) || generation.rejectReason.startsWith(`${SYSTEM_REJECT_PREFIX}personas:`))).length;
+      if (counted >= 1 + MAX_REGENERATIONS) return pause(run, `Se agotaron las rondas de ${decision.phase} sin cumplir ${decision.reason.slice(0, 140)}. ¿Qué cambio concreto quieres para resolverlo?`, now);
+    }
+    // Reject dependants as stale as well, so an old Topaz can never be mistaken for the repaired clip.
+    const dependants = [...new Set(all.filter((g) => base === "frame" ? ["clip", "upscale"].includes(g.kind.split(":")[0]) : g.kind.split(":")[0] === "upscale").map((g) => g.kind))] as GenerationKind[];
+    for (const kind of [...dependants, ...kinds]) {
+      const last = all.filter((g) => g.kind === kind).at(-1);
+      if (last && !last.rejectReason) await rejectRound(user, video.id, kind, cardRejectionReason(decision.reason));
+    }
+    if (decision.phase === "desglose") await requestAnalysis(user, video.id);
+  }
+  await getDb().transaction(async (tx) => {
+    const [closed] = await tx.update(schema.editRuns).set({ status: "failed", error: `plan-tarjeta:reparacion:${decision.phase}:${decision.reason}`.slice(0, 500), finishedAt: now }).where(and(eq(schema.editRuns.id, run.id), eq(schema.editRuns.status, "running"))).returning({ id: schema.editRuns.id });
+    if (!closed) return;
+    const correction = `\n\nCorrección obligatoria del plan de la tarjeta: ${decision.reason}`;
+    await tx.update(schema.videos).set({ editStatus: null, editRunId: null, editError: null, autoStop: null, autoSkipped: false,
+      ...((decision.phase === "imagen" || decision.phase === "desglose") ? { approvedFrameResultId: null, approvedClipResultId: null, imagePrompt: `${video.imagePrompt ?? ""}${correction}` } : {}),
+      ...(visual && decision.phase === "clip" ? { approvedClipResultId: null, videoPrompt: `${video.videoPrompt ?? ""}${correction}` } : {}),
+      ...(!visual ? { editOverride: { ...video.editOverride, rotulos: video.editOverride?.rotulos ?? null, cambios: video.editOverride?.cambios ?? [], pendiente: { texto: `Corrige solo ${decision.phase}: ${decision.reason}`, por: user.id, reportId: null, at: now.toISOString() } } } : {}),
+      updatedAt: now }).where(and(eq(schema.videos.id, video.id), eq(schema.videos.editRunId, run.id)));
+    if (video.batchId && visual) await tx.update(schema.batches).set({ status: (decision.phase === "imagen" || decision.phase === "desglose") ? "imagenes" : "clips", pause: null }).where(and(eq(schema.batches.id, video.batchId), inArray(schema.batches.status, ["listo", "montado", "clips", "imagenes", "revision_imagenes"])));
+  });
+  if (!visual) {
+    const [fresh] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, video.id));
+    await queueEdit(fresh, await getProductFor(user, video.productId), user.id, now);
+  }
+}
+
+export async function recoverCardCompliance(run: Run, decision: Decision, now: Date): Promise<void> {
+  try { await recover(run, decision, now); }
+  catch (error) {
+    const detail = error instanceof Error ? error.message : String(error);
+    await pause(run, `No se pudo repetir la fase afectada (${detail.slice(0, 130)}). ¿Qué cambio concreto quieres para resolverlo?`, now);
+  }
+}

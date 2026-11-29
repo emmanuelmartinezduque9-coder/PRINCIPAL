@@ -1,5 +1,10 @@
+import { answersText } from "@/server/videos/brief";
+import { bodyRangeFromPlan, cardPlanOf, phaseOrders } from "@/server/videos/card-plan";
+import { checkMountedCardPlan, cardRepairDecision, readMountedEvidence, readClipProvenance, type CardCheck } from "@/server/videos/card-plan-check";
+import { recoverCardCompliance } from "@/server/videos/card-plan-recovery";
+import { MAX_REGENERATIONS } from "@/server/videos/generations";
 import { bodyTrimFromNote } from "@/server/videos/body-note-trims";
-import { productNotesOf } from "@/server/videos/videos";
+import { latestDoneAnalysis, productNotesOf } from "@/server/videos/videos";
 import { batchPaused, ownerRedoPending } from "@/server/videos/batch-pause";
 import { createWriteStream } from "node:fs";
 import fs from "node:fs/promises";
@@ -395,6 +400,36 @@ async function fallbackSong(dir: string): Promise<(NonNullable<EditSpec["song"]>
   return { id: row.id, title: row.title, dropMs: row.dropMs, startMs: row.startMs ?? 0, durationMs: row.durationMs, path: songPath };
 }
 
+/** La tarjeta puede cambiar mientras un montaje espera o se renderiza: nunca publicar la música anterior. */
+async function refreshSelectedSong(run: Run, spec: EditSpec, now: Date): Promise<boolean> {
+  const [video] = await getDb().select({ songId: schema.videos.songId, audioMode: schema.videos.audioMode })
+    .from(schema.videos).where(eq(schema.videos.id, run.videoId));
+  if (!video || (video.songId === (spec.song?.id ?? null) && !(video.audioMode === "cancion" && video.songId === null))) return false;
+  // currentSpec aplica los mismos límites de canción a réplica, gancho, desde cero y cambios de montaje.
+  const current = await currentSpec(run.videoId);
+  await getDb().update(runs).set({ spec: current }).where(eq(runs.id, run.id));
+  await defer(run, 0, now);
+  return true;
+}
+
+/** A rendering can finish hours after its brief was edited; an old plan cannot approve it. */
+async function refreshCardPlan(run: Run, spec: EditSpec, now: Date): Promise<"same" | "deferred" | "failed"> {
+  const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, run.videoId));
+  if (!video) return "failed";
+  const latest = await latestDoneAnalysis(video);
+  if (latest?.staleReason || (spec.cardPlan && latest && JSON.stringify(spec.cardPlan) !== JSON.stringify(cardPlanOf(latest.result)))) {
+    await recoverCardCompliance(run, { kind: "repair", phase: "desglose", reason: "Las indicaciones de la tarjeta cambiaron durante el montaje; hay que aplicar el plan vigente antes de entregar." }, now);
+    return "failed";
+  }
+  const currentPlan = cardPlanOf(latest?.result);
+  if (!spec.cardPlan && currentPlan) {
+    await getDb().update(runs).set({ spec: await currentSpec(run.videoId) }).where(eq(runs.id, run.id));
+    await defer(run, 0, now);
+    return "deferred";
+  }
+  return "same";
+}
+
 /**
  * Monta el vídeo de un montaje ya reservado (`running`). Termina siempre: bien (versión nueva),
  * mal (el vídeo dice por qué) o de vuelta a la cola (esperando un enlace del Mac).
@@ -406,6 +441,14 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
   }
   const store = deps.store === undefined ? getObjectStore() : deps.store;
   const spec = run.spec as EditSpec;
+  try {
+    const cardRefresh = await refreshCardPlan(run, spec, nowOf(deps));
+    if (cardRefresh !== "same") return cardRefresh;
+    if (await refreshSelectedSong(run, spec, nowOf(deps))) return "deferred";
+  } catch (error) {
+    await finishFailed(run, montajeFailure(messageOf(error)), "canción elegida no disponible", nowOf(deps), []);
+    return "failed";
+  }
   const personalized = spec.product.kind === "cancion";
   if (personalized) {
     // También protege fichas antiguas y cambios de doblaje pedidos sobre este tipo de producto.
@@ -452,16 +495,23 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
         if (!video) throw new Error("El vídeo ya no existe.");
         // Todo lo que él escribe: indicaciones del producto, nota de la tarjeta y la adaptación (ahí puso
         // «del cuerpo que te adjunté solo usa los dos últimos» en KreuzKapuze, lote 14).
-        const note = `Producto: ${await productNotesOf(video) ?? ""}\nTarjeta: ${video.note ?? ""}\nAdaptación: ${video.adaptation ?? ""}`;
-        // Leer la nota nunca tumba el montaje: si falla, el cuerpo va como estaba.
-        const proposed = await bodyTrimFromNote({
+        const note = `Producto: ${await productNotesOf(video) ?? ""}\nTarjeta: ${video.note ?? ""}\nAdaptación: ${video.adaptation ?? ""}\nRespuestas: ${answersText(video.ownerAnswers) ?? ""}${phaseOrders(spec.cardPlan, "montaje")}`;
+        // Una orden de la tarjeta no puede perderse y devolver el cuerpo entero por un fallo de lectura.
+        let proposed = await bodyTrimFromNote({
           note, bodyId: clip.bodyId, userId: video.createdBy, productId: video.productId,
           existing: video.bodyClipTrims[String(clip.bodyId)], gateway: deps.gateway,
           inspect: async () => ({ durationS: (await probeVideo(target)).durationMs / 1000, cutsS: (await detectCuts(target)).map((ms) => ms / 1000) }),
         }).catch((error) => {
+          if (spec.cardPlan?.orders.some((order) => order.phases.includes("montaje"))) throw error;
           console.error("[montaje] No se pudo leer la nota del cuerpo; se usa como estaba:", error);
           return video.bodyClipTrims[String(clip.bodyId)];
         });
+        if (spec.cardPlan) {
+          const bodyDurationS = (await probeVideo(target)).durationMs / 1000;
+          const boundaries = [0, ...(await detectCuts(target)).map((ms) => ms / 1000), bodyDurationS];
+          const calculated = bodyRangeFromPlan(spec.cardPlan, boundaries);
+          if (calculated) proposed = { ...calculated, automatic: true };
+        }
         // Bloquear y releer: una edición manual hecha durante la llamada siempre prevalece.
         trim = await getDb().transaction(async (tx) => {
           const [latest] = await tx.select().from(schema.videos).where(eq(schema.videos.id, video.id)).for("update");
@@ -542,7 +592,7 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
     );
     // La tienda del anuncio (regla 5 de los rótulos): la que nombran las indicaciones del dueño o, si no, la de la
     // escena según la localización del desglose. Nunca el nombre del producto (vídeo 37 del lote 10: «zu EisWerk»).
-    const indications = [owner?.note, owner?.adaptation, batchProduct?.notes].filter(Boolean).join("\n");
+    const indications = [owner?.note, owner?.adaptation, batchProduct?.notes, phaseOrders(spec.cardPlan, "montaje"), phaseOrders(spec.cardPlan, "audio"), phaseOrders(spec.cardPlan, "textos")].filter(Boolean).join("\n");
     const [analysisRow] = await getDb()
       .select({ result: schema.videoAnalyses.result })
       .from(schema.videoAnalyses)
@@ -628,7 +678,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           userId: override.pendiente.por,
           productId: owner?.productId ?? 0,
           product: spec.product,
-          instruction: override.pendiente.texto,
+          instruction: `${override.pendiente.texto}${phaseOrders(spec.cardPlan, "montaje")}${phaseOrders(spec.cardPlan, "audio")}${phaseOrders(spec.cardPlan, "textos")}`,
           cues: edicion?.cues ?? [],
           texts: spec.texts,
           song: spec.song ? { id: spec.song.id, title: spec.song.title } : null,
@@ -871,6 +921,41 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       const track = await buildVoiceTrack({ parts, totalMs: offsetMs, language: spec.product.language, dir, doblar, userId: run.requestedBy, notes, elevenlabs: deps.elevenlabs });
       if (track && !(await mixVoices(output, track, dir))) notes.push("Desde cero: no se pudieron mezclar las voces sobre la canción");
     }
+
+    if (await refreshSelectedSong(run, spec, nowOf(deps))) return "deferred";
+
+    const finalCardRefresh = await refreshCardPlan(run, spec, nowOf(deps));
+    if (finalCardRefresh !== "same") return finalCardRefresh;
+
+    // Cada orden se comprueba sobre el MP4 final, después de voces y mezclas, antes de publicarlo.
+    if (spec.cardPlan?.orders.length) {
+      let checked: CardCheck;
+      try {
+        checked = await checkMountedCardPlan({
+          plan: spec.cardPlan, file: output, dir, runId: run.id,
+          metadata: { generationProvenance: await readClipProvenance(spec), measuredRender: await readMountedEvidence(work, song?.path ?? null), song: song ? { id: song.id, title: song.title, startMs: song.startMs, dropMs: song.dropMs } : null, referenceAudio: referenceAudio !== null, texts: spec.texts, cues: edicion?.cues ?? [], clips: spec.clips.map((clip, i) => ({ ...clip, url: undefined, actualTrim: clips[i]?.trim })) },
+          ctx: { jobName: "video.tarjeta.comprobacion", userId: owner?.userId ?? run.requestedBy, productId: owner?.productId ?? null }, gateway: deps.gateway,
+        });
+      } catch (error) {
+        if (error instanceof LlmCapReachedError) {
+          await defer(run, CLAUDE_RETRY_MS, nowOf(deps));
+          return "deferred";
+        }
+        await recoverCardCompliance(run, { kind: "question", question: `No se pudo comprobar el plan de la tarjeta (${messageOf(error).slice(0, 120)}). ¿Qué cambio concreto quieres antes de repetir la comprobación?` }, nowOf(deps));
+        return "failed";
+      }
+      await getDb().update(runs).set({ notes: [...notes, ...checked.orders.map((order) => `Plan tarjeta #${order.id}: ${order.fulfilled ? "cumplida" : "incumplida"}: ${order.evidence}`)] }).where(eq(runs.id, run.id));
+      const previousRepairs = await getDb().select({ id: runs.id }).from(runs).where(and(eq(runs.videoId, spec.videoId), sql`${runs.error} like 'plan-tarjeta:reparacion:%'`));
+      const decision = cardRepairDecision(checked, previousRepairs.length, MAX_REGENERATIONS);
+      if (decision.kind !== "pass") {
+        await recoverCardCompliance(run, decision, nowOf(deps));
+        return "failed";
+      }
+      notes.push(...checked.orders.map((order) => `Plan tarjeta #${order.id}: cumplida: ${order.evidence}`));
+    }
+
+    const checkedCardRefresh = await refreshCardPlan(run, spec, nowOf(deps));
+    if (checkedCardRefresh !== "same") return checkedCardRefresh;
 
     // 4. Guardar.
     const { size } = await fs.stat(output);

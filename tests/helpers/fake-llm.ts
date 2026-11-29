@@ -103,3 +103,36 @@ export function fakeSdkValidationError(): Error {
 export function fakeTimeoutError(): Error {
   return new Anthropic.APIConnectionTimeoutError();
 }
+
+/**
+ * Respuesta de la llamada del plan de la tarjeta (`card-plan.ts`), que va antes del desglose siempre que la
+ * tarjeta, la adaptación, las notas del producto o las respuestas del dueño traen texto. Por defecto una orden
+ * solo del desglose, para que los prompts guardados queden como los devuelve el desglose.
+ */
+export function planReply(
+  orders: Array<{ text: string; phases: string[]; verification?: string }> = [{ text: "Respetar lo escrito en la tarjeta", phases: ["desglose"] }],
+  bodySource: "library" | "generated" | "reference" = "reference",
+): FakeReply {
+  return {
+    text: JSON.stringify({ version: 1, bodySource, orders: orders.map((order, i) => ({ id: i + 1, verification: "Se ve en el resultado", ...order })) }),
+    usage: { inputTokens: 500, outputTokens: 200 },
+  };
+}
+
+/** ¿Es la llamada del plan de la tarjeta? (para buscar la del desglose entre las llamadas). */
+export const isPlanCall = (call: FakeCall) => JSON.stringify(call.system ?? "").includes("órdenes atómicas verificables");
+
+/**
+ * Como `fakeMessages`, pero la llamada del plan de la tarjeta (si la hay) se responde sola con `plan` y queda en
+ * `planCalls`, no en `calls`: para ayudantes de pruebas que no tratan del plan y no saben si la tarjeta trae texto.
+ */
+export function fakeMessagesWithPlan(script: FakeReply[], plan: FakeReply = planReply()): { client: MessagesClient; calls: FakeCall[]; planCalls: FakeCall[] } {
+  const main = fakeMessages(script);
+  const planCalls: FakeCall[] = [];
+  const create = async (params: FakeCall) => {
+    if (!isPlanCall(params)) return main.client.create(params);
+    planCalls.push(structuredClone(params));
+    return fakeMessages([plan]).client.create(params);
+  };
+  return { client: { create } as unknown as MessagesClient, calls: main.calls, planCalls };
+}
