@@ -1057,7 +1057,8 @@ describe("reels que piden una sesión de Instagram (EisWerk 31 y 32, 29/11/2026)
     expect(needsSession("HTTP Error 401: Unauthorized")).toBe(true);
     expect(needsSession("yt-dlp no dejó ningún archivo")).toBe(false);
     const fallbacks = sessionFallbacks(["--cookies", "/x/cookies.txt"], () => true);
-    expect(fallbacks[0]).toEqual(["--cookies-from-browser", "brave"]);
+    expect(fallbacks[0][0]).toBe("--cookies");
+    expect(fallbacks).toContainEqual(["--cookies-from-browser", "brave"]);
     expect(fallbacks.at(-1)).toEqual([]);
     expect(sessionFallbacks(["--cookies-from-browser", "brave"], () => false)).toEqual([[]]);
   });

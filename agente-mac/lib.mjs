@@ -24,6 +24,13 @@ export const COOKIES_FILE = path.join(os.homedir(), ".principal-agente-cookies.t
  */
 export const INSTAGRAM_SESSION_FILE = path.join(os.homedir(), ".principal-agente-instagram.txt");
 
+/**
+ * La sesión de Instagram de Brave del dueño (cuenta adulta), copiada con
+ * `yt-dlp --cookies-from-browser brave --cookies ~/.principal-agente-brave.txt`: el agente (launchd) no puede leer
+ * Brave directamente y los reels solo para mayores de 25 la necesitan.
+ */
+export const BRAVE_SESSION_FILE = path.join(os.homedir(), ".principal-agente-brave.txt");
+
 /** Cómo le pasa la sesión de Instagram a yt-dlp: el archivo si existe; si no, Brave directamente. */
 export function cookieArgs(file = COOKIES_FILE, exists = existsSync) {
   return exists(file) ? ["--cookies", file] : ["--cookies-from-browser", "brave"];
@@ -680,7 +687,7 @@ export function needsSession(error) {
 
 /** Otras sesiones que probar, en orden, después de la de siempre: Brave con la sesión del dueño, la de perfiles y sin sesión. */
 export function sessionFallbacks(first = cookieArgs(), exists = existsSync) {
-  const options = [["--cookies-from-browser", "brave"], ...(exists(INSTAGRAM_SESSION_FILE) ? [["--cookies", INSTAGRAM_SESSION_FILE]] : []), []];
+  const options = [...(exists(BRAVE_SESSION_FILE) ? [["--cookies", BRAVE_SESSION_FILE]] : []), ["--cookies-from-browser", "brave"], ...(exists(INSTAGRAM_SESSION_FILE) ? [["--cookies", INSTAGRAM_SESSION_FILE]] : []), []];
   return options.filter((o) => o.join(" ") !== first.join(" "));
 }
 
