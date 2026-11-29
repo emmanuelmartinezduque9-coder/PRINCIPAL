@@ -192,7 +192,9 @@ describe("Solo gancho con el resto generado (orden de Emmanuel, 29/11/2026, víd
     expect(shots[3].description).toBe("amarillo");
     expect(multiShotsOf("solo_gancho", result, 4_000)).toHaveLength(6);
     expect(multiShotsOf("solo_gancho", { generatedBody: null }, 4_000)).toBeNull();
-    expect(multiShotsOf("replicar", result, 4_000)).toBeNull();
+    // Desde el 29/11/2026 (vídeos 143 y 144) una réplica o adaptación también puede llevar el resto generado.
+    expect(multiShotsOf("replicar", result, 4_000)).toHaveLength(6);
+    expect(multiShotsOf("replicar", {}, 4_000)).toBeNull();
   });
 
   it("el desglose de un «Solo gancho» sabe cuándo generar el cuerpo y cumplirlo tal cual", async () => {
@@ -201,6 +203,23 @@ describe("Solo gancho con el resto generado (orden de Emmanuel, 29/11/2026, víd
     expect(text).toContain(GENERATED_BODY);
     expect(GENERATED_BODY).toContain("amarillo, luego azul y luego rojo");
     expect(GENERATED_BODY).toContain("NO tienen imagen propia");
-    expect(analysisInstructions(briefOf({ ...baseVideo, kind: "replicar", adaptation: null }))).toContain("generatedBody: null.");
+    expect(analysisInstructions(briefOf({ ...baseVideo, kind: "replicar", adaptation: null }))).toContain(GENERATED_BODY);
+  });
+});
+
+describe("Plan de producción: «los N primeros clips» se calcula con los cortes (vídeo 144, 29/11/2026)", () => {
+  it("lee cuántos planos del principio se replican", async () => {
+    const { firstPlanesOf } = await import("@/server/videos/analysis");
+    expect(firstPlanesOf("replica los dos primeros clips con gentjutsu motion transfer")).toBe(2);
+    expect(firstPlanesOf("replica los 3 primeros planos")).toBe(3);
+    expect(firstPlanesOf("replica las primeras dos tomas")).toBe(2);
+    expect(firstPlanesOf("replica el primer clip con Genjutsu")).toBe(1);
+    expect(firstPlanesOf("replica el vídeo entero")).toBeNull();
+  });
+
+  it("la adaptación de concepto también puede llevar el resto generado", async () => {
+    const { analysisInstructions, GENERATED_BODY } = await import("@/server/videos/analysis");
+    expect(analysisInstructions(briefOf({ ...baseVideo, kind: "adaptacion_concepto", clipModel: "hf_mult_motion_control" }))).toContain(GENERATED_BODY);
+    expect(GENERATED_BODY).toContain("replica los dos primeros clips con Genjutsu");
   });
 });

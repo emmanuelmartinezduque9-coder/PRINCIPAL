@@ -925,6 +925,21 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       if (track && !(await mixVoices(output, track, dir))) notes.push("Desde cero: no se pudieron mezclar las voces sobre la canción");
     }
 
+    // Las frases de las tomas generadas detrás del tramo replicado (vídeo 143: el diálogo en alemán), a su tiempo.
+    const spokenBodies = spec.kind !== "desde_cero" && spec.hookExact ? spec.clips.map((clip, i) => ({ clip, i })).filter(({ clip }) => clip.role === "body") : [];
+    if (spokenBodies.some(({ clip }) => clip.speech)) {
+      const { buildVoiceTrack, mixVoices } = await import("@/server/videos/voces-desde-cero");
+      let offsetMs = spec.hookMs ?? 0;
+      const parts: import("@/server/videos/voces-desde-cero").SpokenPart[] = [];
+      for (const { clip, i } of spokenBodies) {
+        const durationMs = Math.round(((clip.trim?.toS ?? 4) - (clip.trim?.fromS ?? 0)) * 1000);
+        if (clip.speech) parts.push({ file: path.join(dir, `clip-${i}.mp4`), offsetMs, durationMs, speech: clip.speech });
+        offsetMs += durationMs;
+      }
+      const track = await buildVoiceTrack({ parts, totalMs: offsetMs, language: spec.product.language, dir, doblar, userId: run.requestedBy, notes, elevenlabs: deps.elevenlabs });
+      if (track && !(await mixVoices(output, track, dir))) notes.push("Tomas generadas: no se pudieron mezclar las voces sobre la canción");
+    }
+
     if (await refreshSelectedSong(run, spec, nowOf(deps))) return "deferred";
 
     const finalCardRefresh = await refreshCardPlan(run, spec, nowOf(deps), deps.gateway);

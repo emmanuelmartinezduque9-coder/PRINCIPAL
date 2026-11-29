@@ -32,11 +32,11 @@ import { pickAvatar, requirementTag, type ChoosableAvatar } from "@/lib/avatar-c
 import { lyricFragments, musicPhraseIsSpeech } from "@/server/videos/doblaje";
 import { createHiggsfieldPort, HIGGSFIELD_DUBBING_FORBIDDEN } from "@/connectors/higgsfield/adapter";
 import { normalizeReplicaLimit, type Analysis } from "@/server/videos/analysis";
-import { bodyShotsOf, multiShotsOf } from "@/server/videos/tomas";
+import { bodyShotsOf, multiShotsOf, productionPlanOf } from "@/server/videos/tomas";
 import { briefOf } from "@/server/videos/brief";
 
 const DIR = path.resolve(__dirname, "../casos-aprobados");
-const TIPOS = ["tramo-cuerpo", "limite-replica", "cancion-sincronia", "doblaje-solo-dialogo", "sin-higgsfield-doblaje", "personas", "personas-sin-notas", "plan-tarjeta", "cuerpo-generado"] as const;
+const TIPOS = ["tramo-cuerpo", "limite-replica", "cancion-sincronia", "doblaje-solo-dialogo", "sin-higgsfield-doblaje", "personas", "personas-sin-notas", "plan-tarjeta", "cuerpo-generado", "plan-produccion"] as const;
 type Tipo = typeof TIPOS[number];
 
 interface VideoCaso {
@@ -68,6 +68,25 @@ const verificar: Record<Tipo, (c: Comprobacion, caso: Caso) => Promise<void> | v
       inspect: async () => ({ durationS: cuerpo.duracionS, cutsS: cuerpo.cortesS }) })).toEqual({ ...c.esperado, automatic: true });
     const plan: CardPlan = { version: 1, bodySource: "library", orders: [{ id: 1, text: c.nota, phases: ["montaje"], verification: "cortes reales" }] };
     expect(bodyRangeFromPlan(plan, limites)).toEqual(c.esperado);
+  },
+  /**
+   * El plan de producción antes de gastar (29/11/2026, vídeos 125, 143 y 144): qué tramo se replica (calculado con los
+   * cortes) y qué tomas se generan con Seedance 2.5, en el orden de la tarjeta. `cuerpoModelo` es la respuesta del
+   * desglose (doble de Claude) y `limiteVisualS` el momento que señala; el resto lo fija el código.
+   */
+  "plan-produccion"(c, caso) {
+    const v = caso.video!;
+    const brief = { note: v.nota, adaptation: v.adaptacion, productNotes: null, answers: null };
+    const body = (c.cuerpoModelo as Array<{ descripcion: string; durationS: number; speech?: string }>).map((shot) => ({
+      durationS: shot.durationS, description: shot.descripcion, place: "place", action: shot.descripcion, keepObjects: [], peopleIds: [],
+      productVisible: true, packagingVisible: false, workingVisible: true, search: "sitio", videoPrompt: shot.descripcion, speech: shot.speech ?? "",
+    }));
+    const result = normalizeReplicaLimit({ replicarHastaS: c.limiteVisualS ?? null, generatedBody: body } as unknown as Analysis, { cutsMs: v.cortesMs, segmentDurationMs: v.duracionMs }, brief);
+    const plan = productionPlanOf({ kind: v.tipo, clipModel: c.modelo, segmentDurationMs: v.duracionMs, cutsMs: v.cortesMs }, result as unknown as Record<string, unknown>, c.modelo);
+    expect(plan.replicated).toEqual(c.esperado.replicado);
+    expect(plan.generated.map((shot) => shot.model)).toEqual(plan.generated.map(() => "seedance_2_5"));
+    expect(plan.generated.map((shot) => shot.description)).toEqual(c.esperado.tomas);
+    if (c.esperado.habladas) expect(plan.generated.filter((shot) => shot.speech).map((shot) => shot.index)).toEqual(c.esperado.habladas);
   },
   /** Hasta dónde se replica la referencia (clip y montaje usan este mismo valor). */
   "limite-replica"(c, caso) {

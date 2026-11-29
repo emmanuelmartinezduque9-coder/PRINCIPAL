@@ -1,0 +1,41 @@
+# Plan de producción: qué se replica y qué se genera, antes de gastar (29/11/2026)
+
+Fallo real (lote 17): en el vídeo 144 la tarjeta decía «replica los dos primeros clips con Genjutsu Motion Transfer, el
+resto con Seedance 2.5…» y la aplicación replicó la referencia ENTERA con Genjutsu (dos veces, 39 créditos cada una) y
+no generó ni montó las tomas pedidas. En el 143 (adaptación con dos policías, diálogo en alemán y tres tomas
+verde/rojo/amarillo) pasó lo mismo.
+
+## Qué hace ahora
+
+1. **Tramo replicado, con los cortes y sin interpretar.** `firstPlanesOf` (`analysis.ts`) lee «los dos primeros clips»,
+   «los 3 primeros planos», «las primeras dos tomas» o «el primer clip»; `normalizeReplicaLimit` lo convierte en el final
+   de ese plano según `cuts_ms` (`replicarHastaS`). También se limita cuando la tarjeta pide generar el resto: el
+   desglose marca el momento y el código lo lleva al corte real. El clip de Genjutsu ya se pedía recortado
+   (`croppedReplicaMedia`), así que se paga solo ese tramo.
+2. **Tomas generadas en cualquier tipo.** El camino «Solo gancho + cuerpo generado» (7f49993) vale ahora para réplica y
+   adaptación de concepto cuando la tarjeta lo pide (`GENERATED_BODY`): cada toma con su orden literal (acción, sitio,
+   color de las luces, diálogo traducido y quién lo dice) es un clip de Seedance 2.5 (`clip:N`) sin imagen propia, con
+   su Topaz. Una sola imagen por vídeo, siempre (`frame:N` → 409 en todos los tipos).
+3. **Montaje exacto.** Tramo replicado entero (`hookExact`) + las tomas en su orden con su duración (`trim`) y la canción
+   elegida; nunca cuerpos de la biblioteca. Una toma con frase va hablada sobre la canción (`voces-desde-cero.ts`).
+4. **Plan y presupuesto sin gastar.** `productionPlanOf` (`tomas.ts`, función pura) y `productionPlan`
+   (`plan-produccion.ts`, `GET /api/videos/:id/plan-produccion`): tramo replicado (segundos, planos, modelo) + tomas
+   generadas (modelo, orden) + presupuesto, frente a lo que costaría replicar entero. El presupuesto del lote
+   (`replicaEstimate` en `lote.ts`) también cuenta solo el tramo recortado.
+
+Casos fijados en `casos-aprobados/` (tipo `plan-produccion`): 144 (2 planos + 3 tomas), 143 (primer plano + 4 tomas
+verde/rojo/amarillo) y 125 (gancho entero + 5 tomas amarillo/azul/rojo).
+
+## Comprobado en producción sin gastar (copia temporal del 144, borrada)
+
+Desglose con el código de esta rama: `replicarHastaS = 4,667` (2 planos, Genjutsu Motion Transfer) y tres tomas de
+Seedance: el camión pasa por su lado sin cruzarse (5 s), de lado con el aro azul (4 s) y de lado con el aro amarillo
+(4 s). Presupuesto previsto: tramo replicado 16 + tomas 17 + 14 + 14 = 61 créditos (más la imagen, 2), frente a 44 de
+replicar entero una vez. El vídeo 144 real gastó 94 (dos réplicas enteras con su Topaz y tres imágenes) sin tomas
+generadas. Ninguna generación de pago en la prueba.
+
+## Lo que queda fuera
+
+- El diálogo de los policías del 143 está en el tramo adaptado (Genjutsu conserva el audio de la fuente): su alemán
+  depende de «Traducción» (ElevenLabs), no de este cambio.
+- Nada de esto se ha visto aún en un vídeo real montado (regla: «nada es hecho sin un vídeo real»).

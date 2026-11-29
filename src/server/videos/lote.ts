@@ -151,12 +151,12 @@ async function rowsOf(user: AuthUser, batch: Batch, options: { withSkipped?: boo
     const ofKind = (kind: string) => gens.filter((g) => g.videoId === video.id && g.kind === kind);
     const row: Row = { video, tramo: 0, frames: ofKind("frame"), clips: ofKind("clip"), upscales: ofKind("upscale"), analyses: own };
     // «Desde cero» y el «Solo gancho» con cuerpo generado: una fila por toma (la 0 del gancho es el vídeo tal cual).
-    const done = video.kind === "desde_cero" || video.kind === "solo_gancho" ? own.find((a) => a.status === "done") : undefined;
+    const done = own.find((a) => a.status === "done");
     const shots = done ? multiShotsOf(video.kind, (done.result as Record<string, unknown> | null) ?? null, video.segmentDurationMs) : null;
     if (shots) {
       const { shotVideo } = await import("@/server/videos/desde-cero");
       row.parts = shots.map((_, index) => ({
-        video: index === 0 && video.kind === "solo_gancho" ? video : shotVideo(video, shots, index),
+        video: index === 0 && video.kind !== "desde_cero" ? video : shotVideo(video, shots, index),
         tramo: index,
         frames: ofKind(tramoKind("frame", index)),
         clips: ofKind(tramoKind("clip", index)),
@@ -812,6 +812,19 @@ async function readyRows(user: AuthUser, batch: Batch): Promise<Row[]> {
   return rows;
 }
 
+/**
+ * Lo previsto del clip replicado y su Topaz: si la tarjeta limita la réplica (`replicarHastaS`, p. ej. «los dos primeros
+ * clips»), solo de ese tramo, que es lo que se envía recortado (`croppedReplicaMedia`), en proporción a su duración.
+ */
+export async function replicaEstimate(user: AuthUser, row: Pick<Row, "video" | "analyses">, deps: GenDeps): Promise<number> {
+  const whole = await estimateClipCredits(user, row.video, deps);
+  const segmentMs = row.video.segmentDurationMs ?? 15_000;
+  const done = row.analyses.find((a) => a.status === "done");
+  const limit = Number((done?.result as { replicarHastaS?: number | null } | null)?.replicarHastaS);
+  const ms = Number.isFinite(limit) && limit > 0 ? Math.min(segmentMs, Math.round(limit * 1000)) : segmentMs;
+  return Math.ceil((whole * ms) / segmentMs) + upscaleEstimate(Math.round(ms / 1000));
+}
+
 async function quoteRows(user: AuthUser, rows: Row[], deps: GenDeps): Promise<BatchQuote> {
   let balance: number | null = null;
   const quoted = await inPairs(rows, async (row) => {
@@ -821,18 +834,15 @@ async function quoteRows(user: AuthUser, rows: Row[], deps: GenDeps): Promise<Ba
       // «Desde cero»: una imagen, un clip de Seedance y un Topaz por toma.
       if (row.parts) {
         // El gancho de un «Solo gancho» con cuerpo generado va con su modelo (Genjutsu…); sus tomas, con Seedance.
-        let clips = row.video.kind === "solo_gancho"
-          ? (await estimateClipCredits(user, row.video, deps)) + upscaleEstimate(Math.round((row.video.segmentDurationMs ?? 4_000) / 1000))
-          : 0;
-        for (const part of row.video.kind === "solo_gancho" ? row.parts.slice(1) : row.parts) {
+        let clips = row.video.kind !== "desde_cero" ? await replicaEstimate(user, row, deps) : 0;
+        for (const part of row.video.kind !== "desde_cero" ? row.parts.slice(1) : row.parts) {
           const seconds = shotClipSeconds(part.video.segmentDurationMs ?? 4_000);
           clips += (await estimateClipCredits(user, { ...row.video, clipModel: SEEDANCE, segmentDurationMs: seconds * 1000 }, deps)) + upscaleEstimate(seconds);
         }
         return { videoId: row.video.id, frame: frame.credits, clip: clips, error: null };
       }
-      // El clip y su subida a 1080p con Topaz (que Higgsfield no presupuesta: va la previsión).
-      const clipOnly = await estimateClipCredits(user, row.video, deps);
-      const clip = clipOnly + upscaleEstimate(Math.round((row.video.segmentDurationMs ?? 15_000) / 1000));
+      // El clip y su subida a 1080p con Topaz (que Higgsfield no presupuesta: va la previsión), solo del tramo replicado.
+      const clip = await replicaEstimate(user, row, deps);
       // El paso del efecto del producto es una ronda de imagen más (una sola candidata): entra en el presupuesto.
       const effect = (await expectsEffectPass(row.video.id)) ? frame.credits : 0;
       const frames = frame.credits;

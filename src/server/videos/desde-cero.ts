@@ -313,7 +313,7 @@ async function shotsNow(video: Video): Promise<{ shots: ShotPlace[]; result: Rec
 
 /** Las tomas del último desglose hecho del vídeo, o `null` (sin desglose, o de otro tipo). */
 export async function currentShots(video: Pick<Video, "id" | "kind" | "segmentDurationMs">): Promise<ShotPlace[] | null> {
-  if (!isDesdeCero(video) && video.kind !== "solo_gancho") return null;
+  // Cualquier tipo puede llevar tomas generadas aparte (`multiShotsOf`).
   const [done] = await getDb()
     .select({ result: schema.videoAnalyses.result })
     .from(schema.videoAnalyses)

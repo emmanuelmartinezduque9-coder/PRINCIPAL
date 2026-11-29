@@ -104,6 +104,9 @@ export interface BodyShot {
   workingVisible: boolean;
   search: string;
   videoPrompt: string;
+  /** La frase que dicen en voz alta, ya en el idioma del anuncio; vacía si nadie habla. */
+  speech?: string;
+  speakers?: string[];
 }
 
 /** Lo que dura como mucho y como poco una toma del cuerpo generado. */
@@ -137,15 +140,56 @@ export function bodyShotsOf(result: Record<string, unknown> | null | undefined, 
       packagingVisible: shot.packagingVisible,
       workingVisible: shot.workingVisible,
       search: shot.search,
+      speech: shot.speech?.trim() ?? "",
+      speakers: shot.speakers ?? [],
     });
     at += length;
   }
   return out;
 }
 
-/** Las tomas de un vídeo con varias (un «Desde cero», o un «Solo gancho» con cuerpo generado), o `null`. */
+/**
+ * Las tomas de un vídeo con varias, o `null`: un «Desde cero», o cualquier otro tipo cuya tarjeta pide generar el resto
+ * (orden de Emmanuel, 29/11/2026, vídeos 125, 143 y 144). En ese caso la toma 0 es la parte replicada o adaptada: hasta
+ * `replicarHastaS` si la tarjeta limita la réplica («los dos primeros clips»), o el tramo entero.
+ */
 export function multiShotsOf(kind: string, result: Record<string, unknown> | null | undefined, segmentMs: number | null): ShotPlace[] | null {
   if (kind === "desde_cero") return shotsOf(result, segmentMs);
-  if (kind === "solo_gancho") return bodyShotsOf(result, segmentMs);
-  return null;
+  const limit = Number(result?.replicarHastaS);
+  const hookMs = Number.isFinite(limit) && limit > 0 && segmentMs ? Math.min(segmentMs, Math.round(limit * 1000)) : segmentMs;
+  return bodyShotsOf(result, hookMs);
+}
+
+// ───────────────────────── Plan de producción ─────────────────────────
+
+/**
+ * Qué se va a producir, antes de gastar nada (orden de Emmanuel, 29/11/2026): el tramo de la referencia que se replica
+ * (con su modelo) y las tomas que se generan aparte (con Seedance 2.5), cada una con su orden.
+ */
+export interface ProductionPlan {
+  replicated: { fromS: number; toS: number; planes: number; model: string; whole: boolean } | null;
+  generated: Array<{ index: number; model: "seedance_2_5"; durationS: number; clipSeconds: number; description: string; speech: string }>;
+}
+
+/** El plan de producción de un desglose (función pura: sin base de datos ni gasto). */
+export function productionPlanOf(
+  video: { kind: string; clipModel: string; segmentDurationMs: number | null; cutsMs: number[] | null },
+  result: Record<string, unknown> | null | undefined,
+  resolvedModel: string,
+): ProductionPlan {
+  const shots = multiShotsOf(video.kind, result, video.segmentDurationMs);
+  const segmentMs = video.segmentDurationMs ?? 0;
+  const generated = (video.kind === "desde_cero" ? shots ?? [] : (shots ?? []).slice(1)).map((shot, i) => ({
+    index: video.kind === "desde_cero" ? i : i + 1,
+    model: "seedance_2_5" as const,
+    durationS: Math.round((shot.endS - shot.startS) * 100) / 100,
+    clipSeconds: shotClipSeconds(Math.round((shot.endS - shot.startS) * 1000)),
+    description: shot.description ?? shot.action,
+    speech: shot.speech ?? "",
+  }));
+  if (video.kind === "desde_cero") return { replicated: null, generated };
+  const limit = Number(result?.replicarHastaS);
+  const toMs = Number.isFinite(limit) && limit > 0 ? Math.min(segmentMs, Math.round(limit * 1000)) : segmentMs;
+  const planes = [...(video.cutsMs ?? []), segmentMs].filter((ms) => ms > 0 && ms <= toMs + 1).length;
+  return { replicated: { fromS: 0, toS: toMs / 1000, planes, model: resolvedModel, whole: toMs >= segmentMs }, generated };
 }
