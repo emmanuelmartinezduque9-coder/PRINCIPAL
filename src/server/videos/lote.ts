@@ -302,11 +302,18 @@ const partClipStage = (row: Row, batch: Batch): Stage => {
   const stage = stageOf(row.clips, false, retryAfterOf(batch));
   const last = row.clips.at(-1);
   if (stage !== "failed" || !last || last.error !== BLOCKED) return stage;
-  // Bloqueado con la imagen aprobada aún sin rehacer: primero se rehace la imagen (`sanitizeAfterBlock`).
-  // En «Desde cero» la toma se repite con el prompt saneado por su constructor (`desde-cero.ts`).
-  const frameHandled = row.video.kind === "desde_cero" || (row.tramo ?? 0) > 0 || row.video.ownerAnswers.some((answer) => answer.key === `sys:imagen-bloqueada-${row.video.approvedFrameResultId ?? 0}`);
-  return !frameHandled || blockedClips(row) <= MAX_BLOCKED_RETRIES ? "need" : stage;
+  // Orden de Emmanuel (30/11/2026, vídeo 34: «no que diga un aviso, que lo haga»): un clip bloqueado se
+  // repite solo con el prompt reescrito y la MISMA imagen aprobada, sin parar a esperarle. Solo si también
+  // así se bloquea, se rehace la imagen una vez (último recurso: vuelve a su revisión) y el clip se
+  // intenta una vez más con ella. En «Desde cero» la toma se repite con el prompt saneado (`desde-cero.ts`).
+  const blocked = blockedClips(row);
+  if (row.video.kind === "desde_cero" || (row.tramo ?? 0) > 0) return blocked <= MAX_BLOCKED_RETRIES ? "need" : stage;
+  // Bloqueos 1..MAX: prompt reescrito; el siguiente: imagen rehecha (si se puede) y un intento más con ella.
+  return blocked <= MAX_BLOCKED_RETRIES + 1 ? "need" : stage;
 };
+
+/** ¿Ya se rehízo alguna vez la imagen de este vídeo por un clip bloqueado? (una sola vez por vídeo). */
+const imageRedoneAfterBlock = (row: Row) => row.video.ownerAnswers.some((answer) => answer.key.startsWith("sys:imagen-bloqueada-"));
 
 /**
  * La indicación interna para el desglose tras un bloqueo del filtro de Higgsfield, copiada de Codex
@@ -333,20 +340,34 @@ async function sanitizeAfterBlock(user: AuthUser, row: Row): Promise<boolean> {
   if (!last || last.status !== "failed" || last.error !== BLOCKED) return false;
   const [latest] = row.analyses;
   if (latest && ACTIVE_ANALYSIS.includes(latest.status)) return true;
-  // La causa real (23/11/2026, lote 3, la encontró Emmanuel): la imagen aprobada llevaba un póster
-  // con una persona famosa en la pared (de una sala del banco) y Higgsfield bloquea el clip
-  // (`ip_detected`) con cualquier prompt. Lo primero es rehacer la imagen sin ese elemento: se
-  // rechaza la aprobada con el motivo, se rehace el desglose (con la indicación y otra sala) y la
-  // imagen nueva vuelve a la revisión del dueño. Una vez por imagen aprobada.
+  const blocked = blockedClips(row);
+  if (blocked === 0) return false;
+  // 1) Primero, el prompt reescrito con la misma imagen aprobada (hasta `MAX_BLOCKED_RETRIES` veces), sin
+  //    parar: el desglose se rehace con la indicación y el clip se vuelve a pedir solo.
+  if (blocked <= MAX_BLOCKED_RETRIES) {
+    const key = `sys:bloqueo-${blocked}`;
+    if (row.video.ownerAnswers.some((answer) => answer.key === key)) return false;
+    await saveAnswer(row.video.id, { key, question: "Higgsfield bloqueó el clip", answer: BLOCKED_NOTES[Math.min(blocked, BLOCKED_NOTES.length) - 1], inBrief: true });
+    try {
+      await requestAnalysis(user, row.video.id);
+      console.warn(`[lotes] Vídeo ${row.video.id}: clip bloqueado por el filtro de Higgsfield (${blocked}); se reescribe el prompt y se repite con la misma imagen.`);
+    } catch (error) {
+      if (!(error instanceof HttpError)) throw error;
+    }
+    return true;
+  }
+  // 2) Último recurso, una vez por vídeo: la imagen aprobada puede llevar lo que bloquea (23/11/2026, lote 3:
+  //    un póster con una persona famosa en la pared bloquea con cualquier prompt). Se rechaza con el motivo,
+  //    se rehace el desglose y la imagen nueva vuelve a su revisión; con ella el clip se intenta una vez más.
   const frameKey = `sys:imagen-bloqueada-${row.video.approvedFrameResultId ?? 0}`;
-  if (!Object.keys(row.video.tramoApprovals ?? {}).some((key) => key.startsWith("frame:")) && row.video.approvedFrameResultId !== null && !row.video.ownerAnswers.some((answer) => answer.key === frameKey)) {
+  if (!imageRedoneAfterBlock(row) && !Object.keys(row.video.tramoApprovals ?? {}).some((key) => key.startsWith("frame:")) && row.video.approvedFrameResultId !== null) {
     await saveAnswer(row.video.id, { key: frameKey, question: "Higgsfield bloqueó el clip", answer: BLOCKED_FRAME_NOTE, inBrief: true });
     try {
       await rejectFrame(
         user,
         row.video.id,
         // Rechazo de la aplicación (no del dueño): la imagen nueva sale sola, como hasta ahora.
-        `${SYSTEM_REJECT_PREFIX}Higgsfield bloqueó el clip: la imagen lleva un cuadro o póster con una persona o una figura reconocible; se rehace sin él.`,
+        `${SYSTEM_REJECT_PREFIX}Higgsfield bloqueó el clip también con el prompt reescrito: la imagen puede llevar un cuadro o póster con una persona o una figura reconocible; se rehace sin él.`,
         "frame",
       );
       await requestAnalysis(user, row.video.id);
@@ -354,20 +375,7 @@ async function sanitizeAfterBlock(user: AuthUser, row: Row): Promise<boolean> {
       if (!(error instanceof HttpError)) throw error;
       console.warn(`[lotes] Vídeo ${row.video.id}: no se pudo rehacer la imagen bloqueada: ${error.message}`);
     }
-    console.warn(`[lotes] Vídeo ${row.video.id}: clip bloqueado por Higgsfield; se rehace la imagen inicial sin cuadros ni pósteres con personas.`);
-    return true;
-  }
-  const blocked = blockedClips(row);
-  if (blocked === 0) return false;
-  const key = `sys:bloqueo-${blocked}`;
-  if (!row.video.ownerAnswers.some((answer) => answer.key === key)) {
-    await saveAnswer(row.video.id, { key, question: "Higgsfield bloqueó el clip", answer: BLOCKED_NOTES[Math.min(blocked, BLOCKED_NOTES.length) - 1], inBrief: true });
-    try {
-      await requestAnalysis(user, row.video.id);
-      console.warn(`[lotes] Vídeo ${row.video.id}: clip bloqueado por el filtro de Higgsfield (${blocked}); se reescribe el prompt y se repite.`);
-    } catch (error) {
-      if (!(error instanceof HttpError)) throw error;
-    }
+    console.warn(`[lotes] Vídeo ${row.video.id}: clip bloqueado también con el prompt reescrito; se rehace la imagen inicial sin cuadros ni pósteres con personas.`);
     return true;
   }
   return false;
