@@ -120,3 +120,15 @@ it("Pinterest falla: nunca relaja un requisito duro ni reutiliza una reserva que
   await expect(assignPeople(context, constrained, target, ["DE"])).rejects.toThrow("No hay ningún avatar");
   expect(mock.find).toHaveBeenCalledWith(expect.objectContaining({ target: expect.objectContaining({ hardRequirements: ["piel oscura"] }) }));
 });
+
+it("hija sin niñas ni Pinterest produce el error tipado; la elección expresa se respeta al rehacer", async () => {
+  const { MissingPersonAvatarError } = await import("@/server/videos/avatar-assignment");
+  const daughter = { ...people[0], id: "hija", approxAge: 8 };
+  mock.find.mockRejectedValue(new Error("Sin resultado"));
+  await expect(assignPeople(context, [daughter], null, ["DE"])).rejects.toBeInstanceOf(MissingPersonAvatarError);
+  expect(mock.find).toHaveBeenCalledTimes(1);
+  mock.library.mockResolvedValue([portrait(1), { ...portrait(9), group: "nina", ageYears: 8 }]);
+  mock.execute.mockResolvedValue({ rows: [{ answers: [{ key: "persona:hija", answer: "bib:9" }], ids: [], used_at: new Date() }] });
+  expect(await assignPeople(context, [daughter], null, ["DE"])).toEqual([{ personId: "hija", avatarId: 9 }]);
+  expect(mock.find).toHaveBeenCalledTimes(1);
+});
