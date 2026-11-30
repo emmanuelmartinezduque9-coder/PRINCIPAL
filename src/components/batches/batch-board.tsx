@@ -858,7 +858,7 @@ export function BatchBoard({ batchId }: { batchId: number }) {
                           <div className="flex min-w-0 flex-col items-start gap-2">
                             <EditCell row={row} state={states[1]} onDone={refresh} />
                             {!row.skipped && pendingAction(row) !== "Escribir corrección" && pendingAction(row) ? <Link href={pendingAction(row) === "Revisar imagen" ? `/lotes/${batchId}/revisar` : videoHref(row)} className="text-sm text-brand-ink underline">{pendingAction(row)}</Link> : null}
-                            {pendingAction(row) === "Escribir corrección" && row.clip.current?.rejectReason ? <Button variant="outline" className="h-auto whitespace-normal" onClick={() => document.getElementById(`correction-${row.id}`)?.querySelector<HTMLInputElement>("[data-correction]")?.focus()}>Escribir corrección</Button> : null}
+                            {pendingAction(row) === "Escribir corrección" && row.clip.current?.rejectReason ? <Button variant="outline" className="h-auto whitespace-normal" onClick={() => document.getElementById(`correction-${row.id}`)?.querySelector<HTMLTextAreaElement>("[data-correction]")?.focus()}>Escribir corrección</Button> : null}
                           </div>
                         </TableCell>
                         <TableCell className="text-right whitespace-normal">

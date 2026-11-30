@@ -91,5 +91,5 @@ export function CardCorrection({ batchId, row, kind }: { batchId: number; row: B
 /** Acción única que lleva al campo visible de la tarjeta. */
 export function RegenerateFrame({ row, className }: { batchId: number; row: BatchRowJson; className?: string }) {
   if (!frameRegenerable(row) || row.skipped) return null;
-  return <Button className={className} onClick={() => document.getElementById(`correction-${row.id}`)?.querySelector<HTMLInputElement>("[data-correction]")?.focus()}>Escribir corrección</Button>;
+  return <Button className={className} onClick={() => document.getElementById(`correction-${row.id}`)?.querySelector<HTMLTextAreaElement>("[data-correction]")?.focus()}>Escribir corrección</Button>;
 }
