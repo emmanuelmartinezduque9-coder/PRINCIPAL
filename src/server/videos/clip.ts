@@ -56,7 +56,8 @@ export { CLIP_RESOLUTIONS, clipDurationSeconds, DEFAULT_CLIP_RESOLUTION, type Cl
  * - Seedance 2.5 en modo `omni_reference`. `@Video1` es la referencia (solo estructura: cámara,
  *   ritmo y acción; lo dice el prompt), `@Image1` la imagen inicial aprobada (como primer fotograma
  *   o como referencia de la escena, según `frameUse`) y después las fotos del producto en el orden
- *   del manifiesto. Vertical, sin audio (`generate_audio: false` siempre explícito),
+ *   del manifiesto. Vertical, CON su audio (`generate_audio: true`: orden de Emmanuel, 30/11/2026, «necesitan
+ *   el puto audio para que tengan sentido»; el prompt pide el sonido de la escena, `SEEDANCE_SOUND`),
  *   `bitrate_mode: "high"`, a la resolución del vídeo (480p por defecto) y con la duración del tramo
  *   (con «Solo gancho», el tramo es el gancho; Seedance no baja de 4 s, así que un gancho de 2 o 3 s
  *   sale de 4: el desglose le dice a Claude que la acción cabe en el gancho y que el resto solo
@@ -173,6 +174,21 @@ export function productEverywhere(model: ClipModel, manifest: ManifestItem[], va
 export const NO_SOURCE_TEXT =
   "Never reproduce any text burned into the source video: its captions, subtitles, on-screen titles, text boxes, stickers, emojis, usernames, handles or watermarks do not appear in this clip, not even for a single frame; where they covered the image, show the scene underneath. The clip has no overlaid text at all (the edit adds its own). Text that is physically part of the scene (store signs, shelf labels, the product's printed packaging) stays as it is.";
 
+/**
+ * El sonido de la escena para Seedance (orden de Emmanuel, 30/11/2026: «está generando todos los vídeos sin audio…
+ * necesitan el puto audio para que tengan sentido; lo único que no se genera de audio en Higgsfield son las
+ * traducciones»). Las voces, en el idioma del anuncio; sin música (la pone el montaje).
+ */
+export function seedanceSound(language: string): string {
+  let name = "the language of the ad";
+  try {
+    name = new Intl.DisplayNames(["en"], { type: "language" }).of(language) ?? name;
+  } catch {
+    // Un código raro: se queda la frase genérica.
+  }
+  return `Sound: generate the natural audio of this scene, in sync with the picture: the room tone and ambience, the sound of every action (unwrapping, steps, the product working) and the voices and reactions of the people exactly as they happen on screen. Any spoken words are in ${name}. No background music and no narrator: the edit adds its own song.`;
+}
+
 export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   requireVideoOwner(user, video);
   if (video.referenceStatus !== "ready" || !video.referenceMediaId || !video.segmentDurationMs) throw new HttpError(409, NO_REFERENCE);
@@ -283,7 +299,9 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
     seen: await christmasTvSeen(video.id),
   });
   const ownerOrders = `${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}${phaseOrders(cardPlanOf(analysis.result), "clip")}`;
-  const generated = `${limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}`;
+  const language = model === SEEDANCE ? await getProductFor(user, video.productId).then((p) => p.language, () => "") : "";
+  const sound = model === SEEDANCE ? `\n\n${seedanceSound(language)}` : "";
+  const generated = `${limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}${sound}`;
   // Seedance bloqueado por el filtro de Higgsfield con el vídeo de referencia adjunto (vídeo 34, lote 21, 30/11/2026:
   // los 4 intentos con @Video1 bloqueados, los que no lo llevaban pasaron): el reintento va SIN el vídeo de
   // referencia; los [Planos] ya describen cada toma, sus tiempos, la cámara y la acción.
@@ -377,7 +395,8 @@ function clipRequest(model: ClipModel, video: Video, prompt: string, medias: HfM
     aspectRatio: "9:16",
     duration: clipDurationSeconds(video.segmentDurationMs!),
     resolution,
-    generateAudio: false,
+    // Siempre con su audio: cuesta lo mismo (36 créditos a 12 s/480p con y sin, cotizado el 30/11/2026).
+    generateAudio: true,
     bitrateMode: "high",
     medias,
   };

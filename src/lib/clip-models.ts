@@ -62,7 +62,7 @@ export const CLIP_MODEL_HINT: Record<ClipModelChoice, string> = {
   [MOTION_TRANSFER]: "Por defecto. Recrea la escena usando el movimiento del original (Seedance si el tramo dura menos de 3 s).",
   [OBJECT_SWAP]: "Adapta producto, avatar y entorno sobre el vídeo original.",
   [WAN_PRIME]: "Wan 3.0 Prime usa el vídeo original y la imagen aprobada como referencias, con audio propio.",
-  [SEEDANCE]: "Genera el clip desde la imagen aprobada, sin audio.",
+  [SEEDANCE]: "Genera el clip desde la imagen aprobada, con el sonido de la escena.",
 };
 
 /** ¿Es un modelo Genjutsu (edita el vídeo original y conserva su audio)? */

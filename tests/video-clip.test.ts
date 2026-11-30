@@ -29,6 +29,7 @@ import {
   clipDurationSeconds,
   DEFAULT_CLIP_RESOLUTION,
   NO_SOURCE_TEXT,
+  seedanceSound,
 } from "@/server/videos/clip";
 import { videoCosts } from "@/server/videos/costs";
 import {
@@ -354,7 +355,7 @@ describe("petición del clip", () => {
     expect(DEFAULT_CLIP_RESOLUTION).toBe("480p");
   });
 
-  it("la petición es Seedance 2.5 omni_reference a 480p, sin audio, con la referencia, la imagen aprobada y las fotos", async () => {
+  it("la petición es Seedance 2.5 omni_reference a 480p, CON su audio, con la referencia, la imagen aprobada y las fotos", async () => {
     const approvedJobId = await readyForClip();
     const video = await fresh();
     const { request, count } = await buildClipRequest(ana, video, deps);
@@ -364,11 +365,12 @@ describe("petición del clip", () => {
       model: "seedance_2_5",
       mode: "omni_reference",
       // Regla fija (vídeo 111, 29/11/2026): las marcas localizadas solo como objetos físicos, nunca un logo flotante.
-      prompt: `${video.videoPrompt}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}`,
+      // Orden de Emmanuel (30/11/2026): Seedance siempre con su audio y el sonido de la escena pedido en el prompt.
+      prompt: `${video.videoPrompt}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}\n\n${seedanceSound("de")}`,
       aspectRatio: "9:16",
       duration: 6,
       resolution: "480p",
-      generateAudio: false,
+      generateAudio: true,
       bitrateMode: "high",
       medias: [
         { role: "video_references", value: "ref-media" },
@@ -887,7 +889,7 @@ describe("rutas del clip", () => {
     expect(generated.status).toBe(202);
     const { generationId } = await generated.json();
     const { rows } = await getPool().query("select kind, status, request from generations where id = $1", [generationId]);
-    expect(rows[0]).toMatchObject({ kind: "clip", status: "intent", request: { model: "seedance_2_5", mode: "omni_reference", generateAudio: false } });
+    expect(rows[0]).toMatchObject({ kind: "clip", status: "intent", request: { model: "seedance_2_5", mode: "omni_reference", generateAudio: true } });
 
     expect((await aprobarRoute(post({ resultId: 123456 }), params(v.id))).status).toBe(404);
     expect((await rechazarRoute(post({ reason: "Se mueve demasiado" }), params(v.id))).status).toBe(409);
@@ -929,5 +931,14 @@ describe("réplica parcial antes de Genjutsu", () => {
     } finally {
       setObjectStoreForTests(undefined);
     }
+  });
+});
+
+describe("el sonido de la escena en Seedance (orden de Emmanuel, 30/11/2026)", () => {
+  it("pide el sonido de lo que pasa, las voces en el idioma del anuncio y nada de música", () => {
+    expect(seedanceSound("de")).toContain("Any spoken words are in German.");
+    expect(seedanceSound("fr")).toContain("Any spoken words are in French.");
+    expect(seedanceSound("de")).toContain("No background music");
+    expect(seedanceSound("??")).toContain("Sound:");
   });
 });

@@ -29,6 +29,7 @@ import { latestSongWithDrop, readSongFile } from "@/server/songs";
 import { storedOriginalKey } from "@/server/videos/archive";
 import { openClipStream } from "@/server/videos/clip";
 import { checkFinalDialogue, dubbedAudio, requireRedub, restoreOriginal } from "@/server/videos/doblaje";
+import { describeOwnAudio, ownAudioPlan, ownAudioWindows, seedanceJobIds, type OwnAudioResult } from "@/server/videos/audio-propio";
 import { referenceEdit, targetPlace, withLocalPlaces, type ReferenceEdit } from "@/server/videos/edicion-referencia";
 import { applyEditChange, changeSummary, recordChangeCheck, saveEditChange, type EditChangeResult } from "@/server/videos/cambio-montaje";
 import { checkOwnerCues, latestEditMap, mapFromCuts, type AppliedRender, type OwnerCue } from "@/server/videos/mapa-montaje";
@@ -889,6 +890,32 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     }
 
     const output = path.join(work, "salida.mp4");
+    // 3a. El sonido de los clips de Seedance en sus tramos (orden de Emmanuel, 30/11/2026: «necesitan el puto audio»):
+    // sin canción lo sustituye; con canción va debajo (`audio-propio.ts`). Después se comprueba que esos tramos suenan.
+    let ownAudio: OwnAudioResult | null = null;
+    const ownPlan = ownAudioPlan(
+      spec.clips.map((c, i) => ({ role: c.role, jobId: c.jobId, path: clips[i]?.path ?? "" })),
+      await seedanceJobIds(spec.videoId, spec.clips.map((c) => c.jobId ?? "")),
+      { song: song !== null, referenceAudio: referenceAudio !== null, kind: spec.kind },
+    );
+    if (ownPlan) {
+      const withOwn = path.join(work, "salida-audio-propio.mp4");
+      const result = path.join(work, "audio-propio.json");
+      await runProgram(...pinned(python, ["-B", path.join(montadorDir, "audio_propio.py"), output, path.join(work, "revision", "salida - plan-aplicado.json"), withOwn, "--clips", ...ownPlan.paths, "--modo", ownPlan.mode, "--destino", spec.product.language, "--resultado", result]), {
+        cwd: montadorDir,
+        timeoutMs: DOBLAR_TIMEOUT_MS,
+        env: safeEnv(numbaCacheOf(dir)),
+      });
+      ownAudio = await fs.readFile(result, "utf8").then((t) => JSON.parse(t) as OwnAudioResult, () => ({ ok: false, error: "audio_propio.py no respondió" }));
+      if (!ownAudio.ok) notes.push(`No se pudo poner el sonido de los clips de Seedance (${(ownAudio.error ?? "").slice(0, 160)}): queda el audio de antes`);
+      else if (ownAudio.problemas?.length) {
+        await finishFailed(run, montajeFailure(`el sonido de los clips de Seedance no quedó bien (${ownAudio.problemas.join("; ").slice(0, 200)})`), `audio propio: ${ownAudio.problemas.join("; ")}`, nowOf(deps), notes);
+        return "failed";
+      } else {
+        if (ownAudio.cambiado) await fs.rename(withOwn, output);
+        notes.push(`Sonido de los clips de Seedance${ownPlan.mode === "debajo" ? " bajo la canción" : ""}: ${describeOwnAudio(ownAudio, ownPlan.mode)}`);
+      }
+    }
     // Lo que pidió el dueño tiene que verse en el render: cada rótulo en su plano o su segundo, y la canción elegida. Si
     // no cuadra, se dice y el cambio no queda como aplicado (vídeo 172).
     if (fixedCues || (override?.cambios.length && song)) {
@@ -926,6 +953,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           doblar,
           gateway: deps.gateway,
           learned,
+          skipWindows: ownAudioWindows(ownAudio),
         },
         owner?.createdBy ?? run.requestedBy,
         owner?.productId ?? null,
