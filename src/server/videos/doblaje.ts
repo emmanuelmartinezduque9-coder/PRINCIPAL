@@ -556,7 +556,10 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       .orderBy(desc(LIVE), desc(dubs.id))
       .limit(1);
     // Tramos que la comprobación final del montaje oyó en el idioma original: se doblan sí o sí.
-    const forzar = (row?.raw as { forzar?: Array<[number, number]> } | null)?.forzar ?? [];
+    // Con «solo estas frases» (vídeo 166), lo que la comprobación final forzó FUERA de ellas no cuenta: esas voces se callan.
+    const chosen = (ctx.onlyPhrases ?? []).map((f): [number, number] => [f.desde_s, f.hasta_s]);
+    const touchesChosen = ([a, b]: [number, number]) => chosen.some(([c, d]) => a < d && c < b);
+    const forzar = ((row?.raw as { forzar?: Array<[number, number]> } | null)?.forzar ?? []).filter((w) => !chosen.length || touchesChosen(w));
     if (forzar.length) ctx = { ...ctx, forceWindows: forzar };
     const cantar = (row?.raw as { cantar?: Array<[number, number]> } | null)?.cantar ?? [];
     if (cantar.length) ctx = { ...ctx, singWindows: cantar };
@@ -661,10 +664,16 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       const newWindows = ((decided.raw as { ventanas?: Array<[number, number]> }).ventanas ?? []);
       const covers = (xs: Array<[number, number]>, ys: Array<[number, number]>) => xs.every(([a, b]) => ys.some(([c, d]) => a < d && c < b));
       // La voz vieja vale si cubre todas las frases nuevas (la mezcla solo usa las ventanas nuevas).
-      const sameWindows = (old: Array<[number, number]>) => newWindows.length > 0 && old.length > 0 && covers(newWindows, old);
+      // Con «solo estas frases», basta con que la voz vieja cubra esas frases (las demás no suenan).
+      const sameWindows = (old: Array<[number, number]>) => old.length > 0 && (chosen.length ? covers(chosen, old) : newWindows.length > 0 && covers(newWindows, old));
       // Nunca si la comprobación final pidió volver a doblar (esa voz salió mal).
       const reusable = history
-        .filter((r) => !ctx.forceWindows?.length && !(r.error ?? "").startsWith(FINAL_CHECK))
+        // Una voz que la comprobación final rechazó no se reutiliza, salvo que lo rechazado quede fuera de las frases elegidas.
+        .filter((r) => {
+          const rejected = (r.raw as { forzar?: Array<[number, number]> } | null)?.forzar ?? [];
+          if (chosen.length) return !rejected.some(touchesChosen) && !ctx.forceWindows?.length;
+          return !ctx.forceWindows?.length && !(r.error ?? "").startsWith(FINAL_CHECK);
+        })
         .filter((r) => (r.raw as { vozKey?: string } | null)?.vozKey && sameWindows((r.raw as { ventanas?: Array<[number, number]> }).ventanas ?? []))
         .sort((a, b) => b.id - a.id)[0];
       if (reusable) {

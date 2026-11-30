@@ -566,6 +566,20 @@ describe("solo estas frases dobladas, encima de la canción elegida (vídeo 166,
     expect(await getDb().select().from(schema.edits)).toEqual([]);
   });
 
+  it("lo que la comprobación final rechazó fuera de las frases elegidas no obliga a otro doblaje: se reutiliza la voz guardada", async () => {
+    // Vídeo 166: el doblaje guardado tenía forzado 8,32–9,98 s («That is prideful», la letra) y sin intentos de ElevenLabs.
+    const video = await withSongAndOnly();
+    await mount(video.id);
+    expect(dubCalls()).toHaveLength(1);
+    for (const r of await dubRows()) {
+      await getDb().update(schema.dubs).set({ status: "failed", error: "Comprobación final: el vídeo montado tenía diálogo sin traducir («That is prideful.»)", raw: { ...(r.raw as object), forzar: [[8.32, 9.98]], mezclaVersion: 1 } }).where(eq(schema.dubs.id, r.id));
+    }
+    const { outcome } = await mount(video.id);
+    expect(outcome).toBe("done");
+    expect(dubCalls()).toHaveLength(1);
+    expect((await dubRows()).at(-1)?.raw).toMatchObject({ provider: "elevenlabs-voz-guardada" });
+  });
+
   it("sin canción, solo esas frases se doblan y las demás se callan (instrumental)", async () => {
     const video = await videoWithAudio({ dubDialogue: true });
     const bytes = Buffer.from("MUSICA-HABLA");
