@@ -284,7 +284,12 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   });
   const ownerOrders = `${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}${phaseOrders(cardPlanOf(analysis.result), "clip")}`;
   const generated = `${limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}`;
-  const prompt = `${generated}${ownerOrders}`;
+  // Seedance bloqueado por el filtro de Higgsfield con el vídeo de referencia adjunto (vídeo 34, lote 21, 30/11/2026:
+  // los 4 intentos con @Video1 bloqueados, los que no lo llevaban pasaron): el reintento va SIN el vídeo de
+  // referencia; los [Planos] ya describen cada toma, sus tiempos, la cámara y la acción.
+  const withoutSourceVideo = model === SEEDANCE && limit == null && (await lastWasBlocked(video.id, "clip"));
+  const prompt = withoutSourceVideo ? withoutVideoReference(`${generated}${ownerOrders}`) : `${generated}${ownerOrders}`;
+  if (withoutSourceVideo) manifest.splice(0, manifest.length, ...manifest.filter((item) => item.source.kind !== "reference_video"));
   if (model === SEEDANCE) {
     const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
     if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
@@ -308,6 +313,12 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
 
   return { request: clipRequest(model, video, prompt, medias), count: 1, snapshot };
 };
+
+/** El prompt de Seedance sin el vídeo de referencia: fuera las frases que citan `@Video1` y una línea que lo dice. */
+export function withoutVideoReference(prompt: string): string {
+  const stripped = prompt.replace(/[^.\n]*@Video1\b[^.\n]*\.?[ \t]*/g, "").replace(/\n{3,}/g, "\n\n");
+  return `There is no reference video: follow the [Planos] below for every shot, its timing, camera and action.\n\n${stripped.trim()}`;
+}
 
 /** La entrada de una referencia del manifiesto del clip, subiendo la foto si hace falta (una vez por archivo). */
 async function mediaRef(user: AuthUser, video: Video, item: ManifestItem, model: ClipModel, approvedJobId: string, deps: GenDeps): Promise<HfMediaRef> {
