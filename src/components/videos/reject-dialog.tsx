@@ -4,14 +4,14 @@ import { Loader2, RotateCcw, ThumbsDown } from "lucide-react";
 import { useId, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 
-/** Lo mismo que admite el servidor (`rejectRound`): una línea de hasta 300 caracteres. */
-const MAX_REASON = 300;
+/** Lo mismo que admite el servidor (`rejectRound`): sin límite práctico, varias líneas. */
+const MAX_REASON = 20_000;
 
 /**
- * Botón que abre «¿Por qué no valen?» con una sola línea para el motivo (hace falta para
- * regenerar). Intro envía; el diálogo se cierra solo si el rechazo se guarda. Con `open` y
+ * Botón que abre «¿Por qué no valen?» con una caja de varias líneas para el motivo (hace falta para
+ * regenerar). Cmd/Ctrl + Intro envía; el diálogo se cierra solo si el rechazo se guarda. Con `open` y
  * `onOpenChange` lo abre también quien lo usa (p. ej. con la tecla R en la revisión de un lote).
  */
 export function RejectDialog({
@@ -76,21 +76,26 @@ export function RejectDialog({
           </Button>
         </DialogTrigger>
       )}
-      <DialogContent className="sm:max-w-md">
+      <DialogContent className="sm:max-w-xl">
         <form onSubmit={submit} className="flex flex-col gap-4">
           <DialogHeader>
             <DialogTitle>
               <label htmlFor={id}>{title}</label>
             </DialogTitle>
           </DialogHeader>
-          <Input
+          <Textarea
             id={id}
             autoFocus
+            rows={5}
             value={reason}
             maxLength={MAX_REASON}
-            placeholder="Una línea"
-            onChange={(event) => setReason(event.target.value.replace(/[\r\n]+/g, " "))}
-            className="h-10"
+            placeholder="Explica todo lo que no te gustó: puedes escribir varias líneas."
+            onChange={(event) => setReason(event.target.value)}
+            onKeyDown={(event) => {
+              // Cmd/Ctrl + Intro envía; Intro solo hace un salto de línea.
+              if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) event.currentTarget.form?.requestSubmit();
+            }}
+            className="max-h-[60vh] min-h-32 resize-y [field-sizing:content]"
           />
           <DialogFooter>
             <DialogClose asChild>

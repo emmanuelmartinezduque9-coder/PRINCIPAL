@@ -265,7 +265,7 @@ export function ReviewImages({ batchId }: { batchId: number }) {
         }
       } else if (row && open(row) && (event.key === "r" || event.key === "R")) {
         event.preventDefault();
-        document.getElementById(`review-${row.id}`)?.querySelector<HTMLInputElement>("[data-correction]")?.focus();
+        document.getElementById(`review-${row.id}`)?.querySelector<HTMLTextAreaElement>("[data-correction]")?.focus();
       }
     }
     window.addEventListener("keydown", onKey);

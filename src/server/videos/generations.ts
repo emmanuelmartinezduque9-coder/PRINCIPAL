@@ -90,7 +90,8 @@ if (LATE_REPLY_WAIT_MS <= 0) throw new Error("LATE_REPLY_WAIT_MS debe ser positi
 const HISTORY_SLACK_MS = 60 * 1000;
 const HISTORY_PAGE_SIZE = 50;
 const HISTORY_MAX_PAGES = 5;
-const MAX_REASON = 300;
+/** Lo que cabe en una corrección: sin límite práctico (orden de Emmanuel, 30/11/2026: «explicar todo lo que no me gustó»). */
+export const MAX_REASON = 20_000;
 const RAW_LIMIT = 20_000;
 /** Tope de lo que se descarga de un resultado para hacer su miniatura. */
 const MAX_DOWNLOAD_BYTES = 200 * 1024 * 1024;
@@ -161,7 +162,7 @@ const BUSY = "Ya hay una generación en marcha.";
 const CHECKING = "Estamos comprobando con Higgsfield si la petición anterior llegó. No se vuelve a enviar para no cobrarte dos veces.";
 const MAX_REACHED = `Has llegado al máximo de ${MAX_REGENERATIONS} regeneraciones.`;
 const REJECT_FIRST = "Antes de regenerar, rechaza el resultado anterior y di por qué.";
-const BAD_REASON = `Escribe en una línea por qué lo rechazas (máximo ${MAX_REASON} caracteres).`;
+const BAD_REASON = `Escribe por qué lo rechazas (máximo ${MAX_REASON.toLocaleString("es-ES")} caracteres).`;
 const BAD_EXPECTED = "Confirma el precio antes de generar.";
 export const VIDEO_CHANGED = "El vídeo ha cambiado mientras se preparaba el envío. Vuelve a intentarlo.";
 const NOTHING_TO_REJECT = "No hay ningún resultado que rechazar.";
@@ -1256,7 +1257,7 @@ export async function rejectRound(
   const video = await getVideoFor(user, videoId);
   requireVideoOwner(user, video);
   const text = typeof reason === "string" ? reason.trim() : "";
-  if (!text || /[\r\n]/.test(text) || text.length > MAX_REASON) throw new HttpError(400, BAD_REASON);
+  if (!text || text.length > MAX_REASON) throw new HttpError(400, BAD_REASON);
 
   await getDb().transaction(async (tx) => {
     await generationLock(tx, video.id);
