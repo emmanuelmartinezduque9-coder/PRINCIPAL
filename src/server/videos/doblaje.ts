@@ -799,6 +799,19 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       await update(row.id, { error: mixed.error ?? "mezclar" });
       return { kind: "failed", shown: dubFailure(mixed.error ?? "no se pudo mezclar"), detail: mixed.error ?? "mezclar" };
     }
+    // Música sucia: se para ya, antes de las reparaciones (la voz original que queda en la música haría pedir y cobrar
+    // trozos nuevos de una voz doblada que está bien; revisión de Codex).
+    const dirty = (mix: DoblarResult) => {
+      const checks = mix.limpieza ?? [];
+      return { checks, last: checks[checks.length - 1] };
+    };
+    const stopDirty = async (mix: DoblarResult): Promise<DubOutcome> => {
+      const { checks, last } = dirty(mix);
+      await update(row!.id, { status: "failed", error: `Música con voz bajo el doblaje: ${describeMixCheck(last)}`.slice(0, 500), raw: { ...((row!.raw as object | null) ?? {}), limpieza: checks } });
+      const shown = `La música bajo el diálogo doblado sigue con voz aun con el separador fuerte (${describeMixCheck(last)}). ¿Lo monto con el audio original sin traducir?`;
+      return { kind: "failed", shown, detail: "música con voz bajo el doblaje" };
+    };
+    if (mixed.limpia === false) return stopDirty(mixed);
 
     // Comprobación con Whisper: que no quede nada en el idioma original; si queda, se vuelve a doblar ese trozo.
     const origen = (row.raw as { origen?: string | null } | null)?.origen ?? null;
@@ -875,13 +888,8 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
     // La música bajo la voz doblada tiene que quedar sin voz y sin pasar de −1 dBFS (orden de Emmanuel, 30/11/2026, vídeo
     // 165). `mezclar` ya lo intenta con el separador fuerte si hace falta; si aun así no queda limpia, no se da por hecho:
     // queda como pregunta (la voz doblada está guardada, volver a mezclar no cuesta).
-    const mixChecks = lastMix.limpieza ?? [];
-    const lastCheck = mixChecks[mixChecks.length - 1];
-    if (lastMix.limpia === false) {
-      await update(row.id, { status: "failed", error: `Música con voz bajo el doblaje: ${describeMixCheck(lastCheck)}`.slice(0, 500), raw: { ...((row.raw as object | null) ?? {}), limpieza: mixChecks } });
-      const shown = `La música bajo el diálogo doblado sigue con voz aun con el separador fuerte (${describeMixCheck(lastCheck)}). ¿Lo monto con el audio original sin traducir?`;
-      return { kind: "failed", shown, detail: "música con voz bajo el doblaje" };
-    }
+    const { checks: mixChecks, last: lastCheck } = dirty(lastMix);
+    if (lastMix.limpia === false) return stopDirty(lastMix);
     if (lastCheck) ctx.notes.push(`Música bajo el doblaje sin voz: ${describeMixCheck(lastCheck)}`);
     const key = `doblajes/${ctx.videoId}/${row.id}.m4a`;
     await ctx.store.putFile(key, output, { contentType: "audio/mp4" });

@@ -241,6 +241,17 @@ class Mezcla(unittest.TestCase):
             self.assertFalse(r['limpia'])
             self.assertEqual([m['nivel'] for m in r['limpieza']], ['normal', 'fuerte'])
 
+    def test_una_voz_en_contrafase_o_al_final_no_pasa_por_limpia(self):
+        # Revisión de Codex: al sumar los canales una voz en contrafase se anulaba, y el último trozo de <100 ms no se medía.
+        t = np.arange(int(1.05 * RATE)) / RATE
+        voz = 0.2 * np.sin(2 * np.pi * 500 * t)
+        contrafase = np.stack([voz, -voz], axis=1).astype(np.float32)
+        zona = np.ones(len(t), np.float32)
+        self.assertFalse(doblar.voz_bajo_el_doblaje(contrafase, zona)['limpia'])
+        al_final = np.zeros((len(t), 2), np.float32)
+        al_final[RATE:] = voz[RATE:, None]
+        self.assertFalse(doblar.voz_bajo_el_doblaje(al_final, zona)['limpia'])
+
     def test_la_voz_doblada_con_picos_se_limita_antes_de_la_mezcla(self):
         # Vídeo 165: la voz rehecha llegaba a 1,77 y el limitador de la mezcla bajaba la música 7,7 dB de golpe.
         t = np.arange(3 * RATE) / RATE

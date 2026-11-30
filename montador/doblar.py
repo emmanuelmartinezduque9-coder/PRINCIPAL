@@ -625,15 +625,18 @@ def voz_bajo_el_doblaje(fondo, zona, w=None):
     palabras que Whisper entienda en esa voz y `limpia` (sin palabras y por debajo de UMBRAL_VOZ_FONDO_DB)."""
     v, _ = voces_mdx(fondo)
     v = v[:len(zona)] * zona[:len(v), None]
-    paso = int(0.1 * RATE)
-    k = len(v) // paso
-    if k == 0 or not zona.any():
+    if not len(v) or not zona.any():
         return dict(limpia=True, voz_db=None, palabras=[], whisper=w is not None)
-    tramos = 20 * np.log10(np.sqrt(np.mean(np.square(v[:k * paso].mean(axis=1).reshape(k, paso), dtype='float64'), axis=1)) + 1e-9)
+    # Canal a canal (una voz en contrafase se anularía al sumarlos) y con el último trozo incompleto (revisión de Codex).
+    paso = int(0.1 * RATE)
+    k = -(-len(v) // paso)
+    bloques = np.pad(v, ((0, k * paso - len(v)), (0, 0))).reshape(k, paso, 2)
+    tramos = 20 * np.log10(np.sqrt(np.mean(np.square(bloques, dtype='float64'), axis=1)) + 1e-9)  # [k, 2]
     voz_db = round(float(tramos.max()), 1)
     palabras = []
     if w is not None and voz_db > SILENCIO_VOZ_FONDO_DB:
-        for f in frases(w, v):
+        canal = int(np.argmax(tramos.max(axis=0)))
+        for f in frases(w, v[:, [canal, canal]]):
             if f['no_habla'] <= MAX_NO_HABLA and any(c.isalpha() for c in f['texto']):
                 palabras.append(dict(desde=f['desde'], hasta=f['hasta'], texto=f['texto'][:120], idioma=f['idioma']))
     return dict(limpia=not palabras and voz_db <= UMBRAL_VOZ_FONDO_DB, voz_db=voz_db, palabras=palabras, whisper=w is not None)
