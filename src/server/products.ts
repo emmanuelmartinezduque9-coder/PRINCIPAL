@@ -45,6 +45,14 @@ export async function listProductsFor(user: AuthUser, archived: ArchivedFilter =
   return scopedProducts(user, where).orderBy(desc(schema.products.createdAt), desc(schema.products.id));
 }
 
+/**
+ * Id y nombre de TODOS los productos activos, sin mirar quién los ve. Solo para reconocer de qué producto es un clip
+ * de la biblioteca por su prompt (`body-classifier.ts`); el cuerpo luego lo ve quien ve el producto.
+ */
+export async function listActiveProductNames(): Promise<Array<{ id: number; name: string }>> {
+  return getDb().select({ id: schema.products.id, name: schema.products.name }).from(schema.products).where(isNull(schema.products.archivedAt));
+}
+
 /** Cuántos productos archivados ve `user`. */
 export async function countArchivedProducts(user: AuthUser): Promise<number> {
   return (await scopedProducts(user, isNotNull(schema.products.archivedAt))).length;
