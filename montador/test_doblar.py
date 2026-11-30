@@ -252,6 +252,55 @@ class Mezcla(unittest.TestCase):
         al_final[RATE:] = voz[RATE:, None]
         self.assertFalse(doblar.voz_bajo_el_doblaje(al_final, zona)['limpia'])
 
+    def test_las_frases_que_se_callan_suenan_sin_voz(self):
+        # Vídeo 166: solo se dobla una frase; las demás de habla se cambian por la música sin voz.
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            carpeta = d / 'stems'
+            carpeta.mkdir()
+            t = np.arange(4 * RATE) / RATE
+            cancion = 0.3 * np.sin(2 * np.pi * 220 * t)
+            ingles = np.where(((t >= 0.5) & (t < 1.2)) | ((t >= 2.5) & (t < 3.2)), 0.3 * np.sin(2 * np.pi * 500 * t), 0)
+            aleman = np.where((t >= 0.5) & (t < 1.2), 0.3 * np.sin(2 * np.pi * 1200 * t), 0)
+            escribe = lambda ruta, x: subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(RATE), '-ac', '2', '-i', 'pipe:0', '-c:a', 'pcm_f32le', str(ruta)],
+                                                     input=np.repeat(x[:, None], 2, axis=1).astype('<f4').tobytes(), check=True)
+            escribe(carpeta / 'mix.wav', cancion + ingles)
+            escribe(carpeta / 'music.wav', cancion)
+            escribe(carpeta / 'sfx.wav', 0 * t)
+            escribe(carpeta / 'speech.wav', ingles)
+            escribe(d / 'doblaje.wav', aleman)
+            r = doblar.mezclar(carpeta, d / 'doblaje.wav', d / 'm.m4a', [(0.5, 1.2)], silenciar=[(2.5, 3.2)])
+            self.assertTrue(r['limpia'])
+            m = leer(d / 'm.m4a')[int(2.6 * RATE):int(3.1 * RATE), 0]
+            espectro = np.abs(np.fft.rfft(m))
+            f = np.fft.rfftfreq(len(m), 1 / RATE)
+            banda = lambda c: espectro[(f > c - 15) & (f < c + 15)].max()
+            self.assertGreater(banda(220), 20 * banda(500))   # en la frase callada: la canción, sin la voz inglesa
+
+    def test_encima_pone_la_voz_sobre_la_cancion_solo_en_su_tramo(self):
+        # Vídeo 166: con la canción elegida, la cuenta atrás alemana en su segundo; el resto, la canción igual.
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            tono(d / 'cancion.wav', 220, 6, volumen=0.3)
+            video_con(d / 'cancion.wav', d / 'montaje.mp4', 6)
+            t = np.arange(8 * RATE) / RATE
+            voz = np.where((t >= 1.0) & (t < 2.0), 0.3 * np.sin(2 * np.pi * 1200 * t), 0)   # en la referencia, de 1 a 2 s
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(RATE), '-ac', '2', '-i', 'pipe:0', '-c:a', 'pcm_f32le', str(d / 'voz.wav')],
+                           input=np.repeat(voz[:, None], 2, axis=1).astype('<f4').tobytes(), check=True)
+            r = doblar.encima(d / 'montaje.mp4', d / 'voz.wav', d / 'salida.mp4', [(1.0, 2.0, 3.0)], 'de')
+            self.assertTrue(r['ok'])
+            self.assertFalse(r['bien'])                       # sin Whisper no se puede dar por bueno
+            self.assertIn('falta Whisper para comprobar que se oye la voz', r['problemas'])
+            self.assertGreater(r['fuera_igual'], 0.99)
+            self.assertLessEqual(r['pico'], doblar.PICO_MAX)
+            x = leer(d / 'salida.mp4')[:, 0]
+            def banda(a, b, c):
+                seg = x[int(a * RATE):int(b * RATE)]
+                e = np.abs(np.fft.rfft(seg)); f = np.fft.rfftfreq(len(seg), 1 / RATE)
+                return e[(f > c - 15) & (f < c + 15)].max()
+            self.assertGreater(banda(3.2, 3.8, 1200), 20 * banda(0.2, 0.8, 1200))   # suena en el 3, no al principio
+            self.assertGreater(banda(3.2, 3.8, 220), 0)                           # con la canción debajo
+
     def test_la_voz_doblada_con_picos_se_limita_antes_de_la_mezcla(self):
         # Vídeo 165: la voz rehecha llegaba a 1,77 y el limitador de la mezcla bajaba la música 7,7 dB de golpe.
         t = np.arange(3 * RATE) / RATE

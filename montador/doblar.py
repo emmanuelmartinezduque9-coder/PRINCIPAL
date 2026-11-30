@@ -642,7 +642,7 @@ def voz_bajo_el_doblaje(fondo, zona, w=None):
     return dict(limpia=not palabras and voz_db <= UMBRAL_VOZ_FONDO_DB, voz_db=voz_db, palabras=palabras, whisper=w is not None)
 
 
-def mezclar(carpeta, doblaje, salida, ventanas=None, fuerte=False):
+def mezclar(carpeta, doblaje, salida, ventanas=None, fuerte=False, silenciar=None):
     """La edición traducida (orden del dueño, 29/11/2026: la canción tiene que quedar idéntica a la original).
 
     Con `ventanas` [(desde, hasta)] del diálogo:
@@ -655,7 +655,11 @@ def mezclar(carpeta, doblaje, salida, ventanas=None, fuerte=False):
     Siempre se comprueba que bajo la voz doblada no quede voz (`voz_bajo_el_doblaje`) y que el pico no pase de −1 dBFS.
     Si no está limpia, se repite con el separador fuerte: otra pasada del separador sobre el instrumental y el hueco en la
     ventana entera. `fuerte` empieza directamente por ahí. El resultado dice en `limpia` si quedó limpia y en `limpieza`
-    lo medido en cada intento. Sin `ventanas`, la mezcla de antes (música + efectos + voz doblada)."""
+    lo medido en cada intento. Sin `ventanas`, la mezcla de antes (música + efectos + voz doblada).
+
+    `silenciar` [(desde, hasta)]: frases de habla que NO se doblan y tampoco se oyen (vídeo 166: «solo la cuenta atrás; a
+    partir del segundo clip no se tiene que escuchar ninguna voz»): ahí suena el instrumental, sin voz, y también se
+    comprueba que no quede voz."""
     carpeta = Path(carpeta)
     largo = duracion(carpeta / 'speech.wav')
     if not tiene_audio(doblaje):
@@ -675,9 +679,9 @@ def mezclar(carpeta, doblaje, salida, ventanas=None, fuerte=False):
     voz = limitar(voz, np.ones(n, np.float32), LIMITE_VOZ)
     f = max(1, int(FUNDIDO_MEZCLA_S * RATE))
 
-    def mascara(margen_antes, margen_despues):
+    def mascara(margen_antes, margen_despues, tramos=None):
         m = np.zeros(n, np.float32)
-        for a, b in ventanas:
+        for a, b in (ventanas if tramos is None else tramos):
             i0, i1 = max(0, int((a - margen_antes) * RATE)), min(n, int((b + margen_despues) * RATE))
             if i1 <= i0:
                 continue
@@ -713,6 +717,10 @@ def mezclar(carpeta, doblaje, salida, ventanas=None, fuerte=False):
     # Y ahí, siempre el instrumental entero (sin fundidos que dejen pasar la voz original bajo la doblada).
     cubre = np.convolve((bajo_doblaje > 0).astype(np.float32), np.ones(2 * suave + 1), 'same') > 0
     cubre = np.convolve(cubre.astype(np.float32), np.ones(suave) / suave, 'same').astype(np.float32)
+    # Las frases que se callan: instrumental entero en toda la frase (con su margen), y se comprueban como el resto.
+    callar = mascara(HUECO_ANTES_S + RELLENO_S, HUECO_DESPUES_S + RELLENO_S, silenciar or [])
+    cubre = np.maximum(cubre, callar)
+    comprobar_zona = np.maximum(bajo_doblaje, (callar > 0).astype(np.float32))
     _, instrumental = voces_mdx(original)
     instrumental = ajustar(instrumental)
     w = None
@@ -749,7 +757,7 @@ def mezclar(carpeta, doblaje, salida, ventanas=None, fuerte=False):
         pico_final = round(float(np.abs(final[:k][dentro]).max()) if dentro.any() else 0.0, 3)
         if w is None:
             w = whisper() or False
-        medida = voz_bajo_el_doblaje(bajo_la_voz, bajo_doblaje, w or None)
+        medida = voz_bajo_el_doblaje(bajo_la_voz, comprobar_zona, w or None)
         medida.update(nivel='fuerte' if nivel else 'normal', pico=pico_final, pico_voz_doblada=pico_voz, limitador_db=bajada_db, limitador_mas_3db_pct=bajada_3db_pct,
                       pico_dbfs=round(float(20 * np.log10(max(pico_final, 1e-9))), 2))
         medida['limpia'] = bool(medida['limpia'] and pico_final <= PICO_MAX)
@@ -759,6 +767,95 @@ def mezclar(carpeta, doblaje, salida, ventanas=None, fuerte=False):
     ultimo = intentos[-1]
     return dict(ok=True, segundos=round(duracion(salida), 3), salida=str(salida), fuera_de_ventanas='original',
                 pico_en_ventanas=ultimo['pico'], fuerte=ultimo['nivel'] == 'fuerte', limpia=ultimo['limpia'], limpieza=intentos)
+
+
+BAJADA_CANCION_DB = 6.0   # la canción baja esto bajo la voz que se pone encima (y vuelve en 0,3 s)
+MIN_PALABRAS_OIDAS = 2
+
+
+def encima(video, voz, salida, tramos, destino):
+    """La voz doblada (`voz`, en el tiempo de la referencia) puesta SOBRE el audio del vídeo montado (la canción elegida) solo
+    en `tramos` [(desde, hasta, en)]: la voz de [desde, hasta] suena a partir del segundo `en` del vídeo (vídeo 166: con la
+    canción «navideña2», solo la cuenta atrás en alemán; ninguna otra voz). La canción baja BAJADA_CANCION_DB bajo esa voz y
+    fuera de los tramos queda igual. Comprueba en el resultado: Whisper oye el idioma `destino` en cada tramo (al menos
+    MIN_PALABRAS_OIDAS palabras), fuera de los tramos el audio es el de antes (la canción, sin ninguna voz añadida) y el
+    pico no pasa de −1 dBFS. `ok` es si se pudo hacer; `bien`, si además todo eso se cumple."""
+    if not tiene_audio(video):
+        raise Fallo('El vídeo montado no trae audio sobre el que poner la voz')
+    x = leer(video)
+    n = len(x)
+    v = leer(voz)
+    v = limitar(v, np.ones(len(v), np.float32), LIMITE_VOZ)
+    pista = np.zeros_like(x)
+    zona = np.zeros(n, np.float32)
+    f = max(1, int(FUNDIDO_MEZCLA_S * RATE))
+    colocados = []
+    for desde, hasta, en in tramos:
+        a = max(0, int((desde - ANTES_S) * RATE))
+        b = min(len(v), int((hasta + DESPUES_S) * RATE))
+        t = int((en - (desde - a / RATE)) * RATE)
+        if b <= a or t >= n:
+            colocados.append(dict(desde=desde, hasta=hasta, en=en, colocado=False))
+            continue
+        trozo = v[a:b].copy()
+        if t < 0:
+            trozo, t = trozo[-t:], 0
+        trozo = trozo[:n - t]
+        k = min(f, len(trozo) // 2)
+        if k:
+            trozo[:k] *= np.linspace(0, 1, k)[:, None]
+            trozo[-k:] *= np.linspace(1, 0, k)[:, None]
+        pista[t:t + len(trozo)] += trozo
+        zona[t:t + len(trozo)] = 1
+        colocados.append(dict(desde=desde, hasta=hasta, en=round(en, 3), colocado=True,
+                              oir=(round(t / RATE, 2), round((t + len(trozo)) / RATE, 2))))
+    if not zona.any():
+        raise Fallo('Ningún tramo de voz cae dentro del vídeo montado')
+    # La canción baja bajo la voz con rampas de 0,3 s (sin cortes).
+    rampa = int(0.3 * RATE)
+    suave = np.convolve(zona, np.ones(2 * rampa + 1) / (2 * rampa + 1), 'same')
+    suave = np.maximum(suave, zona)
+    bajada = 1 - (1 - 10 ** (-BAJADA_CANCION_DB / 20)) * np.clip(suave * 2, 0, 1)
+    tocado = suave > 0
+    audio = x * bajada[:, None] + pista
+    audio = limitar(audio, tocado.astype(np.float32))
+    tmp = Path(str(salida) + '.wav')
+    escribir_wav(tmp, audio)
+    ffmpeg('-i', video, '-i', tmp, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '256k', '-ar', RATE,
+           '-movflags', '+faststart', '-shortest', salida)
+    tmp.unlink(missing_ok=True)
+    final = leer(salida)
+    k = min(len(final), n)
+    fuera = ~tocado[:k]
+    igual = float(np.corrcoef(final[:k][fuera].ravel(), x[:k][fuera].ravel())[0, 1]) if fuera.sum() > RATE // 10 else 1.0
+    pico = round(float(np.abs(final[:k][tocado[:k]]).max()), 3)
+    w = whisper()
+    oido = []
+    for c in colocados:
+        if not c.get('colocado'):
+            continue
+        a, b = int(max(0, c['oir'][0] - 0.2) * RATE), int(min(k / RATE, c['oir'][1] + 0.3) * RATE)
+        trozo = final[a:b]
+        frs = frases(w, trozo, vad=False) if w is not None else []
+        if w is not None and not any(fr.get('idioma') == destino for fr in frs):
+            # Con la canción debajo Whisper puede dudar: también sobre las voces separadas del tramo.
+            frs = frases(w, voces_mdx(trozo)[0], vad=False) or frs
+        texto = ' '.join(fr['texto'] for fr in frs).strip()
+        idiomas = sorted({fr['idioma'] for fr in frs if fr.get('idioma')})
+        palabras = len([p for p in texto.split() if any(ch.isalpha() or ch.isdigit() for ch in p)])
+        c.update(oido=texto[:200], idiomas=idiomas, se_oye=bool(w is not None and destino in idiomas and palabras >= MIN_PALABRAS_OIDAS))
+        oido.append(c)
+    problemas = []
+    if w is None:
+        problemas.append('falta Whisper para comprobar que se oye la voz')
+    problemas += [f"no se oye la voz en {destino} en {c['oir'][0]}–{c['oir'][1]} s (Whisper: «{c['oido'] or 'nada'}»)" for c in oido if not c['se_oye']]
+    problemas += [f"tramo {c['desde']}–{c['hasta']} s fuera del vídeo" for c in colocados if not c.get('colocado')]
+    if igual < 0.99:
+        problemas.append(f'fuera de la voz el audio cambió (correlación {igual:.3f})')
+    if pico > PICO_MAX:
+        problemas.append(f'pico {pico} (más de −1 dBFS)')
+    return dict(ok=True, bien=not problemas, problemas=problemas, tramos=colocados, fuera_igual=round(igual, 4), pico=pico,
+                salida=str(salida))
 
 
 def main(argv=None):
@@ -818,6 +915,13 @@ def main(argv=None):
     m.add_argument('salida', type=Path)
     m.add_argument('--ventanas', nargs='*', help='desde:hasta del diálogo: la voz doblada solo suena ahí')
     m.add_argument('--fuerte', action='store_true', help='empezar ya con el separador fuerte (otra pasada y hueco entero)')
+    m.add_argument('--silenciar', nargs='*', help='desde:hasta de frases que no se doblan ni se oyen (instrumental)')
+    en = cmds.add_parser('encima')
+    en.add_argument('video', type=Path)
+    en.add_argument('voz', type=Path)
+    en.add_argument('salida', type=Path)
+    en.add_argument('--tramos', nargs='+', required=True, help='desde:hasta:en — la voz de [desde, hasta] (s de la voz) suena en el segundo «en» del vídeo')
+    en.add_argument('--destino', required=True, help='idioma que tiene que oírse (ISO 639-1)')
     a = p.parse_args(argv)
     try:
         if a.orden == 'transcribir':
@@ -846,11 +950,14 @@ def main(argv=None):
                 d, h = tramo.split(':')
                 clips.append((Path(ruta), float(d), float(h)))
             r = colocar(a.base, a.salida, clips, a.segundos)
+        elif a.orden == 'encima':
+            r = encima(a.video, a.voz, a.salida, [tuple(float(v) for v in x.split(':')) for x in a.tramos], a.destino)
         elif a.orden == 'verificar':
             r = verificar(a.video, a.carpeta, a.destino, a.origen)
         else:
             ventanas = [tuple(float(v) for v in x.split(':')) for x in a.ventanas] if a.ventanas else None
-            r = mezclar(a.carpeta, a.doblaje, a.salida, ventanas, a.fuerte)
+            silenciar = [tuple(float(v) for v in x.split(':')) for x in a.silenciar] if a.silenciar else None
+            r = mezclar(a.carpeta, a.doblaje, a.salida, ventanas, a.fuerte, silenciar)
     except Fallo as error:
         r = dict(ok=False, error=str(error))
     print(json.dumps(r, ensure_ascii=False))

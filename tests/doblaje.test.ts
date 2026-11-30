@@ -46,6 +46,11 @@ ref = (spec.get('referenceAudio') or {}).get('path')
 audio = Path(ref).read_bytes()[:30].decode('utf8', 'replace') if ref else 'ninguno'
 shutil.copy(spec['clips'][0]['path'], work / 'salida.mp4')
 import os
+if spec.get('song'):
+    # Con canción: el plan aplicado (el gancho desde el principio de la referencia) para colocar la voz encima.
+    (work / 'revision').mkdir(exist_ok=True)
+    (work / 'revision' / 'salida - plan-aplicado.json').write_text(json.dumps({'frames': 300, 'duration_s': 10, 'planos': [
+        {'role': 'hook', 'in_frame': 0, 'out_frame': 195, 'speed': 1, 'start_s': 0, 'end_s': 6.5}]}))
 (work / 'resultado.json').write_text(json.dumps({'ok': True, 'avisos': spec.get('avisos', []) + ['audio:' + audio, 'numba:' + os.environ.get('NUMBA_CACHE_DIR', '')],
   'autocomprobacion': {'ok': True, 'avisos': [], 'planos': 3, 'cortesEnBeat': '2/2', 'intentos': 1}}))
 `;
@@ -133,6 +138,16 @@ elif args[0] == 'verificar':
         # Un trozo de la canción se dobló: suena en alemán y es canto.
         letra = [{'desde': 11.9, 'hasta': 13.5, 'texto': 'CANTO: Gemacht im Schritt.', 'idioma': 'de', 'prob': 0.9, 'no_habla': 0.1, 'confianza': -0.5, 'pista': 'voz'}]
     r = {'ok': True, 'comprobado': True, 'quedan': quedan, 'frases': quedan + letra + [{'desde': 0.0, 'hasta': 2.0, 'texto': 'Zehn Sekunden, versprochen.', 'idioma': 'de', 'prob': 0.99, 'no_habla': 0.05, 'confianza': -0.3, 'pista': 'voz'}]}
+elif args[0] == 'encima':
+    # La voz de las frases elegidas encima de la canción (vídeo 166): con una referencia «VOZ-MUDA», Whisper no la oye.
+    shutil.copy(args[1], args[3])
+    Path(args[3]).with_name('encima.json').write_text(json.dumps(args))
+    ref = Path(args[3]).parent / 'referencia-para-voz.m4a'
+    muda = ref.exists() and ref.read_bytes().startswith(b'VOZ-MUDA')
+    tramos = [x.split(':') for x in args[args.index('--tramos') + 1:args.index('--destino')]]
+    hechos = [{'desde': float(a), 'hasta': float(b), 'en': float(e), 'colocado': True, 'oir': [float(e) - 0.25, float(e) + float(b) - float(a) + 0.5],
+               'oido': '' if muda else 'Drei, zwei, eins.', 'idiomas': [] if muda else ['de'], 'se_oye': not muda} for a, b, e in tramos]
+    r = {'ok': True, 'bien': not muda, 'problemas': ['no se oye la voz en de en 0.0–2.2 s (Whisper: «nada»)'] if muda else [], 'tramos': hechos, 'fuera_igual': 0.9999, 'pico': 0.84}
 elif args[0] == 'voces':
     # Tono de cada ventana: con una referencia «SUSURRO» (vídeo 165) la voz de ElevenLabs sale susurrada; la rehecha, bien.
     d = Path(args[1])
@@ -515,6 +530,50 @@ describe("que no quede nada en el idioma original", () => {
     await mount(video.id);
     expect(dubCalls()).toHaveLength(2);
     expect((await dubRows()).map((r) => r.status)).toEqual(["failed", "done"]);
+  });
+});
+
+describe("solo estas frases dobladas, encima de la canción elegida (vídeo 166, 30/11/2026)", () => {
+  const SOLO = { frases: [{ desde_s: 0.5, hasta_s: 1.8, texto: "Three, two, one" }], at: "2026-11-30T16:00:00.000Z" };
+  async function withSongAndOnly(audio?: string) {
+    const video = await videoWithAudio({ dubDialogue: true });
+    if (audio) {
+      const bytes = Buffer.from(audio);
+      await getDb().update(schema.videoReferenceAudio).set({ data: bytes, size: bytes.length }).where(eq(schema.videoReferenceAudio.videoId, video.id));
+    }
+    const { song } = await uploadSong(dueno, mp3, { title: "navideña2", dropMs: 1000 });
+    await getDb().update(schema.videos).set({ songId: song.id, audioMode: "cancion", editOverride: { rotulos: null, cambios: [], pendiente: null, dobladoSolo: SOLO } }).where(eq(schema.videos.id, video.id));
+    return video;
+  }
+
+  it("con canción, la voz doblada de esas frases va encima, en su segundo del gancho, y se comprueba que se oye", async () => {
+    const video = await withSongAndOnly();
+    const { outcome, row } = await mount(video.id);
+    expect(outcome).toBe("done");
+    expect(dubCalls()).toHaveLength(1); // ElevenLabs (nunca Higgsfield)
+    expect(row.notes).toContain("Solo se doblan «Three, two, one» (0.5–1.8 s); las demás voces se callan");
+    expect((row.notes as string[]).filter((n) => n.startsWith("Voz doblada"))).toEqual(["Voz doblada encima de «navideña2», solo en las frases pedidas: 0.25–2.3 s: «Drei, zwei, eins.» (de); fuera de la voz, la canción igual (correlación 0.9999); pico 0.84"]);
+    expect(hf.calls.filter((c) => c.method === "submitDubbing")).toEqual([]);
+  });
+
+  it("si Whisper no oye la voz en su tramo, no se da por hecho: queda la pregunta y no hay montaje nuevo", async () => {
+    const video = await withSongAndOnly("VOZ-MUDA-INGLES");
+    const { outcome } = await mount(video.id);
+    expect(outcome).toBe("failed");
+    const shown = (await getVideoFor(dueno, video.id)).editError ?? "";
+    expect(shown).toContain("La voz doblada de «Three, two, one» no quedó bien sobre la canción (no se oye la voz en de");
+    expect(shown).toMatch(/¿La pongo en otro momento del vídeo\?$/);
+    expect(await getDb().select().from(schema.edits)).toEqual([]);
+  });
+
+  it("sin canción, solo esas frases se doblan y las demás se callan (instrumental)", async () => {
+    const video = await videoWithAudio({ dubDialogue: true });
+    const bytes = Buffer.from("MUSICA-HABLA");
+    await getDb().update(schema.videoReferenceAudio).set({ data: bytes, size: bytes.length }).where(eq(schema.videoReferenceAudio.videoId, video.id));
+    await getDb().update(schema.videos).set({ editOverride: { rotulos: null, cambios: [], pendiente: null, dobladoSolo: { frases: [{ desde_s: 0, hasta_s: 3.5, texto: "Three, two, one, let's go!" }], at: "x" } } }).where(eq(schema.videos.id, video.id));
+    const { outcome, row } = await mount(video.id);
+    expect(outcome).toBe("done");
+    expect(row.notes).toContain("Solo se doblan «Three, two, one, let's go!» (0–3.5 s); las demás voces se callan");
   });
 });
 
