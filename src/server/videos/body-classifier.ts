@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getDb, schema } from "@/db/client";
 import { getGateway, type LlmCall, type LlmGateway } from "@/llm/gateway";
 import { authRequired, type AuthUser } from "@/server/auth";
-import { listProductsFor } from "@/server/products";
+import { listActiveProductNames, listProductsFor } from "@/server/products";
 import { listProductPhotos, readProductPhoto } from "@/server/photos";
 
 export const CLASSIFICATION_LIMIT = 40;
@@ -15,6 +15,38 @@ const output = z.object({ clips: z.array(z.object({
   label: z.string().trim().min(1).max(60),
 })) });
 type Label = z.infer<typeof output>["clips"][number];
+
+const promptKey = (prompt: string | null) => (prompt ?? "").trim().toLowerCase().replace(/\s+/g, " ");
+
+/**
+ * Prompt → producto de los clips cuyo producto ya se sabe (por su vídeo o por un prompt), de TODAS las bibliotecas:
+ * el clip del súper de HaarZauber (3423) estaba en la biblioteca de otra persona que el del vídeo 47 con el mismo prompt.
+ * Solo cuentan los productos que esta persona ve (`products` en `productFromPrompt`).
+ */
+async function knownPromptProducts(_userId: number): Promise<Map<string, number>> {
+  const rows = await getDb().select({ prompt: schema.libraryClips.prompt, productId: schema.libraryClips.detectedProductId })
+    .from(schema.libraryClips)
+    .where(inArray(schema.libraryClips.classificationMethod, ["video", "prompt"]));
+  const map = new Map<string, number>();
+  for (const row of rows) if (row.productId !== null && promptKey(row.prompt).length >= 40) map.set(promptKey(row.prompt), row.productId);
+  return map;
+}
+
+/**
+ * Todos los productos activos (no solo los que ve esta persona): un clip con el mismo prompt que uno de un vídeo de
+ * HaarZauber es de HaarZauber aunque esté en la biblioteca de una colaboradora; el cuerpo lo ve quien ve el producto.
+ */
+const allActiveProducts = () => listActiveProductNames();
+
+/** El producto que dice el prompt: el de un clip con el mismo prompt, o el único producto activo que nombra. */
+export function productFromPrompt(prompt: string | null, known: ReadonlyMap<string, number>, products: ReadonlyArray<{ id: number; name: string }>): number | null {
+  const key = promptKey(prompt);
+  if (!key) return null;
+  const same = known.get(key);
+  if (same !== undefined && products.some(p => p.id === same)) return same;
+  const named = products.filter(p => p.name.trim().length >= 4 && new RegExp(`(^|[^\\p{L}])${p.name.trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}])`, "u").test(key));
+  return named.length === 1 ? named[0].id : null;
+}
 export interface ClassifierDeps { gateway?: LlmGateway; now?: () => Date }
 
 /** Lee solo pendientes; las filas clasificadas (incluso sin producto) no vuelven a pagarse. */
@@ -36,17 +68,27 @@ async function classifyPending(user: AuthUser, deps: ClassifierDeps, clipIds?: n
   const allProducts = await listProductsFor(user, "todos");
   const products = allProducts.filter(p => p.archivedAt === null);
   const allowed = new Set(products.map(p => p.id));
-  const labels = new Map<number, Label & { method: "video" | "vision" }>();
+  const labels = new Map<number, Label & { method: "video" | "vision" | "prompt" }>();
   for (const clip of clips.filter(c => c.videoId !== null)) {
     const [video] = await db.select({ productId: schema.videos.productId, mode: schema.videos.kind })
       .from(schema.videos).where(eq(schema.videos.id, clip.videoId!));
     if (video && allProducts.some(p => p.id === video.productId)) labels.set(clip.id, {
       clipId: clip.id, productId: video.productId, role: video.mode === "solo_gancho" ? "gancho" : "cuerpo",
-      confidence: 100, label: "Demostración del producto", method: "video",
+      confidence: 100, label: video.mode === "solo_gancho" ? "Gancho del producto" : "Demostración del producto", method: "video",
     });
     else labels.set(clip.id, { clipId: clip.id, productId: null, role: "otro", confidence: 0, label: "Sin producto activo", method: "video" });
   }
-  const pending = clips.filter(c => c.videoId === null);
+  // Sin visión cuando el prompt ya dice de qué producto es (orden de Emmanuel, 30/11/2026: «haz que estén todos los
+  // cuerpos disponibles en las cuentas que correspondan»; caso: el clip del súper de HaarZauber hecho fuera de un
+  // vídeo, con el mismo prompt que uno del vídeo 47, quedó «otro» sin producto):
+  // 1) el mismo prompt que un clip cuyo producto ya se sabe; 2) el nombre de un producto activo en el prompt.
+  const byPrompt = await knownPromptProducts(user.id);
+  const everyActive = await allActiveProducts();
+  for (const clip of clips.filter(c => c.videoId === null)) {
+    const productId = productFromPrompt(clip.prompt, byPrompt, everyActive);
+    if (productId !== null) labels.set(clip.id, { clipId: clip.id, productId, role: "cuerpo", confidence: 100, label: "Clip del producto", method: "prompt" });
+  }
+  const pending = clips.filter(c => c.videoId === null && !labels.has(c.id));
   const references: Array<Exclude<LlmCall<unknown>["content"], string>[number]> = [];
   if (pending.length && products.length) for (const product of products) {
     references.push({ type: "text", text: JSON.stringify({ productId: product.id, name: product.name, summary: product.summary }) });
@@ -96,12 +138,47 @@ async function classifyPending(user: AuthUser, deps: ClassifierDeps, clipIds?: n
       const saved = await tx.update(schema.libraryClips).set({ detectedProductId: label.productId, classifiedRole: label.role,
         confidence: Math.round(label.confidence), classifiedAt: deps.now?.() ?? new Date(), classificationMethod: label.method })
         .where(and(eq(schema.libraryClips.id, id), isNull(schema.libraryClips.classifiedAt))).returning({ id: schema.libraryClips.id });
-      if (saved.length && label.productId !== null && label.role === "cuerpo" && label.confidence >= BODY_CONFIDENCE) {
+      // Todo clip reconocido de un producto queda como cuerpo de ese producto, sea cuerpo, gancho u otra toma
+      // (orden de Emmanuel, 30/11/2026); solo se dejan fuera los de poca confianza.
+      if (saved.length && label.productId !== null && label.confidence >= BODY_CONFIDENCE) {
         await tx.insert(schema.productBodies).values({ productId: label.productId, libraryClipId: id, label: label.label, auto: true, createdBy: user.id }).onConflictDoNothing();
       }
     }
   });
   return labels.size;
+}
+
+/**
+ * Una vez, sobre lo ya clasificado (orden de Emmanuel, 30/11/2026): los clips sin producto cuyo prompt lo dice
+ * pasan a su producto, y todo clip reconocido de un producto activo queda como cuerpo de ese producto.
+ * Sin llamadas a Claude. Devuelve cuántos cuerpos nuevos hay.
+ */
+export async function backfillProductBodies(user: AuthUser): Promise<number> {
+  const db = getDb();
+  const products = await allActiveProducts();
+  const active = new Set(products.map(p => p.id));
+  const known = await knownPromptProducts(user.id);
+  const rows = await db.select().from(schema.libraryClips).where(eq(schema.libraryClips.userId, user.id));
+  let added = 0;
+  await db.transaction(async tx => {
+    for (const row of rows) {
+      let productId = row.detectedProductId;
+      let confidence = row.confidence ?? 0;
+      if (productId === null && row.videoId === null && row.classifiedAt !== null) {
+        const found = productFromPrompt(row.prompt, known, products);
+        if (found === null) continue;
+        productId = found; confidence = 100;
+        await tx.update(schema.libraryClips).set({ detectedProductId: found, classifiedRole: "cuerpo", confidence: 100, classificationMethod: "prompt" })
+          .where(eq(schema.libraryClips.id, row.id));
+      }
+      if (productId === null || !active.has(productId) || confidence < BODY_CONFIDENCE) continue;
+      const label = row.classifiedRole === "gancho" ? "Gancho del producto" : row.classifiedRole === "otro" ? "Otra toma del producto" : "Clip del producto";
+      const inserted = await tx.insert(schema.productBodies).values({ productId, libraryClipId: row.id, label, auto: true, createdBy: user.id })
+        .onConflictDoNothing().returning({ id: schema.productBodies.id });
+      added += inserted.length;
+    }
+  });
+  return added;
 }
 
 /** Una pasada global de 40 clips como máximo, separada por propietario. */

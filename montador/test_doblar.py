@@ -32,6 +32,14 @@ def tono(path, freq, segundos, canales=2, volumen=0.3):
                     '-c:a', 'pcm_f32le', str(path)], input=x.tobytes(), check=True)
 
 
+def tono_en(path, freq, segundos, desde, hasta, volumen=0.3):
+    """Como `tono`, pero solo suena entre `desde` y `hasta` (una voz doblada real solo suena donde se habla)."""
+    t = np.arange(int(RATE * segundos)) / RATE
+    x = np.where((t >= desde) & (t < hasta), volumen * np.sin(2 * np.pi * freq * t), 0).astype('<f4')
+    subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(RATE), '-ac', '2', '-i', 'pipe:0',
+                    '-c:a', 'pcm_f32le', str(path)], input=np.repeat(x[:, None], 2, axis=1).tobytes(), check=True)
+
+
 def leer(path):
     raw = subprocess.run(['ffmpeg', '-v', 'error', '-i', str(path), '-map', '0:a:0', '-ac', '2', '-ar', str(RATE), '-f', 'f32le', '-'],
                          capture_output=True, check=True).stdout
@@ -133,7 +141,7 @@ class Mezcla(unittest.TestCase):
             tono(carpeta / 'music.wav', 220, 6.0, volumen=0.1)      # lo que el separador da como música
             tono(carpeta / 'sfx.wav', 220, 6.0, volumen=0.0001)
             tono(carpeta / 'speech.wav', 300, 6.0, volumen=0.1)
-            tono(d / 'doblaje.wav', 900, 6.0, volumen=0.2)
+            tono_en(d / 'doblaje.wav', 900, 6.0, 2.0, 3.0, volumen=0.2)
             self.assertEqual(doblar.main(['mezclar', str(carpeta), str(d / 'doblaje.wav'), str(d / 'm.m4a'), '--ventanas', '2:3']), 0)
             x = leer(d / 'm.m4a')[:, 0]
             o = leer(carpeta / 'mix.wav')[:, 0]
@@ -177,7 +185,7 @@ class Mezcla(unittest.TestCase):
     def test_la_voz_doblada_fuerte_no_satura_la_mezcla(self):
         # Vídeo 165: voz nueva + música pasaban de 1,0 y el AAC recortaba (sonaba distorsionado).
         tono(self.dir / 'music.wav', 220, 3, volumen=0.6)
-        tono(self.dir / 'voz-de.wav', 700, 3, volumen=0.6)
+        tono_en(self.dir / 'voz-de.wav', 700, 3, 1.0, 2.0, volumen=0.6)
         video_con(self.dir / 'voz-de.wav', self.dir / 'dub.mp4', 3)
         tono(self.dir / 'mix.wav', 220, 3, volumen=0.6)
         r = doblar.mezclar(self.dir, self.dir / 'dub.mp4', self.dir / 'salida.m4a', [(1.0, 2.0)])
@@ -300,6 +308,37 @@ class Mezcla(unittest.TestCase):
                 return e[(f > c - 15) & (f < c + 15)].max()
             self.assertGreater(banda(3.2, 3.8, 1200), 20 * banda(0.2, 0.8, 1200))   # suena en el 3, no al principio
             self.assertGreater(banda(3.2, 3.8, 220), 0)                           # con la canción debajo
+
+    def test_encima_nunca_corta_la_voz_aunque_el_tramo_pedido_acabe_antes(self):
+        # Vídeo 166, montaje 242: se pidió la frase 0–1,68 s y la voz alemana seguía hasta 2,86 s («… mal sehen, wie es
+        # aussieht»): salía «3, 2, 1. Mal sie…». Ahora el tramo llega hasta el final de la voz.
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            tono(d / 'cancion.wav', 220, 6, volumen=0.3)
+            video_con(d / 'cancion.wav', d / 'montaje.mp4', 6)
+            t = np.arange(8 * RATE) / RATE
+            voz = np.where((t >= 1.0) & (t < 2.9), 0.3 * np.sin(2 * np.pi * 1200 * t), 0)
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(RATE), '-ac', '2', '-i', 'pipe:0', '-c:a', 'pcm_f32le', str(d / 'voz.wav')],
+                           input=np.repeat(voz[:, None], 2, axis=1).astype('<f4').tobytes(), check=True)
+            r = doblar.encima(d / 'montaje.mp4', d / 'voz.wav', d / 'salida.mp4', [(1.0, 1.6, 1.0)], 'de')
+            tramo = r['tramos'][0]
+            self.assertGreaterEqual(tramo['hasta'], 2.85)
+            x = leer(d / 'salida.mp4')[:, 0]
+            def voz_en(a, b):
+                seg = x[int(a * RATE):int(b * RATE)]
+                e = np.abs(np.fft.rfft(seg)); f = np.fft.rfftfreq(len(seg), 1 / RATE)
+                return e[(f > 1185) & (f < 1215)].max()
+            self.assertGreater(voz_en(2.5, 2.8), 20 * voz_en(0.2, 0.5))   # a 2,5–2,8 s la voz sigue sonando
+
+    def test_la_comprobacion_exige_el_texto_entero(self):
+        self.assertEqual(doblar.cobertura('Drei, zwei, eins. Mal sehen, wie es aussieht.', '3, 2, 1, mal sehen, wie es aussieht.', 'de'), (1.0, True))
+        parte, ultima = doblar.cobertura('Drei, zwei, eins. Mal sehen, wie es aussieht.', '3, 2, 1. Mal sie.', 'de')
+        self.assertLess(parte, doblar.MIN_COBERTURA)
+        self.assertFalse(ultima)
+
+    def test_tramos_que_se_pisan_se_unen(self):
+        self.assertEqual(doblar.unir([(0.0, 2.9, 0.0), (1.82, 2.94, 1.82)]), [(0.0, 2.94, 0.0)])
+        self.assertEqual(doblar.unir([(0.0, 1.0, 0.0), (5.0, 6.0, 3.0)]), [(0.0, 1.0, 0.0), (5.0, 6.0, 3.0)])
 
     def test_la_voz_doblada_con_picos_se_limita_antes_de_la_mezcla(self):
         # Vídeo 165: la voz rehecha llegaba a 1,77 y el limitador de la mezcla bajaba la música 7,7 dB de golpe.

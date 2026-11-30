@@ -157,7 +157,8 @@ elif args[0] == 'voces':
     rehecha = doblada.startswith(b'VOZ-REHECHA')
     vs = [tuple(float(v) for v in x.split(':')) for x in args[args.index('--ventanas') + 1:]]
     mujer = {'f0': 280.0, 'con_tono': 0.6, 'db': -19.0, 'genero': 'mujer', 'susurro': False}
-    mal = susurro and not rehecha
+    # «SUSURRO-SIEMPRE» (vídeo 166): la medida tampoco le saca tono a la voz rehecha (frase muy corta).
+    mal = susurro and (not rehecha or b'SIEMPRE' in ref.read_bytes())
     sale = {'f0': None, 'con_tono': 0.0, 'db': -16.0, 'genero': None, 'susurro': True} if mal else dict(mujer, f0=250.0)
     r = {'ok': True, 'ventanas': [{'desde': a, 'hasta': b, 'original': mujer, 'doblada': sale, 'mal': ['el doblaje sale susurrado (casi sin tono) y la referencia no'] if mal else []} for a, b in vs]}
 elif args[0] == 'colocar':
@@ -932,6 +933,18 @@ describe("la voz del doblaje es la del hablante (vídeo 165 de EisWerk, 30/11/20
     const [dub] = await dubRows();
     expect((dub.raw as { vozRehecha?: Array<{ genero: string; motivo: string }> }).vozRehecha).toMatchObject([{ genero: "mujer", motivo: expect.stringContaining("susurrado") }]);
     // Un solo doblaje: la voz se arregla sin pagar otro.
+    expect(dubCalls()).toHaveLength(1);
+  });
+
+  it("si la medida duda de la voz rehecha, se guarda igual y el montaje siguiente no la vuelve a pagar (vídeo 166)", async () => {
+    const video = await withAudio(Buffer.from("SUSURRO-SIEMPRE-MUJER"));
+    const first = await mount(video.id);
+    expect(first.outcome).toBe("done");
+    expect(speechCalls()).toHaveLength(1);
+    expect((first.row.notes ?? []).some((n) => n.includes("sigue sin cuadrar"))).toBe(true);
+    const second = await mount(video.id);
+    expect(second.outcome).toBe("done");
+    expect(speechCalls()).toHaveLength(1);
     expect(dubCalls()).toHaveLength(1);
   });
 

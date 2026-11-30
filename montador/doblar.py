@@ -677,6 +677,8 @@ def mezclar(carpeta, doblaje, salida, ventanas=None, fuerte=False, silenciar=Non
     voz = ajustar(leer(doblaje))
     pico_voz = round(float(np.abs(voz).max()), 3)
     voz = limitar(voz, np.ones(n, np.float32), LIMITE_VOZ)
+    # La voz doblada nunca se corta (vídeo 166): cada ventana llega hasta donde acaba de verdad la voz doblada.
+    ventanas = [(min(a, a2), max(b, b2)) for a, b in ventanas for a2, b2 in [ampliar(voz, a, b, hueco=HUECO_VOZ_S, maximo=MAX_ALARGAR_S)]]
     f = max(1, int(FUNDIDO_MEZCLA_S * RATE))
 
     def mascara(margen_antes, margen_despues, tramos=None):
@@ -771,12 +773,53 @@ def mezclar(carpeta, doblaje, salida, ventanas=None, fuerte=False, silenciar=Non
 
 BAJADA_CANCION_DB = 6.0   # la canción baja esto bajo la voz que se pone encima (y vuelve en 0,3 s)
 MIN_PALABRAS_OIDAS = 2
+# La voz doblada nunca se corta (vídeo 166, montaje 242: «3, 2, 1. Mal sie…»): cada tramo se alarga mientras siga
+# sonando la voz, con huecos de como mucho HUECO_VOZ_S y hasta MAX_ALARGAR_S por lado, aunque pise el plano siguiente.
+HUECO_VOZ_S = 0.35
+MAX_ALARGAR_S = 1.5  # sin pasarse: lo que ElevenLabs genere lejos del diálogo no entra (vídeo 83)
+# Lo que se oye en el vídeo montado tiene que contener el texto ENTERO de la voz doblada de ese tramo: al menos esta parte
+# de sus palabras y siempre la última.
+MIN_COBERTURA = 0.8
+NUMEROS = {'de': {'0': 'null', '1': 'eins', '2': 'zwei', '3': 'drei', '4': 'vier', '5': 'fünf', '6': 'sechs', '7': 'sieben',
+                  '8': 'acht', '9': 'neun', '10': 'zehn'},
+           'es': {'0': 'cero', '1': 'uno', '2': 'dos', '3': 'tres', '4': 'cuatro', '5': 'cinco', '6': 'seis', '7': 'siete',
+                  '8': 'ocho', '9': 'nueve', '10': 'diez'}}
+
+
+def palabras_de(texto, idioma):
+    """Las palabras de `texto` en minúsculas, sin signos, con los números escritos (Whisper escribe a veces «3» y a
+    veces «drei»)."""
+    import re
+    numeros = NUMEROS.get(idioma, {})
+    return [numeros.get(p, p) for p in re.findall(r"[\w']+", (texto or '').lower())]
+
+
+def cobertura(esperado, oido, idioma):
+    """Qué parte de las palabras de `esperado` está en `oido` (en cualquier orden) y si está la última."""
+    e, o = palabras_de(esperado, idioma), set(palabras_de(oido, idioma))
+    if not e:
+        return 1.0, True
+    return round(sum(1 for p in e if p in o) / len(e), 2), e[-1] in o
+
+
+def unir(tramos):
+    """Une los tramos [(a, b, en)] de la voz que se pisan (la misma voz alargada dos veces) si suenan con el mismo
+    desplazamiento; si no, los deja como están."""
+    out = []
+    for a, b, en in sorted(tramos):
+        if out and a <= out[-1][1] and abs((en - a) - (out[-1][2] - out[-1][0])) < 0.05:
+            out[-1] = (out[-1][0], max(out[-1][1], b), out[-1][2])
+        else:
+            out.append((a, b, en))
+    return out
 
 
 def encima(video, voz, salida, tramos, destino):
     """La voz doblada (`voz`, en el tiempo de la referencia) puesta SOBRE el audio del vídeo montado (la canción elegida) solo
     en `tramos` [(desde, hasta, en)]: la voz de [desde, hasta] suena a partir del segundo `en` del vídeo (vídeo 166: con la
-    canción «navideña2», solo la cuenta atrás en alemán; ninguna otra voz). La canción baja BAJADA_CANCION_DB bajo esa voz y
+    canción «navideña2», solo la cuenta atrás en alemán; ninguna otra voz). Cada tramo se alarga hasta donde de verdad
+    acaba la voz (nunca se corta a mitad de palabra: montaje 242, «3, 2, 1. Mal sie…») y la comprobación exige oír el texto
+    ENTERO de esa voz (Whisper sobre la voz sola contra Whisper sobre el vídeo: MIN_COBERTURA y la última palabra). La canción baja BAJADA_CANCION_DB bajo esa voz y
     fuera de los tramos queda igual. Comprueba en el resultado: Whisper oye el idioma `destino` en cada tramo (al menos
     MIN_PALABRAS_OIDAS palabras), fuera de los tramos el audio es el de antes (la canción, sin ninguna voz añadida) y el
     pico no pasa de −1 dBFS. `ok` es si se pudo hacer; `bien`, si además todo eso se cumple."""
@@ -790,13 +833,22 @@ def encima(video, voz, salida, tramos, destino):
     zona = np.zeros(n, np.float32)
     f = max(1, int(FUNDIDO_MEZCLA_S * RATE))
     colocados = []
+    w = whisper()
+    # Cada tramo, hasta donde de verdad suena la voz doblada (nunca a mitad de palabra o de frase), y unidos si se pisan.
+    alargados = []
     for desde, hasta, en in tramos:
+        a2, b2 = ampliar(v, desde, hasta, hueco=HUECO_VOZ_S, maximo=MAX_ALARGAR_S)
+        a2, b2 = min(a2, desde), max(b2, hasta)
+        alargados.append((a2, b2, en - (desde - a2)))
+    for desde, hasta, en in unir(alargados):
         a = max(0, int((desde - ANTES_S) * RATE))
         b = min(len(v), int((hasta + DESPUES_S) * RATE))
         t = int((en - (desde - a / RATE)) * RATE)
         if b <= a or t >= n:
             colocados.append(dict(desde=desde, hasta=hasta, en=en, colocado=False))
             continue
+        # El texto ENTERO de esa voz (Whisper sobre la voz sola): lo que después tiene que oírse en el vídeo montado.
+        esperado = ' '.join(fr['texto'] for fr in frases(w, v[a:b], vad=False)).strip() if w is not None else ''
         trozo = v[a:b].copy()
         if t < 0:
             trozo, t = trozo[-t:], 0
@@ -807,7 +859,7 @@ def encima(video, voz, salida, tramos, destino):
             trozo[-k:] *= np.linspace(1, 0, k)[:, None]
         pista[t:t + len(trozo)] += trozo
         zona[t:t + len(trozo)] = 1
-        colocados.append(dict(desde=desde, hasta=hasta, en=round(en, 3), colocado=True,
+        colocados.append(dict(desde=round(desde, 2), hasta=round(hasta, 2), en=round(en, 3), colocado=True, esperado=esperado[:200],
                               oir=(round(t / RATE, 2), round((t + len(trozo)) / RATE, 2))))
     if not zona.any():
         raise Fallo('Ningún tramo de voz cae dentro del vídeo montado')
@@ -831,7 +883,6 @@ def encima(video, voz, salida, tramos, destino):
     fuera = ~tocado[:k]
     igual = float(np.corrcoef(final[:k][fuera].ravel(), x[:k][fuera].ravel())[0, 1]) if fuera.sum() > RATE // 10 else 1.0
     pico = round(float(np.abs(final[:k][tocado[:k]]).max()), 3)
-    w = whisper()
     oido = []
     for c in colocados:
         if not c.get('colocado'):
@@ -845,12 +896,15 @@ def encima(video, voz, salida, tramos, destino):
         texto = ' '.join(fr['texto'] for fr in frs).strip()
         idiomas = sorted({fr['idioma'] for fr in frs if fr.get('idioma')})
         palabras = len([p for p in texto.split() if any(ch.isalpha() or ch.isdigit() for ch in p)])
-        c.update(oido=texto[:200], idiomas=idiomas, se_oye=bool(w is not None and destino in idiomas and palabras >= MIN_PALABRAS_OIDAS))
+        parte, ultima = cobertura(c.get('esperado', ''), texto, destino)
+        entera = bool(c.get('esperado')) and parte >= MIN_COBERTURA and ultima
+        c.update(oido=texto[:200], idiomas=idiomas, cobertura=parte, ultima_palabra=ultima,
+                 se_oye=bool(w is not None and destino in idiomas and palabras >= MIN_PALABRAS_OIDAS and entera))
         oido.append(c)
     problemas = []
     if w is None:
         problemas.append('falta Whisper para comprobar que se oye la voz')
-    problemas += [f"no se oye la voz en {destino} en {c['oir'][0]}–{c['oir'][1]} s (Whisper: «{c['oido'] or 'nada'}»)" for c in oido if not c['se_oye']]
+    problemas += [f"no se oye entera la voz en {destino} en {c['oir'][0]}–{c['oir'][1]} s (tenía que decir «{c.get('esperado') or '?'}»; Whisper: «{c['oido'] or 'nada'}»)" for c in oido if not c['se_oye']]
     problemas += [f"tramo {c['desde']}–{c['hasta']} s fuera del vídeo" for c in colocados if not c.get('colocado')]
     if igual < 0.99:
         problemas.append(f'fuera de la voz el audio cambió (correlación {igual:.3f})')
