@@ -21,7 +21,7 @@ import { HttpError } from "@/server/http";
 import { readAvatarImage } from "@/server/avatars";
 import { readProductPhoto } from "@/server/photos";
 import { christmasTvSeen, correctionsPrompt, OWNER_CORRECTION_PREFIX, ownerCorrections, readPinterestImage, readyPinterestRefs, requirePinterestRefs, ownerEnvironmentParagraph } from "@/server/videos/pinterest";
-import { resolveClipModel, SEEDANCE, sourceProblem, wanDurationSeconds, type ClipModel } from "@/lib/clip-models";
+import { resolveClipModel, SEEDANCE, sourceProblem, wanDurationSeconds, type ClipModel, replicaLimitMs } from "@/lib/clip-models";
 import { getProductFor } from "@/server/products";
 import { listReferences } from "@/server/videos/referencias";
 import { fileSlug } from "@/server/videos/filename";
@@ -174,10 +174,13 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   if (analysis.staleReason === "reference") throw new HttpError(409, REFERENCE_CHANGED);
   if (analysis.staleReason === "brief") throw new HttpError(409, BRIEF_CHANGED);
   const snapshot = videoSnapshot(video, CLIP_SNAPSHOT);
-  const limit = (analysis.result as { replicarHastaS?: number | null } | null)?.replicarHastaS;
+  const asked = (analysis.result as { replicarHastaS?: number | null } | null)?.replicarHastaS;
+  if (asked != null && (!Number.isFinite(asked) || asked <= 0 || asked * 1000 > video.segmentDurationMs!)) throw new HttpError(409, "Repite el desglose: límite de réplica inválido.");
+  // Con su modelo (Genjutsu), una réplica más corta que el mínimo se alarga (`replicaLimitMs`): nunca cambia el modelo.
+  const limitMs = asked != null ? replicaLimitMs(asked, video) : null;
+  const limit = limitMs != null ? limitMs / 1000 : null;
   if (limit != null) {
-    if (!Number.isFinite(limit) || limit <= 0 || limit * 1000 > video.segmentDurationMs!) throw new HttpError(409, "Repite el desglose: límite de réplica inválido.");
-    video = { ...video, segmentDurationMs: Math.round(limit * 1000) };
+    video = { ...video, segmentDurationMs: limitMs! };
   }
   const approvedJobId = await approvedFrameJobId(video);
   if (!approvedJobId) throw new HttpError(409, NO_FRAME);

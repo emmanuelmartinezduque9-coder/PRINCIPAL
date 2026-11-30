@@ -1,3 +1,4 @@
+import { replicaLimitMs } from "@/lib/clip-models";
 import { allowsLibraryBody, type CardPlan } from "@/server/videos/card-plan";
 import { requireBatchRunning, ownerRedoPending } from "@/server/videos/batch-pause";
 import { and, desc, eq, inArray, max, sql } from "drizzle-orm";
@@ -205,8 +206,8 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   // El plan vigente (el del desglose; si el desglose es anterior al plan, calculado una vez y guardado).
   const { currentCardPlan } = await import("@/server/videos/card-plan-current");
   const cardPlan = (await currentCardPlan(video))?.plan;
-  const proposedLimit = replicaAnalysis?.replicarHastaS;
-  const replicaLimit = proposedLimit != null && Number.isFinite(proposedLimit) && proposedLimit > 0 ? proposedLimit : null;
+  const limitMs = replicaLimitMs(replicaAnalysis?.replicarHastaS, video);
+  const replicaLimit = limitMs != null ? limitMs / 1000 : null;
   if (replicaLimit != null && Number.isFinite(replicaLimit) && replicaLimit > 0) {
     video = { ...video, editOverride: { pendiente: null, rotulos: null, cambios: [], ...video.editOverride, ganchoHastaS: replicaLimit } };
   }
