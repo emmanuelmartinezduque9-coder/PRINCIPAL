@@ -11,6 +11,7 @@ import type { Analysis } from "@/server/videos/analysis";
 import { bodiesOfVideo, productBodyIds } from "@/server/videos/bodies";
 import { ensurePersonalizedSong } from "@/server/videos/canciones";
 import { dubDialogueOf } from "@/server/videos/doblaje";
+import { variantName } from "@/server/variants";
 import { localizeText, marketOf } from "@/server/videos/localization";
 import { getObjectStore } from "@/lib/object-store";
 import { downloadableClip, servableClipUrl } from "@/server/videos/clip";
@@ -61,7 +62,8 @@ export interface EditSpec {
   title: string;
   kind: string;
   /** `countries`: dónde se vende (el lugar de los rótulos sin ciudad en la tarjeta, regla 6c); falta en fichas viejas. */
-  product: { name: string; language: string; countries?: string[]; kind?: "fisico" | "cancion" };
+  /** `description`: qué es el producto (resumen, variante elegida y su emoji) para adaptar los emojis de los rótulos. */
+  product: { name: string; language: string; countries?: string[]; kind?: "fisico" | "cancion"; description?: string };
   /** Letra original de la canción elegida, con tiempos absolutos desde el segundo 0. */
   lyrics?: { sections: string[]; words: Array<{ word: string; startMs: number; endMs: number }> };
   /**
@@ -277,13 +279,14 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   if (video.kind === "desde_cero" && !song) throw new HttpError(409, NO_SONG_FROM_SCRATCH);
   const original = personalized || video.kind === "desde_cero" ? null : await referenceAudioSource(video);
   const editReference = await effectiveEditReferenceUrl(video);
+  const variant = video.variantId ? await variantName(video.variantId) : null;
   return {
     version: 2,
     ...(cardPlan ? { cardPlan } : {}),
     videoId: video.id,
     title: video.title,
     kind: video.kind,
-    product: { name: product.name, language: product.language, countries: product.countries, kind: product.kind },
+    product: { name: product.name, language: product.language, countries: product.countries, kind: product.kind, description: productDescription(product, variant) },
     clips,
     // Con tomas generadas, el tramo replicado entra entero y exacto (el clip ya viene recortado a él).
     ...(generated ? { hookExact: true } : {}),
@@ -311,6 +314,11 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     dubForced: false,
     ...(video.kind === "desde_cero" ? { musicOnly: true } : {}),
   };
+}
+
+/** Qué es el producto, para los rótulos: su resumen, la variante elegida y su emoji (vídeo 172: 🖤 en una máquina rosa). */
+export function productDescription(product: { summary: string; emoji?: string | null }, variant: string | null): string {
+  return [product.summary.trim(), variant ? `variante elegida: ${variant}` : "", product.emoji ? `su emoji: ${product.emoji}` : ""].filter(Boolean).join("; ");
 }
 
 /** La ficha de montaje de un vídeo tal como está ahora (tras un cambio de música o doblaje en pleno montaje). */

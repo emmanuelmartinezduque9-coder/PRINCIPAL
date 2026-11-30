@@ -664,7 +664,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           scene: fromScratch?.scene ?? (sceneText || null),
           song: spec.song?.title ?? null,
           file: referenceFile,
-          product: { id: owner?.productId ?? 0, name: spec.product.name, language: spec.product.language },
+          product: { id: owner?.productId ?? 0, name: spec.product.name, language: spec.product.language, description: spec.product.description },
           userId: owner?.userId ?? run.requestedBy,
           dir,
           store,

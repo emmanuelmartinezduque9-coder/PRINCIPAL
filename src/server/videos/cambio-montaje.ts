@@ -102,6 +102,7 @@ export const EDIT_CHANGE_INSTRUCTIONS = `Eres el editor del montaje de un anunci
 - separacion_fuerte: true si el cambio dice que la música o la canción suena distorsionada, que no se separa bien la música del diálogo o que debajo del doblaje se oye la voz original; entonces se rehace la mezcla del doblaje con el separador fuerte (otra pasada sobre la música y sin saturar). Si no, false. Solo vale si el diálogo se dobla.
 - no_aplicable: si el cambio pide algo que NO puedes hacer con estos campos (rótulos, textos, música, doblar sí/no, voz del doblaje) —p. ej. cambiar la imagen, el clip, los cortes o la voz de un vídeo que no se dobla—, explícalo en una frase en español; si todo se puede aplicar, null. Nunca des por hecho algo que no está en estos campos.
 - resumen: una frase en español con lo que has cambiado DE VERDAD en estos campos; nada que no hayas cambiado (si no cambias nada, dilo).
+- Emojis de los rótulos que añades o cambias (una sola regla, orden de Emmanuel, 30/11/2026): si el cambio nombra un emoji concreto, ese; si no, cada emoji se queda si encaja con nuestro producto (te lo describo en la ficha) y con el mensaje, y si no encaja (alude a otro producto, otro color u otro tema: 🖤 en un producto rosa) se cambia por uno del producto o de su nicho. Los de emoción (😱 😍 😭) casi siempre encajan; una bandera de otro país pasa a la del país del anuncio. La descripción del producto (que_es) es solo para elegir emojis: no cambies palabras por ella. Esta regla vale también para los emojis que ya están en la ficha copiados de la referencia: si uno no encaja con nuestro producto (🖤 en una máquina rosa), cámbialo aunque el cambio no lo pida; los que pidió quien revisa (en este cambio o en los anteriores) no se tocan.
 - Si te paso cambios que ya pidió antes, ya están en la ficha: se conservan TODOS tal cual (un cambio ya hecho no se pierde al pedir el siguiente). Solo si el cambio nuevo contradice uno anterior, manda el nuevo.
 Responde solo con el JSON pedido.`;
 
@@ -111,7 +112,7 @@ export interface EditChangeInput {
   /** Quien pidió el cambio (su tope de gasto; el dueño va al Mac). */
   userId: number;
   productId: number;
-  product: { name: string; language: string };
+  product: { name: string; language: string; description?: string };
   instruction: string;
   cues: ReferenceCue[];
   texts: { main: string; cta: string };
@@ -149,6 +150,7 @@ export async function applyEditChange(input: EditChangeInput): Promise<EditChang
   const songs = (await listSongs()).slice(0, 80);
   const ficha = {
     producto: input.product.name,
+    ...(input.product.description ? { que_es: input.product.description } : {}),
     idioma: input.product.language,
     rotulos: input.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, ...("plano" in c && c.plano != null ? { plano: c.plano } : {}) })),
     ...(input.map ? { tiempos_de_los_rotulos: input.cuesInOutput ? "vídeo montado" : "tiempos de la referencia (pásalos al vídeo montado)" } : {}),

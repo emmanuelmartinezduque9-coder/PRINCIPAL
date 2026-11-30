@@ -1,3 +1,4 @@
+import { productDescription } from "@/server/videos/edits";
 import { describe, expect, it } from "vitest";
 import { shopOfLocalization } from "@/server/videos/localization";
 import { REFERENCE_EDIT_INSTRUCTIONS } from "@/server/videos/edicion-referencia";
@@ -36,5 +37,14 @@ describe("rótulos con la lógica de nuestro vídeo", () => {
   it("los emojis se adaptan al producto, la escena y la temporada", () => {
     expect(REFERENCE_EDIT_INSTRUCTIONS).toContain("🎯 de Target en un anuncio de Aldi");
     expect(REFERENCE_EDIT_INSTRUCTIONS).toContain("pasan a emojis de Navidad");
+  });
+  it("una sola regla de emojis: se copian si encajan con nuestro producto y si no se cambian, también en el CTA (vídeo 172)", () => {
+    expect(REFERENCE_EDIT_INSTRUCTIONS).toContain("REGLA DE EMOJIS (una sola");
+    expect(REFERENCE_EDIT_INSTRUCTIONS).toContain("🖤 o ⚫ en un producto rosa → 🩷 o el emoji del producto");
+    expect(REFERENCE_EDIT_INSTRUCTIONS).toContain("{DESCRIPCION}");
+    expect(REFERENCE_EDIT_INSTRUCTIONS).toContain("sus emojis según la REGLA DE EMOJIS");
+    expect(REFERENCE_EDIT_INSTRUCTIONS).not.toContain("con los emojis y saltos de línea del original tal cual");
+    expect(productDescription({ summary: "mini maquina de helados rosa", emoji: "🍦" }, "Rosa")).toBe("mini maquina de helados rosa; variante elegida: Rosa; su emoji: 🍦");
+    expect(EDIT_CHANGE_INSTRUCTIONS).toContain("🖤 en una máquina rosa), cámbialo aunque el cambio no lo pida");
   });
 });
