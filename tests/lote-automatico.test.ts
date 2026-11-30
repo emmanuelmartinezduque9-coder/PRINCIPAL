@@ -825,4 +825,49 @@ describe("lote 20, vídeo 167: con la imagen aprobada, el clip lleva las persona
     expect(after.autoStop).not.toBe("Ningún avatar encaja: elige uno antes de generar.");
     expect((await getPool().query("select count(*)::int as n from video_analyses where video_id = $1", [video.id])).rows[0].n).toBeGreaterThan(before);
   });
+
+  it("si el desglose se rehace después de aprobar y reparte otros avatares, el clip lleva los de la imagen aprobada", async () => {
+    const { video, ids } = await approvedWithCast(true);
+    // Un desglose nuevo (posterior a la imagen) con el reparto al revés.
+    const swapped = [...ids].reverse();
+    const { rows: [last] } = await getPool().query("select id from video_analyses where video_id = $1 and status = 'done' order by version desc limit 1", [video.id]);
+    const client = await getPool().connect();
+    try {
+      await client.query("create temp table nuevo as select * from video_analyses where id = $1", [last.id]);
+      await client.query(
+        `update nuevo set id = nextval(pg_get_serial_sequence('video_analyses', 'id')), version = version + 1, auto_avatar_id = $1,
+           result = result || jsonb_build_object('autoAvatars', (select jsonb_agg(jsonb_build_object('personId', p->>'personId', 'avatarId', ($2::int[])[ord::int]))
+             from jsonb_array_elements(result->'autoAvatars') with ordinality as t(p, ord))),
+           created_at = now() + interval '1 minute', updated_at = now() + interval '1 minute'`,
+        [swapped[0], swapped],
+      );
+      await client.query("insert into video_analyses select * from nuevo");
+      await client.query("drop table nuevo");
+    } finally {
+      client.release();
+    }
+    const manifest = clipManifest(video, await manifestRefsFor(ana, video));
+    expect(manifest.filter((item) => item.source.kind === "avatar").map((item) => (item.source as { avatarId: number }).avatarId)).toEqual(ids);
+  });
+
+  it("una indicación nueva en el encargo (p. ej. tras un bloqueo del filtro) no saca el vídeo: se espera al desglose nuevo (vídeo 171)", async () => {
+    const { batchId, video } = await approvedWithCast(true);
+    const answer = { key: "sys:imagen-bloqueada-1", question: "Higgsfield bloqueó el clip", answer: "Sin cuadros con personas.", inBrief: true };
+    await getPool().query("update videos set owner_answers = owner_answers || $2::jsonb where id = $1", [video.id, JSON.stringify([answer])]);
+    const before = (await getPool().query("select count(*)::int as n from video_analyses where video_id = $1", [video.id])).rows[0].n;
+    await advanceBatch(batchId, deps);
+    const after = await getVideoFor(ana, video.id);
+    expect(after.autoSkipped).toBe(false);
+    expect(after.autoStop).not.toBe("Las indicaciones del vídeo cambiaron; repite el desglose.");
+    expect((await getPool().query("select count(*)::int as n from video_analyses where video_id = $1", [video.id])).rows[0].n).toBeGreaterThan(before);
+  });
+
+  it("volver a incluir un vídeo con un lote ya «listo» lo devuelve al paso que le falta (vídeo 171, lote 21)", async () => {
+    const { batchId, video } = await approvedWithCast(true);
+    await getPool().query("update batches set status = 'listo' where id = $1", [batchId]);
+    await getPool().query("update videos set auto_skipped = true where id = $1", [video.id]);
+    await includeBatchVideo(ana, batchId, video.id);
+    expect((await getVideoFor(ana, video.id)).autoSkipped).toBe(false);
+    expect((await getBatchFor(ana, batchId)).status).toBe("clips");
+  });
 });

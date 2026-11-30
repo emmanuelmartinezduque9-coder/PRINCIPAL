@@ -1,6 +1,6 @@
 import { captureVideoSignals } from "@/server/videos/aprendizaje/senales";
 import { isClipModelChoice, resolveClipModel, SEEDANCE, sourceProblem, type ClipModel, type ClipModelChoice } from "@/lib/clip-models";
-import { and, asc, count, desc, eq, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, sql, lte } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { linkStateOf, type LinkState } from "@/server/agent-tasks";
 import type { AuthUser } from "@/server/auth";
@@ -656,6 +656,29 @@ function usableCast(analysis: { staleReason: "reference" | "brief" | null }, vid
   return analysis.staleReason === null || (analysis.staleReason === "brief" && video.approvedFrameResultId !== null);
 }
 
+/**
+ * El desglose del que salen el avatar y las personas de los manifiestos. Con la imagen ya aprobada, el último desglose
+ * hecho ANTES de pedir esa imagen y con la misma referencia: la imagen se hizo con ese reparto y el clip tiene que
+ * llevar las mismas caras, aunque después se haya rehecho el desglose (lote 20, vídeo 167: el desglose nuevo podía
+ * repartir otros avatares y el clip habría salido con otras caras). Sin imagen aprobada, el último desglose si vale.
+ */
+async function castSource(video: Video): Promise<{ autoAvatarId: number | null; result: unknown } | null> {
+  if (video.approvedFrameResultId !== null) {
+    const [approved] = await getDb().select({ intentAt: schema.generations.intentAt }).from(schema.generationResults)
+      .innerJoin(schema.generations, eq(schema.generations.id, schema.generationResults.generationId))
+      .where(and(eq(schema.generationResults.id, video.approvedFrameResultId), eq(schema.generations.videoId, video.id)));
+    if (approved) {
+      const [source] = await getDb().select({ autoAvatarId: schema.videoAnalyses.autoAvatarId, result: schema.videoAnalyses.result, referenceMediaId: schema.videoAnalyses.referenceMediaId })
+        .from(schema.videoAnalyses)
+        .where(and(eq(schema.videoAnalyses.videoId, video.id), eq(schema.videoAnalyses.status, "done"), lte(schema.videoAnalyses.createdAt, approved.intentAt)))
+        .orderBy(desc(schema.videoAnalyses.version)).limit(1);
+      if (source && source.referenceMediaId === video.referenceMediaId) return source;
+    }
+  }
+  const done = await latestDoneAnalysis(video);
+  return done && usableCast(done, video) ? done : null;
+}
+
 export async function manifestRefsFor(user: AuthUser, video: Video, options: { forAnalysis?: boolean } = {}): Promise<ManifestRefs> {
   const product = await getProductFor(user, video.productId);
   const allPhotos = await listProductPhotos(user, video.productId);
@@ -671,17 +694,15 @@ export async function manifestRefsFor(user: AuthUser, video: Video, options: { f
       if (!(error instanceof HttpError && error.status === 404)) throw error;
     }
   }
+  // El reparto (avatar y personas): con la imagen aprobada, el del desglose que hizo esa imagen; si no, el del último.
+  const castAnalysis = options.forAnalysis ? null : await castSource(video);
   let avatar: ManifestRefs["avatar"] = null;
   if (video.avatarMode === "biblioteca" && video.avatarLibraryId !== null) avatar = { kind: "library", avatarId: video.avatarLibraryId };
   if (video.avatarMode === "automatico") {
     avatar = { kind: "pending" };
-    if (!options.forAnalysis) {
-      const done = await latestDoneAnalysis(video);
-      if (done && usableCast(done, video) && done.autoAvatarId !== null) avatar = { kind: "library", avatarId: done.autoAvatarId };
-    }
+    if (castAnalysis && castAnalysis.autoAvatarId !== null) avatar = { kind: "library", avatarId: castAnalysis.autoAvatarId };
   }
-  const castAnalysis = options.forAnalysis ? null : await latestDoneAnalysis(video);
-  const cast = castAnalysis && usableCast(castAnalysis, video) ? castAnalysis.result as { people?: import("@/lib/video-people").ReferencePerson[]; autoAvatars?: import("@/lib/video-people").AutoPersonAvatar[] } : null;
+  const cast = castAnalysis ? castAnalysis.result as { people?: import("@/lib/video-people").ReferencePerson[]; autoAvatars?: import("@/lib/video-people").AutoPersonAvatar[] } : null;
   let importedOpening = false;
   let approvedVariantId: number | null = null;
   if (video.approvedFrameResultId !== null) {
