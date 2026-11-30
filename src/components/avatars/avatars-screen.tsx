@@ -18,6 +18,7 @@ import { AVATAR_GROUPS, normalizeTag, type AvatarGroup } from "@/lib/avatar-grou
 import { cn } from "@/lib/utils";
 import type { AuthUser } from "@/server/auth";
 import { ImportAvatars } from "./import-avatars";
+import { UploadPhotos } from "./upload-photos";
 import { avatarImageUrl, AVATARS_KEY, GROUP_LABELS, type AvatarJson } from "./labels";
 
 export function useAvatars() {
@@ -32,7 +33,7 @@ function EditAvatar({ avatar, onClose }: { avatar: AvatarJson; onClose: () => vo
   const client = useQueryClient();
   const [group, setGroup] = useState<AvatarGroup>(avatar.group);
   const [age, setAge] = useState(avatar.ageYears === null ? "" : String(avatar.ageYears));
-  const [tags, setTags] = useState(avatar.tags.join(", "));
+  const [tags, setTags] = useState(visibleTags(avatar.tags).join(", "));
   const [description, setDescription] = useState(avatar.description ?? "");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -68,7 +69,7 @@ function EditAvatar({ avatar, onClose }: { avatar: AvatarJson; onClose: () => vo
           onSubmit={(event) => {
             event.preventDefault();
             if (ageBad) return;
-            void save({ group, ageYears: ageValue, tags: tags.split(",").map(normalizeTag).filter(Boolean), description });
+            void save({ group, ageYears: ageValue, tags: [...tags.split(",").map(normalizeTag).filter(Boolean), ...avatar.tags.filter((tag) => !visibleTags([tag]).length)], description });
           }}
         >
           {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -161,9 +162,9 @@ function AvatarCard({ avatar, onOpen }: { avatar: AvatarJson; onOpen: (() => voi
       </span>
       <span className="flex min-w-0 flex-col gap-1 pt-2 text-left">
         <span className="truncate text-sm font-medium">{avatar.name}</span>
-        {avatar.tags.length > 0 ? (
+        {visibleTags(avatar.tags).length > 0 ? (
           <span className="flex flex-wrap gap-1">
-            {avatar.tags.map((tag) => (
+            {visibleTags(avatar.tags).map((tag) => (
               <Badge key={tag} variant="secondary">
                 {tag}
               </Badge>
@@ -214,7 +215,7 @@ export function AvatarsScreen() {
 
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader title="Avatares" actions={owner ? <ImportAvatars /> : null} />
+      <PageHeader title="Avatares" actions={owner ? <div className="flex flex-wrap gap-2"><UploadPhotos /><ImportAvatars /></div> : null} />
 
       {avatars.isLoading ? (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6" aria-label="Cargando los avatares">
@@ -293,4 +294,9 @@ export function AvatarsScreen() {
       {editingAvatar ? <EditAvatar key={editingAvatar.id} avatar={editingAvatar} onClose={() => setEditing(null)} /> : null}
     </div>
   );
+}
+
+/** Las etiquetas internas de la comprobación de rasgos («visible_v1_…») no se enseñan: solo las que escribió él. */
+export function visibleTags(tags: string[]): string[] {
+  return tags.filter((tag) => !tag.startsWith("visible_v1_"));
 }
