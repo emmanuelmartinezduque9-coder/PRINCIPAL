@@ -31,6 +31,7 @@ import {
   resumeBatch,
   sendBatch,
   stageOf,
+  MAX_BLOCKED_RETRIES,
 } from "@/server/videos/lote";
 import { getVideoFor, manifestRefsFor, type Video } from "@/server/videos/videos";
 import { clipManifest } from "@/server/videos/manifest";
@@ -577,31 +578,47 @@ describe("presupuesto y dinero", () => {
 });
 
 describe("clip bloqueado por el filtro de Higgsfield", () => {
-  it("no pausa: rehace la imagen inicial sin cuadros ni pósteres con personas (rechaza la aprobada, rehace el desglose) y el bloqueo no cuenta como gastado", async () => {
+  const blockClip = async (id: number) => {
+    await submitGeneration(id, deps);
+    const { rows } = await getPool().query("select job_ids as \"jobIds\" from generations where id = $1", [id]);
+    for (const jobId of rows[0].jobIds) fake.state.jobs[jobId] = { jobId, status: "failed", failure: "ip_detected", error: null, urls: [] };
+    await finalizeGeneration(id, deps);
+  };
+
+  it("no pausa ni espera al dueño: repite el clip con el prompt reescrito y la MISMA imagen aprobada; solo al final rehace la imagen (orden de Emmanuel, 30/11/2026)", async () => {
     const { batchId, videos } = await sentAndConfirmed(1);
     await getPool().query("update batches set budget_credits = 1000 where id = $1", [batchId]);
     await cycle(batchId, 1);
-    await approveFrame(ana, videos[0].id, await firstCandidate(videos[0].id));
+    const approved = await firstCandidate(videos[0].id);
+    await approveFrame(ana, videos[0].id, approved);
     await advanceBatch(batchId, deps);
-    const clip = (await generations()).find((g) => g.kind === "clip")!;
-    await submitGeneration(clip.id, deps);
-    const { rows } = await getPool().query("select job_ids as \"jobIds\" from generations where id = $1", [clip.id]);
-    for (const jobId of rows[0].jobIds) fake.state.jobs[jobId] = { jobId, status: "failed", failure: "ip_detected", error: null, urls: [] };
-    await finalizeGeneration(clip.id, deps);
-    expect((await getPool().query("select credits_spent as c from generations where id = $1", [clip.id])).rows[0].c).toBe(0);
+    const clips = async () => (await generations()).filter((g) => g.kind === "clip");
+    await blockClip((await clips())[0].id);
+    expect((await getPool().query("select credits_spent as c from generations where id = $1", [(await clips())[0].id])).rows[0].c).toBe(0);
 
+    // Bloqueos 1 y 2: la imagen sigue aprobada, el desglose se rehace con la indicación y el clip sale solo.
+    for (let n = 1; n <= MAX_BLOCKED_RETRIES; n++) {
+      await advanceBatch(batchId, deps);
+      expect((await getBatchFor(ana, batchId)).status).not.toBe("pausado");
+      const video = await getVideoFor(ana, videos[0].id);
+      expect(video.approvedFrameResultId).toBe(approved);
+      expect(video.ownerAnswers.some((a) => a.key.startsWith("sys:imagen-bloqueada-"))).toBe(false);
+      expect(video.ownerAnswers.find((a) => a.key === `sys:bloqueo-${n}`)?.inBrief).toBe(true);
+      expect(video.clipModel).toBe("seedance_2_5");
+      await runQueuedAnalyses();
+      await advanceBatch(batchId, deps);
+      expect((await clips()).length).toBe(n + 1);
+      expect((await clips()).at(-1)!.status).toBe("intent");
+      await blockClip((await clips()).at(-1)!.id);
+    }
+
+    // Tercer bloqueo: último recurso, la imagen se rehace (vuelve a la revisión del dueño).
     await advanceBatch(batchId, deps);
-    expect((await getBatchFor(ana, batchId)).status).not.toBe("pausado");
     const video = await getVideoFor(ana, videos[0].id);
-    // La imagen deja de estar aprobada (el motivo queda en su ronda) y el desglose se rehace con la indicación.
     expect(video.approvedFrameResultId).toBeNull();
     expect(video.ownerAnswers.find((a) => a.key.startsWith("sys:imagen-bloqueada-"))?.inBrief).toBe(true);
-    expect((await getPool().query("select status from video_analyses where video_id = $1 order by id desc limit 1", [videos[0].id])).rows[0].status).toBe("queued");
-    // El modelo no se cambia.
-    expect(video.clipModel).toBe("seedance_2_5");
     await runQueuedAnalyses();
     await advanceBatch(batchId, deps);
-    // Sale una imagen nueva (para la revisión del dueño); el clip espera a que la apruebe.
     expect((await generations()).filter((g) => g.kind === "frame").map((g) => g.status)).toEqual(["done", "intent"]);
   });
 });
