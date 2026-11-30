@@ -57,3 +57,45 @@ mal. Orden:
   pone al día. La fila muestra «montando con el diálogo doblado» mientras tanto.
 - Si se cambia mientras un montaje ya se está ejecutando, ese montaje termina y, al ver que la «Traducción» ya no es
   la que usó, pone otro en cola solo (`remountIfTranslationChanged` en `montaje-nube.ts`).
+
+## La voz del doblaje es la del hablante; «¿Qué quieres cambiar?» puede rehacerla (30/11/2026, vídeo 165)
+
+**Caso.** EisWerk, vídeo 165 (lote 18): una mujer grita de alegría («Oh my god, this is perfect for me! I got it!») y el
+doblaje sonaba a hombre susurrando. Emmanuel lo pidió en «¿Qué quieres cambiar?» y el montaje salió igual: el cambio
+solo podía tocar rótulos, textos, canción y doblar sí/no; Claude puso «doblar: sí» (ya lo era), se reutilizó el mismo
+doblaje y el resumen dijo que se había regenerado la voz.
+
+**Causa medida** (archivos reales, pYIN en el contenedor):
+- BandIt dejó la voz de la mujer entera en la música (pista de voz a −77 dB); `rescatar` la pasa a la voz con UVR MDX.
+- Lo que se envió a ElevenLabs (`dialogue-only.mp4`) era su voz, limpia: tono medio 275 Hz, 67 % con tono.
+- Lo que devolvió ElevenLabs: 0 % con tono (pYIN no encuentra vibración vocal): voz susurrada, sin género claro. Su
+  doblaje clona la voz a partir de 3 s gritados y sacados de la música; la API no deja elegir la voz de cada hablante
+  (solo `disable_voice_cloning`, que coge una «parecida» de la biblioteca y gasta huecos de voces de la cuenta).
+
+**Arreglo** (`src/server/videos/voz-doblaje.ts`, `montador/doblar.py voces|colocar`):
+1. Tras cada doblaje se mide el tono de cada frase en la referencia y en el doblaje. Si cambia el género (≥ 165 Hz
+   mujer, < 145 Hz hombre) o sale susurrado (< 25 % con tono) y la referencia no, esa frase se rehace.
+2. También se rehace si quien revisa pidió otra voz: el cambio de montaje tiene ahora `voz` (por hablante: género,
+   energía «alta/normal/calma» y notas), que se guarda en `edit_override.voz` y se acumula (por hablante, la última
+   manda). Un doblaje hecho con otras indicaciones no se reutiliza tal cual (`vozIndicaciones` en el doblaje).
+3. Rehacer = Claude traduce la frase para decirla (natural, misma duración, con la puntuación de la emoción) y ElevenLabs
+   texto a voz la dice con una voz del género pedido o el de la referencia (mujer con energía alta: Jessica; normal o
+   calma: Sarah; hombre: Liam o Adam), con menos estabilidad y más estilo cuanta más energía. `colocar` la pone en su
+   ventana, al volumen de la voz que sustituye, acelerada si no cabe (≤ 1,35×). Se vuelve a medir y, si sigue sin
+   cuadrar, se dice en las notas.
+4. Coste: ~1 crédito de ElevenLabs por carácter (la frase del 165: 51), frente a ~3.000 créditos por minuto de un
+   doblaje nuevo. Sin Higgsfield.
+
+**Honestidad.** El cambio de montaje devuelve `no_aplicable`: lo que se pidió y no se puede hacer con lo que hay se dice
+en una frase («— No se pudo aplicar: …») y el resumen solo cuenta lo que se cambió de verdad. «Doblar: sí» cuando ya se
+dobla no rehace nada. Pedir otra voz en un vídeo que no se dobla se dice, no se guarda como hecho.
+
+**Pasada real del 165** (solo ElevenLabs, 51 créditos; archivos en la carpeta de notas `voz-165/`):
+
+| Voz (0–4,25 s) | Tono medio | Con tono | Volumen | Género estimado |
+|---|---|---|---|---|
+| Referencia (mujer, separada) | 274 Hz | 67 % | −19,3 dB | mujer |
+| Doblaje anterior de ElevenLabs | — | 0 % | −16,1 dB | sin tono (susurro) |
+| Voz nueva (texto a voz) | 220 Hz | 52 % | −16,6 dB | mujer |
+
+Whisper oye en el montaje nuevo: «Oh mein Gott, das ist perfekt für mich. Ich nehm's.»

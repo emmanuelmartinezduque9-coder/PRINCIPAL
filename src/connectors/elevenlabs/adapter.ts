@@ -1,4 +1,23 @@
-import { ElevenLabsUnknownOutcomeError, type ElevenLabsPort } from "./port";
+import { ElevenLabsUnknownOutcomeError, type ElevenLabsPort, type SpeechEnergy, type SpeechRequest } from "./port";
+
+/** Voces de la biblioteca de ElevenLabs por género y energía (las de siempre sin energía: Rachel y Adam). */
+export const SPEECH_VOICES = {
+  mujer: { siempre: "21m00Tcm4TlvDq8ikWAM", alta: "cgSgspJ2msm6clMCkdW9", normal: "EXAVITQu4vr4xnSDxMaL", calma: "EXAVITQu4vr4xnSDxMaL" },
+  hombre: { siempre: "pNInz6obpgDQGcFmaJgB", alta: "TX3LPaxmHKxFdv7VOQHJ", normal: "TX3LPaxmHKxFdv7VOQHJ", calma: "pNInz6obpgDQGcFmaJgB" },
+} as const;
+
+export function speechVoice(input: Pick<SpeechRequest, "gender" | "energy">): string {
+  const voices = SPEECH_VOICES[input.gender];
+  return input.energy ? voices[input.energy] : voices.siempre;
+}
+
+/** Ajustes de la voz: menos estabilidad y más estilo cuanta más energía (más rango emocional, según ElevenLabs). */
+export function speechSettings(energy?: SpeechEnergy) {
+  if (energy === "alta") return { stability: 0.3, similarity_boost: 0.75, style: 0.75, use_speaker_boost: true };
+  if (energy === "calma") return { stability: 0.6, similarity_boost: 0.75, style: 0.15, use_speaker_boost: true };
+  if (energy === "normal") return { stability: 0.45, similarity_boost: 0.75, style: 0.4, use_speaker_boost: true };
+  return { stability: 0.4, similarity_boost: 0.8, style: 0.5 };
+}
 
 const BASE = "https://api.elevenlabs.io/v1/dubbing";
 export function createElevenLabsPort(options: { apiKey?: string; fetch?: typeof fetch } = {}): ElevenLabsPort {
@@ -47,12 +66,18 @@ export function createElevenLabsPort(options: { apiKey?: string; fetch?: typeof 
     async speech(_userId, input) {
       const key = options.apiKey ?? process.env.ELEVENLABS_API_KEY;
       if (!key) throw new Error("Falta ELEVENLABS_API_KEY");
-      // Voces de la biblioteca de ElevenLabs (Adam y Rachel) con el modelo multilingüe: hablan el idioma del texto.
-      const voice = input.gender === "mujer" ? "21m00Tcm4TlvDq8ikWAM" : "pNInz6obpgDQGcFmaJgB";
+      // Voces de la biblioteca de ElevenLabs con el modelo multilingüe: hablan el idioma del texto. Sin energía, las de
+      // siempre (Adam y Rachel); con energía (rehacer la voz de un doblaje), una voz expresiva del género pedido.
+      const voice = speechVoice(input);
       const response = await (options.fetch ?? fetch)(`https://api.elevenlabs.io/v1/text-to-speech/${voice}?output_format=mp3_44100_128`, {
         method: "POST",
         headers: { "xi-api-key": key, "content-type": "application/json" },
-        body: JSON.stringify({ text: input.text, model_id: "eleven_multilingual_v2", voice_settings: { stability: 0.4, similarity_boost: 0.8, style: 0.5 } }),
+        body: JSON.stringify({
+          text: input.text,
+          model_id: "eleven_multilingual_v2",
+          ...(input.languageCode ? { language_code: input.languageCode } : {}),
+          voice_settings: speechSettings(input.energy),
+        }),
         signal: AbortSignal.timeout(120_000),
         redirect: "error",
       }).catch(() => { throw new Error("No se pudo conectar con ElevenLabs"); });

@@ -133,6 +133,22 @@ elif args[0] == 'verificar':
         # Un trozo de la canción se dobló: suena en alemán y es canto.
         letra = [{'desde': 11.9, 'hasta': 13.5, 'texto': 'CANTO: Gemacht im Schritt.', 'idioma': 'de', 'prob': 0.9, 'no_habla': 0.1, 'confianza': -0.5, 'pista': 'voz'}]
     r = {'ok': True, 'comprobado': True, 'quedan': quedan, 'frases': quedan + letra + [{'desde': 0.0, 'hasta': 2.0, 'texto': 'Zehn Sekunden, versprochen.', 'idioma': 'de', 'prob': 0.99, 'no_habla': 0.05, 'confianza': -0.3, 'pista': 'voz'}]}
+elif args[0] == 'voces':
+    # Tono de cada ventana: con una referencia «SUSURRO» (vídeo 165) la voz de ElevenLabs sale susurrada; la rehecha, bien.
+    d = Path(args[1])
+    ref = d.parent / 'referencia-audio.m4a'
+    susurro = ref.exists() and b'SUSURRO' in ref.read_bytes()
+    doblada = Path(args[args.index('--doblaje') + 1]).read_bytes()
+    rehecha = doblada.startswith(b'VOZ-REHECHA')
+    vs = [tuple(float(v) for v in x.split(':')) for x in args[args.index('--ventanas') + 1:]]
+    mujer = {'f0': 280.0, 'con_tono': 0.6, 'db': -19.0, 'genero': 'mujer', 'susurro': False}
+    mal = susurro and not rehecha
+    sale = {'f0': None, 'con_tono': 0.0, 'db': -16.0, 'genero': None, 'susurro': True} if mal else dict(mujer, f0=250.0)
+    r = {'ok': True, 'ventanas': [{'desde': a, 'hasta': b, 'original': mujer, 'doblada': sale, 'mal': ['el doblaje sale susurrado (casi sin tono) y la referencia no'] if mal else []} for a, b in vs]}
+elif args[0] == 'colocar':
+    Path(args[1]).write_bytes(b'VOZ-REHECHA')
+    Path(args[1]).with_name('colocar.json').write_text(json.dumps(args[2:]))
+    r = {'ok': True}
 elif args[0] == 'restaurar':
     Path(args[3]).write_bytes(b'RESTAURADO')
     r = {'ok': True}
@@ -203,6 +219,13 @@ const gateway: LlmGateway = {
       // Idioma del texto: lo que lleva palabras alemanas es «de»; el resto, «en».
       const lines = String((request.content as Array<{ text?: string }>)[0]?.text ?? "").split("\n");
       const data = { frases: lines.map((l, i) => ({ n: i + 1, idioma: /Sekunden|Gott|Ich |Gemacht|Zeit|Turm/.test(l) ? "de" : "en" })) };
+      return { text: "", data: data as T, model: "prueba", usage: {} as never, costMicros: 0, spendEntryId: 0, ruleVersions: {}, webSources: [] };
+    }
+    if (request.stepKey.includes(":voz:")) {
+      // La frase nueva de cada ventana (rehacer la voz, vídeo 165).
+      const text = String((request.content as Array<{ text?: string }>)[0]?.text ?? "");
+      const lines = text.split("\n").filter((l) => /^\d+\. /.test(l));
+      const data = { lineas: lines.map((_, i) => ({ n: i + 1, texto: "Drei, zwei, eins!", energia: "alta" })) };
       return { text: "", data: data as T, model: "prueba", usage: {} as never, costMicros: 0, spendEntryId: 0, ruleVersions: {}, webSources: [] };
     }
     if (request.stepKey.includes(":traduccion:")) {
@@ -766,6 +789,69 @@ describe.skipIf(python.status !== 0)("doblar.py", () => {
     expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
     expect(run.stderr).toMatch(/\nOK/);
   }, 320_000);
+});
+
+describe("la voz del doblaje es la del hablante (vídeo 165 de EisWerk, 30/11/2026)", () => {
+  async function withAudio(bytes: Buffer, over: Partial<typeof schema.videos.$inferInsert> = {}) {
+    const video = await videoWithAudio(over);
+    await getDb().update(schema.videoReferenceAudio).set({ data: bytes, size: bytes.length }).where(eq(schema.videoReferenceAudio.videoId, video.id));
+    return video;
+  }
+  const speechCalls = () => el.calls.filter((c) => c.method === "speech");
+
+  it("si ElevenLabs devuelve una voz susurrada para una mujer, esa frase se rehace con texto a voz de mujer y su energía", async () => {
+    const video = await withAudio(Buffer.from("SUSURRO-MUJER"));
+    const { outcome, row } = await mount(video.id);
+    expect(outcome).toBe("done");
+    expect(speechCalls()).toHaveLength(1);
+    expect(speechCalls()[0].args.speech).toEqual({ text: "Drei, zwei, eins!", gender: "mujer", energy: "alta", languageCode: "de" });
+    expect((row.notes ?? []).some((n) => n.startsWith("Voz rehecha con ElevenLabs (texto a voz"))).toBe(true);
+    const [dub] = await dubRows();
+    expect((dub.raw as { vozRehecha?: Array<{ genero: string; motivo: string }> }).vozRehecha).toMatchObject([{ genero: "mujer", motivo: expect.stringContaining("susurrado") }]);
+    // Un solo doblaje: la voz se arregla sin pagar otro.
+    expect(dubCalls()).toHaveLength(1);
+  });
+
+  it("si la voz no se pudo rehacer, las indicaciones no quedan como aplicadas: el montaje siguiente lo vuelve a intentar", async () => {
+    const video = await videoWithAudio();
+    const voz = [{ hablante: "mujer" as const, genero: "mujer" as const, energia: "alta" as const, notas: "", at: "2026-11-30T08:50:00.000Z" }];
+    await getDb().update(schema.videos).set({ editOverride: { pendiente: null, rotulos: null, cambios: [], voz } }).where(eq(schema.videos.id, video.id));
+    const broken = { ...el.port, speech: async () => { throw new Error("ElevenLabs HTTP 500"); } };
+    const first = await mount(video.id, { elevenlabs: broken });
+    expect(first.outcome).toBe("done");
+    expect(first.row.notes).toContain("Voz del doblaje: ElevenLabs no pudo decir «Drei, zwei, eins!» (ElevenLabs HTTP 500): esa voz no se rehízo");
+    const second = await mount(video.id);
+    expect(second.row.notes).toContain("Indicaciones de voz nuevas: la voz doblada de esas frases se vuelve a generar");
+    expect(speechCalls()).toHaveLength(1);
+  });
+
+  it("si la voz doblada ya es la de la referencia, no se toca", async () => {
+    const video = await videoWithAudio();
+    expect((await mount(video.id)).outcome).toBe("done");
+    expect(speechCalls()).toHaveLength(0);
+  });
+
+  it("las indicaciones de «¿Qué quieres cambiar?» rehacen la voz aunque ya hubiera un doblaje hecho, sin reutilizarlo y sin otro doblaje", async () => {
+    const video = await videoWithAudio();
+    expect((await mount(video.id)).outcome).toBe("done");
+    expect(speechCalls()).toHaveLength(0);
+    const voz = [{ hablante: "mujer" as const, genero: "mujer" as const, energia: "alta" as const, notas: "que no susurre, que imite la emoción de la referencia", at: "2026-11-30T08:50:00.000Z" }];
+    await getDb().update(schema.videos).set({ editOverride: { pendiente: null, rotulos: null, cambios: [], voz } }).where(eq(schema.videos.id, video.id));
+    const again = await mount(video.id);
+    expect(again.outcome).toBe("done");
+    expect(again.row.notes).toContain("Indicaciones de voz nuevas: la voz doblada de esas frases se vuelve a generar");
+    expect(speechCalls()).toHaveLength(1);
+    expect(speechCalls()[0].args.speech).toMatchObject({ gender: "mujer", energy: "alta" });
+    expect(dubCalls()).toHaveLength(1);
+    // Con las mismas indicaciones, el siguiente montaje reutiliza el doblaje ya rehecho (sin gastar otra vez).
+    const third = await mount(video.id);
+    expect(third.row.notes).toContain("Diálogo en alemán: el doblaje ya hecho de este vídeo (sin gastar otra vez)");
+    expect(speechCalls()).toHaveLength(1);
+    // Una indicación nueva (aunque diga lo mismo) se vuelve a aplicar.
+    await getDb().update(schema.videos).set({ editOverride: { pendiente: null, rotulos: null, cambios: [], voz: [{ ...voz[0], at: "2026-11-30T09:00:00.000Z" }] } }).where(eq(schema.videos.id, video.id));
+    await mount(video.id);
+    expect(speechCalls()).toHaveLength(2);
+  });
 });
 
 describe("límite persistente del doblaje completo", () => {

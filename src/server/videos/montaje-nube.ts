@@ -29,7 +29,7 @@ import { storedOriginalKey } from "@/server/videos/archive";
 import { openClipStream } from "@/server/videos/clip";
 import { checkFinalDialogue, dubbedAudio, requireRedub, restoreOriginal } from "@/server/videos/doblaje";
 import { referenceEdit, targetPlace, withLocalPlaces, type ReferenceEdit } from "@/server/videos/edicion-referencia";
-import { applyEditChange, saveEditChange, type EditChangeResult } from "@/server/videos/cambio-montaje";
+import { applyEditChange, changeSummary, saveEditChange, type EditChangeResult } from "@/server/videos/cambio-montaje";
 import { localizeText, marketOf, shopOfLocalization, type LocalizationItem } from "@/server/videos/localization";
 import { batchOfVideo, cleanSelfCheck, currentSpec, failEdit, MAX_EDIT_BYTES, queueEdit, readReferenceAudio, saveEdit, settleBatch, type EditSpec } from "@/server/videos/edits";
 
@@ -723,8 +723,9 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         return "failed";
       }
       await saveEditChange(spec.videoId, override, changed, edicion !== null, nowOf(deps));
-      console.log(`[montaje] Vídeo ${spec.videoId}: cambio pedido aplicado (montaje ${run.id}): ${changed.summary}`);
-      if (changed.songId !== undefined || changed.dub !== undefined) {
+      console.log(`[montaje] Vídeo ${spec.videoId}: cambio pedido aplicado (montaje ${run.id}): ${changeSummary(changed)}`);
+      if (changed.songId !== undefined || changed.dub !== undefined || changed.voice !== undefined) {
+        // Otra voz (vídeo 165): el montaje vuelve a empezar y el doblaje rehace la voz con las indicaciones ya guardadas.
         // Otra música u otro doblaje: la ficha se rehace y el montaje vuelve a empezar con ella (el cambio ya está guardado).
         await getDb().update(runs).set({ spec: await currentSpec(spec.videoId) }).where(eq(runs.id, run.id));
         await defer(run, 0, nowOf(deps));
@@ -733,7 +734,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       if (edicion) edicion = { ...edicion, cues: changed.cues };
       spec.texts = changed.texts;
       ownerTexts = true;
-      notes.push(`Cambio pedido aplicado: ${changed.summary}`);
+      notes.push(`Cambio pedido aplicado: ${changeSummary(changed)}`);
     }
 
     // Ningún montaje sale mudo (orden del 24/11/2026): sin canción ni audio de la referencia guardado, el audio del
@@ -800,6 +801,8 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           gateway: deps.gateway,
           learned,
           doblar,
+          // Indicaciones de voz pedidas en «¿Qué quieres cambiar?» (vídeo 165): esas frases se rehacen con ellas.
+          voiceDirections: owner?.editOverride?.voz ?? [],
         });
         if (dub.kind === "defer") {
           await defer(run, dub.delayMs, nowOf(deps));

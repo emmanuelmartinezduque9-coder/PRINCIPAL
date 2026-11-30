@@ -2,7 +2,7 @@ import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, schema } from "@/db/client";
-import { MAX_EDIT_TEXT, type EditOverride } from "@/db/schema";
+import { MAX_EDIT_TEXT, type EditOverride, type VoiceDirection } from "@/db/schema";
 import { textPart } from "@/llm/content";
 import { getGateway, type LlmGateway } from "@/llm/gateway";
 import type { AuthUser } from "@/server/auth";
@@ -65,6 +65,24 @@ const answerSchema = z.object({
   /** Con `cambia_cancion`: el id de la canción de la lista, o `null` para el audio original de la referencia. */
   cancion_id: z.number().int().positive().nullable(),
   doblar: z.enum(["igual", "si", "no"]),
+  /** Rehacer la voz doblada con indicaciones (género, energía, notas) por hablante; `null` si el cambio no habla de la voz. */
+  voz: z
+    .object({
+      indicaciones: z
+        .array(
+          z.object({
+            hablante: z.enum(["mujer", "hombre", "todos"]),
+            genero: z.enum(["mujer", "hombre"]).nullable(),
+            energia: z.enum(["alta", "normal", "calma"]).nullable(),
+            notas: z.string().max(300),
+          }),
+        )
+        .min(1)
+        .max(4),
+    })
+    .nullable(),
+  /** Lo que el cambio pide y NO se puede hacer con lo que hay (una frase en español), o `null` si todo se aplicó. */
+  no_aplicable: z.string().max(300).nullable(),
   resumen: z.string().min(1).max(400),
 });
 type Answer = z.infer<typeof answerSchema>;
@@ -75,9 +93,11 @@ export const EDIT_CHANGE_INSTRUCTIONS = `Eres el editor del montaje de un anunci
 - texto_principal y cta: los rótulos de siempre del montaje (se usan si no hay rótulos de la referencia). Cámbialos solo si el cambio los pide o si no hay rótulos de la referencia.
 - Los rótulos van en el idioma del anuncio, natural, aunque el cambio venga en español: «que diga que es en Berlín» → «…in Berlin…». El producto se nombra como en la ficha. Las marcas, tiendas y personajes de terceros se pueden nombrar (marketing orgánico): si el cambio pide una tienda o una marca, escríbela tal cual («que diga Lidl» → «…LIDL…», con las mayúsculas del rótulo), y una tienda nunca se cambia por el nombre del producto.
 - Música: cambia_cancion true solo si el cambio pide otra música; entonces cancion_id es el id de la canción de la lista que mejor encaje, o null para el audio original de la referencia. Si no, cambia_cancion false y cancion_id null.
-- doblar: «si» o «no» solo si el cambio pide doblar o no doblar el diálogo (o poner o quitar la voz original); si no, «igual».
+- doblar: «si» o «no» solo si el cambio pide doblar o no doblar el diálogo (o poner o quitar la voz original); si no, «igual». Poner «si» cuando ya se dobla NO cambia nada: no sirve para rehacer la voz.
+- voz: si el cambio habla de cómo suena la voz doblada (de hombre o de mujer, susurrada, sin emoción, que imite a la referencia, más o menos energía…), devuelve las indicaciones por hablante: hablante es quién habla en la referencia («mujer», «hombre» o «todos» si no lo distingue); genero, la voz que tiene que tener el doblaje (null: la de la referencia); energia «alta» (emocionada, gritando de alegría), «normal» o «calma» (null: la de la referencia); notas, lo demás que pide, en una frase («que no susurre, que imite la emoción de la referencia»). La voz de esas frases se vuelve a generar con esas indicaciones. Si el cambio no habla de la voz, voz null. Solo se puede rehacer la voz si el diálogo se dobla.
+- no_aplicable: si el cambio pide algo que NO puedes hacer con estos campos (rótulos, textos, música, doblar sí/no, voz del doblaje) —p. ej. cambiar la imagen, el clip, los cortes o la voz de un vídeo que no se dobla—, explícalo en una frase en español; si todo se puede aplicar, null. Nunca des por hecho algo que no está en estos campos.
+- resumen: una frase en español con lo que has cambiado DE VERDAD en estos campos; nada que no hayas cambiado (si no cambias nada, dilo).
 - Si te paso cambios que ya pidió antes, ya están en la ficha: se conservan TODOS tal cual (un cambio ya hecho no se pierde al pedir el siguiente). Solo si el cambio nuevo contradice uno anterior, manda el nuevo.
-- resumen: una frase en español con lo que has cambiado.
 Responde solo con el JSON pedido.`;
 
 export interface EditChangeInput {
@@ -104,6 +124,10 @@ export interface EditChangeResult {
   songId: number | null | undefined;
   /** `undefined`: el doblaje no cambia. */
   dub: boolean | undefined;
+  /** Indicaciones nuevas para rehacer la voz doblada; `undefined`: la voz no cambia. */
+  voice: Array<Omit<VoiceDirection, "at">> | undefined;
+  /** Lo que se pidió y no se pudo aplicar (se le dice en una frase); `null`: todo aplicado. */
+  notApplied: string | null;
   summary: string;
 }
 
@@ -148,17 +172,50 @@ export async function applyEditChange(input: EditChangeInput): Promise<EditChang
     texts: { main: data.texto_principal.trim(), cta: data.cta.trim() },
     songId: songId === (input.song?.id ?? null) ? undefined : songId,
     dub: data.doblar === "igual" || (data.doblar === "si") === input.dub ? undefined : data.doblar === "si",
+    ...voiceOf(data, input.dub),
     summary: data.resumen.trim(),
   };
+}
+
+/**
+ * La voz que pide el cambio. Sin doblaje (ni pedido ahora) no hay voz doblada que rehacer: no se da por aplicado, se dice
+ * (orden de Emmanuel, 30/11/2026: un cambio que no se puede hacer no se da por hecho).
+ */
+function voiceOf(data: Answer, dubbing: boolean): Pick<EditChangeResult, "voice" | "notApplied"> {
+  const notes = data.no_aplicable?.trim() || null;
+  if (!data.voz) return { voice: undefined, notApplied: notes };
+  const willDub = data.doblar === "si" || (data.doblar === "igual" && dubbing);
+  if (!willDub) {
+    const why = "La voz solo se puede cambiar en un vídeo con el diálogo traducido (doblado), y este no se dobla.";
+    return { voice: undefined, notApplied: notes ? `${notes} ${why}` : why };
+  }
+  return { voice: data.voz.indicaciones.map((d) => ({ ...d, notas: d.notas.trim() })), notApplied: notes };
+}
+
+/** Las indicaciones de voz acumuladas: por hablante, la nueva sustituye a la anterior; las demás se conservan. */
+export function mergeVoiceDirections(previous: VoiceDirection[], next: Array<Omit<VoiceDirection, "at">>, now: Date): VoiceDirection[] {
+  const stamped = next.map((d) => ({ ...d, at: now.toISOString() }));
+  const replaced = new Set(stamped.map((d) => d.hablante));
+  // «todos» sustituye a todas las anteriores.
+  const kept = replaced.has("todos") ? [] : previous.filter((d) => !replaced.has(d.hablante));
+  return [...kept, ...stamped];
+}
+
+/** El resumen que se guarda y se enseña: lo hecho y, si algo no se pudo, una frase que lo dice. */
+export function changeSummary(result: Pick<EditChangeResult, "summary" | "notApplied">): string {
+  return result.notApplied ? `${result.summary} — No se pudo aplicar: ${result.notApplied}` : result.summary;
 }
 
 /** Guarda en el vídeo lo que dejó el cambio: rótulos, textos, música, doblaje y el cambio ya hecho en el historial. */
 export async function saveEditChange(videoId: number, override: EditOverride, result: EditChangeResult, keepCues: boolean, now: Date): Promise<void> {
   const done = override.pendiente;
   const next: EditOverride = {
+    // Lo demás que guarde el vídeo (hasta dónde va el gancho, las indicaciones de voz…) se conserva.
+    ...override,
     rotulos: keepCues ? result.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta })) : override.rotulos,
-    cambios: done ? [...override.cambios, { ...done, resumen: result.summary }].slice(-30) : override.cambios,
+    cambios: done ? [...override.cambios, { ...done, resumen: changeSummary(result) }].slice(-30) : override.cambios,
     pendiente: null,
+    ...(result.voice ? { voz: mergeVoiceDirections(override.voz ?? [], result.voice, now) } : {}),
   };
   await getDb()
     .update(schema.videos)
