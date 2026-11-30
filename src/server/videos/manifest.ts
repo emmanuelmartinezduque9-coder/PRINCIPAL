@@ -358,6 +358,21 @@ export function clipPromptFor(prompt: string, manifest: ManifestItem[], setting 
 }
 
 /** Translate analysis-time numbers to the actual attachment order after assigning the cast. */
+/**
+ * Un prompt de clip escrito para Genjutsu («source video», «image [N]») pasado a las etiquetas de Seedance («@Video1»,
+ * «@ImageN»), con la misma numeración (la imagen aprobada es la 1 en los dos). Pasa cuando el desglose recorta la
+ * réplica por debajo del mínimo de Motion Transfer (3 s) y el clip se hace con Seedance (lote 20, vídeo 167: réplica
+ * de 2,683 s; la comprobación de Seedance pedía «@Video1» y el vídeo se quedaba parado). Un prompt que ya usa las
+ * etiquetas de Seedance se deja tal cual.
+ */
+export function genjutsuToSeedanceTags(prompt: string): string {
+  if (/@\s*(Video|Image)\s*\d/i.test(prompt)) return prompt;
+  return prompt
+    .replace(/\b(the|The)\s+source video\b/g, "@Video1")
+    .replace(/\bsource video\b/gi, "@Video1")
+    .replace(/\bimage\s*\[\s*(\d+)\s*\]/gi, "@Image$1");
+}
+
 export function remapPeopleReferences(prompt: string, before: ManifestItem[], after: ManifestItem[], importedOpening = false): string {
   return prompt.replace(/(?:@Image\s*(\d+)|image\s*\[?\s*(\d+)\s*\]?)/gi, (text, at: string, plain: string) => {
     const old = before.find((m) => m.role !== "video_referencia" && m.index === Number(at ?? plain));

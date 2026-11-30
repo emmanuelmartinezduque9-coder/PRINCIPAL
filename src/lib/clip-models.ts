@@ -97,6 +97,25 @@ export function resolveClipModel(choice: string | null | undefined, segmentDurat
   return AUTO_DEFAULT_MODEL;
 }
 
+/**
+ * El final real de la réplica que pide la tarjeta, en ms (o `null` si no la limita). Con el modelo que él eligió
+ * (Genjutsu, Wan), una réplica más corta que su mínimo se alarga hasta el siguiente corte de la referencia si cae en el
+ * segundo siguiente, o hasta el mínimo y un margen, sin pasar del tramo: así se mantiene su modelo y no se cambia solo
+ * a Seedance (lote 20, vídeo 167: «el gancho con Genjutsu» de 2,683 s salía con Seedance). Seedance no tiene mínimo.
+ */
+export function replicaLimitMs(limitS: unknown, video: { clipModel: string | null | undefined; cutsMs?: number[] | null; segmentDurationMs: number | null | undefined }): number | null {
+  const limit = Number(limitS);
+  const segment = video.segmentDurationMs ?? 0;
+  if (!Number.isFinite(limit) || limit <= 0 || segment <= 0) return null;
+  const ms = Math.min(segment, Math.round(limit * 1000));
+  const choice = video.clipModel === "auto" ? MOTION_TRANSFER : video.clipModel;
+  if (!choice || !isClipModel(choice) || choice === SEEDANCE) return ms;
+  const min = SOURCE_LIMITS[choice].min * 1000;
+  if (ms >= min || segment < min) return ms;
+  const cut = [...(video.cutsMs ?? [])].sort((a, b) => a - b).find((c) => c >= min && c <= min + 1000 && c <= segment);
+  return Math.min(segment, cut ?? min + 100);
+}
+
 /** Segundos que se piden a Wan 3.0 Prime: el tramo entero redondeado hacia arriba (Codex: 12,4 s → 13). */
 export function wanDurationSeconds(segmentDurationMs: number): number {
   return Math.min(SOURCE_LIMITS[WAN_PRIME].max, Math.ceil(Math.round(segmentDurationMs) / 1000));

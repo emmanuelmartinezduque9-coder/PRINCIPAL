@@ -21,12 +21,12 @@ import { HttpError } from "@/server/http";
 import { readAvatarImage } from "@/server/avatars";
 import { readProductPhoto } from "@/server/photos";
 import { christmasTvSeen, correctionsPrompt, OWNER_CORRECTION_PREFIX, ownerCorrections, readPinterestImage, readyPinterestRefs, requirePinterestRefs, ownerEnvironmentParagraph } from "@/server/videos/pinterest";
-import { resolveClipModel, SEEDANCE, sourceProblem, wanDurationSeconds, type ClipModel } from "@/lib/clip-models";
+import { resolveClipModel, SEEDANCE, sourceProblem, wanDurationSeconds, type ClipModel, replicaLimitMs } from "@/lib/clip-models";
 import { getProductFor } from "@/server/products";
 import { listReferences } from "@/server/videos/referencias";
 import { fileSlug } from "@/server/videos/filename";
 import { asHttp, registerRequestBuilder, type GenDeps, type RequestBuilder } from "@/server/videos/generations";
-import { clipManifest, clipPromptFor, remapPeopleReferences, importedPeoplePrompt, MAX_IMAGE_REFS, genjutsuImageTag, type ManifestItem } from "@/server/videos/manifest";
+import { clipManifest, clipPromptFor, genjutsuToSeedanceTags, remapPeopleReferences, importedPeoplePrompt, MAX_IMAGE_REFS, genjutsuImageTag, type ManifestItem } from "@/server/videos/manifest";
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { NO_FLOATING_LOGOS } from "@/server/videos/localization";
 import { checkClipPrompt, checkVideoPrompt, PROMPT_ERROR } from "@/server/videos/prompt-check";
@@ -174,10 +174,13 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   if (analysis.staleReason === "reference") throw new HttpError(409, REFERENCE_CHANGED);
   if (analysis.staleReason === "brief") throw new HttpError(409, BRIEF_CHANGED);
   const snapshot = videoSnapshot(video, CLIP_SNAPSHOT);
-  const limit = (analysis.result as { replicarHastaS?: number | null } | null)?.replicarHastaS;
+  const asked = (analysis.result as { replicarHastaS?: number | null } | null)?.replicarHastaS;
+  if (asked != null && (!Number.isFinite(asked) || asked <= 0 || asked * 1000 > video.segmentDurationMs!)) throw new HttpError(409, "Repite el desglose: límite de réplica inválido.");
+  // Con su modelo (Genjutsu), una réplica más corta que el mínimo se alarga (`replicaLimitMs`): nunca cambia el modelo.
+  const limitMs = asked != null ? replicaLimitMs(asked, video) : null;
+  const limit = limitMs != null ? limitMs / 1000 : null;
   if (limit != null) {
-    if (!Number.isFinite(limit) || limit <= 0 || limit * 1000 > video.segmentDurationMs!) throw new HttpError(409, "Repite el desglose: límite de réplica inválido.");
-    video = { ...video, segmentDurationMs: Math.round(limit * 1000) };
+    video = { ...video, segmentDurationMs: limitMs! };
   }
   const approvedJobId = await approvedFrameJobId(video);
   if (!approvedJobId) throw new HttpError(409, NO_FRAME);
@@ -193,8 +196,11 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   if (model === SEEDANCE) {
     // Seedance (`@ImageN`): el avatar principal es la apertura; se completan las personas que entran después.
     const beforeCast = clipManifest(video, { ...refs, people: undefined, autoAvatars: undefined, importedOpening: false }, undefined, model);
+    // El desglose pudo escribir el prompt para Genjutsu (la tarjeta es de Motion Transfer y la réplica recortada quedó
+    // por debajo de 3 s): se pasa a las etiquetas de Seedance antes de renumerar y comprobar.
+    const seedancePrompt = genjutsuToSeedanceTags(video.videoPrompt ?? "");
     const adaptedPrompt = refs.people?.length || refs.importedOpening
-      ? remapPeopleReferences(video.videoPrompt ?? "", beforeCast, manifest, refs.importedOpening) : video.videoPrompt ?? "";
+      ? remapPeopleReferences(seedancePrompt, beforeCast, manifest, refs.importedOpening) : seedancePrompt;
     basePrompt = clipPromptFor(adaptedPrompt, manifest) + (refs.importedOpening ? importedPeoplePrompt(refs.people) : "");
   } else {
     // Genjutsu y Wan: el prompt del desglose se resuelve UNA vez contra el manifiesto final (`clip-manifest.ts`).

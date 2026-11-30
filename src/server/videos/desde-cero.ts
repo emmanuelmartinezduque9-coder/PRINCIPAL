@@ -306,13 +306,13 @@ async function shotsNow(video: Video): Promise<{ shots: ShotPlace[]; result: Rec
   const done = await latestDoneAnalysis(video);
   if (!done || done.staleReason !== null) throw new HttpError(409, NO_ANALYSIS);
   const result = (done.result as Record<string, unknown> | null) ?? {};
-  const shots = multiShotsOf(video.kind, result, video.segmentDurationMs);
+  const shots = multiShotsOf(video.kind, result, video.segmentDurationMs, video);
   if (!shots) throw new HttpError(409, NO_ANALYSIS);
   return { shots, result, analysis: done };
 }
 
 /** Las tomas del último desglose hecho del vídeo, o `null` (sin desglose, o de otro tipo). */
-export async function currentShots(video: Pick<Video, "id" | "kind" | "segmentDurationMs">): Promise<ShotPlace[] | null> {
+export async function currentShots(video: Pick<Video, "id" | "kind" | "segmentDurationMs"> & Partial<Pick<Video, "clipModel" | "cutsMs">>): Promise<ShotPlace[] | null> {
   // Cualquier tipo puede llevar tomas generadas aparte (`multiShotsOf`).
   const [done] = await getDb()
     .select({ result: schema.videoAnalyses.result })
@@ -320,7 +320,7 @@ export async function currentShots(video: Pick<Video, "id" | "kind" | "segmentDu
     .where(and(eq(schema.videoAnalyses.videoId, video.id), eq(schema.videoAnalyses.status, "done")))
     .orderBy(desc(schema.videoAnalyses.version))
     .limit(1);
-  return multiShotsOf(video.kind, (done?.result as Record<string, unknown> | null) ?? null, video.segmentDurationMs);
+  return multiShotsOf(video.kind, (done?.result as Record<string, unknown> | null) ?? null, video.segmentDurationMs, video.clipModel !== undefined ? { clipModel: video.clipModel, cutsMs: video.cutsMs } : undefined);
 }
 
 // ───────────────────────── Referencias de cada toma ─────────────────────────
