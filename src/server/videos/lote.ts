@@ -23,7 +23,7 @@ import { approveFrame, rejectFrame } from "@/server/videos/frame";
 import { tramoKind } from "@/server/videos/tramos";
 import { multiShotsOf, shotClipSeconds } from "@/server/videos/tomas";
 import { baseKindOf, type BaseGenerationKind, BLOCKED, JOB_NOT_FOUND, MAX_REGENERATIONS, TIMED_OUT, upscaleEstimate, quoteGeneration, rejectRound, SYSTEM_REJECT_PREFIX, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
-import { clipModelProblem, getVideoFor, setVideoSong, referenceOutdated, REFERENCE_OUTDATED, staleness, updateVideoChoices, withProductNotes, type Video } from "@/server/videos/videos";
+import { clipModelProblem, getVideoFor, NO_AUTO_AVATAR, setVideoSong, referenceOutdated, REFERENCE_OUTDATED, staleness, updateVideoChoices, withProductNotes, type Video } from "@/server/videos/videos";
 import { CLIP_MODEL_LABEL, CLIP_MODELS, resolveClipModel, SEEDANCE, sourceProblem } from "@/lib/clip-models";
 import { isPromptProblem, PROMPT_ERROR } from "@/server/videos/prompt-check";
 
@@ -1131,6 +1131,12 @@ async function onRequestError(user: AuthUser, batch: Batch, row: Row, kind: Gene
   // Higgsfield sin conectar o caído: eso sí lo tiene que arreglar él (para todo el lote).
   const general = error.code === HIGGSFIELD_CONNECT || status === 503;
   if (general) return pauseBatch(batch, { kind: "fallo", reason: message, videoId: null, kindOf: pauseKind(kind) });
+  // Un fallo de avatar con la imagen ya aprobada nunca saca el vídeo (lote 20, vídeo 167): se rehace el desglose,
+  // que reparte las personas o, si falta una foto real, deja la pregunta de la regla 5; el vídeo sigue en el lote.
+  if (message === NO_AUTO_AVATAR && row.video.approvedFrameResultId !== null) {
+    if (!(await redoPrompt(user, row))) console.warn(`[lotes] Vídeo ${row.video.id}: sigue sin avatar para el clip tras rehacer el desglose; se espera.`);
+    return "skip";
+  }
   // Lo de un solo vídeo no para el lote: ese vídeo queda fuera con su motivo.
   await skipVideo(row.video, message);
   return "skip";

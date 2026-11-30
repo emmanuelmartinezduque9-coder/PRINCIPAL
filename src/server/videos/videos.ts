@@ -646,6 +646,16 @@ export async function latestDoneAnalysis(
  * hecho si sigue valiendo; si no (o durante el propio desglose, `forAnalysis`), su sitio vacío. Y
  * las fotos de Pinterest listas del último desglose hecho (`pinterest.ts`).
  */
+/**
+ * ¿Vale el reparto (avatar y personas) de este desglose para los manifiestos? Si sigue al día, sí. Con la imagen
+ * ya aprobada, también aunque el encargo haya cambiado después (modelo, indicaciones): esa imagen se hizo con ese
+ * reparto y el clip tiene que llevar las mismas personas. Si cambió la referencia, no (lote 20, vídeo 167: el
+ * clip caía en «Ningún avatar encaja» con cinco avatares asignados y el vídeo salía del lote).
+ */
+function usableCast(analysis: { staleReason: "reference" | "brief" | null }, video: Pick<Video, "approvedFrameResultId">): boolean {
+  return analysis.staleReason === null || (analysis.staleReason === "brief" && video.approvedFrameResultId !== null);
+}
+
 export async function manifestRefsFor(user: AuthUser, video: Video, options: { forAnalysis?: boolean } = {}): Promise<ManifestRefs> {
   const product = await getProductFor(user, video.productId);
   const allPhotos = await listProductPhotos(user, video.productId);
@@ -667,11 +677,11 @@ export async function manifestRefsFor(user: AuthUser, video: Video, options: { f
     avatar = { kind: "pending" };
     if (!options.forAnalysis) {
       const done = await latestDoneAnalysis(video);
-      if (done && done.staleReason === null && done.autoAvatarId !== null) avatar = { kind: "library", avatarId: done.autoAvatarId };
+      if (done && usableCast(done, video) && done.autoAvatarId !== null) avatar = { kind: "library", avatarId: done.autoAvatarId };
     }
   }
   const castAnalysis = options.forAnalysis ? null : await latestDoneAnalysis(video);
-  const cast = castAnalysis?.staleReason === null ? castAnalysis.result as { people?: import("@/lib/video-people").ReferencePerson[]; autoAvatars?: import("@/lib/video-people").AutoPersonAvatar[] } : null;
+  const cast = castAnalysis && usableCast(castAnalysis, video) ? castAnalysis.result as { people?: import("@/lib/video-people").ReferencePerson[]; autoAvatars?: import("@/lib/video-people").AutoPersonAvatar[] } : null;
   let importedOpening = false;
   let approvedVariantId: number | null = null;
   if (video.approvedFrameResultId !== null) {
