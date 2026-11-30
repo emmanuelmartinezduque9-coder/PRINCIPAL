@@ -355,7 +355,9 @@ describe("vídeos pendientes y su acción", () => {
 it("la corrección está en la tarjeta: campo etiquetado, obligatorio y envío deshabilitado sin texto", () => {
   const html = renderToStaticMarkup(createElement(CorrectionForm, { pending: false, onSend: async () => {} }));
   expect(html).toContain("¿Qué corrijo?");
-  expect(html).toMatch(/<input[^>]*required/);
+  // Caja de varias líneas y sin tope de 300 caracteres (orden de Emmanuel, 30/11/2026).
+  expect(html).toMatch(/<textarea[^>]*required/);
+  expect(html).not.toMatch(/maxLength|maxlength="300"/);
   expect(html).toMatch(/<button[^>]*disabled/);
   expect(html).toContain("Corregir y volver a generar");
   expect(html).not.toContain('role="dialog"');

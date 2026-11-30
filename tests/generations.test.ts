@@ -886,13 +886,13 @@ describe("rondas, rechazo y aprobación", () => {
     expect((await quoteGeneration(ana, v.id, "clip", deps)).round).toBe(1);
   });
 
-  it("para regenerar hay que haber rechazado lo anterior con un motivo de una línea", async () => {
+  it("para regenerar hay que haber rechazado lo anterior con un motivo (varias líneas y textos largos valen)", async () => {
     const id = await sendFrame();
     await finish(id);
-    for (const reason of ["", "   ", "dos\nlíneas", "x".repeat(301)]) {
+    for (const reason of ["", "   ", "x".repeat(20_001)]) {
       await expect(rejectRound(ana, v.id, "frame", reason)).rejects.toMatchObject({
         status: 400,
-        message: "Escribe en una línea por qué lo rechazas (máximo 300 caracteres).",
+        message: "Escribe por qué lo rechazas (máximo 20.000 caracteres).",
       });
     }
     await expect(requestGeneration(ana, v.id, "frame", { expectedCredits: 4 }, deps)).rejects.toMatchObject({
