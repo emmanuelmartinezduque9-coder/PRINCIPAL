@@ -850,6 +850,18 @@ describe("lote 20, vídeo 167: con la imagen aprobada, el clip lleva las persona
     expect(manifest.filter((item) => item.source.kind === "avatar").map((item) => (item.source as { avatarId: number }).avatarId)).toEqual(ids);
   });
 
+  it("una indicación nueva en el encargo (p. ej. tras un bloqueo del filtro) no saca el vídeo: se espera al desglose nuevo (vídeo 171)", async () => {
+    const { batchId, video } = await approvedWithCast(true);
+    const answer = { key: "sys:imagen-bloqueada-1", question: "Higgsfield bloqueó el clip", answer: "Sin cuadros con personas.", inBrief: true };
+    await getPool().query("update videos set owner_answers = owner_answers || $2::jsonb where id = $1", [video.id, JSON.stringify([answer])]);
+    const before = (await getPool().query("select count(*)::int as n from video_analyses where video_id = $1", [video.id])).rows[0].n;
+    await advanceBatch(batchId, deps);
+    const after = await getVideoFor(ana, video.id);
+    expect(after.autoSkipped).toBe(false);
+    expect(after.autoStop).not.toBe("Las indicaciones del vídeo cambiaron; repite el desglose.");
+    expect((await getPool().query("select count(*)::int as n from video_analyses where video_id = $1", [video.id])).rows[0].n).toBeGreaterThan(before);
+  });
+
   it("volver a incluir un vídeo con un lote ya «listo» lo devuelve al paso que le falta (vídeo 171, lote 21)", async () => {
     const { batchId, video } = await approvedWithCast(true);
     await getPool().query("update batches set status = 'listo' where id = $1", [batchId]);

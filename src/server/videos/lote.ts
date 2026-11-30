@@ -23,7 +23,7 @@ import { approveFrame, rejectFrame } from "@/server/videos/frame";
 import { tramoKind } from "@/server/videos/tramos";
 import { multiShotsOf, shotClipSeconds } from "@/server/videos/tomas";
 import { baseKindOf, type BaseGenerationKind, BLOCKED, JOB_NOT_FOUND, MAX_REGENERATIONS, TIMED_OUT, upscaleEstimate, quoteGeneration, rejectRound, SYSTEM_REJECT_PREFIX, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
-import { clipModelProblem, getVideoFor, NO_AUTO_AVATAR, setVideoSong, referenceOutdated, REFERENCE_OUTDATED, staleness, updateVideoChoices, withProductNotes, type Video } from "@/server/videos/videos";
+import { BRIEF_CHANGED, clipModelProblem, getVideoFor, NO_AUTO_AVATAR, setVideoSong, referenceOutdated, REFERENCE_OUTDATED, staleness, updateVideoChoices, withProductNotes, type Video } from "@/server/videos/videos";
 import { CLIP_MODEL_LABEL, CLIP_MODELS, resolveClipModel, SEEDANCE, sourceProblem } from "@/lib/clip-models";
 import { isPromptProblem, PROMPT_ERROR } from "@/server/videos/prompt-check";
 
@@ -1135,9 +1135,24 @@ function isInternalCheckError(error: unknown): boolean {
     message === NO_AUTO_AVATAR || message.startsWith("Falta un avatar real") || /^Manifiesto (del clip|de la imagen) con números repetidos/.test(message) || message.startsWith("Repite el desglose: límite de réplica inválido");
 }
 
+/** El desglose aún no corresponde al encargo (o falta): se espera a uno nuevo, nunca se saca el vídeo. */
+const STALE_ANALYSIS_MESSAGES = [BRIEF_CHANGED, "Haz primero el desglose.", "La referencia cambió; vuelve a pedir el desglose."];
+
 /** Un error del núcleo al presupuestar o pedir: qué hacer con él. */
 export async function onRequestError(user: AuthUser, batch: Batch, row: Row, kind: GenerationKind, error: unknown): Promise<"skip"> {
   const message = error instanceof Error ? error.message : "";
+  // El desglose no corresponde todavía al encargo (se acaba de guardar una indicación, p. ej. tras un bloqueo del
+  // filtro, o cambió algo de la tarjeta) o aún no hay uno: es una espera, nunca un motivo para sacar el vídeo (vídeo
+  // 171, lote 21, 30/11/2026: salió con «Las indicaciones del vídeo cambiaron» mientras se rehacía el desglose).
+  // Se pide el desglose si no hay uno en marcha y el siguiente avance vuelve a intentarlo.
+  if (STALE_ANALYSIS_MESSAGES.includes(message)) {
+    if (!row.analyses[0] || !ACTIVE_ANALYSIS.includes(row.analyses[0].status)) {
+      await requestAnalysis(user, row.video.id).catch((e) => {
+        if (!(e instanceof HttpError)) throw e;
+      });
+    }
+    return "skip";
+  }
   if (isInternalCheckError(error)) {
     if (row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX)) return "skip";
     if (await redoPrompt(user, row)) return "skip";
@@ -1268,7 +1283,7 @@ async function autoConfirmBatch(user: AuthUser, batch: Batch, rows: Row[], deps:
   if (failed) {
     const row = rows.find((r) => r.video.id === failed.videoId)!;
     const error = new HttpError(400, failed.error!, failed.errorCode);
-    if (isInternalCheckError(error)) {
+    if (STALE_ANALYSIS_MESSAGES.includes(failed.error!) || isInternalCheckError(error)) {
       await onRequestError(user, batch, row, "frame", error);
       return;
     }
