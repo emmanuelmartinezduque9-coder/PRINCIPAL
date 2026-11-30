@@ -776,7 +776,7 @@ MIN_PALABRAS_OIDAS = 2
 # La voz doblada nunca se corta (vídeo 166, montaje 242: «3, 2, 1. Mal sie…»): cada tramo se alarga mientras siga
 # sonando la voz, con huecos de como mucho HUECO_VOZ_S y hasta MAX_ALARGAR_S por lado, aunque pise el plano siguiente.
 HUECO_VOZ_S = 0.35
-MAX_ALARGAR_S = 3.0
+MAX_ALARGAR_S = 1.5  # sin pasarse: lo que ElevenLabs genere lejos del diálogo no entra (vídeo 83)
 # Lo que se oye en el vídeo montado tiene que contener el texto ENTERO de la voz doblada de ese tramo: al menos esta parte
 # de sus palabras y siempre la última.
 MIN_COBERTURA = 0.8
