@@ -333,6 +333,21 @@ def textos_gancho(edicion, spec):
     return main, cta
 
 
+def rotulos_fijos(spec):
+    """Los rótulos que fijó el dueño en «¿Qué quieres cambiar?» con el mapa del montaje (vídeo 172): todos, en su orden,
+    cada uno en su plano (`plano`: 1 = el primero, −1 = el último) o en su segundo del vídeo montado. Mandan sobre el
+    patrón (el CTA ya no va siempre al último corte) y no se pierde ninguno (antes, con gancho + cuerpo, solo quedaban
+    el primero y el CTA)."""
+    filas = [r for r in spec.get('rotulosFijos') or [] if str(r.get('texto') or '').strip()]
+    out = []
+    for i, r in enumerate(filas):
+        plano = r.get('plano')
+        out.append(dict(role='cta' if r.get('cta') else ('main' if i == 0 else 'extra'), text=str(r['texto']),
+                        lines=lineas(r['texto']), fijo=True, start=float(r.get('desde_s') or 0.0),
+                        plano=int(plano) if isinstance(plano, (int, float)) and int(plano) != 0 else None))
+    return out
+
+
 def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=False):
     """El plan del montador v1 para la ficha. `clips`: [(papel, ruta normalizada)]; `gancho`: (in, out) del
     gancho; `con_audio`: si el único clip trae audio (réplica sin canción)."""
@@ -430,9 +445,12 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
     if pistas:
         notas.append(f"Referencia de edición: {pistas['planos']} planos, cuerpo {ritmo.get('body')}, final {ritmo.get('final')}, "
                      f"CTA en el {pistas.get('cta') or 'último'} corte, BPM {pistas.get('bpm')}.")
+    fijos = rotulos_fijos(spec)
+    if fijos:
+        notas.append(f"{len(fijos)} rótulo(s) fijados por el dueño, cada uno en su plano o su segundo del montaje.")
     plan = dict(
         id=f"auto-{spec.get('videoId')}", version=1, tipo=tipo, clips=plan_clips, audio=audio,
-        texts=copia['rotulos'] if copia else [
+        texts=fijos if fijos else copia['rotulos'] if copia else [
             dict(role='main', text=str(main_ref['texto']) if main_ref else (texts.get('main') or (spec.get('product') or {}).get('name') or ' '),
                  lines=lineas(main_ref['texto']) if main_ref else None),
             dict(role='cta', text=str(cta_ref['texto']) if cta_ref else (texts.get('cta') or cta_standard(spec)),
@@ -537,8 +555,39 @@ def montar(spec, work, fuente=None):
                 pistas_referencia=pistas)
 
 
+def escenas(video):
+    """Los planos que se ven en un vídeo ya montado, con el mismo detector de cortes que usa el montador para anclar
+    los rótulos (`analyze_clip`): el mapa que recibe el editor de cambios (vídeo 172: ffmpeg veía 3 planos donde hay 7)."""
+    for name in ('FFMPEG', 'FFPROBE'):
+        if not Path(getattr(m, name)).exists() and shutil.which(name.lower()):
+            setattr(m, name, shutil.which(name.lower()))
+    if os.environ.get('MONTADOR_CACHE'):
+        m.CACHE = Path(os.environ['MONTADOR_CACHE'])
+    a = m.analyze_clip(video, m.CACHE / 'analisis_clips')
+    # Los tiempos con la duración real del archivo (el detector cuenta fotogramas; no todos los vídeos van a 24 fps).
+    try:
+        dur = float(m.probe(video)['format']['duration'])
+    except (Exception, SystemExit):
+        dur = a['frames'] / FPS
+    por_fotograma = dur / max(1, a['frames'])
+    cortes, ultimo = [], 0.0
+    for f in a.get('cortes_internos_f') or []:
+        t = f * por_fotograma
+        if 0.3 <= t <= dur - 0.3 and t - ultimo >= 0.3:
+            cortes.append(round(t, 3))
+            ultimo = t
+    return dict(ok=True, duracion_s=round(dur, 3), cortes_s=cortes)
+
+
 def main(args=None):
     args = list(sys.argv[1:] if args is None else args)
+    if args[:1] == ['--escenas'] and len(args) == 2:
+        # Solo el mapa de un vídeo montado (lo usa `mapa-montaje.ts`): JSON en la salida.
+        try:
+            print(json.dumps(escenas(args[1])))
+        except Exception as error:  # noqa: BLE001
+            print(json.dumps(dict(ok=False, error=str(error)[:300])))
+        return 0
     fuente = None
     if '--fuente' in args:
         i = args.index('--fuente')

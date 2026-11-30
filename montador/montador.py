@@ -511,11 +511,59 @@ def wrap(text, font=FONT):
     return balanced_lines(measured, text)
 
 
-def text_timing(texts, cuts, dur, P):
+def escenas_salida(segs):
+    """Dónde empieza cada plano que se VE en el vídeo montado (s): el inicio de cada tramo y los cortes que traen los
+    propios clips dentro de su tramo (un cuerpo de la biblioteca con varias tomas). Es el mapa con el que se anclan los
+    rótulos del dueño («en los últimos 3 clips», vídeo 172)."""
+    starts = []
+    for s in segs:
+        starts.append(s['out_first'] / FPS)
+        try:
+            cortes = analyze_clip(s['path'], CACHE / 'analisis_clips').get('cortes_internos_f') or []
+        except (Exception, SystemExit):
+            cortes = []
+        for f in cortes:
+            if s['in_frame'] < f < s['out_frame']:
+                starts.append((s['out_first'] + (f - s['in_frame']) / float(s.get('speed') or 1.0)) / FPS)
+    out = []
+    for t in sorted(starts):
+        if not out or t - out[-1] >= 0.3:
+            out.append(r4(t))
+    return out
+
+
+def tiempo_fijo(t, escenas, dur):
+    """El segundo en que empieza un rótulo fijado por el dueño: su plano (1 = el primero; −1 = el último) en las
+    escenas reales del montaje o, si no, su segundo del vídeo montado."""
+    plano = t.get('plano')
+    if isinstance(plano, int) and plano != 0 and escenas:
+        i = plano - 1 if plano > 0 else len(escenas) + plano
+        # Un plano que este montaje no tiene: su segundo (recortarlo al primero o al último juntaba rótulos y se perdían).
+        if 0 <= i < len(escenas):
+            return float(escenas[i]), f'plano {plano} del montaje ({escenas[i]:.2f} s)'
+    s = min(max(float(t.get('start') or 0.0), 0.0), max(0.0, dur - 0.5))
+    return s, f'segundo {s:.2f} fijado por el dueño'
+
+
+def text_timing(texts, cuts, dur, P, escenas=None):
     """Rótulos v1: «main» desde 0 hasta el CTA; «cta» desde el corte del último plano. Si el plan trae tiempos,
-    cada cambio se pega al corte más cercano. Devuelve [(start, end, text, motivo)]."""
+    cada cambio se pega al corte más cercano. Los rótulos fijados por el dueño (`fijo`) van exactamente en su plano o
+    su segundo, también el CTA. Devuelve [(start, end, text, motivo)]."""
     out = []
     if not texts:
+        return out
+    if any(t.get('fijo') for t in texts):
+        starts = []
+        for i, t in enumerate(texts):
+            s, why = (0.0, 'rótulo principal desde el fotograma 0') if i == 0 and not t.get('plano') and not float(t.get('start') or 0) \
+                else tiempo_fijo(t, escenas or [0.0] + list(cuts), dur)
+            starts.append((s, why))
+        orden = sorted(range(len(texts)), key=lambda i: starts[i][0])
+        for k, i in enumerate(orden):
+            s, why = starts[i]
+            e = starts[orden[k + 1]][0] if k + 1 < len(orden) else dur
+            if e - s > 1e-6:
+                out.append(dict(texts[i], start=r4(s), end=r4(e), text=texts[i]['text'], lines=texts[i].get('lines'), motivo=why))
         return out
     last_cut = cuts[-1] if cuts else 0.0
     if dur - last_cut < P['cta_min_s']:
@@ -975,8 +1023,9 @@ def main():
         cuts = [s['out_first'] / FPS for s in segs[1:]]
         # Sin tiempos en los rótulos (p. ej. gancho fijo + cuerpo con tramo fijado: ningún clip «auto»), se
         # calculan como en el modo normal en vez de romper (KeyError 'start', KreuzKapuze 14 y 16).
-        if v1 or any('start' not in t for t in plan.get('texts', [])):
-            cues_t = text_timing(plan.get('texts', []), cuts, dur, P)
+        escenas = escenas_salida(segs)
+        if v1 or any('start' not in t or t.get('fijo') for t in plan.get('texts', [])):
+            cues_t = text_timing(plan.get('texts', []), cuts, dur, P, escenas)
         else:
             cues_t = [dict(t, start=r4(t['start']), end=r4(min(float(t['end']), dur) if t.get('end') is not None else dur),
                            text=t['text'], lines=t.get('lines'), motivo='tiempos del plan (v0)') for t in plan.get('texts', [])]
@@ -1034,7 +1083,7 @@ def main():
     applied = dict(
         montador='montador v1' if v1 else 'montador v1 (plan v0)', plan=str(plan_path), plan_sha256=sha256(plan_path),
         id=plan['id'], tipo=plan.get('tipo'), output=str(out), output_sha256=sha256(out), duration_s=r4(dur), frames=total,
-        patron=P, planos=segs, cortes_en_salida_s=[r4(c) for c in cuts], ajustes_a_beat=snaps,
+        patron=P, planos=segs, cortes_en_salida_s=[r4(c) for c in cuts], escenas_s=escenas, ajustes_a_beat=snaps,
         analisis_clips={i: dict(sha256=a['sha256'], tramos=a['tramos'], colas_descartadas=a['colas_descartadas'],
                                 cortes_internos_f=a['cortes_internos_f']) for i, a in analyses.items()},
         beats=dict(beatmap=bm['file'], tempo_bpm=bm['tempo_bpm'], beats_in_video_s=beats, downbeats_in_video_s=downbeats),

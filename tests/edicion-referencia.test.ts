@@ -45,7 +45,7 @@ spec = json.loads(Path(sys.argv[1]).read_text())
 work = Path(sys.argv[2])
 Path(spec['videoId'] and sys.argv[1]).with_name('ficha-vista.json').write_text(json.dumps(spec))
 shutil.copy(spec['clips'][0]['path'], work / 'salida.mp4')
-(work / 'resultado.json').write_text(json.dumps({'ok': True, 'avisos': spec.get('avisos', []) + ['edicion:' + json.dumps(spec.get('edicionReferencia'), ensure_ascii=False)],
+(work / 'resultado.json').write_text(json.dumps({'ok': True, 'avisos': spec.get('avisos', []) + ['edicion:' + json.dumps(spec.get('edicionReferencia'), ensure_ascii=False), 'fijos:' + json.dumps(spec.get('rotulosFijos'), ensure_ascii=False)],
   'autocomprobacion': {'ok': True, 'avisos': [], 'planos': 1, 'cortesEnBeat': None, 'intentos': 1}}))
 `;
 
@@ -320,8 +320,11 @@ describe("lugares de la referencia en los rótulos (regla 6c, vídeo 24)", () =>
 });
 
 describe("«¿Qué quieres cambiar?» en el montaje", () => {
-  const cueTexts = (row: { notes: string[] | null }) =>
-    JSON.parse(String(row.notes!.find((n) => n.startsWith("edicion:"))).slice("edicion:".length)).rotulos.map((r: { texto: string }) => r.texto);
+  /** Los rótulos que manda el montaje: los fijados con el mapa del montaje (vídeo 172) o, si no, los de la referencia. */
+  const cueTexts = (row: { notes: string[] | null }) => {
+    const fixed = JSON.parse(String(row.notes!.find((n) => n.startsWith("fijos:"))).slice("fijos:".length)) as Array<{ texto: string }> | null;
+    return fixed?.map((r) => r.texto) ?? JSON.parse(String(row.notes!.find((n) => n.startsWith("edicion:"))).slice("edicion:".length)).rotulos.map((r: { texto: string }) => r.texto);
+  };
 
   async function runNext() {
     const outcome = await runEdit((await claimRun(new Date()))!, deps());

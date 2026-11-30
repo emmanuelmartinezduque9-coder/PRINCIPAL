@@ -73,6 +73,44 @@ class Pistas(unittest.TestCase):
         self.assertLessEqual(p['ritmo']['final'][2], 4.0)
 
 
+class RotulosDelDueno(unittest.TestCase):
+    """Vídeo 172: con gancho + cuerpo, los rótulos que fijó el dueño van todos y cada uno en su plano o su segundo."""
+    FIJOS = [dict(desde_s=0, texto='EisWerk X Action|😱🖤', cta=False, plano=None),
+             dict(desde_s=4, texto='War nur ein Scherz – wir verkaufen sie selbst! 😂', cta=False, plano=-4),
+             dict(desde_s=7.5, texto='Kommentiere „EisWerk“, wenn du auch eine willst! 🍦', cta=True, plano=-3)]
+
+    def test_gancho_y_cuerpo_lleva_todos_los_rotulos_fijados(self):
+        spec = dict(SPEC, rotulosFijos=self.FIJOS)
+        plan, _ = ma.construir_plan(spec, [('hook', '/w/0.mp4'), ('body', '/w/1.mp4')], '/w', '/f.ttf', gancho=(0, 120))
+        self.assertEqual([(t['role'], t['fijo'], t['plano']) for t in plan['texts']],
+                         [('main', True, None), ('extra', True, -4), ('cta', True, -3)])
+        self.assertEqual(plan['texts'][1]['text'], 'War nur ein Scherz – wir verkaufen sie selbst! 😂')
+
+    def test_cada_rotulo_en_su_plano_real_y_el_cta_no_va_al_ultimo_corte(self):
+        texts = [dict(role='main', text='a', fijo=True, start=0, plano=None), dict(role='extra', text='b', fijo=True, start=4, plano=-4),
+                 dict(role='cta', text='c', fijo=True, start=7.5, plano=-3)]
+        # Con otra canción los cortes se mueven: el plano −3 sigue siendo el antepenúltimo.
+        cues = ma.m.text_timing(texts, [4.0, 7.9, 9.6, 11.3], 14.04, ma.m.PATRON, [0.0, 4.0, 7.9, 9.6, 11.3])
+        self.assertEqual([(c['text'], c['start'], c['end']) for c in cues], [('a', 0.0, 4.0), ('b', 4.0, 7.9), ('c', 7.9, 14.04)])
+
+    def test_un_plano_que_el_montaje_no_tiene_usa_su_segundo_y_no_se_pierde_ningun_rotulo(self):
+        # Revisión de Codex: el montaje nuevo sale con 2 planos y los rótulos piden −4 y −3.
+        texts = [dict(role='main', text='a', fijo=True, start=0, plano=None), dict(role='extra', text='b', fijo=True, start=7.2, plano=-4),
+                 dict(role='cta', text='c', fijo=True, start=8.5, plano=-3)]
+        cues = ma.m.text_timing(texts, [4.0], 14.0, ma.m.PATRON, [0.0, 4.0])
+        self.assertEqual([(c['text'], c['start']) for c in cues], [('a', 0.0), ('b', 7.2), ('c', 8.5)])
+
+    def test_por_segundo_si_no_hay_plano(self):
+        texts = [dict(role='main', text='a', fijo=True, start=0, plano=None), dict(role='cta', text='c', fijo=True, start=10.2, plano=None)]
+        cues = ma.m.text_timing(texts, [4.0], 14.0, ma.m.PATRON, [0.0, 4.0])
+        self.assertEqual([(c['text'], c['start'], c['end']) for c in cues], [('a', 0.0, 10.2), ('c', 10.2, 14.0)])
+
+    def test_sin_rotulos_fijados_todo_sigue_como_antes(self):
+        plan, _ = ma.construir_plan(SPEC, [('hook', '/w/0.mp4'), ('body', '/w/1.mp4')], '/w', '/f.ttf', gancho=(0, 120))
+        self.assertEqual([t['role'] for t in plan['texts']], ['main', 'cta'])
+        self.assertNotIn('fijo', plan['texts'][0])
+
+
 class Plan(unittest.TestCase):
     def test_cancion_elegida_manda_en_todos_los_tipos_aunque_la_referencia_tenga_audio(self):
         for kind in ('replicar', 'solo_gancho', 'adaptacion_concepto', 'desde_cero'):
