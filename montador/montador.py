@@ -908,7 +908,7 @@ def render(segs, cues, zooms, z, au, plan, work, out, dur, t_prod):
             info = dict(mode='original_continuo', desde_s=r4(a0), fundido_final_s=0.15,
                         note='audio original continuo (sin saltos) bajo los cortes; nivel sin tocar')
     elif au['mode'] == 'silencio':
-        # Sin canción y sin audio en los clips (los de Seedance salen mudos): pista de silencio.
+        # Sin canción y sin audio en los clips: pista de silencio (el sonido de los clips de Seedance lo pone después audio_propio.py).
         inputs += ['-f', 'lavfi', '-i', f"anullsrc=r={EXPORT['ar']}:cl=stereo"]
         aargs = ['-map', f'{aidx}:a', '-c:a', EXPORT['acodec'], '-b:a', EXPORT['abitrate'], '-ar', str(EXPORT['ar'])]
         info = dict(mode='silencio', note='sin canción ni audio en los clips: pista de silencio')

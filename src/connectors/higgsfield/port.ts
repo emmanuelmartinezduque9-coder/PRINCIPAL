@@ -36,7 +36,7 @@ export interface HfImageRequest {
   variantId?: number;
 }
 
-/** Seedance 2.5 desde la imagen aprobada (sin audio; con audio nativo solo en las tomas habladas de «Desde cero»). */
+/** Seedance 2.5 desde la imagen aprobada, con su audio nativo (réplica y resto generado siempre; «Desde cero» en las tomas habladas). */
 export interface HfSeedanceRequest {
   model: "seedance_2_5";
   mode: "omni_reference";

@@ -41,3 +41,4 @@ jobs:
       - run: docker run --rm -v "$PWD/montador:/m" -w /m principal /opt/montador/bin/python -I -B test_montar_auto.py
       - run: docker run --rm -v "$PWD/montador:/m" -w /m principal /opt/montador/bin/python -I -B test_texto06b.py
       - run: docker run --rm -v "$PWD/montador:/m" -w /m principal /opt/montador/bin/python -I -B test_doblar.py
+      - run: docker run --rm -v "$PWD/montador:/m" -w /m principal /opt/montador/bin/python -I -B test_audio_propio.py

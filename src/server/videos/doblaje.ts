@@ -1054,6 +1054,11 @@ export interface FinalCheckContext {
   doblar: (args: string[]) => Promise<DoblarResult & { frases?: Array<Phrase & { pista: string }> }>;
   gateway?: LlmGateway;
   learned?: number[];
+  /**
+   * Tramos del vídeo montado donde suena el sonido propio de un clip de Seedance (`audio-propio.ts`): no vienen de la
+   * referencia y no se doblan; ya se comprobó ahí que no se habla en otro idioma.
+   */
+  skipWindows?: Array<[number, number]>;
 }
 
 export type FinalCheck =
@@ -1076,6 +1081,12 @@ export type FinalCheck =
 export async function checkFinalDialogue(ctx: FinalCheckContext, userId: number, productId: number | null): Promise<FinalCheck> {
   const result = await ctx.doblar(["verificar", ctx.file, path.join(ctx.dir, "verificar"), "--destino", ctx.language, ...(ctx.origin ? ["--origen", ctx.origin] : [])]);
   if (!result.ok || result.comprobado !== true) return { kind: "error", detail: result.error ?? "no se pudo escuchar el vídeo montado" };
+  const skip = ctx.skipWindows ?? [];
+  if (skip.length) {
+    const outside = (f: { desde: number; hasta: number }) => !skip.some(([a, b]) => f.desde < b && a < f.hasta);
+    result.quedan = (result.quedan ?? []).filter(outside);
+    result.frases = (result.frases ?? []).filter(outside);
+  }
   const heard = (result.frases ?? [])
     .filter((f) => f.pista === "voz")
     .map((f) => `«${f.texto}» (${f.idioma ?? "?"})`)
