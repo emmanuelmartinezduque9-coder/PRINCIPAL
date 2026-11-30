@@ -135,6 +135,41 @@ export interface DoblarResult {
   /** `tramo`: el trozo que se vuelve a doblar (s). */
   desde?: number;
   hasta?: number;
+  /** `mezclar`: si bajo la voz doblada la música quedó sin voz y sin pasar de −1 dBFS, y lo medido en cada intento. */
+  limpia?: boolean;
+  limpieza?: MixCheck[];
+}
+
+/** Lo que `doblar.py mezclar` mide en cada intento (normal y, si no queda limpia, con el separador fuerte). */
+export interface MixCheck {
+  limpia: boolean;
+  nivel: "normal" | "fuerte";
+  /** Voz que queda en la música bajo la voz doblada (tramo de 100 ms más fuerte, dB). */
+  voz_db: number | null;
+  /** Lo que Whisper entiende en esa voz (tiene que ser nada). */
+  palabras: Array<{ desde: number; hasta: number; texto: string; idioma: string | null }>;
+  whisper: boolean;
+  /** Pico del audio ya codificado en la zona del doblaje (tiene que ser ≤ 0,891 = −1 dBFS). */
+  pico: number;
+  pico_dbfs: number;
+  pico_voz_doblada?: number;
+  limitador_db?: number;
+  limitador_mas_3db_pct?: number;
+}
+
+/**
+ * Versión de la mezcla del doblaje. Al subirla, los doblajes hechos con voz guardada se vuelven a mezclar en el siguiente
+ * montaje (sin pagar otra voz). 2 (30/11/2026, vídeo 165): instrumental del separador de música bajo la voz doblada, voz
+ * limitada antes de mezclar y comprobación obligatoria de que la música queda sin voz.
+ */
+export const MIX_VERSION = 2;
+
+/** Una frase corta con lo medido en el último intento de la mezcla (para las notas y la pregunta). */
+export function describeMixCheck(check: MixCheck | undefined): string {
+  if (!check) return "sin medida";
+  const voz = check.voz_db === null ? "sin voz" : `voz bajo el doblaje ${check.voz_db} dB`;
+  const palabras = check.palabras.length ? `; Whisper entiende ${check.palabras.map((p) => `«${p.texto}»`).join(", ")}` : check.whisper ? "; Whisper no entiende ninguna palabra" : "; sin Whisper";
+  return `${voz}${palabras}; pico ${check.pico_dbfs} dBFS (separador ${check.nivel})`;
 }
 
 /** Umbrales para aceptar como diálogo una frase que el separador dejó en la música o en los efectos. */
@@ -417,7 +452,7 @@ async function analyse(ctx: DubContext, stems: string, userId: number, target: {
     ...(ctx.referenceVideo ? ["--video", ctx.referenceVideo] : []),
   ]);
   if (!moved.ok) return { kind: "skip", record: false, why: "rescatar", note: `No se pudo preparar la voz (${(moved.error ?? "sin detalle").slice(0, 120)}): el diálogo va sin doblar`, raw: null };
-  if (rescue.length) ctx.notes.push(`Habla que estaba en la música, también doblada: ${rescue.map((f) => `«${f.texto}» (${f.desde}–${f.hasta} s)`).join(", ")}`);
+  if (rescue.length) ctx.notes.push(`Diálogo que el separador había dejado en la música: se sacó de la música y se dobló: ${rescue.map((f) => `«${f.texto}» (${f.desde}–${f.hasta} s)`).join(", ")}`);
   const canto = classified.filter((f) => f.tipo !== "habla");
   if (canto.length) ctx.notes.push(`No se dobla (letra de una canción): ${canto.map((f) => `«${f.texto}»`).join(", ")}`);
   const counts = new Map<string, number>();
@@ -565,6 +600,13 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       ctx.notes.push(ctx.strongSeparation && !(row.raw as { vozIndicaciones?: string } | null)?.vozIndicaciones?.includes(ctx.strongSeparation)
         ? "Mezcla del doblaje rehecha con el separador fuerte (pedido en «¿Qué quieres cambiar?»)"
         : "Indicaciones de voz nuevas: la voz doblada de esas frases se vuelve a generar");
+      row = undefined;
+    }
+    // Mezcla de una versión anterior con la voz guardada: se vuelve a mezclar (gratis) con la de ahora, que deja la música
+    // sin voz bajo el doblaje y lo comprueba (vídeo 165). Sin voz guardada no se toca: rehacerla costaría otro doblaje.
+    if (row?.status === "done" && row.storageKey && (row.raw as { vozKey?: string } | null)?.vozKey && (row.raw as { mezclaVersion?: number } | null)?.mezclaVersion !== MIX_VERSION) {
+      await update(row.id, { status: "failed", error: "Mezcla del doblaje de una versión anterior: se vuelve a mezclar con la voz guardada" });
+      ctx.notes.push("Mezcla del doblaje rehecha con la voz ya doblada: música del separador de música bajo la voz y comprobación de que no queda voz");
       row = undefined;
     }
     if (row?.status === "done" && row.storageKey) {
@@ -752,10 +794,24 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
     const voiceApplied = fixed.failed.length ? "" : wantedVoice;
     const onlyDialogue = windowArgs();
     const mixed = await ctx.doblar(["mezclar", stems, dubVoice, output, ...onlyDialogue, ...(ctx.strongSeparation ? ["--fuerte"] : [])]);
+    let lastMix = mixed;
     if (!mixed.ok) {
       await update(row.id, { error: mixed.error ?? "mezclar" });
       return { kind: "failed", shown: dubFailure(mixed.error ?? "no se pudo mezclar"), detail: mixed.error ?? "mezclar" };
     }
+    // Música sucia: se para ya, antes de las reparaciones (la voz original que queda en la música haría pedir y cobrar
+    // trozos nuevos de una voz doblada que está bien; revisión de Codex).
+    const dirty = (mix: DoblarResult) => {
+      const checks = mix.limpieza ?? [];
+      return { checks, last: checks[checks.length - 1] };
+    };
+    const stopDirty = async (mix: DoblarResult): Promise<DubOutcome> => {
+      const { checks, last } = dirty(mix);
+      await update(row!.id, { status: "failed", error: `Música con voz bajo el doblaje: ${describeMixCheck(last)}`.slice(0, 500), raw: { ...((row!.raw as object | null) ?? {}), limpieza: checks } });
+      const shown = `La música bajo el diálogo doblado sigue con voz aun con el separador fuerte (${describeMixCheck(last)}). ¿Lo monto con el audio original sin traducir?`;
+      return { kind: "failed", shown, detail: "música con voz bajo el doblaje" };
+    };
+    if (mixed.limpia === false) return stopDirty(mixed);
 
     // Comprobación con Whisper: que no quede nada en el idioma original; si queda, se vuelve a doblar ese trozo.
     const origen = (row.raw as { origen?: string | null } | null)?.origen ?? null;
@@ -799,6 +855,7 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
           if (!dialogue.length) break;
           const remixed = await ctx.doblar(["mezclar", stems, voice, output, ...windowArgs(), ...(ctx.strongSeparation ? ["--fuerte"] : [])]);
           if (!remixed.ok) break;
+          lastMix = remixed;
           if (giveUp.length === wrong.length) continue;
         }
         left = wrong.filter((w) => !retried(w));
@@ -817,6 +874,7 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       repairs.push({ desde: leak.desde, hasta: leak.hasta, texto: leak.texto, creditos: redone.credits, motivo: reason });
       const remixed = await ctx.doblar(["mezclar", stems, voice, output, ...windowArgs(), ...(ctx.strongSeparation ? ["--fuerte"] : [])]);
       if (!remixed.ok) break;
+      lastMix = remixed;
     }
     if (undubbed.length) ctx.notes.push(`Sin doblar (la traducción no quedaba bien; se queda el original): ${undubbed.map((u) => `«${u.texto}»`).join(", ")}`);
     if (!dialogue.length) {
@@ -827,6 +885,12 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
     if (!checked) ctx.notes.push("No se pudo comprobar con Whisper que no quede diálogo en el idioma original");
     if (repairs.length) ctx.notes.push(`Vuelto a doblar: ${repairs.map((r) => `«${r.texto}» (${r.desde}–${r.hasta} s, ${r.motivo})`).join(", ")}`);
     if (left.length) ctx.notes.push(`Sigue en el idioma original: ${left.map((r) => `«${r.texto}» (${r.desde}–${r.hasta} s)`).join(", ")}`);
+    // La música bajo la voz doblada tiene que quedar sin voz y sin pasar de −1 dBFS (orden de Emmanuel, 30/11/2026, vídeo
+    // 165). `mezclar` ya lo intenta con el separador fuerte si hace falta; si aun así no queda limpia, no se da por hecho:
+    // queda como pregunta (la voz doblada está guardada, volver a mezclar no cuesta).
+    const { checks: mixChecks, last: lastCheck } = dirty(lastMix);
+    if (lastMix.limpia === false) return stopDirty(lastMix);
+    if (lastCheck) ctx.notes.push(`Música bajo el doblaje sin voz: ${describeMixCheck(lastCheck)}`);
     const key = `doblajes/${ctx.videoId}/${row.id}.m4a`;
     await ctx.store.putFile(key, output, { contentType: "audio/mp4" });
     await update(row.id, {
@@ -834,7 +898,7 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       storageKey: key,
       creditsSpent: row.quotedCredits + extra,
       error: left.length ? `Sigue en el idioma original: ${left.map((r) => r.texto).join(" · ")}`.slice(0, 500) : null,
-      raw: { ...((row.raw as object | null) ?? {}), comprobado: checked, reparaciones: repairs, quedan: left, ventanasMezcla: dialogue, sinDoblar: undubbed, vozIndicaciones: voiceApplied },
+      raw: { ...((row.raw as object | null) ?? {}), comprobado: checked, reparaciones: repairs, quedan: left, ventanasMezcla: dialogue, sinDoblar: undubbed, vozIndicaciones: voiceApplied, mezclaVersion: MIX_VERSION, limpieza: mixChecks },
     });
     ctx.notes.push(`Diálogo traducido al ${target.name}; la música es la original`);
     return { kind: "ready", path: output, origin: origen };
