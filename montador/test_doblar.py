@@ -301,6 +301,35 @@ class Mezcla(unittest.TestCase):
             self.assertGreater(banda(3.2, 3.8, 1200), 20 * banda(0.2, 0.8, 1200))   # suena en el 3, no al principio
             self.assertGreater(banda(3.2, 3.8, 220), 0)                           # con la canción debajo
 
+    def test_encima_nunca_corta_la_voz_aunque_el_tramo_pedido_acabe_antes(self):
+        # Vídeo 166, montaje 242: se pidió la frase 0–1,68 s y la voz alemana seguía hasta 2,86 s («… mal sehen, wie es
+        # aussieht»): salía «3, 2, 1. Mal sie…». Ahora el tramo llega hasta el final de la voz.
+        with tempfile.TemporaryDirectory() as d:
+            d = Path(d)
+            tono(d / 'cancion.wav', 220, 6, volumen=0.3)
+            video_con(d / 'cancion.wav', d / 'montaje.mp4', 6)
+            t = np.arange(8 * RATE) / RATE
+            voz = np.where((t >= 1.0) & (t < 2.9), 0.3 * np.sin(2 * np.pi * 1200 * t), 0)
+            subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(RATE), '-ac', '2', '-i', 'pipe:0', '-c:a', 'pcm_f32le', str(d / 'voz.wav')],
+                           input=np.repeat(voz[:, None], 2, axis=1).astype('<f4').tobytes(), check=True)
+            r = doblar.encima(d / 'montaje.mp4', d / 'voz.wav', d / 'salida.mp4', [(1.0, 1.6, 1.0)], 'de')
+            tramo = r['tramos'][0]
+            self.assertGreaterEqual(tramo['hasta'], 2.85)
+            x = leer(d / 'salida.mp4')[:, 0]
+            seg = x[int(2.5 * RATE):int(2.8 * RATE)]
+            e = np.abs(np.fft.rfft(seg)); f = np.fft.rfftfreq(len(seg), 1 / RATE)
+            self.assertGreater(e[(f > 1185) & (f < 1215)].max(), 5 * e[(f > 205) & (f < 235)].max())   # la voz sigue sonando
+
+    def test_la_comprobacion_exige_el_texto_entero(self):
+        self.assertEqual(doblar.cobertura('Drei, zwei, eins. Mal sehen, wie es aussieht.', '3, 2, 1, mal sehen, wie es aussieht.', 'de'), (1.0, True))
+        parte, ultima = doblar.cobertura('Drei, zwei, eins. Mal sehen, wie es aussieht.', '3, 2, 1. Mal sie.', 'de')
+        self.assertLess(parte, doblar.MIN_COBERTURA)
+        self.assertFalse(ultima)
+
+    def test_tramos_que_se_pisan_se_unen(self):
+        self.assertEqual(doblar.unir([(0.0, 2.9, 0.0), (1.82, 2.94, 1.82)]), [(0.0, 2.94, 0.0)])
+        self.assertEqual(doblar.unir([(0.0, 1.0, 0.0), (5.0, 6.0, 3.0)]), [(0.0, 1.0, 0.0), (5.0, 6.0, 3.0)])
+
     def test_la_voz_doblada_con_picos_se_limita_antes_de_la_mezcla(self):
         # Vídeo 165: la voz rehecha llegaba a 1,77 y el limitador de la mezcla bajaba la música 7,7 dB de golpe.
         t = np.arange(3 * RATE) / RATE
