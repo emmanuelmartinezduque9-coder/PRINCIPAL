@@ -89,7 +89,7 @@ describe("«¿Qué quieres cambiar?» sobre la voz del doblaje (vídeo 165, 30/1
     const product = await makeProduct(dueno, { name: "EisWerk" });
     const video = await createVideo(dueno, product.id);
     const override: EditOverride = { pendiente: { texto: PEDIDO_165, por: dueno.id, reportId: null, at: "2026-11-30T08:50:00.000Z" }, rotulos: null, cambios: [], ganchoHastaS: 3.5 };
-    const changed = { cues: [], texts: { main: "a", cta: "b" }, songId: undefined, dub: undefined, notApplied: null, summary: "Voz de mujer.", voice: [{ hablante: "mujer" as const, genero: "mujer" as const, energia: "alta" as const, notas: "sin susurrar" }] };
+    const changed = { cues: [], cuesInOutput: false, texts: { main: "a", cta: "b" }, songId: undefined, dub: undefined, notApplied: null, summary: "Voz de mujer.", voice: [{ hablante: "mujer" as const, genero: "mujer" as const, energia: "alta" as const, notas: "sin susurrar" }] };
     await saveEditChange(video.id, override, changed, false, new Date("2026-11-30T08:51:00Z"));
     let saved = (await getVideoFor(dueno, video.id)).editOverride!;
     expect(saved.ganchoHastaS).toBe(3.5);
@@ -102,6 +102,15 @@ describe("«¿Qué quieres cambiar?» sobre la voz del doblaje (vídeo 165, 30/1
     expect(saved.voz?.map((d) => `${d.hablante}:${d.energia}`)).toEqual(["hombre:calma", "mujer:normal"]);
     const [row] = await getDb().select({ id: schema.videos.id }).from(schema.videos).where(eq(schema.videos.id, video.id));
     expect(row.id).toBe(video.id);
+  });
+
+  it("«la canción se escucha distorsionada, no separas bien la música del diálogo» rehace la mezcla con el separador fuerte", async () => {
+    answer = { ...base, doblar: "igual", voz: null, separacion_fuerte: true, no_aplicable: null, resumen: "Rehago la mezcla del doblaje con el separador fuerte." };
+    const changed = await change(true);
+    expect(changed.strongSeparation).toBe(true);
+    expect(EDIT_CHANGE_INSTRUCTIONS).toContain("separacion_fuerte: true si el cambio dice que la música o la canción suena distorsionada");
+    answer = { ...answer, separacion_fuerte: true };
+    expect((await change(false)).strongSeparation).toBeUndefined();
   });
 
   it("«todos» sustituye a todas las indicaciones anteriores", () => {

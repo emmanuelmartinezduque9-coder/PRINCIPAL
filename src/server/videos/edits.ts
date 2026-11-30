@@ -722,9 +722,17 @@ export interface EditSelfCheck {
   cortesEnBeat: string | null;
   intentos: number | null;
   referencia: boolean;
+  /** Los planos que se ven en este montaje (escenas reales del render): el mapa del próximo «¿Qué quieres cambiar?». */
+  mapa?: { duracionS: number; planos: Array<{ n: number; desdeS: number; hastaS: number }> };
 }
 
 const asCount = (value: unknown) => (typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null);
+
+function validMap(value: unknown): value is NonNullable<EditSelfCheck["mapa"]> {
+  const map = value as EditSelfCheck["mapa"];
+  return !!map && typeof map.duracionS === "number" && Array.isArray(map.planos) && map.planos.length > 0 && map.planos.length <= 200
+    && map.planos.every((p) => typeof p.n === "number" && typeof p.desdeS === "number" && typeof p.hastaS === "number");
+}
 
 /** La autocomprobación tal como la deja el montador, recortada a lo que se enseña (`null` si no vale). */
 export function cleanSelfCheck(value: unknown): EditSelfCheck | null {
@@ -738,6 +746,7 @@ export function cleanSelfCheck(value: unknown): EditSelfCheck | null {
     cortesEnBeat: typeof raw.cortesEnBeat === "string" ? raw.cortesEnBeat.slice(0, 20) : null,
     intentos: asCount(raw.intentos),
     referencia: raw.referencia === true,
+    ...(validMap(raw.mapa) ? { mapa: raw.mapa } : {}),
   };
 }
 

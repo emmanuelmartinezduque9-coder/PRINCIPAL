@@ -116,6 +116,8 @@ export interface DubContext {
    * ellas y un doblaje hecho con otras indicaciones no se reutiliza tal cual (`voz-doblaje.ts`).
    */
   voiceDirections?: VoiceDirection[];
+  /** Desde cuándo se pidió el separador fuerte en la mezcla (`edit_override.separacionFuerte`, vídeo 165); `null`: normal. */
+  strongSeparation?: string | null;
 }
 
 /** Lo que responde `doblar.py`; `voz` (al separar): si hay diálogo y en qué idioma (Whisper), `null` si no se sabe. */
@@ -556,10 +558,13 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
     }
     // Indicaciones de voz nuevas (o quitadas): el doblaje mezclado de antes no vale tal cual; se vuelve a mezclar desde su
     // voz guardada y las frases con indicaciones se rehacen (nunca se reutiliza la voz anterior en ellas; vídeo 165).
-    const wantedVoice = directionsKey(ctx.voiceDirections ?? []);
+    // La clave de lo pedido: indicaciones de voz y, si se pidió, el separador fuerte (con su fecha: cada petición rehace).
+    const wantedVoice = directionsKey(ctx.voiceDirections ?? []) + (ctx.strongSeparation ? `:fuerte:${ctx.strongSeparation}` : "");
     if (row?.status === "done" && row.storageKey && ((row.raw as { vozIndicaciones?: string } | null)?.vozIndicaciones ?? "") !== wantedVoice) {
-      await update(row.id, { status: "failed", error: "Indicaciones de voz nuevas: se rehace la voz" });
-      ctx.notes.push("Indicaciones de voz nuevas: la voz doblada de esas frases se vuelve a generar");
+      await update(row.id, { status: "failed", error: "Indicaciones de voz o de mezcla nuevas: se rehace" });
+      ctx.notes.push(ctx.strongSeparation && !(row.raw as { vozIndicaciones?: string } | null)?.vozIndicaciones?.includes(ctx.strongSeparation)
+        ? "Mezcla del doblaje rehecha con el separador fuerte (pedido en «¿Qué quieres cambiar?»)"
+        : "Indicaciones de voz nuevas: la voz doblada de esas frases se vuelve a generar");
       row = undefined;
     }
     if (row?.status === "done" && row.storageKey) {
@@ -692,7 +697,31 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
     // La voz tiene que ser la del hablante de la referencia (género y emoción) y la que pidió quien lo revisa: lo que no
     // cuadre se rehace con texto a voz (`voz-doblaje.ts`, vídeo 165).
     let dubVoice = dub;
-    const fixed = await fixDubbedVoice({
+    // La voz ya rehecha con estas mismas indicaciones y ventanas se reutiliza (pedir solo otra mezcla no vuelve a cobrar
+    // el texto a voz; revisión de Codex).
+    const voiceFor = directionsKey(ctx.voiceDirections ?? []);
+    const sameDialogue = (w: Array<[number, number]> | undefined) => JSON.stringify(w ?? []) === JSON.stringify(dialogue);
+    const [savedFix] = (await getDb().select().from(dubs)
+      .where(and(eq(dubs.videoId, ctx.videoId), eq(dubs.sourceSha256, sha), eq(dubs.language, target.code))))
+      .filter((r) => {
+        const raw = r.raw as { vozRehechaKey?: string; vozRehechaPara?: string; vozRehechaVentanas?: Array<[number, number]> } | null;
+        return raw?.vozRehechaKey && raw.vozRehechaPara === voiceFor && sameDialogue(raw.vozRehechaVentanas);
+      })
+      .sort((a, b) => b.id - a.id);
+    const reusedFix = savedFix ? path.join(ctx.dir, "voz-rehecha-guardada.wav") : null;
+    if (savedFix && reusedFix) {
+      try {
+        await ctx.store.download((savedFix.raw as { vozRehechaKey: string }).vozRehechaKey, reusedFix);
+        dubVoice = reusedFix;
+        const raw = { ...((row.raw as object | null) ?? {}), vozRehecha: (savedFix.raw as { vozRehecha?: unknown }).vozRehecha ?? null, vozRehechaKey: (savedFix.raw as { vozRehechaKey: string }).vozRehechaKey, vozRehechaPara: voiceFor, vozRehechaVentanas: dialogue };
+        await update(row.id, { raw });
+        row = { ...row, raw };
+        ctx.notes.push("Voz rehecha ya guardada con estas indicaciones: se mezcla otra vez (sin volver a generarla)");
+      } catch {
+        dubVoice = dub;
+      }
+    }
+    const fixed = dubVoice !== dub ? { file: null, characters: 0, record: [], failed: [] } : await fixDubbedVoice({
       videoId: ctx.videoId,
       userId,
       dir: ctx.dir,
@@ -711,7 +740,10 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       dubVoice = fixed.file;
       const shown = fixed.record.map((r) => `«${r.texto}» (${r.desde}–${r.hasta} s, voz de ${r.genero}, energía ${r.energia}; ${r.motivo})`);
       ctx.notes.push(`Voz rehecha con ElevenLabs (texto a voz, ~${fixed.characters} créditos): ${shown.join(", ")}`);
-      const raw = { ...((row.raw as object | null) ?? {}), vozRehecha: fixed.record };
+      // Se guarda para no volver a pagarla si solo cambia la mezcla.
+      const fixKey = fixed.failed.length ? null : `doblajes/${ctx.videoId}/${row.id}-voz-rehecha.wav`;
+      if (fixKey) await ctx.store.putFile(fixKey, fixed.file, { contentType: "audio/wav" }).catch(() => undefined);
+      const raw = { ...((row.raw as object | null) ?? {}), vozRehecha: fixed.record, ...(fixKey ? { vozRehechaKey: fixKey, vozRehechaPara: voiceFor, vozRehechaVentanas: dialogue } : {}) };
       await update(row.id, { raw });
       row = { ...row, raw };
     }
@@ -719,7 +751,7 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
     // Si algo de la voz no se pudo rehacer, las indicaciones no quedan como aplicadas: el próximo montaje lo intenta otra vez.
     const voiceApplied = fixed.failed.length ? "" : wantedVoice;
     const onlyDialogue = windowArgs();
-    const mixed = await ctx.doblar(["mezclar", stems, dubVoice, output, ...onlyDialogue]);
+    const mixed = await ctx.doblar(["mezclar", stems, dubVoice, output, ...onlyDialogue, ...(ctx.strongSeparation ? ["--fuerte"] : [])]);
     if (!mixed.ok) {
       await update(row.id, { error: mixed.error ?? "mezclar" });
       return { kind: "failed", shown: dubFailure(mixed.error ?? "no se pudo mezclar"), detail: mixed.error ?? "mezclar" };
@@ -765,7 +797,7 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
           undubbed.push(...giveUp);
           dialogue = dialogue.filter(([a, b]) => !giveUp.some((w) => w.desde < b && a < w.hasta));
           if (!dialogue.length) break;
-          const remixed = await ctx.doblar(["mezclar", stems, voice, output, ...windowArgs()]);
+          const remixed = await ctx.doblar(["mezclar", stems, voice, output, ...windowArgs(), ...(ctx.strongSeparation ? ["--fuerte"] : [])]);
           if (!remixed.ok) break;
           if (giveUp.length === wrong.length) continue;
         }
@@ -783,7 +815,7 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       if (!graft.ok) break;
       voice = grafted;
       repairs.push({ desde: leak.desde, hasta: leak.hasta, texto: leak.texto, creditos: redone.credits, motivo: reason });
-      const remixed = await ctx.doblar(["mezclar", stems, voice, output, ...windowArgs()]);
+      const remixed = await ctx.doblar(["mezclar", stems, voice, output, ...windowArgs(), ...(ctx.strongSeparation ? ["--fuerte"] : [])]);
       if (!remixed.ok) break;
     }
     if (undubbed.length) ctx.notes.push(`Sin doblar (la traducción no quedaba bien; se queda el original): ${undubbed.map((u) => `«${u.texto}»`).join(", ")}`);

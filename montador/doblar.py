@@ -580,9 +580,33 @@ HUECO_ANTES_S, HUECO_DESPUES_S = 0.12, 0.2  # lo que se quita de la voz original
 FUNDIDO_MEZCLA_S = 0.06
 TECHO = 0.98
 UMBRAL_HABLADA_DB = -42.0  # por encima, en la pista de voz (o en la doblada), hay alguien hablando
+LIMITE_PICO = 0.89  # −1 dBFS en la zona del doblaje: margen para el AAC (vídeo 165: la mezcla llegaba a 1,07 y se oía distorsionada)
 
 
-def mezclar(carpeta, doblaje, salida, ventanas=None):
+def limitar(x, zona, limite=LIMITE_PICO):
+    """Baja el volumen de `x` ([n, 2]) SOLO en `zona` (0–1 por muestra) lo justo para que ningún pico pase de `limite`:
+    ganancia por bloques de 2 ms con anticipación y retención de 10 ms y vuelta suave en 120 ms. Sin recortar la onda
+    (el recorte suena a distorsión). Fuera de la zona, la señal no se toca."""
+    n = len(x)
+    paso = max(1, int(0.002 * RATE))
+    k = -(-n // paso)
+    pico = np.pad(np.abs(x).max(axis=1), (0, k * paso - n)).reshape(k, paso).max(axis=1)
+    g = np.minimum(1.0, limite / np.maximum(pico, 1e-9))
+    lado = 5  # 5 bloques = 10 ms a cada lado
+    ventana_g = g.copy()
+    for d in range(1, lado + 1):
+        ventana_g[:-d] = np.minimum(ventana_g[:-d], g[d:])
+        ventana_g[d:] = np.minimum(ventana_g[d:], g[:-d])
+    vuelta = max(1, int(0.12 / 0.002))
+    suave = np.convolve(ventana_g, np.ones(vuelta) / vuelta, 'same')
+    g = np.minimum(ventana_g, suave)  # nunca más ganancia que la necesaria
+    g = np.repeat(g, paso)[:n]
+    # En toda la zona (también en sus fundidos) la ganancia entera: ponderarla dejaba pasar picos por encima del techo.
+    ganancia = np.where(zona > 0, g, 1.0)
+    return x * ganancia[:, None]
+
+
+def mezclar(carpeta, doblaje, salida, ventanas=None, fuerte=False):
     """La edición traducida (orden del dueño, 29/11/2026: la canción tiene que quedar idéntica a la original).
 
     Con `ventanas` [(desde, hasta)] del diálogo:
@@ -592,7 +616,9 @@ def mezclar(carpeta, doblaje, salida, ventanas=None):
         música + efectos del separador (la voz cantada va en la música) + la voz doblada.
       - La voz doblada solo suena en las ventanas (con ANTES_S/DESPUES_S): lo que el servicio de doblaje genere fuera
         no entra (vídeo 83).
-    Sin `ventanas`, la mezcla de antes (música + efectos + voz doblada)."""
+    Con `fuerte` (lo pide quien revisa: «la música se distorsiona / se oye el diálogo original»): dentro de las ventanas la
+    música pasa otra vez por el separador de voces (lo que quede de voz se quita) y el hueco ocupa la ventana entera, sin
+    alternar con el original. Sin `ventanas`, la mezcla de antes (música + efectos + voz doblada)."""
     carpeta = Path(carpeta)
     largo = duracion(carpeta / 'speech.wav')
     if not tiene_audio(doblaje):
@@ -641,10 +667,19 @@ def mezclar(carpeta, doblaje, salida, ventanas=None):
     voz_activa = np.maximum(activa(hablada), activa(voz))
     suave = max(1, int(FUNDIDO_MEZCLA_S * RATE))
     voz_activa = np.convolve(voz_activa, np.ones(suave) / suave, 'same').astype(np.float32)
+    if fuerte:
+        # Segunda pasada del separador sobre la música de las ventanas y hueco en la ventana entera.
+        zona_v = mascara(HUECO_ANTES_S + RELLENO_S, HUECO_DESPUES_S + RELLENO_S)
+        restos, _ = voces_mdx(fondo)
+        fondo = fondo - ajustar(restos) * zona_v[:, None]
+        voz_activa = np.ones(n, np.float32)
     hueco = (mascara(HUECO_ANTES_S, HUECO_DESPUES_S) * voz_activa)[:, None]
     doblada = mascara(ANTES_S, DESPUES_S)[:, None]
     salida_audio = original * (1 - hueco) + fondo * hueco + voz * doblada
-    # Solo donde hay doblaje puede pasarse de nivel: ahí, y solo ahí, se recorta suave. El resto es el original tal cual.
+    # Solo donde hay doblaje puede pasarse de nivel: ahí, y solo ahí, se baja el volumen lo justo (limitador, sin recortar
+    # la onda) hasta −1 dBFS. El resto es el original tal cual.
+    zona_suave = np.maximum(doblada[:, 0], hueco[:, 0])
+    salida_audio = limitar(salida_audio, zona_suave)
     zona = (doblada[:, 0] > 0) | (hueco[:, 0] > 0)
     pico = np.abs(salida_audio) > TECHO
     sitio = pico & zona[:, None]
@@ -652,7 +687,12 @@ def mezclar(carpeta, doblaje, salida, ventanas=None):
     tmp = carpeta / 'mezcla-traducida.wav'
     escribir_wav(tmp, salida_audio)
     ffmpeg('-i', tmp, '-c:a', 'aac', '-b:a', '256k', '-ar', RATE, '-t', f'{largo:.3f}', salida)
-    return dict(ok=True, segundos=round(duracion(salida), 3), salida=str(salida), fuera_de_ventanas='original')
+    final = leer(salida)
+    k = min(len(final), len(zona))
+    dentro = zona[:k]
+    pico_final = float(np.abs(final[:k][dentro]).max()) if dentro.any() else 0.0
+    return dict(ok=True, segundos=round(duracion(salida), 3), salida=str(salida), fuera_de_ventanas='original',
+                pico_en_ventanas=round(pico_final, 3), fuerte=bool(fuerte))
 
 
 def main(argv=None):
@@ -711,6 +751,7 @@ def main(argv=None):
     m.add_argument('doblaje', type=Path)
     m.add_argument('salida', type=Path)
     m.add_argument('--ventanas', nargs='*', help='desde:hasta del diálogo: la voz doblada solo suena ahí')
+    m.add_argument('--fuerte', action='store_true', help='otra pasada del separador en las ventanas y hueco entero')
     a = p.parse_args(argv)
     try:
         if a.orden == 'transcribir':
@@ -743,7 +784,7 @@ def main(argv=None):
             r = verificar(a.video, a.carpeta, a.destino, a.origen)
         else:
             ventanas = [tuple(float(v) for v in x.split(':')) for x in a.ventanas] if a.ventanas else None
-            r = mezclar(a.carpeta, a.doblaje, a.salida, ventanas)
+            r = mezclar(a.carpeta, a.doblaje, a.salida, ventanas, a.fuerte)
     except Fallo as error:
         r = dict(ok=False, error=str(error))
     print(json.dumps(r, ensure_ascii=False))

@@ -51,3 +51,34 @@ export const lastLine = (text: string): string | null => text.trim().split("\n")
 export function killPrograms(): void {
   for (const child of children) child.kill("SIGKILL");
 }
+
+/** Como `runProgram`, pero devuelve también lo que el programa escribe por la salida (como mucho 1 MB). */
+export function runProgramOutput(cmd: string, args: string[], options: { cwd?: string; env?: NodeJS.ProcessEnv; timeoutMs: number }): Promise<ProgramResult & { stdout: string }> {
+  return new Promise((resolve) => {
+    const child = spawn(cmd, args, { cwd: options.cwd, env: options.env, stdio: ["ignore", "pipe", "pipe"] });
+    children.add(child);
+    let stdout = "";
+    let stderr = "";
+    let timedOut = false;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      child.kill("SIGKILL");
+    }, options.timeoutMs);
+    child.stdout?.on("data", (chunk: Buffer) => {
+      if (stdout.length < 1_000_000) stdout += chunk.toString("utf8");
+    });
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString("utf8")).slice(-50_000);
+    });
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      children.delete(child);
+      resolve({ code: -1, signal: null, timedOut, stderr: error.message, stdout });
+    });
+    child.on("close", (code, signal) => {
+      clearTimeout(timer);
+      children.delete(child);
+      resolve({ code, signal, timedOut, stderr, stdout });
+    });
+  });
+}

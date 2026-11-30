@@ -1648,8 +1648,15 @@ export const videoReferences = pgTable(
 /** Ver `videos.edit_override`. */
 export interface EditOverride {
   pendiente: { texto: string; por: number; reportId: number | null; at: string } | null;
-  rotulos: Array<{ desde_s: number; texto: string; cta: boolean }> | null;
-  cambios: Array<{ texto: string; por: number; reportId: number | null; at: string; resumen: string }>;
+  /** `plano`: el plano del montaje en el que empieza (1 = el primero, −1 = el último), si se pidió por planos. */
+  rotulos: Array<{ desde_s: number; texto: string; cta: boolean; plano?: number | null }> | null;
+  /**
+   * Los tiempos de `rotulos` son del VÍDEO MONTADO (el editor tenía el mapa de planos, vídeo 172): el montador los pone
+   * tal cual, en su plano o su segundo, en cualquier tipo de montaje. Sin él, son de la referencia (como antes).
+   */
+  rotulosEnSalida?: boolean;
+  /** `comprobacion`: lo que se vio en el vídeo montado tras aplicarlo (si quedó como se pidió o qué no; vídeo 172). */
+  cambios: Array<{ texto: string; por: number; reportId: number | null; at: string; resumen: string; comprobacion?: string }>;
   /**
    * Hasta qué segundo se usa el clip replicado delante de los cuerpos (p. ej. «replica solo hasta que saca el buzo de
    * la caja»). Sin él, el clip entero. Opcional: las filas antiguas no lo tienen.
@@ -1661,6 +1668,11 @@ export interface EditOverride {
    * de antes). Opcional: las filas antiguas no lo tienen.
    */
   voz?: VoiceDirection[];
+  /**
+   * Desde cuándo la mezcla del doblaje va con el separador fuerte (lo pidió quien revisa: «la música se distorsiona / se
+   * oye el diálogo original»; vídeo 165): otra pasada del separador sobre la música de las ventanas y hueco entero.
+   */
+  separacionFuerte?: string;
 }
 
 /** Cómo tiene que sonar la voz doblada de un hablante (`hablante`: el de la referencia por su género, o todos). */
