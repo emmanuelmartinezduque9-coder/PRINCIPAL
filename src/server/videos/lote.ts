@@ -959,10 +959,17 @@ export async function resumeBatch(user: AuthUser, batchId: number, input: { extr
  * sigue donde estaba (con el presupuesto ya autorizado). Solo quien creó el lote.
  */
 export async function includeBatchVideo(user: AuthUser, batchId: number, videoId: number): Promise<void> {
-  const batch = await ownBatch(user, batchId);
+  let batch = await ownBatch(user, batchId);
   const video = await getVideoFor(user, videoId);
   if (video.batchId !== batch.id || video.createdBy !== user.id) throw new HttpError(404, VIDEO_NOT_IN_BATCH);
   await getDb().update(schema.videos).set({ autoSkipped: false, updatedAt: new Date() }).where(eq(schema.videos.id, video.id));
+  // Un lote ya «listo» o «montado» vuelve al paso que le falta al vídeo que entra: sin eso no pediría su imagen o su
+  // clip (vídeo 171, lote 21: se reincluyó con el lote en «listo» y no pedía el clip).
+  if (batch.status === "listo" || batch.status === "montado") {
+    const to = video.approvedFrameResultId !== null ? "clips" : "imagenes";
+    await getDb().update(schema.batches).set({ status: to }).where(and(eq(schema.batches.id, batch.id), eq(schema.batches.status, batch.status)));
+    batch = { ...batch, status: to };
+  }
   await kickBatch(batch);
 }
 
