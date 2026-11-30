@@ -7,6 +7,7 @@ import { bodyTrimFromNote } from "@/server/videos/body-note-trims";
 import { productNotesOf } from "@/server/videos/videos";
 import { batchPaused, ownerRedoPending } from "@/server/videos/batch-pause";
 import { createWriteStream } from "node:fs";
+import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -29,7 +30,8 @@ import { storedOriginalKey } from "@/server/videos/archive";
 import { openClipStream } from "@/server/videos/clip";
 import { checkFinalDialogue, dubbedAudio, requireRedub, restoreOriginal } from "@/server/videos/doblaje";
 import { referenceEdit, targetPlace, withLocalPlaces, type ReferenceEdit } from "@/server/videos/edicion-referencia";
-import { applyEditChange, changeSummary, saveEditChange, type EditChangeResult } from "@/server/videos/cambio-montaje";
+import { applyEditChange, changeSummary, recordChangeCheck, saveEditChange, type EditChangeResult } from "@/server/videos/cambio-montaje";
+import { checkOwnerCues, latestEditMap, mapFromCuts, type AppliedRender, type OwnerCue } from "@/server/videos/mapa-montaje";
 import { localizeText, marketOf, shopOfLocalization, type LocalizationItem } from "@/server/videos/localization";
 import { batchOfVideo, cleanSelfCheck, currentSpec, failEdit, MAX_EDIT_BYTES, queueEdit, readReferenceAudio, saveEdit, settleBatch, type EditSpec } from "@/server/videos/edits";
 
@@ -662,7 +664,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           scene: fromScratch?.scene ?? (sceneText || null),
           song: spec.song?.title ?? null,
           file: referenceFile,
-          product: { id: owner?.productId ?? 0, name: spec.product.name, language: spec.product.language },
+          product: { id: owner?.productId ?? 0, name: spec.product.name, language: spec.product.language, description: spec.product.description },
           userId: owner?.userId ?? run.requestedBy,
           dir,
           store,
@@ -692,11 +694,16 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     // Rótulos que vienen de un cambio que dictó el dueño: la localización automática no los toca (él manda), tampoco
     // en los montajes siguientes: un cambio ya hecho no se pierde al volver a montar (orden de Emmanuel, 29/11/2026).
     let ownerTexts = (override?.cambios.length ?? 0) > 0;
-    if (override?.rotulos && edicion) {
+    // Rótulos fijados con el mapa del montaje (vídeo 172): en segundos del vídeo montado o por plano; el montador los
+    // pone tal cual en cualquier tipo de montaje y después se comprueba en el render que están donde se pidió.
+    let fixedCues: OwnerCue[] | null = override?.rotulosEnSalida && override.rotulos?.length ? override.rotulos : null;
+    if (override?.rotulos && edicion && !fixedCues) {
       edicion = { ...edicion, cues: override.rotulos.map((r) => ({ startS: r.desde_s, source: "", text: r.texto, es: "", cta: r.cta })) };
     }
     if (override?.pendiente) {
       let changed: EditChangeResult;
+      // Los planos del último montaje entregado, para que «en los últimos 3 clips» tenga tiempos de verdad.
+      const editMap = store ? await latestEditMap(spec.videoId, store, dir, { python: deps.python, montadorDir: deps.montadorDir }) : null;
       try {
         changed = await applyEditChange({
           videoId: spec.videoId,
@@ -705,7 +712,9 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           productId: owner?.productId ?? 0,
           product: spec.product,
           instruction: `${override.pendiente.texto}${phaseOrders(spec.cardPlan, "montaje")}${phaseOrders(spec.cardPlan, "audio")}${phaseOrders(spec.cardPlan, "textos")}`,
-          cues: edicion?.cues ?? [],
+          cues: fixedCues ? fixedCues.map((r) => ({ startS: r.desde_s, source: "", text: r.texto, es: "", cta: r.cta, plano: r.plano ?? null })) : edicion?.cues ?? [],
+          cuesInOutput: fixedCues !== null,
+          map: editMap,
           texts: spec.texts,
           song: spec.song ? { id: spec.song.id, title: spec.song.title } : null,
           dub: spec.dubDialogue === true,
@@ -724,14 +733,15 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       }
       await saveEditChange(spec.videoId, override, changed, edicion !== null, nowOf(deps));
       console.log(`[montaje] Vídeo ${spec.videoId}: cambio pedido aplicado (montaje ${run.id}): ${changeSummary(changed)}`);
-      if (changed.songId !== undefined || changed.dub !== undefined || changed.voice !== undefined) {
+      if (changed.songId !== undefined || changed.dub !== undefined || changed.voice !== undefined || changed.strongSeparation) {
         // Otra voz (vídeo 165): el montaje vuelve a empezar y el doblaje rehace la voz con las indicaciones ya guardadas.
         // Otra música u otro doblaje: la ficha se rehace y el montaje vuelve a empezar con ella (el cambio ya está guardado).
         await getDb().update(runs).set({ spec: await currentSpec(spec.videoId) }).where(eq(runs.id, run.id));
         await defer(run, 0, nowOf(deps));
         return "deferred";
       }
-      if (edicion) edicion = { ...edicion, cues: changed.cues };
+      if (changed.cuesInOutput) fixedCues = changed.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, plano: c.plano ?? null }));
+      else if (edicion) edicion = { ...edicion, cues: changed.cues };
       spec.texts = changed.texts;
       ownerTexts = true;
       notes.push(`Cambio pedido aplicado: ${changeSummary(changed)}`);
@@ -803,6 +813,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           doblar,
           // Indicaciones de voz pedidas en «¿Qué quieres cambiar?» (vídeo 165): esas frases se rehacen con ellas.
           voiceDirections: owner?.editOverride?.voz ?? [],
+          strongSeparation: owner?.editOverride?.separacionFuerte ?? null,
         });
         if (dub.kind === "defer") {
           await defer(run, dub.delayMs, nowOf(deps));
@@ -849,6 +860,8 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         edicionReferencia: edicion
           ? { duracion_s: edicion.durationS, cortes_s: edicion.cutsS, rotulos: edicion.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta })) }
           : null,
+        // Los rótulos del dueño con tiempos del vídeo montado (`montar_auto.rotulos_fijos`): mandan sobre los demás.
+        rotulosFijos: fixedCues,
         avisos: notes,
       }),
     );
@@ -875,6 +888,23 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     }
 
     const output = path.join(work, "salida.mp4");
+    // Lo que pidió el dueño tiene que verse en el render: cada rótulo en su plano o su segundo, y la canción elegida. Si
+    // no cuadra, se dice y el cambio no queda como aplicado (vídeo 172).
+    if (fixedCues || (override?.cambios.length && song)) {
+      try {
+        const applied = JSON.parse(await fs.readFile(path.join(work, "revision", "salida - plan-aplicado.json"), "utf8")) as AppliedRender;
+        const songSha = song ? crypto.createHash("sha256").update(await fs.readFile(song.path)).digest("hex") : null;
+        const problems = checkOwnerCues(applied, fixedCues ?? [], songSha);
+        const shown = (applied.textos?.cues ?? []).map((c) => `«${c.text.replace(/\|/g, " ").slice(0, 40)}» ${c.start.toFixed(2)}–${c.end.toFixed(2)} s`).join(", ");
+        const verdict = problems.length
+          ? `En el vídeo montado no quedó como se pidió: ${problems.join("; ")}`
+          : `Comprobado en el vídeo montado: ${shown}${song ? `; suena «${song.title}»` : ""}`;
+        notes.push(verdict);
+        await recordChangeCheck(spec.videoId, verdict);
+      } catch (error) {
+        notes.push(`No se pudo comprobar en el render que los rótulos pedidos están donde se pidió (${messageOf(error).slice(0, 120)})`);
+      }
+    }
     // 3b. Comprobación final obligatoria (orden del dueño, 25/11/2026): se escucha el vídeo montado. Si queda diálogo en un
     // idioma que no es el del país, no se entrega: se vuelve a doblar (esos tramos, sí o sí) y a montar; si después de
     // MAX_FINAL_REDUBS veces sigue igual, se para con el motivo. Nunca se entrega con el diálogo sin traducir.
@@ -1012,7 +1042,12 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     if (store && key) await store.putFile(key, output, { contentType: "video/mp4" });
     const bytes = key ? null : await fs.readFile(output);
     const avisos = Array.isArray(result.avisos) ? result.avisos.filter((a): a is string => typeof a === "string") : [];
-    const check = cleanSelfCheck({ ...(result.autocomprobacion as object), referencia: !!editRef?.breakdown });
+    // Las escenas reales del render: el mapa del próximo «¿Qué quieres cambiar?» (vídeo 172).
+    const renderedMap = await fs.readFile(path.join(work, "revision", "salida - plan-aplicado.json"), "utf8")
+      .then((text) => JSON.parse(text) as AppliedRender)
+      .then((applied) => (applied.escenas_s?.length && applied.duration_s ? mapFromCuts(applied.escenas_s.slice(1), applied.duration_s) : null))
+      .catch(() => null);
+    const check = cleanSelfCheck({ ...(result.autocomprobacion as object), referencia: !!editRef?.breakdown, ...(renderedMap ? { mapa: renderedMap } : {}) });
     // Lo de «Desde cero» que pasa después del montador (de dónde salió cada voz) también queda apuntado.
     const voiceNotes = notes.filter((note) => note.startsWith("Desde cero:"));
     if (check) check.avisos = [...new Set([...avisos, ...check.avisos, ...voiceNotes])].slice(0, 20);

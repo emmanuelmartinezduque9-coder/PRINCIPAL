@@ -152,6 +152,28 @@ class Mezcla(unittest.TestCase):
             seg = slice(int(1.5 * RATE), int(3.3 * RATE))   # dentro de la ventana, pero sin voz: el original
             self.assertGreater(np.corrcoef(m[seg], o[seg])[0, 1], 0.99)
 
+    def test_la_voz_doblada_fuerte_no_satura_la_mezcla(self):
+        # Vídeo 165: voz nueva + música pasaban de 1,0 y el AAC recortaba (sonaba distorsionado).
+        tono(self.dir / 'music.wav', 220, 3, volumen=0.6)
+        tono(self.dir / 'voz-de.wav', 700, 3, volumen=0.6)
+        video_con(self.dir / 'voz-de.wav', self.dir / 'dub.mp4', 3)
+        tono(self.dir / 'mix.wav', 220, 3, volumen=0.6)
+        r = doblar.mezclar(self.dir, self.dir / 'dub.mp4', self.dir / 'salida.m4a', [(1.0, 2.0)])
+        self.assertLessEqual(r['pico_en_ventanas'], 0.93)
+        salida, original = leer(self.dir / 'salida.m4a'), leer(self.dir / 'mix.wav')
+        # Fuera de la ventana, el original igual.
+        a, b = int(0.2 * RATE), int(0.7 * RATE)
+        self.assertGreater(np.corrcoef(salida[a:b].ravel(), original[a:b].ravel())[0, 1], 0.99)
+
+    def test_el_limitador_solo_baja_lo_justo_y_solo_en_su_zona(self):
+        t = np.arange(2 * RATE) / RATE
+        x = np.repeat((1.2 * np.sin(2 * np.pi * 300 * t))[:, None], 2, axis=1).astype(np.float32)
+        zona = np.zeros(len(x), np.float32)
+        zona[RATE // 2:3 * RATE // 2] = 1
+        y = doblar.limitar(x, zona)
+        self.assertLessEqual(np.abs(y[int(0.7 * RATE):int(1.3 * RATE)]).max(), doblar.LIMITE_PICO + 1e-6)
+        self.assertTrue(np.allclose(y[:int(0.3 * RATE)], x[:int(0.3 * RATE)]))
+
     def test_un_doblaje_de_otra_duracion_no_se_mezcla(self):
         tono(self.dir / 'corta.wav', 700, 2)
         video_con(self.dir / 'corta.wav', self.dir / 'dub.mp4', 2)

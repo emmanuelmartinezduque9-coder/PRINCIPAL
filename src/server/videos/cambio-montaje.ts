@@ -13,6 +13,7 @@ import type { ReferenceCue } from "@/server/videos/edicion-referencia";
 import { queueEdit } from "@/server/videos/edits";
 import { createReport } from "@/server/videos/mejoras/reports";
 import { audioColumns, getVideoFor } from "@/server/videos/videos";
+import type { EditMap } from "@/server/videos/mapa-montaje";
 
 /**
  * «¿Qué quieres cambiar?» en el diálogo del montaje (encargo del dueño, 24/11/2026): quien ve el vídeo escribe o
@@ -56,7 +57,7 @@ export async function requestEditChange(user: AuthUser, videoId: number, instruc
 
 const answerSchema = z.object({
   rotulos: z
-    .array(z.object({ desde_s: z.number().min(0), texto: z.string().min(1).max(300), cta: z.boolean() }))
+    .array(z.object({ desde_s: z.number().min(0), texto: z.string().min(1).max(300), cta: z.boolean(), plano: z.number().int().nullable().optional() }))
     .max(12),
   texto_principal: z.string().min(1).max(MAX_EDIT_TEXT),
   cta: z.string().min(1).max(MAX_EDIT_TEXT),
@@ -81,6 +82,8 @@ const answerSchema = z.object({
         .max(4),
     })
     .nullable(),
+  /** `true` si dice que la música se distorsiona o que se oye el diálogo original debajo del doblaje: se rehace la mezcla. */
+  separacion_fuerte: z.boolean().optional(),
   /** Lo que el cambio pide y NO se puede hacer con lo que hay (una frase en español), o `null` si todo se aplicó. */
   no_aplicable: z.string().max(300).nullable(),
   resumen: z.string().min(1).max(400),
@@ -89,14 +92,17 @@ type Answer = z.infer<typeof answerSchema>;
 
 export const EDIT_CHANGE_INSTRUCTIONS = `Eres el editor del montaje de un anuncio en vídeo (TikTok/Reels). Te paso la ficha del montaje actual y UN cambio que pide quien lo revisa. Aplica SOLO ese cambio y deja todo lo demás EXACTAMENTE igual: mismos textos carácter a carácter, mismos emojis, mismos saltos de línea (|), mismos tiempos y orden.
 
-- rotulos: los rótulos de la referencia, en orden, con desde_s (segundo desde el que se ven) y si son la llamada a la acción (cta). Cambia el texto, el orden, los tiempos, los emojis o quita/añade uno solo si el cambio lo pide. Si la ficha no trae rótulos de la referencia, devuelve la lista vacía y el cambio va en texto_principal o cta.
+- rotulos: los rótulos de la referencia, en orden, con desde_s (segundo desde el que se ven) y si son la llamada a la acción (cta). Cambia el texto, el orden, los tiempos, los emojis o quita/añade uno solo si el cambio lo pide. Si la ficha no trae rótulos de la referencia ni mapa del montaje, devuelve la lista vacía y el cambio va en texto_principal o cta.
+- Mapa del montaje (si te lo paso): la duración del vídeo montado y sus planos (n, desde_s, hasta_s), tal como se ven. Con él, TODOS los rótulos que devuelves van en segundos del VÍDEO MONTADO (no de la referencia) y cada uno puede llevar plano: el plano en el que empieza (1 = el primero; −1 = el último, −3 = el antepenúltimo). «En los últimos 3 clips» → plano −3; «en el clip 2» → plano 2; «al final» → plano −1. Pon plano siempre que el cambio hable de clips o planos; si habla de segundos, plano null y desde_s exacto. desde_s es SIEMPRE el inicio de ese plano en el mapa (nunca 0 si el plano no es el primero). Cada frase que pide es un rótulo propio y el CTA va siempre solo en el suyo: «añade X y luego el CTA» son DOS rótulos seguidos (X en el plano anterior al del CTA), nunca uno con las dos frases. Si la ficha no trae rótulos, constrúyelos: el principal (texto_principal) desde el 0 y el CTA donde toque, más los que pida el cambio. Los rótulos de la ficha que marco como «tiempos de la referencia» pásalos a segundos del vídeo montado (el principal sigue en el 0).
 - texto_principal y cta: los rótulos de siempre del montaje (se usan si no hay rótulos de la referencia). Cámbialos solo si el cambio los pide o si no hay rótulos de la referencia.
 - Los rótulos van en el idioma del anuncio, natural, aunque el cambio venga en español: «que diga que es en Berlín» → «…in Berlin…». El producto se nombra como en la ficha. Las marcas, tiendas y personajes de terceros se pueden nombrar (marketing orgánico): si el cambio pide una tienda o una marca, escríbela tal cual («que diga Lidl» → «…LIDL…», con las mayúsculas del rótulo), y una tienda nunca se cambia por el nombre del producto.
 - Música: cambia_cancion true solo si el cambio pide otra música; entonces cancion_id es el id de la canción de la lista que mejor encaje, o null para el audio original de la referencia. Si no, cambia_cancion false y cancion_id null.
 - doblar: «si» o «no» solo si el cambio pide doblar o no doblar el diálogo (o poner o quitar la voz original); si no, «igual». Poner «si» cuando ya se dobla NO cambia nada: no sirve para rehacer la voz.
 - voz: si el cambio habla de cómo suena la voz doblada (de hombre o de mujer, susurrada, sin emoción, que imite a la referencia, más o menos energía…), devuelve las indicaciones por hablante: hablante es quién habla en la referencia («mujer», «hombre» o «todos» si no lo distingue); genero, la voz que tiene que tener el doblaje (null: la de la referencia); energia «alta» (emocionada, gritando de alegría), «normal» o «calma» (null: la de la referencia); notas, lo demás que pide, en una frase («que no susurre, que imite la emoción de la referencia»). La voz de esas frases se vuelve a generar con esas indicaciones. Si el cambio no habla de la voz, voz null. Solo se puede rehacer la voz si el diálogo se dobla.
+- separacion_fuerte: true si el cambio dice que la música o la canción suena distorsionada, que no se separa bien la música del diálogo o que debajo del doblaje se oye la voz original; entonces se rehace la mezcla del doblaje con el separador fuerte (otra pasada sobre la música y sin saturar). Si no, false. Solo vale si el diálogo se dobla.
 - no_aplicable: si el cambio pide algo que NO puedes hacer con estos campos (rótulos, textos, música, doblar sí/no, voz del doblaje) —p. ej. cambiar la imagen, el clip, los cortes o la voz de un vídeo que no se dobla—, explícalo en una frase en español; si todo se puede aplicar, null. Nunca des por hecho algo que no está en estos campos.
 - resumen: una frase en español con lo que has cambiado DE VERDAD en estos campos; nada que no hayas cambiado (si no cambias nada, dilo).
+- Emojis de los rótulos que añades o cambias (una sola regla, orden de Emmanuel, 30/11/2026): si el cambio nombra un emoji concreto, ese; si no, cada emoji se queda si encaja con nuestro producto (te lo describo en la ficha) y con el mensaje, y si no encaja (alude a otro producto, otro color u otro tema: 🖤 en un producto rosa) se cambia por uno del producto o de su nicho. Los de emoción (😱 😍 😭) casi siempre encajan; una bandera de otro país pasa a la del país del anuncio. La descripción del producto (que_es) es solo para elegir emojis: no cambies palabras por ella. Esta regla vale también para los emojis que ya están en la ficha copiados de la referencia: si uno no encaja con nuestro producto (🖤 en una máquina rosa), cámbialo aunque el cambio no lo pida; los que pidió quien revisa (en este cambio o en los anteriores) no se tocan.
 - Si te paso cambios que ya pidió antes, ya están en la ficha: se conservan TODOS tal cual (un cambio ya hecho no se pierde al pedir el siguiente). Solo si el cambio nuevo contradice uno anterior, manda el nuevo.
 Responde solo con el JSON pedido.`;
 
@@ -106,7 +112,7 @@ export interface EditChangeInput {
   /** Quien pidió el cambio (su tope de gasto; el dueño va al Mac). */
   userId: number;
   productId: number;
-  product: { name: string; language: string };
+  product: { name: string; language: string; description?: string };
   instruction: string;
   cues: ReferenceCue[];
   texts: { main: string; cta: string };
@@ -114,11 +120,17 @@ export interface EditChangeInput {
   dub: boolean;
   /** Los cambios que ya pidió antes en este vídeo (en orden), ya aplicados a la ficha: se conservan. */
   previous?: string[];
+  /** Los planos del último montaje (vídeo 172): con él los rótulos van en segundos del vídeo montado y por plano. */
+  map?: EditMap | null;
+  /** Si los tiempos de `cues` ya son del vídeo montado (rótulos fijados antes con el mapa) o de la referencia. */
+  cuesInOutput?: boolean;
   gateway?: LlmGateway;
 }
 
 export interface EditChangeResult {
-  cues: ReferenceCue[];
+  cues: Array<ReferenceCue & { plano?: number | null }>;
+  /** Los tiempos de `cues` son del vídeo montado (había mapa): el montador los respeta tal cual. */
+  cuesInOutput: boolean;
   texts: { main: string; cta: string };
   /** `undefined`: la música no cambia; `null`: audio original; un id: esa canción. */
   songId: number | null | undefined;
@@ -126,6 +138,8 @@ export interface EditChangeResult {
   dub: boolean | undefined;
   /** Indicaciones nuevas para rehacer la voz doblada; `undefined`: la voz no cambia. */
   voice: Array<Omit<VoiceDirection, "at">> | undefined;
+  /** Rehacer la mezcla del doblaje con el separador fuerte (vídeo 165); `undefined`: no se pidió. */
+  strongSeparation?: true;
   /** Lo que se pidió y no se pudo aplicar (se le dice en una frase); `null`: todo aplicado. */
   notApplied: string | null;
   summary: string;
@@ -136,8 +150,10 @@ export async function applyEditChange(input: EditChangeInput): Promise<EditChang
   const songs = (await listSongs()).slice(0, 80);
   const ficha = {
     producto: input.product.name,
+    ...(input.product.description ? { que_es: input.product.description } : {}),
     idioma: input.product.language,
-    rotulos: input.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta })),
+    rotulos: input.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, ...("plano" in c && c.plano != null ? { plano: c.plano } : {}) })),
+    ...(input.map ? { tiempos_de_los_rotulos: input.cuesInOutput ? "vídeo montado" : "tiempos de la referencia (pásalos al vídeo montado)" } : {}),
     texto_principal: input.texts.main,
     cta: input.texts.cta,
     musica: input.song ? `canción «${input.song.title}» (id ${input.song.id})` : "audio original de la referencia",
@@ -152,6 +168,9 @@ export async function applyEditChange(input: EditChangeInput): Promise<EditChang
     instructions: EDIT_CHANGE_INSTRUCTIONS + (await preferencesFor("montaje", { videoId: input.videoId, productId: input.productId })).text,
     content: [
       textPart(`Ficha del montaje actual:\n${JSON.stringify(ficha, null, 2)}`),
+      ...(input.map
+        ? [textPart(`Mapa del montaje actual (lo que se ve): dura ${input.map.duracionS} s y tiene ${input.map.planos.length} plano(s):\n${input.map.planos.map((p) => `plano ${p.n} (o ${p.n - input.map!.planos.length - 1}): ${p.desdeS}–${p.hastaS} s`).join("\n")}`)]
+        : []),
       textPart(`Canciones de la biblioteca (id: título):\n${songs.map((s) => `${s.id}: ${s.title}`).join("\n") || "(ninguna)"}`),
       ...(input.previous?.length
         ? [textPart(`Cambios que ya pidió antes en este vídeo, en orden, y que YA están aplicados en la ficha (consérvalos todos; si el nuevo contradice uno, manda el nuevo):\n${input.previous.map((c, i) => `${i + 1}. ${c}`).join("\n")}`)]
@@ -168,11 +187,14 @@ export async function applyEditChange(input: EditChangeInput): Promise<EditChang
   return {
     cues: [...data.rotulos]
       .sort((a, b) => a.desde_s - b.desde_s)
-      .map((row) => ({ startS: row.desde_s, source: "", text: row.texto.trim(), es: "", cta: row.cta })),
+      .map((row) => ({ startS: row.desde_s, source: "", text: row.texto.trim(), es: "", cta: row.cta, plano: (input.map || input.cuesInOutput) && row.plano ? row.plano : null })),
+    // Sin mapa esta vez, los rótulos que ya estaban en tiempos del vídeo montado siguen en ellos (con sus planos).
+    cuesInOutput: (!!input.map || !!input.cuesInOutput) && data.rotulos.length > 0,
     texts: { main: data.texto_principal.trim(), cta: data.cta.trim() },
     songId: songId === (input.song?.id ?? null) ? undefined : songId,
     dub: data.doblar === "igual" || (data.doblar === "si") === input.dub ? undefined : data.doblar === "si",
     ...voiceOf(data, input.dub),
+    ...(data.separacion_fuerte && (data.doblar === "si" || (data.doblar === "igual" && input.dub)) ? { strongSeparation: true as const } : {}),
     summary: data.resumen.trim(),
   };
 }
@@ -206,16 +228,28 @@ export function changeSummary(result: Pick<EditChangeResult, "summary" | "notApp
   return result.notApplied ? `${result.summary} — No se pudo aplicar: ${result.notApplied}` : result.summary;
 }
 
+/** Apunta en el último cambio pedido lo que se comprobó en el vídeo montado (si quedó como se pidió o qué no). */
+export async function recordChangeCheck(videoId: number, verdict: string): Promise<void> {
+  const [video] = await getDb().select({ override: schema.videos.editOverride }).from(schema.videos).where(eq(schema.videos.id, videoId));
+  const override = video?.override;
+  if (!override?.cambios.length) return;
+  const cambios = [...override.cambios];
+  cambios[cambios.length - 1] = { ...cambios[cambios.length - 1], comprobacion: verdict.slice(0, 600) };
+  await getDb().update(schema.videos).set({ editOverride: { ...override, cambios } }).where(eq(schema.videos.id, videoId));
+}
+
 /** Guarda en el vídeo lo que dejó el cambio: rótulos, textos, música, doblaje y el cambio ya hecho en el historial. */
 export async function saveEditChange(videoId: number, override: EditOverride, result: EditChangeResult, keepCues: boolean, now: Date): Promise<void> {
   const done = override.pendiente;
   const next: EditOverride = {
     // Lo demás que guarde el vídeo (hasta dónde va el gancho, las indicaciones de voz…) se conserva.
     ...override,
-    rotulos: keepCues ? result.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta })) : override.rotulos,
+    rotulos: keepCues || result.cuesInOutput ? result.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, ...(c.plano ? { plano: c.plano } : {}) })) : override.rotulos,
+    ...(keepCues || result.cuesInOutput ? { rotulosEnSalida: result.cuesInOutput } : {}),
     cambios: done ? [...override.cambios, { ...done, resumen: changeSummary(result) }].slice(-30) : override.cambios,
     pendiente: null,
     ...(result.voice ? { voz: mergeVoiceDirections(override.voz ?? [], result.voice, now) } : {}),
+    ...(result.strongSeparation ? { separacionFuerte: now.toISOString() } : {}),
   };
   await getDb()
     .update(schema.videos)

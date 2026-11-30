@@ -76,3 +76,14 @@ exacta de ese vídeo (no está entre los virales); la comprobación final es «V
 - La tienda de la referencia se conserva si existe en Alemania; Codex preguntaba en el bloque inicial cuando no
   encajaba. Aquí no se pregunta (regla del flujo sin preguntas); queda en la traducción española para revisarlo.
 - Los rótulos que el dueño cambie a mano en la tarjeta no mandan sobre los de la referencia en una réplica.
+
+## Emojis: una sola regla (30/11/2026, vídeo 172)
+
+«EisWerk X Action|😱🖤»: el 🖤 venía de la referencia y no pega con una mini máquina de helados rosa. Chocaban dos reglas
+(«emojis del nicho» y, para el CTA, «emojis del original tal cual»), y quien adaptaba solo sabía el NOMBRE del producto.
+Ahora, en palabras de Emmanuel: «si el vídeo de referencia ya tiene los que necesito, los copias; si no tiene los que
+necesito, los adapta y ya está». Cada emoji de la referencia se copia si encaja con nuestro producto y el mensaje, y si no
+se cambia por uno del producto o su nicho; los de emoción casi siempre encajan; lo que pide el dueño manda. La adaptación
+recibe qué es el producto (`productDescription`: resumen, variante elegida y su emoji). Vale para los rótulos de la
+referencia, el CTA y los que se añaden o se quedan en «¿Qué quieres cambiar?». (`texto_original` sigue copiando los
+emojis exactos: es la transcripción; la adaptación es `texto_adaptado`.) Las lecturas guardadas se rehacen (clave v6e).

@@ -160,6 +160,7 @@ elif args[0] == 'injertar':
     r = {'ok': True}
 else:
     Path(args[3]).write_bytes(b'MEZCLA-ALEMANA')
+    Path(args[3]).with_name('mezclar.json').write_text(json.dumps(args))
     r = {'ok': True}
 out.write_text(json.dumps(r))
 `;
@@ -823,6 +824,37 @@ describe("la voz del doblaje es la del hablante (vídeo 165 de EisWerk, 30/11/20
     const second = await mount(video.id);
     expect(second.row.notes).toContain("Indicaciones de voz nuevas: la voz doblada de esas frases se vuelve a generar");
     expect(speechCalls()).toHaveLength(1);
+  });
+
+  it("«la música se distorsiona»: la mezcla se rehace con el separador fuerte, sin otro doblaje ni otra voz (vídeo 165 v4)", async () => {
+    const video = await videoWithAudio();
+    expect((await mount(video.id)).outcome).toBe("done");
+    await getDb().update(schema.videos).set({ editOverride: { pendiente: null, rotulos: null, cambios: [], separacionFuerte: "2026-11-30T11:00:00.000Z" } }).where(eq(schema.videos.id, video.id));
+    const again = await mount(video.id);
+    expect(again.outcome).toBe("done");
+    expect(again.row.notes).toContain("Mezcla del doblaje rehecha con el separador fuerte (pedido en «¿Qué quieres cambiar?»)");
+    expect(dubCalls()).toHaveLength(1);
+    expect(speechCalls()).toHaveLength(0);
+    const [done] = (await dubRows()).filter((r) => r.status === "done");
+    expect((done.raw as { vozIndicaciones?: string }).vozIndicaciones).toBe(":fuerte:2026-11-30T11:00:00.000Z");
+    // El siguiente montaje reutiliza esa mezcla.
+    const third = await mount(video.id);
+    expect(third.row.notes).toContain("Diálogo en alemán: el doblaje ya hecho de este vídeo (sin gastar otra vez)");
+  });
+
+  it("pedir solo la separación fuerte después de rehacer la voz no vuelve a cobrar la voz (revisión de Codex)", async () => {
+    const video = await videoWithAudio();
+    const voz = [{ hablante: "mujer" as const, genero: "mujer" as const, energia: "alta" as const, notas: "", at: "2026-11-30T08:50:00.000Z" }];
+    await getDb().update(schema.videos).set({ editOverride: { pendiente: null, rotulos: null, cambios: [], voz } }).where(eq(schema.videos.id, video.id));
+    expect((await mount(video.id)).outcome).toBe("done");
+    expect(speechCalls()).toHaveLength(1);
+    await getDb().update(schema.videos).set({ editOverride: { pendiente: null, rotulos: null, cambios: [], voz, separacionFuerte: "2026-11-30T11:00:00.000Z" } }).where(eq(schema.videos.id, video.id));
+    const again = await mount(video.id);
+    expect(again.outcome).toBe("done");
+    expect(again.row.notes).toContain("Voz rehecha ya guardada con estas indicaciones: se mezcla otra vez (sin volver a generarla)");
+    expect(speechCalls()).toHaveLength(1);
+    const third = await mount(video.id);
+    expect(third.row.notes).toContain("Diálogo en alemán: el doblaje ya hecho de este vídeo (sin gastar otra vez)");
   });
 
   it("si la voz doblada ya es la de la referencia, no se toca", async () => {

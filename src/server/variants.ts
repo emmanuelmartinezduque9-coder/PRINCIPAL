@@ -217,3 +217,9 @@ export async function importVariants(owner: AuthUser, productId: number, body: u
   }
   return result;
 }
+
+/** El nombre de una variante (para el montaje: la descripción del producto en los rótulos), o `null` si ya no existe. */
+export async function variantName(variantId: number): Promise<string | null> {
+  const [row] = await getDb().select({ name: schema.productVariants.name }).from(schema.productVariants).where(eq(schema.productVariants.id, variantId));
+  return row?.name ?? null;
+}
