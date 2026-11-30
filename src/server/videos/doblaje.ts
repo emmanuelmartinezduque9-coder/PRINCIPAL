@@ -808,8 +808,10 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       dubVoice = fixed.file;
       const shown = fixed.record.map((r) => `«${r.texto}» (${r.desde}–${r.hasta} s, voz de ${r.genero}, energía ${r.energia}; ${r.motivo})`);
       ctx.notes.push(`Voz rehecha con ElevenLabs (texto a voz, ~${fixed.characters} créditos): ${shown.join(", ")}`);
-      // Se guarda para no volver a pagarla si solo cambia la mezcla.
-      const fixKey = fixed.failed.length ? null : `doblajes/${ctx.videoId}/${row.id}-voz-rehecha.wav`;
+      // Se guarda para no volver a pagarla en cada montaje (vídeo 166: «Drei, zwei, eins!» es tan corto que la medida no le
+      // saca tono y daba la voz por dudosa; sin guardarla se cobraban ~43 créditos en cada montaje). Una duda de la medida
+      // queda en las notas; la voz solo se vuelve a generar si se pide otra voz (otras indicaciones) u otras frases.
+      const fixKey = `doblajes/${ctx.videoId}/${row.id}-voz-rehecha.wav`;
       if (fixKey) await ctx.store.putFile(fixKey, fixed.file, { contentType: "audio/wav" }).catch(() => undefined);
       const raw = { ...((row.raw as object | null) ?? {}), vozRehecha: fixed.record, ...(fixKey ? { vozRehechaKey: fixKey, vozRehechaPara: voiceFor, vozRehechaVentanas: dialogue } : {}) };
       await update(row.id, { raw });
@@ -817,7 +819,8 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
     }
     for (const why of fixed.failed) ctx.notes.push(`Voz del doblaje: ${why}`);
     // Si algo de la voz no se pudo rehacer, las indicaciones no quedan como aplicadas: el próximo montaje lo intenta otra vez.
-    const voiceApplied = fixed.failed.length ? "" : wantedVoice;
+    // Solo si ElevenLabs no pudo generarla o colocarla se vuelve a intentar en el próximo montaje; una duda de la medida no.
+    const voiceApplied = fixed.failed.some((f) => f.startsWith("ElevenLabs no pudo") || f.startsWith("No se pudo colocar")) ? "" : wantedVoice;
     // «Solo estas frases» (vídeo 166): la voz doblada suena solo en ellas y las demás frases de habla se callan (música
     // sin voz). La voz se rehízo antes con todas las ventanas, así que se reutiliza la guardada.
     let silence: Array<[number, number]> = [];
