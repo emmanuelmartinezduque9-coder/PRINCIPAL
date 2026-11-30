@@ -409,12 +409,27 @@ describe("preguntas del lote", () => {
     await runQueuedAnalyses();
     await advanceBatch(batchId, deps);
     expect((await getVideoFor(ana, videos[1].id)).autoSkipped).toBe(false);
-    expect(await statusOf(batchId)).toBe("preguntas");
+    // El otro vídeo no espera (orden del 30/11/2026): el lote sigue y la pregunta de la referencia queda a la vista.
+    expect(await statusOf(batchId)).toBe("imagenes");
+    expect((await batchQuestions(ana, batchId)).map((q) => [q.videoId, q.kind])).toEqual([[videos[1].id, "referencia"]]);
     // Uno que salió así antes de este arreglo vuelve solo en cuanto su referencia está lista.
     await getPool().query("update videos set auto_skipped = true, auto_stop = 'Falta el vídeo de referencia.' where id = $1", [videos[1].id]);
     await getPool().query("update videos set reference_status = 'ready', reference_media_id = $2 where id = $1", [videos[1].id, `ref-${videos[1].id}`]);
     await advanceRunningBatches(deps);
     expect((await getVideoFor(ana, videos[1].id)).autoSkipped).toBe(false);
+  });
+
+  it("una referencia que falló ya no saca el vídeo: queda su pregunta (con el enlace para subirla) y el otro vídeo sigue", async () => {
+    const { batchId, videos } = await batchWith(2, { automatic: true });
+    await getPool().query("update videos set reference_status = 'failed', reference_error = 'No se pudo preparar el vídeo de referencia.' where id = $1", [videos[1].id]);
+    await sendBatch(ana, batchId);
+    await runQueuedAnalyses();
+    await advanceBatch(batchId, deps);
+    expect((await getVideoFor(ana, videos[1].id)).autoSkipped).toBe(false);
+    expect(await statusOf(batchId)).toBe("imagenes");
+    const questions = await batchQuestions(ana, batchId);
+    expect(questions.map((q) => [q.videoId, q.kind, q.text])).toEqual([[videos[1].id, "referencia", "No se pudo preparar el vídeo de referencia."]]);
+    expect(questions[0].href).toContain(`/videos/${videos[1].id}`);
   });
 
   it("los vídeos que salieron por un fallo de la API de Claude vuelven solos y su imagen se suma a la revisión; un «Saltar» a mano no", async () => {
@@ -871,3 +886,4 @@ describe("lote 20, vídeo 167: con la imagen aprobada, el clip lleva las persona
     expect((await getBatchFor(ana, batchId)).status).toBe("clips");
   });
 });
+
