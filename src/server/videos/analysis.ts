@@ -1,7 +1,7 @@
 import { examplesFor } from "@/server/videos/aprendizaje/ejemplos";
 import { ensureCardPlan, phaseOrders, type CardPlan } from "@/server/videos/card-plan";
 import type { ReferencePerson, AutoPersonAvatar } from "@/lib/video-people";
-import { assignPeople, type AssignmentContext } from "@/server/videos/avatar-assignment";
+import { assignPeople, MissingPersonAvatarError, type AssignmentContext } from "@/server/videos/avatar-assignment";
 import { batchPaused, requireBatchRunning } from "@/server/videos/batch-pause";
 import { readPinterestImage } from "@/server/videos/pinterest";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
@@ -1098,7 +1098,26 @@ function targetWords(target: AvatarTarget): string {
  * (`pickAvatar`) y, si no encaja ninguno, la pregunta `avatar`; con variantes en el producto y
  * ninguna elegida, la pregunta `variante` si la referencia no coincide claramente con una.
  */
-export async function analysisExtras(
+export async function analysisExtras(...args: Parameters<typeof analysisExtrasImpl>): ReturnType<typeof analysisExtrasImpl> {
+  try {
+    return await analysisExtrasImpl(...args);
+  } catch (error) {
+    if (!(error instanceof MissingPersonAvatarError)) throw error;
+    const context = args[4];
+    if (!context) throw error;
+    const [video] = await getDb().select({ title: schema.videos.title }).from(schema.videos).where(eq(schema.videos.id, context.videoId));
+    const { person, target } = error;
+    const role = person.id.replace(/_/g, " ");
+    const article = target.group === "nina" || target.group === "mujer" ? "la" : "el";
+    const words = targetWords(target).split(" (")[0].replace(", ~", " de ~");
+    return { autoAvatarId: null, extras: { autoAvatars: [], autoAvatar: { avatarId: null, target: null }, questions: [{
+      id: `persona:${person.id}`,
+      text: `Falta una foto real para ${article} ${role} (${words}) del ${video?.title ?? `vídeo ${context.videoId}`}: elige un avatar de la biblioteca o sube una foto.`,
+    }] } };
+  }
+}
+
+async function analysisExtrasImpl(
   result: Analysis,
   brief: Brief,
   product: Pick<Product, "countries"> & Partial<Pick<Product, "audience" | "niche" | "angle">> & { kind?: Product["kind"] },

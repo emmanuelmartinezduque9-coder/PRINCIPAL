@@ -7,11 +7,18 @@ import { findRealAvatar } from "@/server/videos/pinterest";
 
 export interface AssignmentContext { audienceStyle?: string; videoId: number; analysisId: number; productId: number; userId: number; batchId: number | null; fixedPrimaryId?: number | null; preserveOpening?: boolean }
 
+export class MissingPersonAvatarError extends Error {
+  constructor(public readonly person: ReferencePerson, public readonly target: AvatarTarget) {
+    super(`No hay ningún avatar de ${person.id} en la biblioteca ni en Pinterest.`);
+    this.name = "MissingPersonAvatarError";
+  }
+}
+
 /** Compute/search outside the transaction; recheck current reservations under a waiting lock. */
 export async function assignPeople(context: AssignmentContext, people: ReferencePerson[], principal: AvatarTarget | null, countries: string[], find = findRealAvatar): Promise<AutoPersonAvatar[]> {
   const db = getDb();
   async function readState(connection: Pick<typeof db, "execute">) {
-    const saved = await connection.execute<{ assignments: AutoPersonAvatar[] | null }>(sql`select result->'autoAvatars' as assignments from video_analyses where id = ${context.analysisId}`);
+    const saved = await connection.execute<{ assignments: AutoPersonAvatar[] | null; answers?: Array<{ key: string; answer: string }> }>(sql`select result->'autoAvatars' as assignments, (select owner_answers from videos where id = ${context.videoId}) as answers from video_analyses where id = ${context.analysisId}`);
     const { rows: rawRows } = await connection.execute<{ id: number; product_id: number; batch_id: number | null; used_at: Date; ids: number[] }>(sql`
       select v.id, v.product_id, v.batch_id, coalesce(a.updated_at, v.created_at) as used_at,
         array(select distinct x::int from unnest(array[coalesce(a.auto_avatar_id, v.avatar_library_id)] ||
@@ -24,14 +31,20 @@ export async function assignPeople(context: AssignmentContext, people: Reference
     // Raw pg bigint columns are strings; normalize before comparing with application ids.
     const rows = rawRows.map((r) => ({ ...r, id: Number(r.id), product_id: Number(r.product_id), batch_id: r.batch_id === null ? null : Number(r.batch_id) }));
     const usage: AvatarUsage[] = rows.filter((r) => new Date(r.used_at).getTime() >= Date.now() - 7 * 86400_000 || (context.batchId !== null && r.batch_id === context.batchId)).flatMap((r) => r.ids.map((avatarId) => ({ avatarId, productId: r.product_id, batchId: r.batch_id, usedAt: new Date(r.used_at).getTime() })));
-    return { saved: saved.rows[0]?.assignments, rows, usage };
+    return { saved: saved.rows[0]?.assignments, answers: saved.rows[0]?.answers ?? [], rows, usage };
   }
   type State = Awaited<ReturnType<typeof readState>>;
-  function choose({ saved, rows, usage }: State, library: ChoosableAvatar[], relaxed = false) {
+  function choose({ saved, answers, rows, usage }: State, library: ChoosableAvatar[], relaxed = false) {
     const required = people.filter((p) => !context.preserveOpening || !p.opening);
-    if (saved?.length === required.length && new Set(saved.map((a) => a.avatarId)).size === saved.length && required.every((p) => saved.some((a) => a.personId === p.id && library.some((v) => v.id === a.avatarId && meetsAvatarRequirements(v, p.hardRequirements ?? []))))) return { assignments: saved };
+    if (answers.filter((a) => a.key.startsWith("persona:")).every((a) => saved?.some((p) => `persona:${p.personId}` === a.key && a.answer === `bib:${p.avatarId}`)) && saved?.length === required.length && new Set(saved.map((a) => a.avatarId)).size === saved.length && required.every((p) => saved.some((a) => a.personId === p.id && library.some((v) => v.id === a.avatarId && meetsAvatarRequirements(v, p.hardRequirements ?? []))))) return { assignments: saved };
     const assignments: AutoPersonAvatar[] = [];
     for (const [index, person] of people.entries()) {
+      const answer = answers.find((a) => a.key === `persona:${person.id}`);
+      const explicitId = answer?.answer.startsWith("bib:") ? Number(answer.answer.slice(4)) : null;
+      if (explicitId && library.some((a) => a.id === explicitId)) {
+        assignments.push({ personId: person.id, avatarId: explicitId });
+        continue;
+      }
       if (context.preserveOpening && person.opening) continue;
       if (index === 0 && context.fixedPrimaryId && library.some((a) => a.id === context.fixedPrimaryId && meetsAvatarRequirements(a, person.hardRequirements ?? []))) {
         assignments.push({ personId: person.id, avatarId: context.fixedPrimaryId });
@@ -81,7 +94,7 @@ export async function assignPeople(context: AssignmentContext, people: Reference
     }
     const { person, target, excluded } = selection.missing!;
     const excludedPortraits = await Promise.all([...new Set(excluded)].map((id) => readAvatarImage(id)));
-    if (relaxed) throw new Error(`No hay ningún avatar de ${person.id} en la biblioteca ni en Pinterest.`);
+    if (relaxed) throw new MissingPersonAvatarError(person, target);
     try {
       const chosen = await find({ target, countries, userId: context.userId, productId: context.productId,
         key: `avatar:${context.analysisId}:${person.id}`, excludedHashes: excludedPortraits.map((p) => p.sha256), excludedPortraits });
