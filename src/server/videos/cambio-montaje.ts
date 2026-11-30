@@ -169,6 +169,8 @@ const answerSchema = z.object({
     .nullable(),
   /** `true` si dice que la música se distorsiona o que se oye el diálogo original debajo del doblaje: se rehace la mezcla. */
   separacion_fuerte: z.boolean().optional(),
+  /** Doblar solo estas frases (n de la lista de frases de la referencia) y callar las demás; `[]` vuelve a doblar todas; `null`: igual. */
+  doblar_solo: z.array(z.number().int().min(1)).max(20).nullable().optional(),
   /** Lo que el cambio pide y NO se puede hacer con lo que hay (una frase en español), o `null` si todo se aplicó. */
   no_aplicable: z.string().max(300).nullable(),
   resumen: z.string().min(1).max(400),
@@ -185,7 +187,8 @@ export const EDIT_CHANGE_INSTRUCTIONS = `Eres el editor del montaje de un anunci
 - doblar: «si» o «no» solo si el cambio pide doblar o no doblar el diálogo (o poner o quitar la voz original); si no, «igual». Poner «si» cuando ya se dobla NO cambia nada: no sirve para rehacer la voz.
 - voz: si el cambio habla de cómo suena la voz doblada (de hombre o de mujer, susurrada, sin emoción, que imite a la referencia, más o menos energía…), devuelve las indicaciones por hablante: hablante es quién habla en la referencia («mujer», «hombre» o «todos» si no lo distingue); genero, la voz que tiene que tener el doblaje (null: la de la referencia); energia «alta» (emocionada, gritando de alegría), «normal» o «calma» (null: la de la referencia); notas, lo demás que pide, en una frase («que no susurre, que imite la emoción de la referencia»). La voz de esas frases se vuelve a generar con esas indicaciones. Si el cambio no habla de la voz, voz null. Solo se puede rehacer la voz si el diálogo se dobla.
 - separacion_fuerte: true si el cambio dice que la música o la canción suena distorsionada, que no se separa bien la música del diálogo o que debajo del doblaje se oye la voz original; entonces se rehace la mezcla del doblaje con el separador fuerte (otra pasada sobre la música y sin saturar). Si no, false. Solo vale si el diálogo se dobla.
-- no_aplicable: si el cambio pide algo que NO puedes hacer con estos campos (rótulos, textos, música, doblar sí/no, voz del doblaje) —p. ej. cambiar la imagen, el clip, los cortes o la voz de un vídeo que no se dobla—, explícalo en una frase en español; si todo se puede aplicar, null. Nunca des por hecho algo que no está en estos campos.
+- doblar_solo: si el cambio dice QUÉ frases del diálogo se doblan («solo la cuenta atrás», «solo lo que dice el hombre al principio») o que a partir de un momento o de un plano no se oiga ninguna voz, devuelve los n de las frases de la referencia (te paso la lista con sus tiempos en la referencia) que SÍ se doblan y se oyen; todas las demás voces se callan (con canción elegida, sobre la canción solo suenan esas frases dobladas; sin canción, las demás frases se cambian por la música sin voz). «A partir del segundo clip ninguna voz» → solo las frases que empiezan antes de ese momento. Elige frases de habla, nunca la letra de una canción. Lista vacía si el cambio pide volver a doblar todo el diálogo; null si el cambio no habla de qué frases se doblan. Funciona también con una canción elegida: la voz doblada va encima de la canción. Implica doblar.
+- no_aplicable: si el cambio pide algo que NO puedes hacer con estos campos (rótulos, textos, música, doblar sí/no, voz del doblaje, qué frases se doblan) —p. ej. cambiar la imagen, el clip, los cortes o la voz de un vídeo que no se dobla—, explícalo en una frase en español; si todo se puede aplicar, null. Nunca des por hecho algo que no está en estos campos.
 - resumen: una frase en español con lo que has cambiado DE VERDAD en estos campos; nada que no hayas cambiado (si no cambias nada, dilo).
 - Emojis de los rótulos que añades o cambias (una sola regla, orden de Emmanuel, 30/11/2026): si el cambio nombra un emoji concreto, ese; si no, cada emoji se queda si encaja con nuestro producto (te lo describo en la ficha) y con el mensaje, y si no encaja (alude a otro producto, otro color u otro tema: 🖤 en un producto rosa) se cambia por uno del producto o de su nicho. Los de emoción (😱 😍 😭) casi siempre encajan; una bandera de otro país pasa a la del país del anuncio. La descripción del producto (que_es) es solo para elegir emojis: no cambies palabras por ella. Esta regla vale también para los emojis que ya están en la ficha copiados de la referencia: si uno no encaja con nuestro producto (🖤 en una máquina rosa), cámbialo aunque el cambio no lo pida; los que pidió quien revisa (en este cambio o en los anteriores) no se tocan.
 - Si te paso cambios que ya pidió antes, ya están en la ficha: se conservan TODOS tal cual (un cambio ya hecho no se pierde al pedir el siguiente). Solo si el cambio nuevo contradice uno anterior, manda el nuevo.
@@ -205,6 +208,10 @@ export interface EditChangeInput {
   dub: boolean;
   /** Los cambios que ya pidió antes en este vídeo (en orden), ya aplicados a la ficha: se conservan. */
   previous?: string[];
+  /** Las frases que se oyen en la referencia (tiempos de la referencia), para `doblar_solo` (vídeo 166). */
+  dialogue?: Array<{ desde: number; hasta: number; texto: string; tipo?: string }>;
+  /** Las frases que ya se doblan solas (`dobladoSolo`), si las hay. */
+  onlyPhrases?: Array<{ desde_s: number; hasta_s: number; texto: string }> | null;
   /** La parte del cambio que ya se hizo volviendo a generar el clip (no se da por no aplicable). */
   clipDone?: string | null;
   /** Los planos del último montaje (vídeo 172): con él los rótulos van en segundos del vídeo montado y por plano. */
@@ -227,6 +234,8 @@ export interface EditChangeResult {
   voice: Array<Omit<VoiceDirection, "at">> | undefined;
   /** Rehacer la mezcla del doblaje con el separador fuerte (vídeo 165); `undefined`: no se pidió. */
   strongSeparation?: true;
+  /** Doblar solo estas frases (vídeo 166); `null`: todas otra vez; `undefined`: no cambia. */
+  onlyPhrases?: Array<{ desde_s: number; hasta_s: number; texto: string }> | null;
   /** Lo que se pidió y no se pudo aplicar (se le dice en una frase); `null`: todo aplicado. */
   notApplied: string | null;
   summary: string;
@@ -245,6 +254,7 @@ export async function applyEditChange(input: EditChangeInput): Promise<EditChang
     cta: input.texts.cta,
     musica: input.song ? `canción «${input.song.title}» (id ${input.song.id})` : "audio original de la referencia",
     doblaje: input.dub ? "el diálogo se dobla al idioma del anuncio" : "sin doblar",
+    ...(input.onlyPhrases?.length ? { doblado_solo: input.onlyPhrases.map((f) => `«${f.texto}» (${f.desde_s}–${f.hasta_s} s)`) } : {}),
   };
   const answer = await (input.gateway ?? getGateway()).call<Answer>({
     tier: "medium",
@@ -257,6 +267,9 @@ export async function applyEditChange(input: EditChangeInput): Promise<EditChang
       textPart(`Ficha del montaje actual:\n${JSON.stringify(ficha, null, 2)}`),
       ...(input.map
         ? [textPart(`Mapa del montaje actual (lo que se ve): dura ${input.map.duracionS} s y tiene ${input.map.planos.length} plano(s):\n${input.map.planos.map((p) => `plano ${p.n} (o ${p.n - input.map!.planos.length - 1}): ${p.desdeS}–${p.hastaS} s`).join("\n")}`)]
+        : []),
+      ...(input.dialogue?.length
+        ? [textPart(`Frases que se oyen en la referencia (n: tiempos en la referencia, tipo, texto original):\n${input.dialogue.map((f, i) => `${i + 1}: ${f.desde}–${f.hasta} s, ${f.tipo ?? "?"}, «${f.texto}»`).join("\n")}`)]
         : []),
       textPart(`Canciones de la biblioteca (id: título):\n${songs.map((s) => `${s.id}: ${s.title}`).join("\n") || "(ninguna)"}`),
       ...(input.previous?.length
@@ -285,8 +298,20 @@ export async function applyEditChange(input: EditChangeInput): Promise<EditChang
     dub: data.doblar === "igual" || (data.doblar === "si") === input.dub ? undefined : data.doblar === "si",
     ...voiceOf(data, input.dub),
     ...(data.separacion_fuerte && (data.doblar === "si" || (data.doblar === "igual" && input.dub)) ? { strongSeparation: true as const } : {}),
+    ...onlyPhrasesOf(data, input),
     summary: data.resumen.trim(),
   };
+}
+
+/** Las frases que se doblan solas (vídeo 166), de los n que eligió Claude en la lista de la referencia. */
+function onlyPhrasesOf(data: Answer, input: EditChangeInput): Partial<Pick<EditChangeResult, "onlyPhrases" | "dub">> {
+  if (data.doblar_solo === undefined || data.doblar_solo === null) return {};
+  if (data.doblar_solo.length === 0) return { onlyPhrases: null };
+  const list = input.dialogue ?? [];
+  const picked = [...new Set(data.doblar_solo)].map((n) => list[n - 1]).filter((f): f is NonNullable<typeof f> => !!f);
+  if (!picked.length) return {};
+  // Elegir frases es doblarlas: si el vídeo no se doblaba, ahora sí.
+  return { onlyPhrases: picked.map((f) => ({ desde_s: f.desde, hasta_s: f.hasta, texto: f.texto })), ...(input.dub ? {} : { dub: true }) };
 }
 
 /**
@@ -340,6 +365,7 @@ export async function saveEditChange(videoId: number, override: EditOverride, re
     pendiente: null,
     ...(result.voice ? { voz: mergeVoiceDirections(override.voz ?? [], result.voice, now) } : {}),
     ...(result.strongSeparation ? { separacionFuerte: now.toISOString() } : {}),
+    ...(result.onlyPhrases !== undefined ? { dobladoSolo: result.onlyPhrases ? { frases: result.onlyPhrases, at: now.toISOString() } : null } : {}),
   };
   await getDb()
     .update(schema.videos)

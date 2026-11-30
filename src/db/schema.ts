@@ -1674,6 +1674,13 @@ export interface EditOverride {
    * oye el diálogo original»; vídeo 165): otra pasada del separador sobre la música de las ventanas y hueco entero.
    */
   separacionFuerte?: string;
+  /**
+   * Doblar SOLO estas frases de la referencia (sus tiempos en la referencia) y que ninguna otra voz se oiga (vídeo 166: «solo
+   * la cuenta atrás… a partir del segundo clip no se tiene que escuchar ninguna voz»). Con la canción elegida, la voz de
+   * esas frases va encima de la canción; sin canción, las demás frases se cambian por la música sin voz. `null`/ausente:
+   * se dobla todo el diálogo, como siempre.
+   */
+  dobladoSolo?: { frases: Array<{ desde_s: number; hasta_s: number; texto: string }>; at: string } | null;
 }
 
 /** Cómo tiene que sonar la voz doblada de un hablante (`hablante`: el de la referencia por su género, o todos). */

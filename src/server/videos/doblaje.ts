@@ -118,6 +118,16 @@ export interface DubContext {
   voiceDirections?: VoiceDirection[];
   /** Desde cuándo se pidió el separador fuerte en la mezcla (`edit_override.separacionFuerte`, vídeo 165); `null`: normal. */
   strongSeparation?: string | null;
+  /**
+   * Doblar solo estas frases (tiempos de la referencia) y callar las demás (`edit_override.dobladoSolo`, vídeo 166). Las
+   * otras frases de habla se cambian por la música sin voz.
+   */
+  onlyPhrases?: Array<{ desde_s: number; hasta_s: number; texto: string }> | null;
+}
+
+/** La clave de «solo estas frases» (vacía si se dobla todo): un cambio en ella vuelve a mezclar con la voz guardada. */
+export function onlyPhrasesKey(phrases: DubContext["onlyPhrases"]): string {
+  return phrases?.length ? `:solo:${phrases.map((f) => `${f.desde_s}-${f.hasta_s}`).join(",")}` : "";
 }
 
 /** Lo que responde `doblar.py`; `voz` (al separar): si hay diálogo y en qué idioma (Whisper), `null` si no se sabe. */
@@ -480,7 +490,14 @@ async function analyse(ctx: DubContext, stems: string, userId: number, target: {
 }
 
 export type DubOutcome =
-  | { kind: "ready"; path: string; /** Idioma original del diálogo (para la comprobación final). */ origin: string | null }
+  | {
+      kind: "ready";
+      path: string;
+      /** Idioma original del diálogo (para la comprobación final). */
+      origin: string | null;
+      /** La voz doblada sola, en el tiempo de la referencia (para ponerla encima de una canción elegida; vídeo 166). */
+      voice?: string | null;
+    }
   /** No hace falta doblar (sin diálogo, ya en el idioma del anuncio o no se sabe): el «Audio original» tal cual. */
   | { kind: "skip" }
   | { kind: "defer"; delayMs: number }
@@ -539,7 +556,10 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       .orderBy(desc(LIVE), desc(dubs.id))
       .limit(1);
     // Tramos que la comprobación final del montaje oyó en el idioma original: se doblan sí o sí.
-    const forzar = (row?.raw as { forzar?: Array<[number, number]> } | null)?.forzar ?? [];
+    // Con «solo estas frases» (vídeo 166), lo que la comprobación final forzó FUERA de ellas no cuenta: esas voces se callan.
+    const chosen = (ctx.onlyPhrases ?? []).map((f): [number, number] => [f.desde_s, f.hasta_s]);
+    const touchesChosen = ([a, b]: [number, number]) => chosen.some(([c, d]) => a < d && c < b);
+    const forzar = ((row?.raw as { forzar?: Array<[number, number]> } | null)?.forzar ?? []).filter((w) => !chosen.length || touchesChosen(w));
     if (forzar.length) ctx = { ...ctx, forceWindows: forzar };
     const cantar = (row?.raw as { cantar?: Array<[number, number]> } | null)?.cantar ?? [];
     if (cantar.length) ctx = { ...ctx, singWindows: cantar };
@@ -594,7 +614,7 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
     // Indicaciones de voz nuevas (o quitadas): el doblaje mezclado de antes no vale tal cual; se vuelve a mezclar desde su
     // voz guardada y las frases con indicaciones se rehacen (nunca se reutiliza la voz anterior en ellas; vídeo 165).
     // La clave de lo pedido: indicaciones de voz y, si se pidió, el separador fuerte (con su fecha: cada petición rehace).
-    const wantedVoice = directionsKey(ctx.voiceDirections ?? []) + (ctx.strongSeparation ? `:fuerte:${ctx.strongSeparation}` : "");
+    const wantedVoice = directionsKey(ctx.voiceDirections ?? []) + (ctx.strongSeparation ? `:fuerte:${ctx.strongSeparation}` : "") + onlyPhrasesKey(ctx.onlyPhrases);
     if (row?.status === "done" && row.storageKey && ((row.raw as { vozIndicaciones?: string } | null)?.vozIndicaciones ?? "") !== wantedVoice) {
       await update(row.id, { status: "failed", error: "Indicaciones de voz o de mezcla nuevas: se rehace" });
       ctx.notes.push(ctx.strongSeparation && !(row.raw as { vozIndicaciones?: string } | null)?.vozIndicaciones?.includes(ctx.strongSeparation)
@@ -612,7 +632,7 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
     if (row?.status === "done" && row.storageKey) {
       await ctx.store.download(row.storageKey, output);
       ctx.notes.push(`Diálogo en ${target.name}: el doblaje ya hecho de este vídeo (sin gastar otra vez)`);
-      return { kind: "ready", path: output, origin: (row.raw as { origen?: string | null } | null)?.origen ?? null };
+      return { kind: "ready", path: output, origin: (row.raw as { origen?: string | null } | null)?.origen ?? null, voice: await storedVoiceOf(ctx, row) };
     }
     // Una duda (o un envío cortado a medias): solo se vuelve a intentar si la persona pidió el montaje después.
     if (row && (row.status === "unknown" || row.status === "submitting")) {
@@ -644,10 +664,16 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       const newWindows = ((decided.raw as { ventanas?: Array<[number, number]> }).ventanas ?? []);
       const covers = (xs: Array<[number, number]>, ys: Array<[number, number]>) => xs.every(([a, b]) => ys.some(([c, d]) => a < d && c < b));
       // La voz vieja vale si cubre todas las frases nuevas (la mezcla solo usa las ventanas nuevas).
-      const sameWindows = (old: Array<[number, number]>) => newWindows.length > 0 && old.length > 0 && covers(newWindows, old);
+      // Con «solo estas frases», basta con que la voz vieja cubra esas frases (las demás no suenan).
+      const sameWindows = (old: Array<[number, number]>) => old.length > 0 && (chosen.length ? covers(chosen, old) : newWindows.length > 0 && covers(newWindows, old));
       // Nunca si la comprobación final pidió volver a doblar (esa voz salió mal).
       const reusable = history
-        .filter((r) => !ctx.forceWindows?.length && !(r.error ?? "").startsWith(FINAL_CHECK))
+        // Una voz que la comprobación final rechazó no se reutiliza, salvo que lo rechazado quede fuera de las frases elegidas.
+        .filter((r) => {
+          const rejected = (r.raw as { forzar?: Array<[number, number]> } | null)?.forzar ?? [];
+          if (chosen.length) return !rejected.some(touchesChosen) && !ctx.forceWindows?.length;
+          return !ctx.forceWindows?.length && !(r.error ?? "").startsWith(FINAL_CHECK);
+        })
         .filter((r) => (r.raw as { vozKey?: string } | null)?.vozKey && sameWindows((r.raw as { ventanas?: Array<[number, number]> }).ventanas ?? []))
         .sort((a, b) => b.id - a.id)[0];
       if (reusable) {
@@ -792,8 +818,18 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
     for (const why of fixed.failed) ctx.notes.push(`Voz del doblaje: ${why}`);
     // Si algo de la voz no se pudo rehacer, las indicaciones no quedan como aplicadas: el próximo montaje lo intenta otra vez.
     const voiceApplied = fixed.failed.length ? "" : wantedVoice;
+    // «Solo estas frases» (vídeo 166): la voz doblada suena solo en ellas y las demás frases de habla se callan (música
+    // sin voz). La voz se rehízo antes con todas las ventanas, así que se reutiliza la guardada.
+    let silence: Array<[number, number]> = [];
+    if (ctx.onlyPhrases?.length) {
+      const keep = ctx.onlyPhrases.map((f): [number, number] => [f.desde_s, f.hasta_s]);
+      silence = [...dialogue, ...(ctx.forceWindows ?? [])].filter(([a, b]) => !keep.some(([c, d]) => a < d && c < b));
+      dialogue = keep;
+      ctx.notes.push(`Solo se doblan ${ctx.onlyPhrases.map((f) => `«${f.texto}» (${f.desde_s}–${f.hasta_s} s)`).join(", ")}; las demás voces se callan`);
+    }
+    const silenceArgs = () => (silence.length ? ["--silenciar", ...silence.map(([a, b]) => `${a}:${b}`)] : []);
     const onlyDialogue = windowArgs();
-    const mixed = await ctx.doblar(["mezclar", stems, dubVoice, output, ...onlyDialogue, ...(ctx.strongSeparation ? ["--fuerte"] : [])]);
+    const mixed = await ctx.doblar(["mezclar", stems, dubVoice, output, ...onlyDialogue, ...silenceArgs(), ...(ctx.strongSeparation ? ["--fuerte"] : [])]);
     let lastMix = mixed;
     if (!mixed.ok) {
       await update(row.id, { error: mixed.error ?? "mezclar" });
@@ -853,7 +889,7 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
           undubbed.push(...giveUp);
           dialogue = dialogue.filter(([a, b]) => !giveUp.some((w) => w.desde < b && a < w.hasta));
           if (!dialogue.length) break;
-          const remixed = await ctx.doblar(["mezclar", stems, voice, output, ...windowArgs(), ...(ctx.strongSeparation ? ["--fuerte"] : [])]);
+          const remixed = await ctx.doblar(["mezclar", stems, voice, output, ...windowArgs(), ...silenceArgs(), ...(ctx.strongSeparation ? ["--fuerte"] : [])]);
           if (!remixed.ok) break;
           lastMix = remixed;
           if (giveUp.length === wrong.length) continue;
@@ -872,7 +908,7 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       if (!graft.ok) break;
       voice = grafted;
       repairs.push({ desde: leak.desde, hasta: leak.hasta, texto: leak.texto, creditos: redone.credits, motivo: reason });
-      const remixed = await ctx.doblar(["mezclar", stems, voice, output, ...windowArgs(), ...(ctx.strongSeparation ? ["--fuerte"] : [])]);
+      const remixed = await ctx.doblar(["mezclar", stems, voice, output, ...windowArgs(), ...silenceArgs(), ...(ctx.strongSeparation ? ["--fuerte"] : [])]);
       if (!remixed.ok) break;
       lastMix = remixed;
     }
@@ -901,7 +937,7 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       raw: { ...((row.raw as object | null) ?? {}), comprobado: checked, reparaciones: repairs, quedan: left, ventanasMezcla: dialogue, sinDoblar: undubbed, vozIndicaciones: voiceApplied, mezclaVersion: MIX_VERSION, limpieza: mixChecks },
     });
     ctx.notes.push(`Diálogo traducido al ${target.name}; la música es la original`);
-    return { kind: "ready", path: output, origin: origen };
+    return { kind: "ready", path: output, origin: origen, voice };
   } catch (error) {
     const shown = dubFailure("no se pudo completar el doblaje con ElevenLabs");
     return { kind: "failed", shown, detail: messageOf(error) };
@@ -1279,4 +1315,42 @@ export async function requireRedub(
       .values({ videoId, userId: video?.createdBy ?? 0, sourceSha256: sha, language: code, status: "failed", quotedCredits: 0, error, raw: extra });
   }
   return true;
+}
+
+/** La voz doblada guardada de un doblaje hecho (la rehecha con estas indicaciones si la hay; si no, la de ElevenLabs). */
+async function storedVoiceOf(ctx: DubContext, row: Dub): Promise<string | null> {
+  const raw = (row.raw ?? {}) as { vozKey?: string; vozRehechaKey?: string; vozRehechaPara?: string };
+  const key = raw.vozRehechaKey && raw.vozRehechaPara === directionsKey(ctx.voiceDirections ?? []) ? raw.vozRehechaKey : raw.vozKey;
+  if (!key) return null;
+  const file = path.join(ctx.dir, `voz-doblada${path.extname(key) || ".mp4"}`);
+  try {
+    await ctx.store.download(key, file);
+    return file;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Las frases que se oyen en la referencia de un vídeo (tiempos de la referencia), para que «¿Qué quieres cambiar?» elija
+ * cuáles se doblan (vídeo 166): las del último doblaje que las analizó (con habla o canto); si no hay, Whisper sobre el
+ * audio del vídeo de referencia. `[]` si no se puede.
+ */
+export async function referencePhrasesFor(
+  videoId: number,
+  referenceFile: string | null,
+  dir: string,
+  doblar: (args: string[]) => Promise<DoblarResult>,
+): Promise<Array<{ desde: number; hasta: number; texto: string; tipo?: string }>> {
+  const rows = await getDb().select({ raw: dubs.raw }).from(dubs).where(eq(dubs.videoId, videoId)).orderBy(desc(dubs.id));
+  for (const row of rows) {
+    const frases = (row.raw as { frases?: Array<Phrase & { tipo?: string }> } | null)?.frases;
+    if (frases?.length) {
+      return [...frases].sort((a, b) => a.desde - b.desde).map((f) => ({ desde: f.desde, hasta: f.hasta, texto: f.texto, ...(f.tipo ? { tipo: f.tipo } : {}) }));
+    }
+  }
+  if (!referenceFile) return [];
+  const heard = (await doblar(["transcribir", referenceFile]).catch(() => null)) as (DoblarResult & { frases?: Array<{ desde: number; hasta: number; texto: string }> }) | null;
+  void dir;
+  return heard?.ok ? (heard.frases ?? []).map((f) => ({ desde: f.desde, hasta: f.hasta, texto: f.texto })) : [];
 }

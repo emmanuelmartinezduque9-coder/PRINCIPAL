@@ -28,8 +28,9 @@ import { killPrograms, lastLine, runProgram } from "@/server/media/programs";
 import { latestSongWithDrop, readSongFile } from "@/server/songs";
 import { storedOriginalKey } from "@/server/videos/archive";
 import { openClipStream } from "@/server/videos/clip";
-import { checkFinalDialogue, dubbedAudio, requireRedub, restoreOriginal } from "@/server/videos/doblaje";
+import { checkFinalDialogue, dubbedAudio, referencePhrasesFor, requireRedub, restoreOriginal } from "@/server/videos/doblaje";
 import { describeOwnAudio, ownAudioPlan, ownAudioWindows, seedanceJobIds, type OwnAudioResult } from "@/server/videos/audio-propio";
+import { describeOverSong, placeOnEdit, type AppliedPlan, type OverSongResult } from "@/server/videos/voz-sobre-cancion";
 import { referenceEdit, targetPlace, withLocalPlaces, type ReferenceEdit } from "@/server/videos/edicion-referencia";
 import { applyEditChange, changeSummary, recordChangeCheck, saveEditChange, type EditChangeResult } from "@/server/videos/cambio-montaje";
 import { checkOwnerCues, latestEditMap, mapFromCuts, type AppliedRender, type OwnerCue } from "@/server/videos/mapa-montaje";
@@ -701,8 +702,27 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     if (override?.rotulos && edicion && !fixedCues) {
       edicion = { ...edicion, cues: override.rotulos.map((r) => ({ startS: r.desde_s, source: "", text: r.texto, es: "", cta: r.cta })) };
     }
+    const doblar = async (args: string[]) => {
+      const montadorDir = deps.montadorDir ?? path.join(process.cwd(), "montador");
+      const python = process.env.REA_VIDEO_PYTHON || deps.python || process.env.MONTADOR_PYTHON || "python3";
+      const out = path.join(dir, `doblar-${args[0]}.json`);
+      await fs.rm(out, { force: true });
+      const ran = await runProgram(...pinned(python, ["-B", path.join(montadorDir, "doblar.py"), "--resultado", out, ...args]), {
+        cwd: montadorDir,
+        timeoutMs: DOBLAR_TIMEOUT_MS,
+        env: safeEnv(numbaCacheOf(dir)),
+      });
+      try {
+        return JSON.parse(await fs.readFile(out, "utf8")) as import("@/server/videos/doblaje").DoblarResult;
+      } catch {
+        return { ok: false, error: ran.timedOut ? "tardó demasiado" : (lastLine(ran.stderr) ?? "doblar.py no respondió") };
+      }
+    };
     if (override?.pendiente) {
       let changed: EditChangeResult;
+      // Las frases de la referencia (para «dobla solo esta frase»; vídeo 166): las del doblaje si ya se analizó; si no,
+      // Whisper sobre el audio de la referencia.
+      const dialogue = await referencePhrasesFor(spec.videoId, referenceFile, dir, doblar);
       // Los planos del último montaje entregado, para que «en los últimos 3 clips» tenga tiempos de verdad.
       const editMap = store ? await latestEditMap(spec.videoId, store, dir, { python: deps.python, montadorDir: deps.montadorDir }) : null;
       try {
@@ -721,6 +741,8 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           dub: spec.dubDialogue === true,
           previous: override.cambios.map((c) => c.texto),
           clipDone: override.pendiente.clip ?? null,
+          dialogue,
+          onlyPhrases: override.dobladoSolo?.frases ?? null,
           gateway: deps.gateway,
         });
       } catch (error) {
@@ -735,7 +757,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       }
       await saveEditChange(spec.videoId, override, changed, edicion !== null, nowOf(deps));
       console.log(`[montaje] Vídeo ${spec.videoId}: cambio pedido aplicado (montaje ${run.id}): ${changeSummary(changed)}`);
-      if (changed.songId !== undefined || changed.dub !== undefined || changed.voice !== undefined || changed.strongSeparation) {
+      if (changed.songId !== undefined || changed.dub !== undefined || changed.voice !== undefined || changed.strongSeparation || changed.onlyPhrases !== undefined) {
         // Otra voz (vídeo 165): el montaje vuelve a empezar y el doblaje rehace la voz con las indicaciones ya guardadas.
         // Otra música u otro doblaje: la ficha se rehace y el montaje vuelve a empezar con ella (el cambio ya está guardado).
         await getDb().update(runs).set({ spec: await currentSpec(spec.videoId) }).where(eq(runs.id, run.id));
@@ -776,22 +798,6 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     // Por defecto (regla fija del 24/11/2026); con canción elegida no suena la referencia y no hay nada que doblar.
     // La comprobación final (abajo) escucha el vídeo montado cuando la referencia pone el audio y el diálogo se dobla.
     let finalCheck: { audio: string; origin: string | null } | null = null;
-    const doblar = async (args: string[]) => {
-      const montadorDir = deps.montadorDir ?? path.join(process.cwd(), "montador");
-      const python = process.env.REA_VIDEO_PYTHON || deps.python || process.env.MONTADOR_PYTHON || "python3";
-      const out = path.join(dir, `doblar-${args[0]}.json`);
-      await fs.rm(out, { force: true });
-      const ran = await runProgram(...pinned(python, ["-B", path.join(montadorDir, "doblar.py"), "--resultado", out, ...args]), {
-        cwd: montadorDir,
-        timeoutMs: DOBLAR_TIMEOUT_MS,
-        env: safeEnv(numbaCacheOf(dir)),
-      });
-      try {
-        return JSON.parse(await fs.readFile(out, "utf8")) as import("@/server/videos/doblaje").DoblarResult;
-      } catch {
-        return { ok: false, error: ran.timedOut ? "tardó demasiado" : (lastLine(ran.stderr) ?? "doblar.py no respondió") };
-      }
-    };
     if (!personalized && spec.dubDialogue && !spec.song && referenceAudio) {
       if (!store) notes.push("Sin almacén de archivos: el diálogo no se traduce");
       else {
@@ -816,6 +822,8 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           // Indicaciones de voz pedidas en «¿Qué quieres cambiar?» (vídeo 165): esas frases se rehacen con ellas.
           voiceDirections: owner?.editOverride?.voz ?? [],
           strongSeparation: owner?.editOverride?.separacionFuerte ?? null,
+          // «Solo estas frases» (vídeo 166): las demás voces se callan.
+          onlyPhrases: owner?.editOverride?.dobladoSolo?.frases ?? null,
         });
         if (dub.kind === "defer") {
           await defer(run, dub.delayMs, nowOf(deps));
@@ -1026,6 +1034,77 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       }
       const track = await buildVoiceTrack({ parts, totalMs: offsetMs, language: spec.product.language, dir, doblar, userId: run.requestedBy, notes, elevenlabs: deps.elevenlabs });
       if (track && !(await mixVoices(output, track, dir))) notes.push("Tomas generadas: no se pudieron mezclar las voces sobre la canción");
+    }
+
+    // 3d. Con canción elegida y «doblar solo estas frases» (vídeo 166): la voz doblada de esas frases encima de la canción,
+    // en su sitio del gancho; ninguna otra voz. Se comprueba en el MP4 que se oye en su tramo y que el resto es la canción
+    // igual; si no, no se da por hecho.
+    const only = override?.dobladoSolo?.frases ?? [];
+    if (song && spec.dubDialogue && only.length) {
+      if (!store) notes.push("Sin almacén de archivos: la voz doblada no se pone");
+      else {
+        const refAudio = path.join(dir, "referencia-para-voz.m4a");
+        const saved = await readReferenceAudio(spec.videoId);
+        let haveAudio = false;
+        if (saved) {
+          await fs.writeFile(refAudio, saved.data);
+          haveAudio = true;
+        } else if (referenceFile) {
+          try {
+            haveAudio = await extractAudio(referenceFile, refAudio);
+          } catch (error) {
+            if (!(error instanceof MediaError)) throw error;
+          }
+        }
+        if (!haveAudio) {
+          await finishFailed(run, montajeFailure("no está el audio de la referencia para doblar las frases pedidas"), "sin audio de la referencia para la voz", nowOf(deps), notes);
+          return "failed";
+        }
+        const dub = await dubbedAudio({
+          videoId: spec.videoId, requestedAt: run.createdAt, audio: refAudio, language: spec.product.language, forced: spec.dubForced === true,
+          referenceVideo: referenceFile, dir, store, notes, elevenlabs: deps.elevenlabs, fetch: deps.fetch, now: deps.now,
+          pollSeconds: deps.dubPollSeconds, gateway: deps.gateway, learned, doblar,
+          voiceDirections: override?.voz ?? [], strongSeparation: override?.separacionFuerte ?? null, onlyPhrases: only,
+        });
+        if (dub.kind === "defer") {
+          await defer(run, dub.delayMs, nowOf(deps));
+          return "deferred";
+        }
+        if (dub.kind === "failed") {
+          await finishFailed(run, dub.shown, dub.detail, nowOf(deps), notes);
+          return "failed";
+        }
+        if (dub.kind === "skip" || !dub.voice) {
+          await finishFailed(run, montajeFailure("no hay voz doblada de las frases pedidas (la referencia no tiene diálogo que doblar ahí)"), "sin voz doblada", nowOf(deps), notes);
+          return "failed";
+        }
+        let applied: AppliedPlan = {};
+        try {
+          applied = JSON.parse(await fs.readFile(path.join(work, "revision", "salida - plan-aplicado.json"), "utf8")) as AppliedPlan;
+        } catch {
+          applied = {};
+        }
+        const placed = placeOnEdit(only, applied);
+        const missing = placed.fuera.map((f) => `«${f.texto}» (${f.desde}–${f.hasta} s)`);
+        const withVoice = path.join(dir, "salida-con-voz.mp4");
+        const over = placed.tramos.length
+          ? ((await doblar(["encima", output, dub.voice, withVoice, "--tramos", ...placed.tramos.map((t) => `${t.desde}:${t.hasta}:${t.en}`), "--destino", spec.product.language])) as unknown as OverSongResult)
+          : null;
+        if (!over?.ok || !over.bien || missing.length) {
+          const why = [
+            ...(missing.length ? [`${missing.join(", ")} no cae en el gancho replicado`] : []),
+            ...(over?.ok ? (over.problemas ?? []) : [over?.error ?? "no se pudo poner la voz"]),
+          ].join("; ");
+          const shown = `La voz doblada de ${only.map((f) => `«${f.texto}»`).join(", ")} no quedó bien sobre la canción (${why.slice(0, 260)}). ¿La pongo en otro momento del vídeo?`;
+          await recordChangeCheck(spec.videoId, `No quedó como se pidió: ${why}`).catch(() => undefined);
+          await finishFailed(run, shown, `voz sobre la canción: ${why}`, nowOf(deps), notes);
+          return "failed";
+        }
+        await fs.rename(withVoice, output);
+        const verdict = `Voz doblada encima de «${song.title}», solo en las frases pedidas: ${describeOverSong(over)}`;
+        notes.push(verdict);
+        await recordChangeCheck(spec.videoId, verdict).catch(() => undefined);
+      }
     }
 
     if (await refreshSelectedSong(run, spec, nowOf(deps))) return "deferred";
