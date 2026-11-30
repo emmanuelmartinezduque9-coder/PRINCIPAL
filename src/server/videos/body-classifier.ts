@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getDb, schema } from "@/db/client";
 import { getGateway, type LlmCall, type LlmGateway } from "@/llm/gateway";
 import { authRequired, type AuthUser } from "@/server/auth";
-import { listProductsFor } from "@/server/products";
+import { listActiveProductNames, listProductsFor } from "@/server/products";
 import { listProductPhotos, readProductPhoto } from "@/server/photos";
 
 export const CLASSIFICATION_LIMIT = 40;
@@ -36,9 +36,7 @@ async function knownPromptProducts(_userId: number): Promise<Map<string, number>
  * Todos los productos activos (no solo los que ve esta persona): un clip con el mismo prompt que uno de un vídeo de
  * HaarZauber es de HaarZauber aunque esté en la biblioteca de una colaboradora; el cuerpo lo ve quien ve el producto.
  */
-async function allActiveProducts(): Promise<Array<{ id: number; name: string }>> {
-  return getDb().select({ id: schema.products.id, name: schema.products.name }).from(schema.products).where(isNull(schema.products.archivedAt));
-}
+const allActiveProducts = () => listActiveProductNames();
 
 /** El producto que dice el prompt: el de un clip con el mismo prompt, o el único producto activo que nombra. */
 export function productFromPrompt(prompt: string | null, known: ReadonlyMap<string, number>, products: ReadonlyArray<{ id: number; name: string }>): number | null {
