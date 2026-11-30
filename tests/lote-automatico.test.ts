@@ -24,6 +24,7 @@ import {
   AUTO_PARALLEL,
   autoView,
   batchQuestions,
+  answerQuestion,
   confirmBatch,
   onBatchReady,
   quoteBatch,
@@ -723,4 +724,51 @@ describe("rechazos del dueño: ninguna ronda a sus espaldas", () => {
     await advanceBatch(batchId, deps);
     expect(await statusOf(batchId)).toBe("clips");
   });
+});
+
+it("hija sin foto: done con una pregunta, otros vídeos avanzan; elegir foto rehace y fija su persona", async () => {
+  const pinterest = await import("@/server/videos/pinterest");
+  const avatars = await import("@/server/avatars");
+  const find = vi.spyOn(pinterest, "findRealAvatar").mockRejectedValue(new Error("Sin retrato de niña"));
+  try {
+    const { batchId, videos } = await batchWith(2, { automatic: true });
+    const [waiting, other] = videos;
+    await getPool().query("update videos set title = 'Vídeo 38' where id = $1", [waiting.id]);
+    const people = [
+      { id: "padre", gender: "hombre" as const, approxAge: 38, notes: "", opening: true, appearances: [{ startS: 0, endS: 6 }], hardRequirements: [], wardrobe: [] },
+      { id: "hija", gender: "mujer" as const, approxAge: 8, notes: "", opening: false, appearances: [{ startS: 2, endS: 6 }], hardRequirements: [], wardrobe: [] },
+    ];
+    const reply = { ...REPLY, people };
+    await sendBatch(ana, batchId);
+    await runQueuedAnalyses((id) => id === waiting.id ? reply : REPLY);
+    const first = (await getPool().query("select * from video_analyses where video_id = $1", [waiting.id])).rows;
+    expect(first).toHaveLength(1);
+    expect(first[0].status).toBe("done");
+    expect(first[0].error).toBeNull();
+    expect(first[0].result.questions).toEqual([{ id: "persona:hija", text: "Falta una foto real para la hija (niña de ~8 años) del Vídeo 38: elige un avatar de la biblioteca o sube una foto." }]);
+    await advanceBatch(batchId, deps);
+    await advanceBatch(batchId, deps);
+    await advanceBatch(batchId, deps);
+    expect((await generations()).some((g) => g.videoId === other.id)).toBe(true);
+    expect((await generations()).some((g) => g.videoId === waiting.id)).toBe(false);
+    expect((await getVideoFor(ana, waiting.id)).autoSkipped).toBe(false);
+    expect((await getPool().query("select id from video_analyses where video_id = $1", [waiting.id])).rows).toHaveLength(1);
+    const questions = await batchQuestions(ana, batchId);
+    expect(questions).toHaveLength(1);
+    expect(questions[0].kind).toBe("persona");
+    expect((await getVideoFor(ana, waiting.id)).ownerAnswers).toEqual([]);
+    const photo = await avatars.storeRealAvatar(ana.id, Buffer.concat([jpeg, Buffer.from("foto real hija")]), { name: "Hija real", group: "nina", ageYears: 8 });
+    const updatedQuestion = (await batchQuestions(ana, batchId))[0];
+    expect(updatedQuestion.options.some((o) => o.avatarId === photo.avatar.id)).toBe(true);
+    await answerQuestion(ana, batchId, { videoId: waiting.id, key: updatedQuestion.key, value: `bib:${photo.avatar.id}` });
+    expect((await getVideoFor(ana, waiting.id)).ownerAnswers).toContainEqual(expect.objectContaining({ key: "persona:hija", answer: `bib:${photo.avatar.id}` }));
+    await runQueuedAnalyses(() => reply);
+    const last = (await getPool().query("select status, result from video_analyses where video_id = $1 order by version desc limit 1", [waiting.id])).rows[0];
+    expect(last.status).toBe("done");
+    expect(last.result.autoAvatars).toContainEqual({ personId: "hija", avatarId: photo.avatar.id });
+    expect(last.result.questions ?? []).toEqual([]);
+    expect(find).toHaveBeenCalledTimes(1);
+  } finally {
+    find.mockRestore();
+  }
 });

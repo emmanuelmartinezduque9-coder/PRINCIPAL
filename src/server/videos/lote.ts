@@ -387,7 +387,7 @@ export interface QuestionOption {
 export interface BatchQuestion {
   videoId: number;
   key: string;
-  kind: "cumplimiento" | "claude" | "riesgo" | "cancion" | "avatar" | "biblioteca" | "variante" | "articulo" | "referencia" | "adaptacion" | "desglose" | "modelo";
+  kind: "persona" | "cumplimiento" | "claude" | "riesgo" | "cancion" | "avatar" | "biblioteca" | "variante" | "articulo" | "referencia" | "adaptacion" | "desglose" | "modelo";
   text: string;
   options: QuestionOption[];
   /** Se puede responder escribiendo. */
@@ -421,9 +421,17 @@ const NO_VARIANT = "var:todas";
  * un avatar de la biblioteca (primero los que sugiere, después los demás) o una variante (o las
  * fotos de siempre). La respuesta cambia el vídeo (`answerQuestion`).
  */
-function choiceQuestion(video: Video, key: string, question: { id: string; text: string; options?: string[] }, context: AskContext): BatchQuestion | null {
+export function choiceQuestion(video: Video, key: string, question: { id: string; text: string; options?: string[] }, context: AskContext): BatchQuestion | null {
   // Una acción de la tarjeta que quedó sin toma (`coverageGaps`): solo él decide dónde va; su respuesta vuelve al desglose.
   if (question.id === "cobertura" || question.id === "colores") return { videoId: video.id, key, kind: "claude", text: question.text, options: [], freeText: true, href: null };
+  if (question.id.startsWith("persona:")) {
+    const group = question.text.includes("(niña") ? "nina" : question.text.includes("(niño") ? "nino" : question.text.includes("(mujer") ? "mujer" : "hombre";
+    const age = Number(question.text.match(/~(\d+)/)?.[1]);
+    const rank = (a: AvatarSummary) => (a.group === group ? 0 : 1000) + (a.ageYears == null || !age ? 100 : Math.abs(a.ageYears - age));
+    return { videoId: video.id, key, kind: "persona", text: question.text,
+      options: [...context.library].sort((a, b) => rank(a) - rank(b)).map((a) => ({ value: `${LIBRARY_PREFIX}${a.id}`, label: a.name, avatarId: a.id })),
+      freeText: false, href: "/avatares" };
+  }
   if (question.id === "avatar") {
     const suggested = question.options ?? [];
     const rank = (name: string) => (suggested.includes(name) ? suggested.indexOf(name) : suggested.length);
@@ -456,7 +464,7 @@ function choiceQuestion(video: Video, key: string, question: { id: string; text:
 }
 
 /** Las preguntas de Claude que siguen abiertas en un desglose hecho (ni por su clave ni por su texto respondidas). */
-function openClaudeQuestions(video: Video, analysis: AnalysisRow, context: AskContext): BatchQuestion[] {
+export function openClaudeQuestions(video: Video, analysis: AnalysisRow, context: AskContext): BatchQuestion[] {
   const result = analysis.result as Analysis | null;
   const answers = video.ownerAnswers ?? [];
   const keys = new Set(answers.map((a) => a.key));
@@ -464,7 +472,7 @@ function openClaudeQuestions(video: Video, analysis: AnalysisRow, context: AskCo
   const questions: BatchQuestion[] = [];
   for (const question of result?.questions ?? []) {
     const key = `c${analysis.id}:${question.id}`;
-    if (keys.has(key) || texts.has(question.text.trim())) continue;
+    if (!question.id.startsWith("persona:") && (keys.has(key) || texts.has(question.text.trim()))) continue;
     const choice = choiceQuestion(video, key, question, context);
     if (choice) {
       questions.push(choice);
@@ -616,12 +624,18 @@ async function askRows(user: AuthUser, rows: Row[]): Promise<Map<number, RowAsk>
   return result;
 }
 
-/** Las preguntas abiertas de un lote que `user` creó (vacío fuera de «Preguntas»). */
+/** Filas con una persona pendiente; permite preguntarla mientras los demás generan. */
+function personaRows(rows: Row[]): Row[] {
+  return rows.filter((row) => (row.analyses.find((a) => a.status === "done")?.result as Analysis | null)?.questions?.some((q) => q.id.startsWith("persona:")));
+}
+
+/** Las preguntas abiertas del lote; las personas siguen visibles durante la generación. */
 export async function batchQuestions(user: AuthUser, batchId: number): Promise<BatchQuestion[]> {
   const batch = await ownBatch(user, batchId);
-  if (batch.status !== "preguntas") return [];
-  const asks = await askRows(user, await rowsOf(user, batch));
-  return [...asks.values()].flatMap((ask) => (ask.state === "questions" ? ask.questions.filter(isOwnerQuestion) : []));
+  if (!["preguntas", "imagenes", "revision_imagenes", "clips"].includes(batch.status)) return [];
+  const rows = await rowsOf(user, batch);
+  const asks = await askRows(user, batch.status === "preguntas" ? rows : personaRows(rows));
+  return [...asks.values()].flatMap((ask) => (ask.state === "questions" ? ask.questions.filter((q) => isOwnerQuestion(q) && (batch.status === "preguntas" || q.kind === "persona")) : []));
 }
 
 /**
@@ -629,7 +643,7 @@ export async function batchQuestions(user: AuthUser, batchId: number): Promise<B
  * colaborador pueden resolver (falta la foto del artículo, qué adaptación quiere). Todo lo demás (desglose,
  * avatar, variante, modelo, referencia) lo resuelve el lote solo y nunca se ve.
  */
-const OWNER_QUESTION_KINDS = new Set<BatchQuestion["kind"]>(["articulo", "adaptacion", "cumplimiento"]);
+const OWNER_QUESTION_KINDS = new Set<BatchQuestion["kind"]>(["articulo", "adaptacion", "cumplimiento", "persona"]);
 export const isOwnerQuestion = (question: Pick<BatchQuestion, "kind">) => OWNER_QUESTION_KINDS.has(question.kind);
 
 function cleanAnswer(value: unknown): string {
@@ -648,7 +662,7 @@ function cleanAnswer(value: unknown): string {
  */
 export async function answerQuestion(user: AuthUser, batchId: number, input: { videoId: unknown; key: unknown; value: unknown }): Promise<void> {
   const batch = await ownBatch(user, batchId);
-  if (batch.status !== "preguntas") throw new HttpError(409, NOT_ASKING);
+  if (!["preguntas", "imagenes", "revision_imagenes", "clips"].includes(batch.status)) throw new HttpError(409, NOT_ASKING);
   const videoId = typeof input.videoId === "number" ? input.videoId : Number.NaN;
   const video = await getVideoFor(user, videoId);
   if (video.batchId !== batch.id || video.createdBy !== user.id || video.autoSkipped) throw new HttpError(404, VIDEO_NOT_IN_BATCH);
@@ -656,6 +670,7 @@ export async function answerQuestion(user: AuthUser, batchId: number, input: { v
   const ask = row ? (await askRows(user, [row])).get(video.id) : undefined;
   const question = ask?.state === "questions" ? ask.questions.find((q) => q.key === input.key) : undefined;
   if (!question) throw new HttpError(409, NO_QUESTION);
+  if (batch.status !== "preguntas" && question.kind !== "persona") throw new HttpError(409, NOT_ASKING);
   const value = cleanAnswer(input.value);
 
   if (value === SKIP) {
@@ -664,6 +679,11 @@ export async function answerQuestion(user: AuthUser, batchId: number, input: { v
   } else if (question.kind === "cumplimiento") {
     await saveAnswer(video.id, { key: `${question.key}:${Date.now()}`, question: question.text, answer: value, inBrief: true });
     await getDb().update(schema.videos).set({ autoStop: null, editStatus: null, editError: null, updatedAt: new Date() }).where(eq(schema.videos.id, video.id));
+    await requestAnalysis(user, video.id);
+  } else if (question.kind === "persona") {
+    if (!question.options.some((o) => o.value === value)) throw new HttpError(400, BAD_ANSWER);
+    const personKey = question.key.slice(question.key.indexOf(":") + 1);
+    await saveAnswer(video.id, { key: personKey, question: question.text, answer: value, inBrief: false });
     await requestAnalysis(user, video.id);
   } else if (question.kind === "avatar") {
     if (!question.options.some((o) => o.value === value)) throw new HttpError(400, BAD_ANSWER);
@@ -1278,12 +1298,13 @@ async function skipVideo(video: Video, reason: string): Promise<void> {
  * Solo quedan las que de verdad decide él: falta la foto del artículo, la adaptación o el tope de gasto.
  * Devuelve si cambió algo.
  */
-async function autoAnswer(user: AuthUser, batch: Batch, rows: Row[], asks: Map<number, RowAsk>): Promise<boolean> {
+export async function autoAnswer(user: AuthUser, batch: Batch, rows: Row[], asks: Map<number, RowAsk>): Promise<boolean> {
   let changed = false;
   for (const row of rows) {
     const ask = asks.get(row.video.id);
     if (ask?.state !== "questions") continue;
     for (const question of ask.questions) {
+      if (question.kind === "persona") continue;
       const values = question.options.map((o) => o.value);
       let value: string | null = null;
       if (question.kind === "referencia") {
@@ -1334,8 +1355,13 @@ async function advanceQuestions(user: AuthUser, batch: Batch, rows: Row[], deps:
     rows = await rowsOf(user, batch);
     asks = await askRows(user, rows);
   }
-  if (batch.autoConfirm && rows.length > 0 && rows.every((row) => asks.get(row.video.id)?.state === "ready")) {
-    return autoConfirmBatch(user, batch, rows, deps);
+  const ready = rows.filter((row) => asks.get(row.video.id)?.state === "ready");
+  const onlyPersonaPending = rows.every((row) => {
+    const ask = asks.get(row.video.id);
+    return ask?.state === "ready" || (ask?.state === "questions" && ask.questions.every((q) => q.kind === "persona"));
+  });
+  if (batch.autoConfirm && ready.length > 0 && onlyPersonaPending) {
+    return autoConfirmBatch(user, batch, ready, deps);
   }
   for (const row of rows) {
     if (asks.get(row.video.id)?.state !== "needsAnalysis") continue;
@@ -1414,8 +1440,16 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
   // Claude): se rehace aquí, sin preguntar, y su imagen se pide cuando esté.
   const waitingAnalysis = new Set<number>();
   for (const row of rows) {
-    if (frameStage(row, batch) !== "need" || row.frames.length > 0) continue;
     const done = row.analyses.find((a) => a.status === "done");
+    if (done && (done.result as Analysis | null)?.questions?.some((q) => q.id.startsWith("persona:"))) {
+      waitingAnalysis.add(row.video.id);
+      continue;
+    }
+    if (frameStage(row, batch) !== "need" || row.frames.length > 0) continue;
+    if (row.analyses[0] && ACTIVE_ANALYSIS.includes(row.analyses[0].status)) {
+      waitingAnalysis.add(row.video.id);
+      continue;
+    }
     if (done && staleness(done, await withProductNotes(row.video)).staleReason === null) continue;
     waitingAnalysis.add(row.video.id);
     const [latest] = row.analyses;
@@ -1427,6 +1461,21 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
     } catch (error) {
       if (!(error instanceof HttpError)) throw error;
       console.warn(`[lotes] No se pudo rehacer el desglose del vídeo ${row.video.id}: ${error.message}`);
+    }
+  }
+
+  // Las filas que esperaban una persona se presupuestan al resolverla, con los mismos topes y saldo.
+  if (batch.autoConfirm) {
+    const added = rows.filter((row) => (row.video.ownerAnswers ?? []).some((a) => a.key.startsWith("persona:")) && !waitingAnalysis.has(row.video.id) && !batch.estimates?.[String(row.video.id)] && row.frames.length === 0);
+    if (added.length) {
+      const quote = await quoteRows(user, added, deps);
+      if (quote.rows.every((r) => r.error === null)) {
+        const estimates = { ...batch.estimates, ...Object.fromEntries(quote.rows.map((r) => [String(r.videoId), { frame: r.frame!, clip: r.clip! }])) };
+        const updated = await moveBatch(batch, batch.status as BatchStatus, { estimates, budgetCredits: (batch.budgetCredits ?? 0) + quote.total * (1 + MAX_REGENERATIONS) });
+        if (updated) batch = updated;
+      } else {
+        for (const row of added) waitingAnalysis.add(row.video.id);
+      }
     }
   }
 
@@ -1695,7 +1744,7 @@ export async function autoView(user: AuthUser, batch: Batch): Promise<AutoView> 
   const creator = batch.createdBy === user.id ? user : await getActiveUser(batch.createdBy);
   const all = creator ? await rowsOf(creator, batch, { withSkipped: true }) : [];
   const rows = all.filter((row) => !row.video.autoSkipped);
-  const asks = batch.status === "preguntas" && creator ? await askRows(creator, rows) : new Map<number, RowAsk>();
+  const asks = creator ? await askRows(creator, batch.status === "preguntas" ? rows : personaRows(rows)) : new Map<number, RowAsk>();
   const asked = [...asks.values()];
   const countIf = (fn: (row: Row) => boolean) => rows.filter(fn).length;
   const started = !["borrador", "preguntas"].includes(batch.status);

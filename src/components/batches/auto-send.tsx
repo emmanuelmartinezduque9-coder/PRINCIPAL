@@ -109,7 +109,7 @@ export function SendBatchButton({ batchId, disabled }: { batchId: number; disabl
 
 /** La acción principal según el paso: responder, revisar o nada (el lote va solo). */
 export function AutoAction({ batchId, auto, toReview }: { batchId: number; auto: AutoViewJson; toReview: number }) {
-  if (auto.status === "preguntas" && (auto.questions > 0 || auto.readyToConfirm)) {
+  if (auto.questions > 0 || (auto.status === "preguntas" && auto.readyToConfirm)) {
     return (
       <Link href={`/lotes/${batchId}/preguntas`} className={cn(buttonVariants(), "h-10 gap-2 px-5")}>
         {auto.readyToConfirm ? <Play className="size-4" aria-hidden /> : <CircleHelp className="size-4" aria-hidden />}

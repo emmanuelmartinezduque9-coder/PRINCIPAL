@@ -1603,13 +1603,14 @@ export async function sweepPinterest(now: Date = new Date()): Promise<number> {
 async function personQueries(input: { target: import("@/lib/avatar-choice").AvatarTarget; userId: number; productId: number; key: string }, sex: string, deps: PinterestDeps): Promise<string[]> {
   try {
     const answer = await (deps.gateway ?? getGateway()).call({
-      tier: "small", stepKey: `${input.key}:consultas-persona`, userId: input.userId, productId: input.productId, rules: [], maxTokens: 300,
+      tier: "small", stepKey: `${input.key}:consultas-persona`, userId: input.userId, productId: input.productId, rules: [], maxTokens: 1500,
       instructions: "Escribe 2 búsquedas de Pinterest en inglés, de 3 a 7 palabras cada una, para encontrar una foto real tipo selfie de iPhone de UNA persona con el sexo, la edad aproximada y TODOS los requisitos visibles obligatorios indicados (p. ej. «older Black woman selfie», «athletic man 35 selfie»). Del campo look usa como mucho un rasgo de complexión (deportista, atlético); ignora el resto. Sin nacionalidad, sin ropa ni detalles de la escena y sin palabras de estudio o modelo.",
       content: [textPart(JSON.stringify({ sex: input.target.group, sexWords: sex, age: input.target.age, requirements: input.target.hardRequirements ?? [], look: input.target.style?.slice(0, 200) ?? null }))],
       schema: z.object({ queries: z.array(z.string().min(3).max(80)).min(1).max(3) }),
     });
     return answer.data?.queries.slice(0, 2) ?? [];
-  } catch {
+  } catch (error) {
+    console.error(`[avatares] ${input.key}: fallaron las consultas de persona: ${error instanceof Error ? error.message : String(error)}`);
     return [];
   }
 }

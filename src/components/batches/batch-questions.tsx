@@ -241,7 +241,8 @@ export function BatchQuestions({ batchId }: { batchId: number }) {
   const questions = useQuery({
     queryKey: ["batch-questions", batchId, auto?.questions ?? 0, auto?.steps.preguntas ?? 0],
     queryFn: () => api<{ questions: BatchQuestionJson[] }>(`/api/lotes/${batchId}/preguntas`),
-    enabled: auto?.status === "preguntas",
+    enabled: auto !== undefined,
+    refetchInterval: 4000,
   });
   const back = { href: `/lotes/${batchId}`, label: board.data?.batch.name ?? "Lote" };
   // Esta pantalla solo existe para las preguntas obligatorias (falta la foto del artículo, la adaptación):
@@ -250,7 +251,7 @@ export function BatchQuestions({ batchId }: { batchId: number }) {
   const nothingToAnswer =
     auto !== undefined &&
     auto.autoConfirm &&
-    (auto.status !== "preguntas" || (questions.data !== undefined && questions.data.questions.length === 0));
+    (questions.data !== undefined && questions.data.questions.length === 0);
   useEffect(() => {
     if (nothingToAnswer) router.replace(`/lotes/${batchId}`);
   }, [nothingToAnswer, router, batchId]);

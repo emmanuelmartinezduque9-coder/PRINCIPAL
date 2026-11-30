@@ -54,3 +54,33 @@ it("los requisitos de la nota son obligatorios al buscar y aprobar la foto real"
   const { requirementTag } = await import("@/lib/avatar-choice");
   expect(mock.store.mock.calls[0][2].tags).toContain(requirementTag("piel oscura"));
 });
+
+it("consultas largas tienen 1500 tokens; el fallo queda registrado y usa la consulta de respaldo", async () => {
+  const log = vi.spyOn(console, "error").mockImplementation(() => {});
+  const search = vi.fn().mockResolvedValue({ status: "ready", candidates: [candidate] });
+  const call = vi.fn().mockImplementation(async (request) => {
+    if (request.stepKey.endsWith(":consultas-persona")) {
+      expect(request.maxTokens).toBeGreaterThanOrEqual(1500);
+      throw new Error("fallo largo de Claude");
+    }
+    return { data: { n: 1, age: 25, description: "Real" } };
+  });
+  await findRealAvatar(input, { search, fetchImage: async () => photo, gateway: { call } as unknown as LlmGateway });
+  expect(log).toHaveBeenCalledWith(expect.stringContaining(`[avatares] ${input.key}:`));
+  expect(log).toHaveBeenCalledWith(expect.stringContaining("fallo largo de Claude"));
+  expect(search).toHaveBeenCalled();
+  log.mockRestore();
+});
+
+it("consultas de persona completadas con presupuesto largo se usan antes del respaldo", async () => {
+  const search = vi.fn().mockResolvedValue({ status: "ready", candidates: [candidate] });
+  const call = vi.fn().mockImplementation(async (request) => {
+    if (request.stepKey.endsWith(":consultas-persona")) {
+      if (request.maxTokens < 1500) throw new Error("response exceeded the output token maximum");
+      return { data: { queries: ["young woman phone selfie"] } };
+    }
+    return { data: { n: 1, age: 25, description: "Real" } };
+  });
+  await findRealAvatar(input, { search, fetchImage: async () => photo, gateway: { call } as unknown as LlmGateway });
+  expect(search.mock.calls[0][0]).toContain("young woman phone selfie");
+});
