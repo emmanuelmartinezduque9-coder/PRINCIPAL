@@ -369,7 +369,9 @@ export function personSentence(person: ReferencePerson, tag: string): string {
 
 /** El avatar de cada persona de la apertura en el manifiesto (sin él, error: nunca se copia la cara de la referencia). */
 export function openingCastTag(manifest: ManifestItem[], person: ReferencePerson): string {
-  const item = manifest.find((m) => m.person?.id === person.id) ?? manifest.find((m) => m.role === "avatar" && m.source.kind === "photo");
+  // El avatar elegido en la tarjeta vale para la persona principal: una foto subida o uno de la biblioteca
+  // (vídeo 173, lote 23, 30/11/2026: elegido de la biblioteca y el lote fallaba cada minuto sin decir nada).
+  const item = manifest.find((m) => m.person?.id === person.id) ?? manifest.find((m) => m.role === "avatar" && !m.person && (m.source.kind === "photo" || m.source.kind === "avatar"));
   if (!item) throw new Error(`Falta un avatar real para la persona ${person.id}; no se copia la cara de la referencia.`);
   return item.tag;
 }
