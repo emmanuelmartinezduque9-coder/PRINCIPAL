@@ -50,13 +50,13 @@ describe("productos delegados al móvil",()=>{
    expect(await getVideoFor(f.user,f.video.id)).toMatchObject({editReview:"pendiente",editReviewReason:null});
  });
  it("pausado no crea tareas y un fallo entregado no se repite",async()=>{
-   // Fechas relativas a hoy (las fijas del 30/11 quedaron en el pasado y la prueba empezó a fallar ese día).
-   const day=new Date(Date.now()+86_400_000),next=new Date(Date.now()+2*86_400_000);
    const f=await fixture();const {agentId}=await createAgentToken(f.user,"Mac");
+   // Fechas relativas a hoy: una fecha fija («2026-11-30») dejó de estar en el futuro y rompió la prueba.
+   const day=24*3600_000,later=new Date(Date.now()+day),after=new Date(Date.now()+2*day);
    await approveEdit(f.user,f.video.id);
-   await savePhone(f.user,f.phone.id,{paused:true});await sweepPublications(day);
+   await savePhone(f.user,f.phone.id,{paused:true});await sweepPublications(later);
    expect(await getDb().select().from(schema.agentTasks)).toHaveLength(0);
-   await savePhone(f.user,f.phone.id,{paused:false});await sweepPublications(day);
+   await savePhone(f.user,f.phone.id,{paused:false});await sweepPublications(later);
    const task=await claimTask(agentId,new Date(),{can:["movil"]});
    expect(task?.kind).toBe("phone_publish");
    const bytes=Buffer.from(JSON.stringify({ok:false,code:3,error:"Bloqueo después de enviar"}));
@@ -64,7 +64,7 @@ describe("productos delegados al móvil",()=>{
    await finishTask(agentId,task!.taskId,{ok:true,uploadId:task!.uploadId,totalBytes:bytes.length});
    const [failed]=await getDb().select().from(schema.publications).where(eq(schema.publications.agentTaskId,task!.taskId));
    expect(failed.status).toBe("fallida");
-   await expireLeases(next);await sweepPublications(next);
+   await expireLeases(after);await sweepPublications(after);
    const tasks=await getDb().select().from(schema.agentTasks);
    expect(tasks.filter(t=>t.id===task!.taskId)).toMatchObject([{status:"failed",attempts:1}]);
  });
