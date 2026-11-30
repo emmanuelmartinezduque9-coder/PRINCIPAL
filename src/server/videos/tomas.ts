@@ -1,3 +1,4 @@
+import { replicaLimitMs, SEEDANCE } from "@/lib/clip-models";
 import type { AnalysisPlace } from "@/server/videos/analysis";
 
 /**
@@ -183,10 +184,9 @@ export function bodyShotsOf(result: Record<string, unknown> | null | undefined, 
  * (orden de Emmanuel, 29/11/2026, vídeos 125, 143 y 144). En ese caso la toma 0 es la parte replicada o adaptada: hasta
  * `replicarHastaS` si la tarjeta limita la réplica («los dos primeros clips»), o el tramo entero.
  */
-export function multiShotsOf(kind: string, result: Record<string, unknown> | null | undefined, segmentMs: number | null): ShotPlace[] | null {
+export function multiShotsOf(kind: string, result: Record<string, unknown> | null | undefined, segmentMs: number | null, video?: { clipModel: string | null; cutsMs?: number[] | null }): ShotPlace[] | null {
   if (kind === "desde_cero") return shotsOf(result, segmentMs);
-  const limit = Number(result?.replicarHastaS);
-  const hookMs = Number.isFinite(limit) && limit > 0 && segmentMs ? Math.min(segmentMs, Math.round(limit * 1000)) : segmentMs;
+  const hookMs = replicaLimitMs(result?.replicarHastaS, { clipModel: video?.clipModel ?? SEEDANCE, cutsMs: video?.cutsMs, segmentDurationMs: segmentMs }) ?? segmentMs;
   return bodyShotsOf(result, hookMs);
 }
 
@@ -271,8 +271,7 @@ export function productionPlanOf(
     : [];
   const sceneCount = body?.scenes.length ?? 0;
   const uncovered = coverage.filter((item) => item.shot === null || !Number.isInteger(item.shot) || item.shot < 0 || item.shot > sceneCount).map((item) => item.phrase);
-  const limit = Number(result?.replicarHastaS);
-  const toMs = Number.isFinite(limit) && limit > 0 ? Math.min(segmentMs, Math.round(limit * 1000)) : segmentMs;
+  const toMs = replicaLimitMs(result?.replicarHastaS, { clipModel: video.clipModel, cutsMs: video.cutsMs, segmentDurationMs: segmentMs }) ?? segmentMs;
   const planes = [...(video.cutsMs ?? []), segmentMs].filter((ms) => ms > 0 && ms <= toMs + 1).length;
   return { replicated: { fromS: 0, toS: toMs / 1000, planes, model: resolvedModel, whole: toMs >= segmentMs }, generated, replicatedCovers: coversOf(0), uncovered };
 }

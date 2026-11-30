@@ -24,7 +24,7 @@ import { tramoKind } from "@/server/videos/tramos";
 import { multiShotsOf, shotClipSeconds } from "@/server/videos/tomas";
 import { baseKindOf, type BaseGenerationKind, BLOCKED, JOB_NOT_FOUND, MAX_REGENERATIONS, TIMED_OUT, upscaleEstimate, quoteGeneration, rejectRound, SYSTEM_REJECT_PREFIX, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
 import { BRIEF_CHANGED, clipModelProblem, getVideoFor, NO_AUTO_AVATAR, setVideoSong, referenceOutdated, REFERENCE_OUTDATED, staleness, updateVideoChoices, withProductNotes, type Video } from "@/server/videos/videos";
-import { CLIP_MODEL_LABEL, CLIP_MODELS, resolveClipModel, SEEDANCE, sourceProblem } from "@/lib/clip-models";
+import { CLIP_MODEL_LABEL, CLIP_MODELS, replicaLimitMs, resolveClipModel, SEEDANCE, sourceProblem } from "@/lib/clip-models";
 import { isPromptProblem, PROMPT_ERROR } from "@/server/videos/prompt-check";
 
 /**
@@ -152,7 +152,7 @@ async function rowsOf(user: AuthUser, batch: Batch, options: { withSkipped?: boo
     const row: Row = { video, tramo: 0, frames: ofKind("frame"), clips: ofKind("clip"), upscales: ofKind("upscale"), analyses: own };
     // «Desde cero» y el «Solo gancho» con cuerpo generado: una fila por toma (la 0 del gancho es el vídeo tal cual).
     const done = own.find((a) => a.status === "done");
-    const shots = done ? multiShotsOf(video.kind, (done.result as Record<string, unknown> | null) ?? null, video.segmentDurationMs) : null;
+    const shots = done ? multiShotsOf(video.kind, (done.result as Record<string, unknown> | null) ?? null, video.segmentDurationMs, video) : null;
     if (shots) {
       const { shotVideo } = await import("@/server/videos/desde-cero");
       row.parts = shots.map((_, index) => ({
@@ -857,8 +857,7 @@ export async function replicaEstimate(user: AuthUser, row: Pick<Row, "video" | "
   const whole = await estimateClipCredits(user, row.video, deps);
   const segmentMs = row.video.segmentDurationMs ?? 15_000;
   const done = row.analyses.find((a) => a.status === "done");
-  const limit = Number((done?.result as { replicarHastaS?: number | null } | null)?.replicarHastaS);
-  const ms = Number.isFinite(limit) && limit > 0 ? Math.min(segmentMs, Math.round(limit * 1000)) : segmentMs;
+  const ms = replicaLimitMs((done?.result as { replicarHastaS?: number | null } | null)?.replicarHastaS, { ...row.video, segmentDurationMs: segmentMs }) ?? segmentMs;
   return Math.ceil((whole * ms) / segmentMs) + upscaleEstimate(Math.round(ms / 1000));
 }
 
