@@ -719,6 +719,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           song: spec.song ? { id: spec.song.id, title: spec.song.title } : null,
           dub: spec.dubDialogue === true,
           previous: override.cambios.map((c) => c.texto),
+          clipDone: override.pendiente.clip ?? null,
           gateway: deps.gateway,
         });
       } catch (error) {

@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { NO_SOURCE_TEXT } from "@/server/videos/clip";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -458,6 +459,8 @@ describe("sitios de la referencia: un frame, un clip y un Topaz por vídeo", () 
     expect(images).toHaveLength(4);
     expect(clips[0].request.prompt).toContain("From 2s to 6s the scene takes place in city street: rebuild that setting from images [4]..[4]");
     expect(clips[0].request.prompt).toContain("do not carry its background there");
+    // Orden de Emmanuel (30/11/2026): nunca los textos quemados de la referencia (los rótulos los pone el montaje).
+    expect(clips[0].request.prompt).toContain(NO_SOURCE_TEXT);
     expect(clips[0].request.medias.find((m: {role: string}) => m.role === "video_references").value).toBe(`ref-${id}`);
     expect(clips[0].request.model).toBe("hf_mult_motion_control");
     await sendAndFinish();

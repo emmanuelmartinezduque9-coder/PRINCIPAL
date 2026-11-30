@@ -165,6 +165,14 @@ export function productEverywhere(model: ClipModel, manifest: ManifestItem[], va
   return `\n\nThroughout the WHOLE video, in every shot after every cut and in every moment until the last frame, every instance of the product is the exact ${variant ? "chosen variant" : "selected product"} in ${tags}, with its exact colour, pattern, finish and shape; the product, colour or variant of the source never appears, not even for a single frame.`;
 }
 
+/**
+ * Orden de Emmanuel (30/11/2026; un montaje salió con los rótulos del original copiados por Motion Transfer): el clip
+ * nunca reproduce los textos quemados de la referencia. Los rótulos los pone el montaje; los letreros que son parte
+ * física del sitio (tienda, etiqueta, caja) se quedan. Va en todos los modelos (Genjutsu, Wan y Seedance).
+ */
+export const NO_SOURCE_TEXT =
+  "Never reproduce any text burned into the source video: its captions, subtitles, on-screen titles, text boxes, stickers, emojis, usernames, handles or watermarks do not appear in this clip, not even for a single frame; where they covered the image, show the scene underneath. The clip has no overlaid text at all (the edit adds its own). Text that is physically part of the scene (store signs, shelf labels, the product's printed packaging) stays as it is.";
+
 export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   requireVideoOwner(user, video);
   if (video.referenceStatus !== "ready" || !video.referenceMediaId || !video.segmentDurationMs) throw new HttpError(409, NO_REFERENCE);
@@ -275,7 +283,7 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
     seen: await christmasTvSeen(video.id),
   });
   const ownerOrders = `${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}${phaseOrders(cardPlanOf(analysis.result), "clip")}`;
-  const generated = `${limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}\n\n${NO_FLOATING_LOGOS}`;
+  const generated = `${limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}`;
   const prompt = `${generated}${ownerOrders}`;
   if (model === SEEDANCE) {
     const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
