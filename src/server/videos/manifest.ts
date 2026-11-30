@@ -328,10 +328,17 @@ function roleSentence(item: ManifestItem): string | null {
  * la frase de Codex con su papel (como `prompt_estandar`). Así toda imagen que se adjunta va
  * citada y explicada aunque el desglose se haya dejado una (p. ej. la caja) o aún no la conociera
  * (el entorno nuevo se elige después): un olvido del prompt nunca para el vídeo ni el lote. Con
- * Seedance, el prompt tal cual.
+ * Seedance, se completan los avatares del reparto que faltan con sus tiempos.
  */
 export function clipPromptFor(prompt: string, manifest: ManifestItem[], setting = false): string {
-  if (!isSourceVideoManifest(manifest)) return prompt;
+  if (!isSourceVideoManifest(manifest)) {
+    const missing = manifest.filter((item) => item.role === "avatar" && item.person &&
+      !new RegExp(`@Image${item.index}\\b`, "i").test(prompt));
+    return prompt + missing.map((item) => {
+      const person = item.person!;
+      return ` ${item.tag} is the identity of ${person.id} (the person at this source position: ${person.notes}), who appears from ${person.appearances.map((a) => `${a.startS}s to ${a.endS}s`).join(", ")}: face, hair and identity only from ${item.tag}; never from @Image1.${person.hardRequirements?.length ? ` Mandatory visible requirements: ${person.hardRequirements.join("; ")}.` : ""}${person.wardrobe?.length ? ` Dress and present this person exactly as: ${person.wardrobe.join("; ")}.` : ""}`;
+    }).join("");
+  }
   // Un desglose que citó al estilo de Seedance: misma numeración de imágenes (la aprobada es la 1).
   prompt = prompt.replace(/@\s*Video\s*1\b/gi, "the source video").replace(/@\s*Image\s*(\d+)/gi, "image [$1]");
   const missing = manifest
@@ -356,7 +363,7 @@ export function remapPeopleReferences(prompt: string, before: ManifestItem[], af
     const old = before.find((m) => m.role !== "video_referencia" && m.index === Number(at ?? plain));
     if (!old) return text;
     const ordinal = before.filter((m) => m.role === old.role).indexOf(old);
-    const replacement = (importedOpening && old.role === "avatar" ? after.find((m) => m.role === "imagen_aprobada") : undefined) ?? after.filter((m) => m.role === old.role)[ordinal] ??
+    const replacement = (importedOpening && old.role === "avatar" ? after.find((m) => m.role === "imagen_aprobada") : undefined) ?? after.filter((m) => m.role === old.role).sort((a, b) => old.role === "avatar" ? Number(!!b.person?.opening) - Number(!!a.person?.opening) : 0)[ordinal] ??
       (old.role === "avatar" ? after.find((m) => m.role === "imagen_aprobada" || m.role === "composicion") : undefined);
     return replacement?.tag ?? text;
   });

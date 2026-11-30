@@ -78,3 +78,28 @@ it("dos personas en apertura: cada cara y pelo vienen de su imagen y ninguna de 
   expect(prompt).toContain("Mandatory visible requirements: piel oscura");
   expect(() => openingPeoplePrompt(manifest.filter((m) => m.role !== "avatar"), opening)).toThrow("Falta un avatar real");
 });
+
+// Lote 21, vídeo 171: el orden de autoAvatars es mujer y hombre; abre el hombre.
+import { SEEDANCE } from "@/lib/clip-models";
+import { checkVideoPrompt } from "@/server/videos/prompt-check";
+it("Seedance 171: el hombre conserva su avatar, la mujer lleva tiempos y el producto pasa a @Image4", () => {
+  const cast: ReferencePerson[] = [
+    { id: "hombre1", gender: "hombre", approxAge: 35, notes: "man in the opening", opening: true, appearances: [{ startS: 0, endS: 3.2, shot: 1 }] },
+    { id: "mujer1", gender: "mujer", approxAge: 30, notes: "woman entering after the opening", opening: false, appearances: [{ startS: 0.5, endS: 3.792, shot: 2 }, { startS: 3.792, endS: 7.792, shot: 3 }, { startS: 7.792, endS: 12.1, shot: 4 }, { startS: 12.1, endS: 12.75, shot: 5 }] },
+  ];
+  const actual = { ...refs, avatar: { kind: "library" as const, avatarId: 55 }, people: cast, autoAvatars: [{ avatarId: 55, personId: "mujer1" }, { avatarId: 58, personId: "hombre1" }] };
+  const before = clipManifest(video, { ...actual, people: undefined, autoAvatars: undefined }, undefined, SEEDANCE);
+  const after = clipManifest(video, actual, undefined, SEEDANCE);
+  expect(after.filter((m) => m.role === "avatar").map((m) => [m.tag, m.source])).toEqual([["@Image2", { kind: "avatar", avatarId: 55 }], ["@Image3", { kind: "avatar", avatarId: 58 }]]);
+  const source = "@Video1 gives the camera movement and action. @Image1 is the approved opening. The man of @Image2 opens the scene. @Image2 is the identity of that man. @Image3 is the exact product.";
+  const remapped = remapPeopleReferences(source, before, after);
+  expect(remapped).toContain("The man of @Image3");
+  expect(remapped).toContain("@Image3 is the identity of that man");
+  expect(remapped).toContain("@Image4 is the exact product");
+  const prompt = clipPromptFor(remapped, after);
+  expect(prompt).toContain("@Image2 is the identity of mujer1");
+  expect(prompt).toContain("0.5s to 3.792s, 3.792s to 7.792s, 7.792s to 12.1s, 12.1s to 12.75s");
+  expect(prompt).toContain("face, hair and identity only from @Image2; never from @Image1");
+  expect(checkVideoPrompt(prompt, after).filter((issue) => issue.level === "error")).toEqual([]);
+  expect(clipPromptFor(prompt, after)).toBe(prompt);
+});
