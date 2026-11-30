@@ -26,7 +26,7 @@ import { getProductFor } from "@/server/products";
 import { listReferences } from "@/server/videos/referencias";
 import { fileSlug } from "@/server/videos/filename";
 import { asHttp, registerRequestBuilder, type GenDeps, type RequestBuilder } from "@/server/videos/generations";
-import { clipManifest, clipPromptFor, remapPeopleReferences, importedPeoplePrompt, MAX_IMAGE_REFS, genjutsuImageTag, type ManifestItem } from "@/server/videos/manifest";
+import { clipManifest, clipPromptFor, genjutsuToSeedanceTags, remapPeopleReferences, importedPeoplePrompt, MAX_IMAGE_REFS, genjutsuImageTag, type ManifestItem } from "@/server/videos/manifest";
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { NO_FLOATING_LOGOS } from "@/server/videos/localization";
 import { checkClipPrompt, checkVideoPrompt, PROMPT_ERROR } from "@/server/videos/prompt-check";
@@ -193,8 +193,11 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   if (model === SEEDANCE) {
     // Seedance (`@ImageN`): el avatar principal es la apertura; se completan las personas que entran después.
     const beforeCast = clipManifest(video, { ...refs, people: undefined, autoAvatars: undefined, importedOpening: false }, undefined, model);
+    // El desglose pudo escribir el prompt para Genjutsu (la tarjeta es de Motion Transfer y la réplica recortada quedó
+    // por debajo de 3 s): se pasa a las etiquetas de Seedance antes de renumerar y comprobar.
+    const seedancePrompt = genjutsuToSeedanceTags(video.videoPrompt ?? "");
     const adaptedPrompt = refs.people?.length || refs.importedOpening
-      ? remapPeopleReferences(video.videoPrompt ?? "", beforeCast, manifest, refs.importedOpening) : video.videoPrompt ?? "";
+      ? remapPeopleReferences(seedancePrompt, beforeCast, manifest, refs.importedOpening) : seedancePrompt;
     basePrompt = clipPromptFor(adaptedPrompt, manifest) + (refs.importedOpening ? importedPeoplePrompt(refs.people) : "");
   } else {
     // Genjutsu y Wan: el prompt del desglose se resuelve UNA vez contra el manifiesto final (`clip-manifest.ts`).
