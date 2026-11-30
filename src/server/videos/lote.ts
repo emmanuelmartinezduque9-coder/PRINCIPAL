@@ -627,9 +627,17 @@ async function askRows(user: AuthUser, rows: Row[]): Promise<Map<number, RowAsk>
   return result;
 }
 
-/** Filas con una persona o comprobación interna pendiente mientras los demás generan. */
+/**
+ * Preguntas que esperan solo a él y no frenan a los demás vídeos del lote: una persona sin foto real, una referencia que no
+ * llegó o ya no vale, o una comprobación interna que no se arregló sola. Se ven también con el lote en imágenes o clips.
+ */
+const pendsOnOwner = (q: Pick<BatchQuestion, "kind" | "key">) => q.kind === "persona" || q.kind === "referencia" || q.key === "sys:comprobacion-interna";
+
+const referenceMissing = (video: Video) => video.referenceStatus !== "ready" || referenceOutdated(video);
+
+/** Filas con una de esas preguntas pendiente mientras los demás generan. */
 function personaRows(rows: Row[]): Row[] {
-  return rows.filter((row) => row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX) || (row.analyses.find((a) => a.status === "done")?.result as Analysis | null)?.questions?.some((q) => q.id.startsWith("persona:")));
+  return rows.filter((row) => row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX) || referenceMissing(row.video) || (row.analyses.find((a) => a.status === "done")?.result as Analysis | null)?.questions?.some((q) => q.id.startsWith("persona:")));
 }
 
 /** Las preguntas abiertas del lote; las personas siguen visibles durante la generación. */
@@ -638,7 +646,7 @@ export async function batchQuestions(user: AuthUser, batchId: number): Promise<B
   if (!["preguntas", "imagenes", "revision_imagenes", "clips"].includes(batch.status)) return [];
   const rows = await rowsOf(user, batch);
   const asks = await askRows(user, batch.status === "preguntas" ? rows : personaRows(rows));
-  return [...asks.values()].flatMap((ask) => (ask.state === "questions" ? ask.questions.filter((q) => isOwnerQuestion(q) && (batch.status === "preguntas" || q.kind === "persona" || q.key === "sys:comprobacion-interna")) : []));
+  return [...asks.values()].flatMap((ask) => (ask.state === "questions" ? ask.questions.filter((q) => isOwnerQuestion(q) && (batch.status === "preguntas" || pendsOnOwner(q))) : []));
 }
 
 /**
@@ -646,7 +654,7 @@ export async function batchQuestions(user: AuthUser, batchId: number): Promise<B
  * colaborador pueden resolver (falta la foto del artículo, qué adaptación quiere). Todo lo demás (desglose,
  * avatar, variante, modelo, referencia) lo resuelve el lote solo y nunca se ve.
  */
-const OWNER_QUESTION_KINDS = new Set<BatchQuestion["kind"]>(["articulo", "adaptacion", "cumplimiento", "persona"]);
+const OWNER_QUESTION_KINDS = new Set<BatchQuestion["kind"]>(["articulo", "adaptacion", "cumplimiento", "persona", "referencia"]);
 export const isOwnerQuestion = (question: Pick<BatchQuestion, "kind">) => OWNER_QUESTION_KINDS.has(question.kind);
 
 function cleanAnswer(value: unknown): string {
@@ -673,7 +681,7 @@ export async function answerQuestion(user: AuthUser, batchId: number, input: { v
   const ask = row ? (await askRows(user, [row])).get(video.id) : undefined;
   const question = ask?.state === "questions" ? ask.questions.find((q) => q.key === input.key) : undefined;
   if (!question) throw new HttpError(409, NO_QUESTION);
-  if (batch.status !== "preguntas" && question.kind !== "persona" && question.key !== "sys:comprobacion-interna") throw new HttpError(409, NOT_ASKING);
+  if (batch.status !== "preguntas" && !pendsOnOwner(question)) throw new HttpError(409, NOT_ASKING);
   const value = cleanAnswer(input.value);
 
   if (value === SKIP) {
@@ -1363,10 +1371,9 @@ export async function autoAnswer(user: AuthUser, batch: Batch, rows: Row[], asks
         // espera: solo queda fuera la que falló de verdad o ya no vale (lote 8, 24/11/2026: se sacaban
         // vídeos enviados antes de empezar su subida).
         const arriving = row.video.referenceStatus === "none" || row.video.referenceStatus === "uploading";
-        if (arriving && !referenceOutdated(row.video)) continue;
-        await skipVideo(row.video, question.text);
-        changed = true;
-        break;
+        // Nunca se saca el vídeo (orden del 30/11/2026): la pregunta, con el enlace para subirla otra vez, queda para él
+        // y los demás vídeos siguen; al llegar la referencia, el vídeo sigue solo.
+        continue;
       }
       if (question.kind === "avatar") value = values.includes("automatico") ? "automatico" : "sin_sustitucion";
       else if (question.kind === "biblioteca" || question.kind === "modelo") value = values.find((v) => v !== SKIP) ?? null;
@@ -1409,7 +1416,7 @@ async function advanceQuestions(user: AuthUser, batch: Batch, rows: Row[], deps:
   const ready = rows.filter((row) => asks.get(row.video.id)?.state === "ready");
   const onlyPersonaPending = rows.every((row) => {
     const ask = asks.get(row.video.id);
-    return ask?.state === "ready" || (ask?.state === "questions" && ask.questions.every((q) => q.kind === "persona"));
+    return ask?.state === "ready" || (ask?.state === "questions" && ask.questions.every(pendsOnOwner));
   });
   if (batch.autoConfirm && ready.length > 0 && onlyPersonaPending) {
     return autoConfirmBatch(user, batch, ready, deps);
@@ -1492,7 +1499,8 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
   const waitingAnalysis = new Set<number>();
   for (const row of rows) {
     const done = row.analyses.find((a) => a.status === "done");
-    if (row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX)) {
+    // También sin referencia lista (su pregunta espera a que la vuelva a subir): no se pide nada de ese vídeo.
+    if (row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX) || referenceMissing(row.video)) {
       waitingAnalysis.add(row.video.id);
       continue;
     }
