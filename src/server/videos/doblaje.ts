@@ -12,6 +12,8 @@ import { textPart } from "@/llm/content";
 import { getGateway, type LlmGateway } from "@/llm/gateway";
 import { learnedFor } from "@/server/videos/mejoras/corrections";
 import type { ObjectStore } from "@/lib/object-store";
+import type { VoiceDirection } from "@/db/schema";
+import { directionsKey, fixDubbedVoice } from "@/server/videos/voz-doblaje";
 
 /**
  * Diálogo con ElevenLabs (orden del dueño, 27/11/2026): nunca gastar Higgsfield en doblajes.
@@ -109,6 +111,11 @@ export interface DubContext {
   gateway?: LlmGateway;
   /** Aquí se apuntan las correcciones aprendidas («Mejoras», paso `doblaje`) que se usaron. */
   learned?: number[];
+  /**
+   * Indicaciones de voz pedidas en «¿Qué quieres cambiar?» (`edit_override.voz`, vídeo 165): esas frases se rehacen con
+   * ellas y un doblaje hecho con otras indicaciones no se reutiliza tal cual (`voz-doblaje.ts`).
+   */
+  voiceDirections?: VoiceDirection[];
 }
 
 /** Lo que responde `doblar.py`; `voz` (al separar): si hay diálogo y en qué idioma (Whisper), `null` si no se sabe. */
@@ -547,6 +554,14 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       await update(row.id, { status: "failed", error: "Doblaje sin comprobar (antes del 24/11/2026): se rehace" });
       row = undefined;
     }
+    // Indicaciones de voz nuevas (o quitadas): el doblaje mezclado de antes no vale tal cual; se vuelve a mezclar desde su
+    // voz guardada y las frases con indicaciones se rehacen (nunca se reutiliza la voz anterior en ellas; vídeo 165).
+    const wantedVoice = directionsKey(ctx.voiceDirections ?? []);
+    if (row?.status === "done" && row.storageKey && ((row.raw as { vozIndicaciones?: string } | null)?.vozIndicaciones ?? "") !== wantedVoice) {
+      await update(row.id, { status: "failed", error: "Indicaciones de voz nuevas: se rehace la voz" });
+      ctx.notes.push("Indicaciones de voz nuevas: la voz doblada de esas frases se vuelve a generar");
+      row = undefined;
+    }
     if (row?.status === "done" && row.storageKey) {
       await ctx.store.download(row.storageKey, output);
       ctx.notes.push(`Diálogo en ${target.name}: el doblaje ya hecho de este vídeo (sin gastar otra vez)`);
@@ -661,14 +676,50 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       // Enviado en un montaje anterior: se vuelve a separar (da lo mismo: mismo audio, mismo modelo).
       const separated = await ctx.doblar(["separar", ctx.audio, stems, "--destino", ctx.language, ...(ctx.referenceVideo ? ["--video", ctx.referenceVideo] : [])]);
       if (!separated.ok) return { kind: "failed", shown: dubFailure(separated.error ?? "no se pudo separar la voz"), detail: separated.error ?? "separar" };
+      // Y la habla que BandIt dejó en la música vuelve a la voz, como al decidir (sin ella no se oye quién habla: vídeo 165).
+      const kept = (row.raw as { frases?: Array<Phrase & { tipo?: string; pista?: string }>; ventanasHabla?: Array<[number, number]> } | null) ?? {};
+      const rescue = (kept.frases ?? []).filter((f) => f.tipo === "habla" && f.pista && f.pista !== "voz");
+      const talk = kept.ventanasHabla ?? [];
+      if (rescue.length || talk.length) {
+        await ctx.doblar(["rescatar", stems, ...rescue.map((f) => `${f.desde}:${f.hasta}`), ...(talk.length ? ["--habla", ...talk.map(([a, b]) => `${a}:${b}`)] : []), ...(ctx.referenceVideo ? ["--video", ctx.referenceVideo] : [])]);
+      }
     }
     // La voz doblada solo dentro de las ventanas de diálogo: lo que ElevenLabs genere fuera no entra (vídeo 83).
     let dialogue = (row.raw as { ventanasHabla?: Array<[number, number]>; ventanas?: Array<[number, number]> } | null)?.ventanasHabla
       ?? (row.raw as { ventanas?: Array<[number, number]> } | null)?.ventanas
       ?? [];
     const windowArgs = () => (dialogue.length ? ["--ventanas", ...dialogue.map(([a, b]) => `${a}:${b}`)] : []);
+    // La voz tiene que ser la del hablante de la referencia (género y emoción) y la que pidió quien lo revisa: lo que no
+    // cuadre se rehace con texto a voz (`voz-doblaje.ts`, vídeo 165).
+    let dubVoice = dub;
+    const fixed = await fixDubbedVoice({
+      videoId: ctx.videoId,
+      userId,
+      dir: ctx.dir,
+      stems,
+      dub,
+      windows: dialogue,
+      phrases: (row.raw as { frases?: Array<Phrase & { tipo?: string }> } | null)?.frases ?? [],
+      target,
+      directions: ctx.voiceDirections ?? [],
+      doblar: ctx.doblar as never,
+      elevenlabs,
+      gateway: ctx.gateway,
+      notes: ctx.notes,
+    });
+    if (fixed.file) {
+      dubVoice = fixed.file;
+      const shown = fixed.record.map((r) => `«${r.texto}» (${r.desde}–${r.hasta} s, voz de ${r.genero}, energía ${r.energia}; ${r.motivo})`);
+      ctx.notes.push(`Voz rehecha con ElevenLabs (texto a voz, ~${fixed.characters} créditos): ${shown.join(", ")}`);
+      const raw = { ...((row.raw as object | null) ?? {}), vozRehecha: fixed.record };
+      await update(row.id, { raw });
+      row = { ...row, raw };
+    }
+    for (const why of fixed.failed) ctx.notes.push(`Voz del doblaje: ${why}`);
+    // Si algo de la voz no se pudo rehacer, las indicaciones no quedan como aplicadas: el próximo montaje lo intenta otra vez.
+    const voiceApplied = fixed.failed.length ? "" : wantedVoice;
     const onlyDialogue = windowArgs();
-    const mixed = await ctx.doblar(["mezclar", stems, dub, output, ...onlyDialogue]);
+    const mixed = await ctx.doblar(["mezclar", stems, dubVoice, output, ...onlyDialogue]);
     if (!mixed.ok) {
       await update(row.id, { error: mixed.error ?? "mezclar" });
       return { kind: "failed", shown: dubFailure(mixed.error ?? "no se pudo mezclar"), detail: mixed.error ?? "mezclar" };
@@ -676,7 +727,7 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
 
     // Comprobación con Whisper: que no quede nada en el idioma original; si queda, se vuelve a doblar ese trozo.
     const origen = (row.raw as { origen?: string | null } | null)?.origen ?? null;
-    let voice = dub;
+    let voice = dubVoice;
     const undubbed: Array<{ desde: number; hasta: number; texto: string }> = [];
     let extra = 0;
     const repairs: Array<{ desde: number; hasta: number; texto: string; creditos: number; motivo: string }> = [];
@@ -751,7 +802,7 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
       storageKey: key,
       creditsSpent: row.quotedCredits + extra,
       error: left.length ? `Sigue en el idioma original: ${left.map((r) => r.texto).join(" · ")}`.slice(0, 500) : null,
-      raw: { ...((row.raw as object | null) ?? {}), comprobado: checked, reparaciones: repairs, quedan: left, ventanasMezcla: dialogue, sinDoblar: undubbed },
+      raw: { ...((row.raw as object | null) ?? {}), comprobado: checked, reparaciones: repairs, quedan: left, ventanasMezcla: dialogue, sinDoblar: undubbed, vozIndicaciones: voiceApplied },
     });
     ctx.notes.push(`Diálogo traducido al ${target.name}; la música es la original`);
     return { kind: "ready", path: output, origin: origen };

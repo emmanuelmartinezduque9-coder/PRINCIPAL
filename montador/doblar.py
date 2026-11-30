@@ -353,6 +353,122 @@ def separar(fuente, carpeta, video=None, destino=None):
     return r
 
 
+UMBRAL_MUJER_HZ = 165.0   # tono medio por encima: voz de mujer (o de niño); por debajo de 145 Hz, de hombre
+UMBRAL_HOMBRE_HZ = 145.0
+F0_MIN, F0_MAX = 60.0, 600.0
+
+
+def tono_de(x, a, b):
+    """Tono de la voz de `x` ([n, 2] a 48 kHz) en [a, b] s: mediana del tono (Hz) en lo sonoro, qué parte de lo que suena
+    tiene tono (una voz susurrada casi no tiene), volumen y género estimado. `None` si ahí no suena nada."""
+    import librosa
+    y = x[max(0, int(a * RATE)):max(0, int(b * RATE))].mean(axis=1).astype(np.float32)
+    if len(y) < RATE // 5:
+        return None
+    y = librosa.resample(y, orig_sr=RATE, target_sr=16000)
+    rms = librosa.feature.rms(y=y, frame_length=1024, hop_length=256)[0]
+    activo = rms > 10 ** (-45 / 20)
+    if activo.sum() < 4:
+        return None
+    f0, sonoro, _ = librosa.pyin(y, fmin=F0_MIN, fmax=F0_MAX, sr=16000, frame_length=1024, hop_length=256)
+    n = min(len(activo), len(sonoro))
+    activo, sonoro, f0 = activo[:n], sonoro[:n], f0[:n]
+    validos = f0[activo & sonoro & ~np.isnan(f0)]
+    # Pegado al suelo del rango: no es un tono de verdad (ruido o voz susurrada sin vibración de las cuerdas vocales).
+    validos = validos[validos > F0_MIN * 1.15]
+    con_tono = float(len(validos)) / float(activo.sum())
+    mediana = float(np.median(validos)) if len(validos) >= 3 else None
+    genero = None if mediana is None else 'mujer' if mediana >= UMBRAL_MUJER_HZ else 'hombre' if mediana < UMBRAL_HOMBRE_HZ else None
+    mascara = np.zeros(len(y), bool)
+    rep = np.repeat(activo, 256)[:len(y)]
+    mascara[:len(rep)] = rep
+    return dict(f0=None if mediana is None else round(mediana, 1), con_tono=round(con_tono, 2),
+                db=round(float(20 * np.log10(np.sqrt(np.mean(np.square(y[mascara]))) + 1e-9)), 1),
+                genero=genero, susurro=con_tono < 0.25)
+
+
+def voces(carpeta, doblaje, ventanas):
+    """Por cada ventana de diálogo, el tono de la voz original (pista de voz de `carpeta`, tras `rescatar`) y el de la
+    voz doblada (`doblaje`): si el doblaje cambió el género o salió susurrado, `doblaje.ts` rehace esa frase con una voz
+    del género de la referencia (vídeo 165: mujer gritando de alegría → voz de hombre susurrando)."""
+    original = leer(Path(carpeta) / 'speech.wav')
+    doblada = leer(doblaje) if doblaje else None
+    salida = []
+    for a, b in ventanas:
+        o = tono_de(original, a, b)
+        d = tono_de(doblada, a, b) if doblada is not None else None
+        mal = []
+        if o and d:
+            if o['genero'] and d['genero'] and o['genero'] != d['genero']:
+                mal.append(f"el doblaje suena a {d['genero']} y la referencia a {o['genero']}")
+            if d['susurro'] and not o['susurro']:
+                mal.append('el doblaje sale susurrado (casi sin tono) y la referencia no')
+        salida.append(dict(desde=a, hasta=b, original=o, doblada=d, mal=mal))
+    return dict(ok=True, ventanas=salida)
+
+
+def colocar(base, salida, clips, segundos=None):
+    """Voz doblada `base` (o silencio de `segundos` s) con cada clip (ruta, desde, hasta) en su ventana: dentro de la
+    ventana se quita la voz de `base` y suena el clip, sin el silencio de sus bordes, acelerado si no cabe (como mucho
+    1,35×; si aun así no cabe, se corta con un fundido). Fuera de las ventanas, `base` queda igual."""
+    if base:
+        x = leer(base)
+    else:
+        if not segundos:
+            raise Fallo('Sin voz base hace falta la duración')
+        x = np.zeros((int(segundos * RATE), 2), np.float32)
+    x = x.copy()
+    hechos = []
+    for ruta, a, b in clips:
+        ia, ib = max(0, int(a * RATE)), min(len(x), int(b * RATE))
+        if ib <= ia:
+            continue
+        nivel = _rms_activo(x[ia:ib])
+        x[ia:ib] *= (1 - ventana(len(x), ia, ib))[ia:ib, None]
+        c = leer(ruta)
+        m = np.abs(c).max(axis=1)
+        sonido = np.nonzero(m > 10 ** (-40 / 20))[0]
+        if len(sonido):
+            c = c[max(0, sonido[0] - RATE // 50):sonido[-1] + RATE // 20]
+        # Al volumen de la voz que sustituye (la frase nueva de ElevenLabs sale ~5 dB más baja: vídeo 165).
+        propio = _rms_activo(c)
+        ganancia = 1.0 if not nivel or not propio else float(np.clip(nivel / propio, 0.25, 4.0))
+        c = c * ganancia
+        hueco = ib - ia
+        ritmo = 1.0
+        if len(c) > hueco:
+            ritmo = min(1.35, len(c) / hueco)
+            if ritmo > 1.001:
+                tmp = Path(str(salida) + f'.clip{len(hechos)}.wav')
+                escribir_wav(tmp, c)
+                c = leer_ritmo(tmp, ritmo)
+                tmp.unlink(missing_ok=True)
+        if len(c) > hueco:
+            c = c[:hueco] * ventana(hueco, 0, hueco)[:, None]
+        x[ia:ia + len(c)] += c
+        hechos.append(dict(desde=a, hasta=b, ritmo=round(ritmo, 3), segundos=round(len(c) / RATE, 2), ganancia_db=round(20 * np.log10(ganancia), 1)))
+    escribir_wav(salida, x)
+    return dict(ok=True, salida=str(salida), clips=hechos)
+
+
+def _rms_activo(x, umbral_db=-45.0):
+    """Volumen (RMS) de lo que suena en `x` (tramos de 50 ms por encima de `umbral_db`); 0 si no suena nada."""
+    paso = int(0.05 * RATE)
+    m = x.mean(axis=1) if x.ndim == 2 else x
+    n = len(m) // paso
+    if n == 0:
+        return 0.0
+    tramos = np.sqrt(np.mean(np.square(m[:n * paso].reshape(n, paso), dtype='float64'), axis=1))
+    activos = tramos[tramos > 10 ** (umbral_db / 20)]
+    return float(np.sqrt(np.mean(np.square(activos)))) if len(activos) else 0.0
+
+
+def leer_ritmo(path, ritmo):
+    """`path` acelerado `ritmo` veces sin cambiar el tono (atempo de ffmpeg)."""
+    raw = ffmpeg('-i', path, '-filter:a', f'atempo={ritmo:.4f}', '-ac', '2', '-ar', RATE, '-f', 'f32le', 'pipe:1')
+    return np.frombuffer(raw, dtype='<f4').reshape(-1, 2).copy()
+
+
 def rescatar(carpeta, tramos, video=None, habla=None):
     """Deja en la pista de voz SOLO lo que es habla: pasa a la voz la voz de la música en `tramos` [(desde, hasta)] (frases
     de habla que BandIt dejó en la música) y, con `habla` (todas las ventanas de habla), devuelve a la música lo que la
@@ -581,6 +697,15 @@ def main(argv=None):
     rt.add_argument('original', type=Path)
     rt.add_argument('salida', type=Path)
     rt.add_argument('--ventanas', nargs='+', required=True, help='desde:hasta donde vuelve el audio original')
+    vc = cmds.add_parser('voces')
+    vc.add_argument('carpeta', type=Path)
+    vc.add_argument('--doblaje', type=Path)
+    vc.add_argument('--ventanas', nargs='+', required=True, help='desde:hasta de cada frase de diálogo')
+    co = cmds.add_parser('colocar')
+    co.add_argument('salida', type=Path)
+    co.add_argument('clips', nargs='+', help='ruta=desde:hasta de cada frase nueva')
+    co.add_argument('--base', type=Path, help='voz doblada sobre la que se colocan (fuera de las ventanas queda igual)')
+    co.add_argument('--segundos', type=float, help='sin base: duración total')
     m = cmds.add_parser('mezclar')
     m.add_argument('carpeta', type=Path)
     m.add_argument('doblaje', type=Path)
@@ -605,6 +730,15 @@ def main(argv=None):
             r = injertar(a.doblaje, a.trozo, a.desde, a.salida)
         elif a.orden == 'restaurar':
             r = restaurar(a.doblado, a.original, a.salida, [tuple(float(v) for v in x.split(':')) for x in a.ventanas])
+        elif a.orden == 'voces':
+            r = voces(a.carpeta, a.doblaje, [tuple(float(v) for v in x.split(':')) for x in a.ventanas])
+        elif a.orden == 'colocar':
+            clips = []
+            for x in a.clips:
+                ruta, tramo = x.rsplit('=', 1)
+                d, h = tramo.split(':')
+                clips.append((Path(ruta), float(d), float(h)))
+            r = colocar(a.base, a.salida, clips, a.segundos)
         elif a.orden == 'verificar':
             r = verificar(a.video, a.carpeta, a.destino, a.origen)
         else:

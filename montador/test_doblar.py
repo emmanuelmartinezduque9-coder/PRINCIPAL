@@ -168,6 +168,73 @@ class Mezcla(unittest.TestCase):
 
 
 @unittest.skipUnless(HAS_NUMPY and FFMPEG, 'faltan numpy o ffmpeg')
+class Colocar(unittest.TestCase):
+    """Voz rehecha (vídeo 165): la frase nueva suena en su ventana, sin la voz vieja; fuera, la voz doblada queda igual."""
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix='colocar-'))
+        tono(self.dir / 'base.wav', 700, 4)
+        tono(self.dir / 'frase.wav', 400, 1.5)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_la_frase_nueva_sustituye_a_la_vieja_solo_en_su_ventana(self):
+        r = doblar.colocar(self.dir / 'base.wav', self.dir / 'salida.wav', [(self.dir / 'frase.wav', 1.0, 3.0)])
+        self.assertTrue(r['ok'])
+        self.assertEqual(r['clips'][0]['ritmo'], 1.0)
+        x, base = leer(self.dir / 'salida.wav'), leer(self.dir / 'base.wav')
+        # Fuera de la ventana, idéntica a la base.
+        self.assertLess(np.abs(x[:int(0.9 * RATE)] - base[:int(0.9 * RATE)]).max(), 1e-4)
+        self.assertLess(np.abs(x[int(3.1 * RATE):] - base[int(3.1 * RATE):len(x)]).max(), 1e-4)
+        # Dentro: la frase (400 Hz) y nada de la voz vieja (700 Hz).
+        dentro = x[int(1.2 * RATE):int(2.3 * RATE), 0]
+        espectro = np.abs(np.fft.rfft(dentro))
+        f = np.fft.rfftfreq(len(dentro), 1 / RATE)
+        self.assertGreater(espectro[np.abs(f - 400) < 3].max(), espectro[np.abs(f - 700) < 3].max() * 50)
+
+    def test_la_frase_nueva_suena_al_volumen_de_la_voz_que_sustituye(self):
+        tono(self.dir / 'baja.wav', 400, 1.5, volumen=0.1)
+        r = doblar.colocar(self.dir / 'base.wav', self.dir / 'salida.wav', [(self.dir / 'baja.wav', 1.0, 3.0)])
+        self.assertAlmostEqual(r['clips'][0]['ganancia_db'], 9.5, delta=0.5)
+        dentro = leer(self.dir / 'salida.wav')[int(1.3 * RATE):int(2.2 * RATE)]
+        self.assertAlmostEqual(np.sqrt(np.mean(dentro ** 2)), 0.3 / np.sqrt(2), delta=0.02)
+
+    def test_si_no_cabe_se_acelera_y_no_se_sale_de_su_ventana(self):
+        r = doblar.colocar(None, self.dir / 'salida.wav', [(self.dir / 'frase.wav', 1.0, 2.0)], segundos=4)
+        self.assertGreater(r['clips'][0]['ritmo'], 1.3)
+        x = leer(self.dir / 'salida.wav')
+        self.assertLess(np.abs(x[int(2.05 * RATE):]).max(), 1e-4)
+        self.assertGreater(np.abs(x[int(1.2 * RATE):int(1.8 * RATE)]).max(), 0.1)
+
+
+HAS_LIBROSA = importlib.util.find_spec('librosa') is not None
+
+
+@unittest.skipUnless(HAS_NUMPY and FFMPEG and HAS_LIBROSA, 'falta librosa')
+class Voces(unittest.TestCase):
+    """El tono de cada ventana dice el género y si la voz doblada salió susurrada (sin tono)."""
+    def setUp(self):
+        self.dir = Path(tempfile.mkdtemp(prefix='voces-'))
+        tono(self.dir / 'speech.wav', 260, 3)
+        tono(self.dir / 'hombre.wav', 110, 3)
+        ruido = (np.random.default_rng(1).standard_normal((3 * RATE, 2)) * 0.1).astype('<f4')
+        doblar.escribir_wav(self.dir / 'susurro.wav', ruido)
+
+    def tearDown(self):
+        shutil.rmtree(self.dir, ignore_errors=True)
+
+    def test_mujer_frente_a_hombre_y_frente_a_susurro(self):
+        r = doblar.voces(self.dir, self.dir / 'hombre.wav', [(0.5, 2.5)])
+        v = r['ventanas'][0]
+        self.assertEqual(v['original']['genero'], 'mujer')
+        self.assertEqual(v['doblada']['genero'], 'hombre')
+        self.assertTrue(any('hombre' in m for m in v['mal']))
+        s = doblar.voces(self.dir, self.dir / 'susurro.wav', [(0.5, 2.5)])['ventanas'][0]
+        self.assertTrue(s['doblada']['susurro'])
+        self.assertTrue(any('susurrado' in m for m in s['mal']))
+
+
+@unittest.skipUnless(HAS_NUMPY and FFMPEG, 'faltan numpy o ffmpeg')
 class Reparar(unittest.TestCase):
     def test_restaurar_pone_el_original_solo_en_las_ventanas(self):
         with tempfile.TemporaryDirectory() as d:
