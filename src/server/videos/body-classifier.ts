@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getDb, schema } from "@/db/client";
 import { getGateway, type LlmCall, type LlmGateway } from "@/llm/gateway";
 import { authRequired, type AuthUser } from "@/server/auth";
-import { listProductsFor } from "@/server/products";
+import { listActiveProductNames, listProductsFor } from "@/server/products";
 import { listProductPhotos, readProductPhoto } from "@/server/photos";
 
 export const CLASSIFICATION_LIMIT = 40;
@@ -18,15 +18,25 @@ type Label = z.infer<typeof output>["clips"][number];
 
 const promptKey = (prompt: string | null) => (prompt ?? "").trim().toLowerCase().replace(/\s+/g, " ");
 
-/** Prompt → producto de los clips de esta biblioteca cuyo producto ya se sabe (por su vídeo o por un prompt). */
-async function knownPromptProducts(userId: number): Promise<Map<string, number>> {
+/**
+ * Prompt → producto de los clips cuyo producto ya se sabe (por su vídeo o por un prompt), de TODAS las bibliotecas:
+ * el clip del súper de HaarZauber (3423) estaba en la biblioteca de otra persona que el del vídeo 47 con el mismo prompt.
+ * Solo cuentan los productos que esta persona ve (`products` en `productFromPrompt`).
+ */
+async function knownPromptProducts(_userId: number): Promise<Map<string, number>> {
   const rows = await getDb().select({ prompt: schema.libraryClips.prompt, productId: schema.libraryClips.detectedProductId })
     .from(schema.libraryClips)
-    .where(and(eq(schema.libraryClips.userId, userId), inArray(schema.libraryClips.classificationMethod, ["video", "prompt"])));
+    .where(inArray(schema.libraryClips.classificationMethod, ["video", "prompt"]));
   const map = new Map<string, number>();
   for (const row of rows) if (row.productId !== null && promptKey(row.prompt).length >= 40) map.set(promptKey(row.prompt), row.productId);
   return map;
 }
+
+/**
+ * Todos los productos activos (no solo los que ve esta persona): un clip con el mismo prompt que uno de un vídeo de
+ * HaarZauber es de HaarZauber aunque esté en la biblioteca de una colaboradora; el cuerpo lo ve quien ve el producto.
+ */
+const allActiveProducts = () => listActiveProductNames();
 
 /** El producto que dice el prompt: el de un clip con el mismo prompt, o el único producto activo que nombra. */
 export function productFromPrompt(prompt: string | null, known: ReadonlyMap<string, number>, products: ReadonlyArray<{ id: number; name: string }>): number | null {
@@ -73,8 +83,9 @@ async function classifyPending(user: AuthUser, deps: ClassifierDeps, clipIds?: n
   // vídeo, con el mismo prompt que uno del vídeo 47, quedó «otro» sin producto):
   // 1) el mismo prompt que un clip cuyo producto ya se sabe; 2) el nombre de un producto activo en el prompt.
   const byPrompt = await knownPromptProducts(user.id);
+  const everyActive = await allActiveProducts();
   for (const clip of clips.filter(c => c.videoId === null)) {
-    const productId = productFromPrompt(clip.prompt, byPrompt, products);
+    const productId = productFromPrompt(clip.prompt, byPrompt, everyActive);
     if (productId !== null) labels.set(clip.id, { clipId: clip.id, productId, role: "cuerpo", confidence: 100, label: "Clip del producto", method: "prompt" });
   }
   const pending = clips.filter(c => c.videoId === null && !labels.has(c.id));
@@ -144,7 +155,7 @@ async function classifyPending(user: AuthUser, deps: ClassifierDeps, clipIds?: n
  */
 export async function backfillProductBodies(user: AuthUser): Promise<number> {
   const db = getDb();
-  const products = (await listProductsFor(user, "todos")).filter(p => p.archivedAt === null);
+  const products = await allActiveProducts();
   const active = new Set(products.map(p => p.id));
   const known = await knownPromptProducts(user.id);
   const rows = await db.select().from(schema.libraryClips).where(eq(schema.libraryClips.userId, user.id));

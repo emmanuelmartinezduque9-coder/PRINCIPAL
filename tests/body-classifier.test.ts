@@ -97,6 +97,19 @@ describe("cuerpos automáticos", () => {
     expect(await backfillProductBodies(user)).toBe(3);
     expect(await backfillProductBodies(user)).toBe(0);
   });
+  it("el mismo prompt en la biblioteca de otra persona también da el producto", async () => {
+    const owner = await makeUser("dueno"), product = await makeProduct(owner);
+    const other = await makeUser("colaborador");
+    const video = await createVideo(owner, product.id);
+    const prompt = "Use the source video as the authority for all actions, camera movement, cuts and timing; set in a supermarket";
+    const known = await clip(owner.id, video.id);
+    await getDb().update(schema.libraryClips).set({ prompt, detectedProductId: product.id, classifiedRole: "cuerpo", confidence: 100, classifiedAt: new Date(), classificationMethod: "video" }).where(eq(schema.libraryClips.id, known.id));
+    const lost = await clip(other.id);
+    await getDb().update(schema.libraryClips).set({ prompt, detectedProductId: null, classifiedRole: "otro", confidence: 20, classifiedAt: new Date(), classificationMethod: "vision" }).where(eq(schema.libraryClips.id, lost.id));
+    expect(await backfillProductBodies(other)).toBe(1);
+    const [row] = await getDb().select().from(schema.libraryClips).where(eq(schema.libraryClips.id, lost.id));
+    expect(row.detectedProductId).toBe(product.id);
+  });
   it("sin miniatura no convierte una suposición del prompt en cuerpo", async () => {
     const user = await makeUser("colaborador"), product = await makeProduct(user);
     const c = await clip(user.id);
