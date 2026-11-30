@@ -14,7 +14,7 @@ import { LocalStore, setObjectStoreForTests } from "@/lib/object-store";
 import type { AuthUser } from "@/server/auth";
 import { uploadSong } from "@/server/songs";
 
-import { DUB_UNKNOWN, lyricFragments, requireRedub } from "@/server/videos/doblaje";
+import { DUB_UNKNOWN, lyricFragments, MIX_VERSION, requireRedub } from "@/server/videos/doblaje";
 import { recheckDubbedEdits, reclassifyDubbedEdits, redubTodaysEdits, remountDubbedWithoutEdit, startEdit, type EditSpec } from "@/server/videos/edits";
 import { createBatch } from "@/server/videos/batches";
 import { claimRun, runEdit, type MontajeDeps } from "@/server/videos/montaje-nube";
@@ -161,7 +161,13 @@ elif args[0] == 'injertar':
 else:
     Path(args[3]).write_bytes(b'MEZCLA-ALEMANA')
     Path(args[3]).with_name('mezclar.json').write_text(json.dumps(args))
-    r = {'ok': True}
+    # Lo medido bajo la voz doblada: con una referencia «MUSICA-SUCIA», la música sigue con voz aun con el separador fuerte.
+    ref = Path(args[3]).parent / 'referencia-audio.m4a'
+    sucia = ref.exists() and ref.read_bytes().startswith(b'MUSICA-SUCIA')
+    medida = lambda nivel, limpia: {'limpia': limpia, 'nivel': nivel, 'voz_db': -31.0 if not limpia else -59.0, 'whisper': True, 'pico': 0.84, 'pico_dbfs': -1.51,
+                                    'palabras': [{'desde': 0.2, 'hasta': 1.4, 'texto': 'Oh my god', 'idioma': 'en'}] if not limpia else []}
+    limpieza = [medida('normal', False), medida('fuerte', False)] if sucia else [medida('normal', True)]
+    r = {'ok': True, 'limpia': not sucia, 'limpieza': limpieza}
 out.write_text(json.dumps(r))
 `;
 
@@ -512,6 +518,49 @@ describe("que no quede nada en el idioma original", () => {
   });
 });
 
+describe("la música bajo el doblaje queda sin voz (orden de Emmanuel, 30/11/2026, vídeo 165)", () => {
+  it("se mide siempre y lo medido queda en las notas y en el doblaje", async () => {
+    const video = await videoWithAudio({ dubDialogue: true });
+    const { outcome, row } = await mount(video.id);
+    expect(outcome).toBe("done");
+    expect(row.notes).toContain("Música bajo el doblaje sin voz: voz bajo el doblaje -59 dB; Whisper no entiende ninguna palabra; pico -1.51 dBFS (separador normal)");
+    const [dub] = await dubRows();
+    expect(dub.raw).toMatchObject({ mezclaVersion: MIX_VERSION, limpieza: [{ limpia: true, nivel: "normal" }] });
+  });
+
+  it("si ni con el separador fuerte queda limpia, no se da por hecho: queda una pregunta y no se gasta otro doblaje", async () => {
+    const video = await videoWithAudio({ dubDialogue: true });
+    const dirty = Buffer.from("MUSICA-SUCIA-INGLES");
+    await getDb().update(schema.videoReferenceAudio).set({ data: dirty, size: dirty.length }).where(eq(schema.videoReferenceAudio.videoId, video.id));
+    const { outcome } = await mount(video.id);
+    expect(outcome).toBe("failed");
+    const shown = (await getVideoFor(dueno, video.id)).editError ?? "";
+    expect(shown).toContain("La música bajo el diálogo doblado sigue con voz aun con el separador fuerte");
+    expect(shown).toContain("«Oh my god»");
+    expect(shown).toMatch(/¿Lo monto con el audio original sin traducir\?$/);
+    expect(await getDb().select().from(schema.edits)).toEqual([]);
+    const [dub] = await dubRows();
+    expect(dub.status).toBe("failed");
+    expect(dub.error).toMatch(/^Música con voz bajo el doblaje/);
+    expect(dubCalls()).toHaveLength(1);
+  });
+
+  it("un doblaje mezclado con la versión anterior se vuelve a mezclar con su voz guardada, sin otro doblaje", async () => {
+    const video = await videoWithAudio({ dubDialogue: true });
+    await mount(video.id);
+    const [first] = await dubRows();
+    expect((first.raw as { vozKey?: string }).vozKey).toBeTruthy();
+    await getDb().update(schema.dubs).set({ raw: { ...(first.raw as object), mezclaVersion: 1 } }).where(eq(schema.dubs.id, first.id));
+    const { outcome, row } = await mount(video.id);
+    expect(outcome).toBe("done");
+    expect(dubCalls()).toHaveLength(1);
+    expect(row.notes).toContain("Mezcla del doblaje rehecha con la voz ya doblada: música del separador de música bajo la voz y comprobación de que no queda voz");
+    const rows = await dubRows();
+    expect(rows.map((r) => r.status)).toEqual(["failed", "done"]);
+    expect(rows[1].raw).toMatchObject({ provider: "elevenlabs-voz-guardada", mezclaVersion: MIX_VERSION });
+  });
+});
+
 describe("una canción no se traduce nunca (orden del 24/11/2026)", () => {
   async function withAudio(bytes: Buffer, over: Partial<typeof schema.videos.$inferInsert> = {}) {
     const video = await videoWithAudio(over);
@@ -534,7 +583,7 @@ describe("una canción no se traduce nunca (orden del 24/11/2026)", () => {
     const { outcome, row } = await mount(video.id);
     expect(outcome).toBe("done");
     expect(row.notes).toContain("audio:MEZCLA-ALEMANA");
-    expect(row.notes).toContain("Habla que estaba en la música, también doblada: «Three, two, one, let's go!» (0–3.5 s)");
+    expect(row.notes).toContain("Diálogo que el separador había dejado en la música: se sacó de la música y se dobló: «Three, two, one, let's go!» (0–3.5 s)");
     expect(row.notes).toContain("No se dobla (letra de una canción): «CANTO: Last Christmas, I gave you my heart»");
     expect(dubCalls()).toHaveLength(1);
     const [dub] = await dubRows();

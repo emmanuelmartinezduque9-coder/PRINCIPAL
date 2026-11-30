@@ -247,3 +247,34 @@ alemana queda la música separada, correlación 0,9994), 12,24 s como el origina
   canción: BandIt no es perfecto cuando la canción tiene voces encima del diálogo.
 - El doblaje no sincroniza labios con nuestro clip (Higgsfield sincroniza con el vídeo que recibe, que es la
   referencia); para un avatar hablando haría falta un lipsync aparte.
+
+## Música limpia bajo el diálogo doblado (Emmanuel, 30/11/2026, vídeo 165)
+
+Pedido: «quiero que separes completamente la canción del diálogo, que la canción se escuche limpia», siempre que se
+active «Traducción».
+
+Lo que se midió en el montaje 231 (versión 5 del 165), separando su audio y pasando Whisper:
+- en la música no quedaba voz inglesa entendible (−59 dB bajo la voz alemana, sin palabras). El aviso «Habla que estaba
+  en la música, también doblada» se leía como si el inglés siguiera dentro; en realidad decía que se había sacado de la
+  música y se había doblado, y ahora lo dice así;
+- la música de la ventana salía del separador de diálogo (BandIt), con restos que Whisper oía («Huh?»);
+- la voz alemana rehecha llegaba con picos de 1,77, y el limitador de la mezcla bajaba la música hasta 7,7 dB de golpe
+  (2,5 % del tiempo con más de 3 dB menos): eso es lo que sonaba bombeado y distorsionado.
+
+Cambios en `montador/doblar.py mezclar`, siempre activos con «Traducción»:
+1. **Debajo de la voz doblada suena el instrumental del audio original** del separador de música (UVR MDX-Net Inst HQ 3),
+   no la música del separador de diálogo. Abarca siempre todo lo que suena bajo la voz doblada, sin fundidos que dejen
+   pasar la voz original. Fuera del diálogo, el original intacto, como antes.
+2. **La voz doblada se limita sola a 0,6 antes de mezclarla**, y el limitador de la mezcla va a 0,84 para dejar margen al
+   AAC. En el 165, la música baja más de 3 dB solo el 0,3 % del tiempo y el pico queda en −1,5 dBFS.
+3. **Comprobación obligatoria antes de dar la mezcla por buena:**
+   - el separador de voces, sobre la música que queda bajo la voz doblada, tiene que dar ≤ −45 dB;
+   - Whisper no puede entender ninguna palabra en esa voz;
+   - el pico del audio ya codificado tiene que ser ≤ 0,891 (−1 dBFS).
+
+   Si falla, se repite con el separador fuerte (otra pasada y la ventana entera). Si sigue fallando, el montaje no se da
+   por hecho: queda la pregunta «¿Lo monto con el audio original sin traducir?» con lo medido.
+4. Los doblajes que tienen la voz guardada se vuelven a mezclar solos en el siguiente montaje (`MIX_VERSION = 2`) sin
+   pagar otra voz. Los antiguos sin voz guardada no se tocan, porque rehacerlos costaría un doblaje.
+
+Lo medido queda en `dubs.raw.limpieza` y en las notas del montaje.

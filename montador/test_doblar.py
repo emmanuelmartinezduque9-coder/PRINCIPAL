@@ -73,6 +73,23 @@ class IdiomaOriginal(unittest.TestCase):
         self.assertFalse(doblar.en_idioma_original(self.frase('es', 0.9), 'en', 'de'))
 
 
+class SeparadorDePrueba:
+    """En lugar de UVR MDX: la «voz» es lo que suena entre 250 y 1000 Hz y cada pasada quita esa parte de `x` en la
+    proporción `quita` (1 = toda; 0,9 deja un 10 % de restos). Sin Whisper."""
+    def __init__(self, quita=1.0):
+        self.quita, self.llamadas = quita, 0
+
+    def __call__(self, x):
+        self.llamadas += 1
+        espectro = np.fft.rfft(x, axis=0)
+        f = np.fft.rfftfreq(len(x), 1 / RATE)
+        banda = (f > 250) & (f < 1000)
+        voz = np.zeros_like(espectro)
+        voz[banda] = espectro[banda] * self.quita
+        v = np.fft.irfft(voz, n=len(x), axis=0).astype(np.float32)
+        return v, (x - v).astype(np.float32)
+
+
 @unittest.skipUnless(HAS_NUMPY and FFMPEG, 'faltan numpy o ffmpeg')
 class Mezcla(unittest.TestCase):
     def setUp(self):
@@ -80,8 +97,13 @@ class Mezcla(unittest.TestCase):
         tono(self.dir / 'music.wav', 220, 3)
         tono(self.dir / 'sfx.wav', 3000, 3, volumen=0.05)
         tono(self.dir / 'speech.wav', 500, 3)
+        self.separador = SeparadorDePrueba()
+        self._mdx, self._whisper = doblar.voces_mdx, doblar.whisper
+        doblar.voces_mdx = lambda x: self.separador(x)
+        doblar.whisper = lambda: None
 
     def tearDown(self):
+        doblar.voces_mdx, doblar.whisper = self._mdx, self._whisper
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def test_la_musica_y_los_efectos_quedan_igual_y_solo_cambia_la_voz(self):
@@ -159,11 +181,72 @@ class Mezcla(unittest.TestCase):
         video_con(self.dir / 'voz-de.wav', self.dir / 'dub.mp4', 3)
         tono(self.dir / 'mix.wav', 220, 3, volumen=0.6)
         r = doblar.mezclar(self.dir, self.dir / 'dub.mp4', self.dir / 'salida.m4a', [(1.0, 2.0)])
-        self.assertLessEqual(r['pico_en_ventanas'], 0.93)
+        self.assertLessEqual(r['pico_en_ventanas'], doblar.PICO_MAX)
         salida, original = leer(self.dir / 'salida.m4a'), leer(self.dir / 'mix.wav')
         # Fuera de la ventana, el original igual.
         a, b = int(0.2 * RATE), int(0.7 * RATE)
         self.assertGreater(np.corrcoef(salida[a:b].ravel(), original[a:b].ravel())[0, 1], 0.99)
+
+    def ventana_con_voz(self, d, quita):
+        """Vídeo 165: la canción (220 Hz) con la voz inglesa (500 Hz) encima de 1 a 2 s; el doblaje (1200 Hz) en esa ventana."""
+        carpeta = d / 'stems'
+        carpeta.mkdir()
+        t = np.arange(3 * RATE) / RATE
+        cancion = 0.3 * np.sin(2 * np.pi * 220 * t)
+        ingles = np.where((t >= 1) & (t < 2), 0.3 * np.sin(2 * np.pi * 500 * t), 0)
+        aleman = np.where((t >= 1) & (t < 2), 0.3 * np.sin(2 * np.pi * 1200 * t), 0)
+        escribe = lambda ruta, x: subprocess.run(['ffmpeg', '-v', 'error', '-y', '-f', 'f32le', '-ar', str(RATE), '-ac', '2', '-i', 'pipe:0', '-c:a', 'pcm_f32le', str(ruta)],
+                                                 input=np.repeat(x[:, None], 2, axis=1).astype('<f4').tobytes(), check=True)
+        escribe(carpeta / 'mix.wav', cancion + ingles)
+        escribe(carpeta / 'music.wav', cancion + 0.3 * ingles)   # el separador de diálogo dejó voz en la música
+        escribe(carpeta / 'sfx.wav', 0 * t)
+        escribe(carpeta / 'speech.wav', 0.7 * ingles)
+        escribe(d / 'doblaje.wav', aleman)
+        self.separador = SeparadorDePrueba(quita)
+        return doblar.mezclar(carpeta, d / 'doblaje.wav', d / 'm.m4a', [(1.0, 2.0)])
+
+    def test_bajo_la_voz_doblada_suena_el_instrumental_sin_la_voz_original(self):
+        # Orden de Emmanuel (30/11/2026): la canción limpia bajo el diálogo; la música del separador de diálogo ya no se usa.
+        with tempfile.TemporaryDirectory() as d:
+            r = self.ventana_con_voz(Path(d), 1.0)
+            self.assertTrue(r['limpia'])
+            self.assertEqual([m['nivel'] for m in r['limpieza']], ['normal'])
+            self.assertLess(r['limpieza'][0]['voz_db'], doblar.UMBRAL_VOZ_FONDO_DB)
+            m = leer(Path(d) / 'm.m4a')[int(1.3 * RATE):int(1.7 * RATE), 0]
+            espectro = np.abs(np.fft.rfft(m))
+            f = np.fft.rfftfreq(len(m), 1 / RATE)
+            banda = lambda c: espectro[(f > c - 15) & (f < c + 15)].max()
+            self.assertGreater(banda(220), 20 * banda(500))   # la canción sí, la voz inglesa no
+            self.assertGreater(banda(1200), 20 * banda(500))  # y la voz alemana
+            self.assertLessEqual(r['pico_en_ventanas'], doblar.PICO_MAX)
+
+    def test_si_quedan_restos_de_voz_se_repite_con_el_separador_fuerte(self):
+        with tempfile.TemporaryDirectory() as d:
+            r = self.ventana_con_voz(Path(d), 0.9)   # cada pasada deja un 10 %: con dos, un 1 %
+            self.assertEqual([m['nivel'] for m in r['limpieza']], ['normal', 'fuerte'])
+            self.assertFalse(r['limpieza'][0]['limpia'])
+            self.assertGreater(r['limpieza'][0]['voz_db'], doblar.UMBRAL_VOZ_FONDO_DB)
+            self.assertTrue(r['limpia'])
+            self.assertTrue(r['fuerte'])
+
+    def test_si_ni_con_el_fuerte_queda_limpia_lo_dice(self):
+        with tempfile.TemporaryDirectory() as d:
+            medir = doblar.voz_bajo_el_doblaje
+            doblar.voz_bajo_el_doblaje = lambda fondo, zona, w=None: dict(limpia=False, voz_db=-20.0, palabras=[], whisper=False)
+            try:
+                r = self.ventana_con_voz(Path(d), 0.0)   # un separador que no separa nada
+            finally:
+                doblar.voz_bajo_el_doblaje = medir
+            self.assertTrue(r['ok'])
+            self.assertFalse(r['limpia'])
+            self.assertEqual([m['nivel'] for m in r['limpieza']], ['normal', 'fuerte'])
+
+    def test_la_voz_doblada_con_picos_se_limita_antes_de_la_mezcla(self):
+        # Vídeo 165: la voz rehecha llegaba a 1,77 y el limitador de la mezcla bajaba la música 7,7 dB de golpe.
+        t = np.arange(3 * RATE) / RATE
+        x = np.repeat((1.7 * np.sin(2 * np.pi * 700 * t))[:, None], 2, axis=1).astype(np.float32)
+        y = doblar.limitar(x, np.ones(len(x), np.float32), doblar.LIMITE_VOZ)
+        self.assertLessEqual(np.abs(y).max(), doblar.LIMITE_VOZ + 1e-6)
 
     def test_el_limitador_solo_baja_lo_justo_y_solo_en_su_zona(self):
         t = np.arange(2 * RATE) / RATE
