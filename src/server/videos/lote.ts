@@ -23,7 +23,7 @@ import { approveFrame, rejectFrame } from "@/server/videos/frame";
 import { tramoKind } from "@/server/videos/tramos";
 import { multiShotsOf, shotClipSeconds } from "@/server/videos/tomas";
 import { baseKindOf, type BaseGenerationKind, BLOCKED, JOB_NOT_FOUND, MAX_REGENERATIONS, TIMED_OUT, upscaleEstimate, quoteGeneration, rejectRound, SYSTEM_REJECT_PREFIX, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
-import { clipModelProblem, getVideoFor, setVideoSong, referenceOutdated, REFERENCE_OUTDATED, staleness, updateVideoChoices, withProductNotes, type Video } from "@/server/videos/videos";
+import { clipModelProblem, getVideoFor, NO_AUTO_AVATAR, setVideoSong, referenceOutdated, REFERENCE_OUTDATED, staleness, updateVideoChoices, withProductNotes, type Video } from "@/server/videos/videos";
 import { CLIP_MODEL_LABEL, CLIP_MODELS, resolveClipModel, SEEDANCE, sourceProblem } from "@/lib/clip-models";
 import { isPromptProblem, PROMPT_ERROR } from "@/server/videos/prompt-check";
 
@@ -493,6 +493,9 @@ async function askRow(user: AuthUser, row: Row, photos: PhotoInfo[], linkFailed:
   const { video } = row;
   const ask = (q: Omit<BatchQuestion, "videoId">[]): RowAsk => ({ state: "questions", questions: q.map((x) => ({ ...x, videoId: video.id })) });
 
+  if (video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX)) {
+    return ask([{ key: "sys:comprobacion-interna", kind: "cumplimiento", text: video.autoStop.slice(INTERNAL_CHECK_PREFIX.length), options: [], freeText: true, href: null }]);
+  }
   if (video.autoStop?.startsWith("Plan de la tarjeta: ")) {
     return ask([{ key: "sys:cumplimiento", kind: "cumplimiento", text: video.autoStop.slice("Plan de la tarjeta: ".length), options: [], freeText: true, href: null }]);
   }
@@ -624,9 +627,9 @@ async function askRows(user: AuthUser, rows: Row[]): Promise<Map<number, RowAsk>
   return result;
 }
 
-/** Filas con una persona pendiente; permite preguntarla mientras los demás generan. */
+/** Filas con una persona o comprobación interna pendiente mientras los demás generan. */
 function personaRows(rows: Row[]): Row[] {
-  return rows.filter((row) => (row.analyses.find((a) => a.status === "done")?.result as Analysis | null)?.questions?.some((q) => q.id.startsWith("persona:")));
+  return rows.filter((row) => row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX) || (row.analyses.find((a) => a.status === "done")?.result as Analysis | null)?.questions?.some((q) => q.id.startsWith("persona:")));
 }
 
 /** Las preguntas abiertas del lote; las personas siguen visibles durante la generación. */
@@ -635,7 +638,7 @@ export async function batchQuestions(user: AuthUser, batchId: number): Promise<B
   if (!["preguntas", "imagenes", "revision_imagenes", "clips"].includes(batch.status)) return [];
   const rows = await rowsOf(user, batch);
   const asks = await askRows(user, batch.status === "preguntas" ? rows : personaRows(rows));
-  return [...asks.values()].flatMap((ask) => (ask.state === "questions" ? ask.questions.filter((q) => isOwnerQuestion(q) && (batch.status === "preguntas" || q.kind === "persona")) : []));
+  return [...asks.values()].flatMap((ask) => (ask.state === "questions" ? ask.questions.filter((q) => isOwnerQuestion(q) && (batch.status === "preguntas" || q.kind === "persona" || q.key === "sys:comprobacion-interna")) : []));
 }
 
 /**
@@ -670,7 +673,7 @@ export async function answerQuestion(user: AuthUser, batchId: number, input: { v
   const ask = row ? (await askRows(user, [row])).get(video.id) : undefined;
   const question = ask?.state === "questions" ? ask.questions.find((q) => q.key === input.key) : undefined;
   if (!question) throw new HttpError(409, NO_QUESTION);
-  if (batch.status !== "preguntas" && question.kind !== "persona") throw new HttpError(409, NOT_ASKING);
+  if (batch.status !== "preguntas" && question.kind !== "persona" && question.key !== "sys:comprobacion-interna") throw new HttpError(409, NOT_ASKING);
   const value = cleanAnswer(input.value);
 
   if (value === SKIP) {
@@ -807,7 +810,7 @@ export async function sendBatch(user: AuthUser, batchId: number): Promise<Batch>
 }
 
 export interface BatchQuote {
-  rows: Array<{ videoId: number; frame: number | null; clip: number | null; error: string | null }>;
+  rows: Array<{ videoId: number; frame: number | null; clip: number | null; error: string | null; errorCode?: string }>;
   /** Imágenes (presupuesto de Higgsfield) + clips (estimación de Seedance). */
   total: number;
   frames: number;
@@ -874,8 +877,8 @@ async function quoteRows(user: AuthUser, rows: Row[], deps: GenDeps): Promise<Ba
       const frames = frame.credits;
       return { videoId: row.video.id, frame: frames + effect, clip, error: null };
     } catch (error) {
-      if (!(error instanceof HttpError)) throw error;
-      return { videoId: row.video.id, frame: null, clip: null, error: error.message };
+      if (!(error instanceof HttpError) && !isInternalCheckError(error)) throw error;
+      return { videoId: row.video.id, frame: null, clip: null, error: (error as Error).message, errorCode: error instanceof HttpError ? error.code : PROMPT_ERROR };
     }
   });
   const frames = quoted.reduce((sum, r) => sum + (r.frame ?? 0), 0);
@@ -1035,6 +1038,17 @@ const isPinterestWait = (message: string) =>
 
 /** Desgloses que se rehacen solos por un prompt con errores antes de parar (cada uno cuesta en Claude). */
 export const MAX_PROMPT_REDOS = 2;
+const INTERNAL_CHECK_PREFIX = "Comprobación interna: ";
+
+function internalCheckQuestion(message: string): string {
+  const detail = message.replace(/@Image(\d+)/g, "la foto $1").replace(/@Video(\d+)/g, "el vídeo de referencia $1").replace(/prompt/gi, "texto de generación").replace(/manifiesto/gi, "lista de fotos");
+  const reason = /avatar|cara de la referencia/i.test(message)
+    ? "No he podido asignar una foto real a cada persona que aparece. Indica qué persona debe salir y qué foto o avatar quieres usar."
+    : /@Image|image|imágenes|referencias|papeles/i.test(message)
+      ? `Las instrucciones del vídeo no coinciden con las fotos adjuntas: ${detail} Indica qué persona o producto debe aparecer y qué foto quieres usar para cada uno.`
+      : `No he podido preparar las instrucciones del vídeo: ${detail} Indica cómo quieres corregirlo.`;
+  return `${reason} Con tu respuesta rehago el desglose y sigo con este vídeo.`;
+}
 
 /**
  * Rehace el desglose de un vídeo cuyo prompt no pasa la comprobación. `false` si ya se rehízo
@@ -1107,13 +1121,25 @@ async function resumePromptPauses(): Promise<void> {
   }
 }
 
+/** Comprobaciones locales de instrucciones y referencias, antes de enviar una generación. */
+function isInternalCheckError(error: unknown): boolean {
+  const message = error instanceof Error ? error.message : "";
+  return (error instanceof HttpError && error.code === PROMPT_ERROR) || isPromptProblem(message) ||
+    message === NO_AUTO_AVATAR || message.startsWith("Falta un avatar real") || /^Manifiesto (del clip|de la imagen) con números repetidos/.test(message) || message.startsWith("Repite el desglose: límite de réplica inválido");
+}
+
 /** Un error del núcleo al presupuestar o pedir: qué hacer con él. */
-async function onRequestError(user: AuthUser, batch: Batch, row: Row, kind: GenerationKind, error: unknown): Promise<"skip"> {
+export async function onRequestError(user: AuthUser, batch: Batch, row: Row, kind: GenerationKind, error: unknown): Promise<"skip"> {
+  const message = error instanceof Error ? error.message : "";
+  if (isInternalCheckError(error)) {
+    if (row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX)) return "skip";
+    if (await redoPrompt(user, row)) return "skip";
+    const reason = internalCheckQuestion(message);
+    await getDb().update(schema.videos).set({ autoSkipped: false, autoStop: INTERNAL_CHECK_PREFIX + reason, updatedAt: new Date() }).where(eq(schema.videos.id, row.video.id));
+    return "skip";
+  }
   if (!(error instanceof HttpError)) throw error;
-  const { message, status } = error;
-  // Un prompt interno con errores no se le pregunta al dueño (regla fija, 23/11/2026): se rehace el
-  // desglose de ese vídeo (como mucho `MAX_PROMPT_REDOS` veces) y el lote sigue con los demás.
-  if (error.code === PROMPT_ERROR && (await redoPrompt(user, row))) return "skip";
+  const { status } = error;
   // Otra petición se adelantó o el seguimiento aún comprueba un envío dudoso: se mira en el siguiente avance.
   if (status === 409 && (message.startsWith("Ya hay una generación") || message.startsWith("Estamos comprobando"))) return "skip";
   // Aún se buscan las referencias de Pinterest de la imagen (o se vuelven a buscar): el siguiente avance lo repite.
@@ -1234,8 +1260,11 @@ async function autoConfirmBatch(user: AuthUser, batch: Batch, rows: Row[], deps:
   const failed = quote.rows.find((r) => r.error !== null);
   if (failed) {
     const row = rows.find((r) => r.video.id === failed.videoId)!;
-    // Un prompt interno con errores se rehace solo (nunca se pregunta).
-    if (isPromptProblem(failed.error!) && (await redoPrompt(user, row))) return;
+    const error = new HttpError(400, failed.error!, failed.errorCode);
+    if (isInternalCheckError(error)) {
+      await onRequestError(user, batch, row, "frame", error);
+      return;
+    }
     // Si no tiene arreglo, ese vídeo queda fuera con su motivo y los demás siguen (sin pausa).
     await skipVideo(row.video, failed.error!);
     return kickBatch(batch);
@@ -1441,6 +1470,10 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
   const waitingAnalysis = new Set<number>();
   for (const row of rows) {
     const done = row.analyses.find((a) => a.status === "done");
+    if (row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX)) {
+      waitingAnalysis.add(row.video.id);
+      continue;
+    }
     if (done && (done.result as Analysis | null)?.questions?.some((q) => q.id.startsWith("persona:"))) {
       waitingAnalysis.add(row.video.id);
       continue;
@@ -1493,7 +1526,9 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
       const row = rows[r];
       for (const part of partsOf(row)) {
         if (slots <= 0) return;
-        if (row.video.ownerRedo) break;
+        if (row.video.ownerRedo || row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX)) break;
+        // Al rehacer el desglose (también tras responder), el clip espera al texto nuevo.
+        if (kind === "clip" && row.analyses[0] && ACTIVE_ANALYSIS.includes(row.analyses[0].status)) continue;
         const wants = (s: Stage, list: Generation[]) => s === "need" || (s === "failed" && retryable(list));
         // Una sola imagen por vídeo: en «Desde cero» solo la primera toma la pide.
         if (kind === "frame" && ((part.tramo ?? 0) > 0 || !wants(partFrameStage(part, batch), part.frames) || waitingAnalysis.has(row.video.id))) continue;

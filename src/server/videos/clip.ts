@@ -191,7 +191,7 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   // entorno: esas llevan su propio párrafo con sus tiempos (nunca «sustituye todo el sitio»).
   let basePrompt: string;
   if (model === SEEDANCE) {
-    // Seedance (`@ImageN`): como antes, solo se renumera el reparto.
+    // Seedance (`@ImageN`): el avatar principal es la apertura; se completan las personas que entran después.
     const beforeCast = clipManifest(video, { ...refs, people: undefined, autoAvatars: undefined, importedOpening: false }, undefined, model);
     const adaptedPrompt = refs.people?.length || refs.importedOpening
       ? remapPeopleReferences(video.videoPrompt ?? "", beforeCast, manifest, refs.importedOpening) : video.videoPrompt ?? "";
