@@ -18,17 +18,32 @@ type Label = z.infer<typeof output>["clips"][number];
 
 const promptKey = (prompt: string | null) => (prompt ?? "").trim().toLowerCase().replace(/\s+/g, " ");
 
+/** Principios de prompt que son plantilla (iguales en vídeos de productos distintos): no identifican el producto. */
+const PROMPT_BOILERPLATE = [
+  /^the source video is the whole reference \([^)]*\); any mention below of a shorter segment or stretch is outdated:?\s*/,
+  /^use the source video as the authority for all actions, camera movement, cuts? and (timing|duration of this short segment)[;,.:]?\s*/,
+];
+/** Lo que queda del prompt sin la plantilla; con menos de 100 caracteres propios no vale para reconocer el producto. */
+const distinctive = (key: string) => PROMPT_BOILERPLATE.reduce((rest, pattern) => rest.replace(pattern, ""), key);
+const AMBIGUOUS = -1;
+
 /**
- * Prompt → producto de los clips cuyo producto ya se sabe (por su vídeo o por un prompt), de TODAS las bibliotecas:
- * el clip del súper de HaarZauber (3423) estaba en la biblioteca de otra persona que el del vídeo 47 con el mismo prompt.
- * Solo cuentan los productos que esta persona ve (`products` en `productFromPrompt`).
+ * Prompt → producto de los clips cuyo producto se sabe por su vídeo, de TODAS las bibliotecas (el clip del súper de
+ * HaarZauber, 3423, estaba en la biblioteca de otra persona que el del vídeo 47 con el mismo prompt). Un prompt que
+ * aparece en vídeos de productos distintos, o que es casi todo plantilla, no se usa (30/11/2026: «The source video is
+ * the WHOLE reference (0 s to 11 s)…» salía en EisWerk, HaarZauber y KinnRuhe).
  */
 async function knownPromptProducts(_userId: number): Promise<Map<string, number>> {
   const rows = await getDb().select({ prompt: schema.libraryClips.prompt, productId: schema.libraryClips.detectedProductId })
     .from(schema.libraryClips)
-    .where(inArray(schema.libraryClips.classificationMethod, ["video", "prompt"]));
+    .where(eq(schema.libraryClips.classificationMethod, "video"));
   const map = new Map<string, number>();
-  for (const row of rows) if (row.productId !== null && promptKey(row.prompt).length >= 40) map.set(promptKey(row.prompt), row.productId);
+  for (const row of rows) {
+    const key = promptKey(row.prompt);
+    if (row.productId === null || distinctive(key).length < 100) continue;
+    const before = map.get(key);
+    map.set(key, before === undefined || before === row.productId ? row.productId : AMBIGUOUS);
+  }
   return map;
 }
 
@@ -43,7 +58,7 @@ export function productFromPrompt(prompt: string | null, known: ReadonlyMap<stri
   const key = promptKey(prompt);
   if (!key) return null;
   const same = known.get(key);
-  if (same !== undefined && products.some(p => p.id === same)) return same;
+  if (same !== undefined && same !== AMBIGUOUS && products.some(p => p.id === same)) return same;
   const named = products.filter(p => p.name.trim().length >= 4 && new RegExp(`(^|[^\\p{L}])${p.name.trim().toLowerCase().replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}($|[^\\p{L}])`, "u").test(key));
   return named.length === 1 ? named[0].id : null;
 }
@@ -161,6 +176,18 @@ export async function backfillProductBodies(user: AuthUser): Promise<number> {
   const rows = await db.select().from(schema.libraryClips).where(eq(schema.libraryClips.userId, user.id));
   let added = 0;
   await db.transaction(async tx => {
+    // Los asignados antes por prompt se revisan con la regla segura: si ya no cuadran, se deshace su cuerpo automático.
+    for (const row of rows.filter(r => r.classificationMethod === "prompt")) {
+      const now = productFromPrompt(row.prompt, known, products);
+      if (now === row.detectedProductId) continue;
+      if (row.detectedProductId !== null) {
+        await tx.delete(schema.productBodies).where(and(eq(schema.productBodies.libraryClipId, row.id), eq(schema.productBodies.productId, row.detectedProductId), eq(schema.productBodies.auto, true)));
+      }
+      await tx.update(schema.libraryClips).set(now === null
+        ? { detectedProductId: null, classifiedRole: "otro", confidence: 0, classificationMethod: "vision" }
+        : { detectedProductId: now }).where(eq(schema.libraryClips.id, row.id));
+      row.detectedProductId = now; row.confidence = now === null ? 0 : row.confidence;
+    }
     for (const row of rows) {
       let productId = row.detectedProductId;
       let confidence = row.confidence ?? 0;

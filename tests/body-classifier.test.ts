@@ -71,7 +71,7 @@ describe("cuerpos automáticos", () => {
   it("el mismo prompt que un clip de un vídeo, o el nombre del producto en el prompt, da el producto sin visión (clip del súper de HaarZauber)", async () => {
     const user = await makeUser("colaborador"), product = await makeProduct(user);
     const video = await createVideo(user, product.id);
-    const prompt = "Use the source video as the authority for all actions, camera movement, cuts and timing; set in a supermarket";
+    const prompt = "Use the source video as the authority for all actions, camera movement, cuts and timing; it is the whole 6.1 second segment, set in a supermarket aisle where a woman in a black jumper hugs four pink boxes behind a red shopping trolley";
     const fromVideo = await clip(user.id, video.id);
     await getDb().update(schema.libraryClips).set({ prompt }).where(eq(schema.libraryClips.id, fromVideo.id));
     const twin = await clip(user.id);
@@ -87,7 +87,7 @@ describe("cuerpos automáticos", () => {
   it("la pasada de una vez recupera los clips ya clasificados sin producto y los ganchos reconocidos", async () => {
     const user = await makeUser("colaborador"), product = await makeProduct(user);
     const video = await createVideo(user, product.id);
-    const prompt = "Use the source video as the authority for all actions, camera movement, cuts and timing; set in a supermarket";
+    const prompt = "Use the source video as the authority for all actions, camera movement, cuts and timing; it is the whole 6.1 second segment, set in a supermarket aisle where a woman in a black jumper hugs four pink boxes behind a red shopping trolley";
     const known = await clip(user.id, video.id);
     await getDb().update(schema.libraryClips).set({ prompt, detectedProductId: product.id, classifiedRole: "cuerpo", confidence: 100, classifiedAt: new Date(), classificationMethod: "video" }).where(eq(schema.libraryClips.id, known.id));
     const lost = await clip(user.id);
@@ -97,11 +97,31 @@ describe("cuerpos automáticos", () => {
     expect(await backfillProductBodies(user)).toBe(3);
     expect(await backfillProductBodies(user)).toBe(0);
   });
+  it("un prompt de plantilla o repetido en productos distintos no da producto, y la pasada deshace lo asignado así", async () => {
+    const user = await makeUser("dueno"), a = await makeProduct(user), b = await makeProduct(user);
+    const template = "The source video is the WHOLE reference (0 s to 11 s); any mention below of a shorter segment or stretch is outdated: apply the same.";
+    const shared = "A long description shared by two different products videos, with plenty of distinctive words about a kitchen counter, a blender and morning light.";
+    for (const [prompt, product] of [[template, a], [shared, a], [shared, b]] as const) {
+      const video = await createVideo(user, product.id);
+      const known = await clip(user.id, video.id);
+      await getDb().update(schema.libraryClips).set({ prompt, detectedProductId: product.id, classifiedRole: "cuerpo", confidence: 100, classifiedAt: new Date(), classificationMethod: "video" }).where(eq(schema.libraryClips.id, known.id));
+    }
+    const wrong = await clip(user.id), other = await clip(user.id);
+    await getDb().update(schema.libraryClips).set({ prompt: template, detectedProductId: a.id, classifiedRole: "cuerpo", confidence: 100, classifiedAt: new Date(), classificationMethod: "prompt" }).where(eq(schema.libraryClips.id, wrong.id));
+    await getDb().insert(schema.productBodies).values({ productId: a.id, libraryClipId: wrong.id, label: "Clip del producto", auto: true, createdBy: user.id });
+    await getDb().update(schema.libraryClips).set({ prompt: shared, detectedProductId: null, classifiedRole: "otro", confidence: 0, classifiedAt: new Date(), classificationMethod: "vision" }).where(eq(schema.libraryClips.id, other.id));
+    await backfillProductBodies(user);
+    const [w] = await getDb().select().from(schema.libraryClips).where(eq(schema.libraryClips.id, wrong.id));
+    const [o] = await getDb().select().from(schema.libraryClips).where(eq(schema.libraryClips.id, other.id));
+    expect(w.detectedProductId).toBeNull();
+    expect(o.detectedProductId).toBeNull();
+    expect((await getDb().select().from(schema.productBodies).where(eq(schema.productBodies.libraryClipId, wrong.id))).length).toBe(0);
+  });
   it("el mismo prompt en la biblioteca de otra persona también da el producto", async () => {
     const owner = await makeUser("dueno"), product = await makeProduct(owner);
     const other = await makeUser("colaborador");
     const video = await createVideo(owner, product.id);
-    const prompt = "Use the source video as the authority for all actions, camera movement, cuts and timing; set in a supermarket";
+    const prompt = "Use the source video as the authority for all actions, camera movement, cuts and timing; it is the whole 6.1 second segment, set in a supermarket aisle where a woman in a black jumper hugs four pink boxes behind a red shopping trolley";
     const known = await clip(owner.id, video.id);
     await getDb().update(schema.libraryClips).set({ prompt, detectedProductId: product.id, classifiedRole: "cuerpo", confidence: 100, classifiedAt: new Date(), classificationMethod: "video" }).where(eq(schema.libraryClips.id, known.id));
     const lost = await clip(other.id);
