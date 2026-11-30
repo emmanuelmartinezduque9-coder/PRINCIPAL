@@ -1647,7 +1647,8 @@ export const videoReferences = pgTable(
 
 /** Ver `videos.edit_override`. */
 export interface EditOverride {
-  pendiente: { texto: string; por: number; reportId: number | null; at: string } | null;
+  /** `clip`: la corrección con la que se volvió a generar el clip antes de este montaje (orden de Emmanuel, 30/11/2026). */
+  pendiente: { texto: string; por: number; reportId: number | null; at: string; clip?: string } | null;
   /** `plano`: el plano del montaje en el que empieza (1 = el primero, −1 = el último), si se pidió por planos. */
   rotulos: Array<{ desde_s: number; texto: string; cta: boolean; plano?: number | null }> | null;
   /**

@@ -60,22 +60,25 @@ export function StartEditButton({ videoId, edit, onDone, className }: { videoId:
   );
 }
 
-/** Lo más largo que se acepta en «¿Qué quieres cambiar?» (el servidor, `MAX_CHANGE_CHARS`). */
-const MAX_CHANGE_CHARS = 2_000;
+/** Lo más largo que se acepta en «¿Qué quieres cambiar?» (el servidor, `MAX_CHANGE_CHARS`; como el rechazo, PR 19). */
+const MAX_CHANGE_CHARS = 20_000;
 
 /**
  * «¿Qué quieres cambiar?» (texto o dictado) y «Volver a montar con este cambio»: Claude lo aplica al montaje
  * (rótulos, orden y tiempos, emojis, CTA, música, doblaje) y el vídeo se vuelve a montar. Sin confirmaciones.
- * Lo puede pedir cualquiera que vea el vídeo; queda como reporte en «Mejoras».
+ * Lo puede pedir cualquiera que vea el vídeo; queda como reporte en «Mejoras». Si el cambio toca lo que se ve dentro
+ * del clip (textos quemados del original, personas, producto, entorno), el servidor vuelve a generar el clip primero;
+ * «Volver a generar el vídeo con esta corrección» lo fuerza (solo el dueño; orden de Emmanuel, 30/11/2026).
  */
 export function EditChange({ videoId, edit, onDone, className }: { videoId: number; edit: EditJson; onDone?: () => void; className?: string }) {
   const client = useQueryClient();
   const [text, setText] = useState("");
   const send = useMutation({
-    mutationFn: () => api(`/api/videos/${videoId}/montaje/cambio`, { method: "POST", body: JSON.stringify({ instruccion: text.trim() }) }),
-    onSuccess: () => {
+    mutationFn: (regenerar: boolean) =>
+      api<{ regenerating: boolean }>(`/api/videos/${videoId}/montaje/cambio`, { method: "POST", body: JSON.stringify({ instruccion: text.trim(), regenerar }) }),
+    onSuccess: (data) => {
       setText("");
-      toast.success("Volviendo a montar con tu cambio.");
+      toast.success(data.regenerating ? "Volviendo a generar el vídeo con tu corrección; después se monta solo." : "Volviendo a montar con tu cambio.");
     },
     onError: (error) => toast.error(error instanceof Error ? error.message : "No se pudo pedir el cambio."),
     onSettled: () => {
@@ -90,7 +93,7 @@ export function EditChange({ videoId, edit, onDone, className }: { videoId: numb
       className={cn("flex flex-col gap-2", className)}
       onSubmit={(event) => {
         event.preventDefault();
-        if (ready) send.mutate();
+        if (ready) send.mutate(false);
       }}
     >
       <label htmlFor={`cambio-${videoId}`} className="text-sm font-medium">
@@ -108,8 +111,12 @@ export function EditChange({ videoId, edit, onDone, className }: { videoId: numb
         <DictateButton iconOnly className="absolute top-1.5 right-1.5" onText={(spoken) => setText((prev) => (prev ? `${prev} ${spoken}` : spoken))} />
       </div>
       <Button type="submit" className="h-11 gap-2" disabled={!ready}>
-        {send.isPending ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Sparkles data-icon="inline-start" />}
+        {send.isPending && send.variables === false ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Sparkles data-icon="inline-start" />}
         Volver a montar con este cambio
+      </Button>
+      <Button type="button" variant="outline" className="h-11 gap-2" disabled={!ready} onClick={() => send.mutate(true)}>
+        {send.isPending && send.variables === true ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <RotateCcw data-icon="inline-start" />}
+        Volver a generar el vídeo con esta corrección
       </Button>
     </form>
   );

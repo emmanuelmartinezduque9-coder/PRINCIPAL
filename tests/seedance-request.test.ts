@@ -3,7 +3,7 @@ import type { Video } from "@/server/videos/videos";
 import type { ManifestRefs } from "@/server/videos/manifest";
 import type { AuthUser } from "@/server/auth";
 import { SEEDANCE } from "@/lib/clip-models";
-import { buildClipRequest } from "@/server/videos/clip";
+import { buildClipRequest, NO_SOURCE_TEXT } from "@/server/videos/clip";
 
 const fixture = vi.hoisted(() => ({ refs: {} as ManifestRefs, upload: vi.fn(async (_user: unknown, file: { filename: string }) => file.filename) }));
 vi.mock("@/db/client", async (original) => {
@@ -41,6 +41,8 @@ it("construye la petición Seedance del 171 sin PROMPT_ERROR, con los adjuntos y
   expect(result.request.prompt).toContain("@Image2 is the identity of mujer1");
   expect(result.request.prompt).toContain("0.5s to 3.792s, 3.792s to 7.792s, 7.792s to 12.1s, 12.1s to 12.75s");
   expect(result.request.prompt).toContain("@Image4 is the exact product");
+  // También en Seedance: nunca los textos quemados de la referencia (orden de Emmanuel, 30/11/2026).
+  expect(result.request.prompt).toContain(NO_SOURCE_TEXT);
   expect(result.request.medias).toEqual([
     { role: "video_references", value: "reference-video" }, { role: "start_image", value: "approved-frame" },
     { role: "image_references", value: "avatar-55.jpg" }, { role: "image_references", value: "avatar-58.jpg" }, { role: "image_references", value: "foto-50.jpg" },

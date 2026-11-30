@@ -28,6 +28,7 @@ import {
   clipDownload,
   clipDurationSeconds,
   DEFAULT_CLIP_RESOLUTION,
+  NO_SOURCE_TEXT,
 } from "@/server/videos/clip";
 import { videoCosts } from "@/server/videos/costs";
 import {
@@ -363,7 +364,7 @@ describe("petición del clip", () => {
       model: "seedance_2_5",
       mode: "omni_reference",
       // Regla fija (vídeo 111, 29/11/2026): las marcas localizadas solo como objetos físicos, nunca un logo flotante.
-      prompt: `${video.videoPrompt}\n\n${NO_FLOATING_LOGOS}`,
+      prompt: `${video.videoPrompt}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}`,
       aspectRatio: "9:16",
       duration: 6,
       resolution: "480p",
