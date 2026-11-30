@@ -505,6 +505,8 @@ export interface BatchRow {
   productName: string;
   /** «Cambios específicos». */
   note: string | null;
+  /** La idea a adaptar («Adaptación de concepto» y «Desde cero»), tal cual la escribió en la tarjeta. */
+  adaptation: string | null;
   /** «Referencia de edición»: el enlace cuyo montaje se quiere imitar, o `null`. */
   editReferenceUrl: string | null;
   /** Cómo se genera la réplica: la elección (`auto` o un modelo) y el modelo con el que sale. */
@@ -686,6 +688,7 @@ export async function batchView(user: AuthUser, batchId: number): Promise<BatchV
         dubDialogue: video.dubDialogue === true,
         translationLanguage: markets.get(video.productId)?.language ?? "",
         note: video.note,
+        adaptation: video.adaptation,
         editReferenceUrl: video.editReferenceUrl,
         clipModel: video.clipModel,
         clipModelResolved: resolveClipModel(video.clipModel, video.segmentDurationMs),

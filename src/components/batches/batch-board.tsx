@@ -23,6 +23,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { avatarImageUrl } from "@/components/avatars/labels";
+import { CardInstructions } from "@/components/batches/card-instructions";
 import { AVATAR_MODE_LABELS, KIND_LABELS } from "@/components/videos/brief-labels";
 import { creditsLabel, formatCredits } from "@/components/videos/labels";
 import { EditChange, EditDownload, editDownloadUrl, EditNotice, EditPlayer, SelfCheck, StartEditButton, useStartEdit } from "@/components/videos/edit-parts";
@@ -806,7 +807,7 @@ export function BatchBoard({ batchId }: { batchId: number }) {
                             </div>
                           ) : null}
                           <RowTranslation batchId={batchId} row={row} />
-                          {row.note ? <div className="mt-0.5 line-clamp-2 text-xs whitespace-pre-line text-muted-foreground">{row.note}</div> : null}
+                          <CardInstructions row={row} />
                           {problem && linkDown ? (
                             <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                               <p role="status" className="flex items-start gap-1 text-xs text-muted-foreground">
@@ -944,3 +945,4 @@ export function BatchBoard({ batchId }: { batchId: number }) {
     </div>
   );
 }
+
