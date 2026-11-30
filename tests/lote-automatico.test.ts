@@ -32,7 +32,8 @@ import {
   sendBatch,
   stageOf,
 } from "@/server/videos/lote";
-import { getVideoFor, type Video } from "@/server/videos/videos";
+import { getVideoFor, manifestRefsFor, type Video } from "@/server/videos/videos";
+import { clipManifest } from "@/server/videos/manifest";
 import { downloadableClip } from "@/server/videos/clip";
 import { POST as enviarRoute } from "@/app/api/lotes/[id]/enviar/route";
 import { fakeMessages, fakeMessagesWithPlan, type FakeCall } from "./helpers/fake-llm";
@@ -771,4 +772,57 @@ it("hija sin foto: done con una pregunta, otros vídeos avanzan; elegir foto reh
   } finally {
     find.mockRestore();
   }
+});
+
+
+describe("lote 20, vídeo 167: con la imagen aprobada, el clip lleva las personas asignadas y el vídeo nunca sale del lote", () => {
+  /** Un vídeo «Automático» con su imagen aprobada y un desglose con cinco personas repartidas (como el 277). */
+  async function approvedWithCast(cast: boolean) {
+    const { batchId, videos } = await sentAndConfirmed(1);
+    await getPool().query("update batches set budget_credits = 1000 where id = $1", [batchId]);
+    await cycle(batchId, 1);
+    await approveFrame(ana, videos[0].id, await firstCandidate(videos[0].id));
+    const people = ["p1", "p2", "p3", "p4", "p5"].map((id, i) => ({ id, gender: "mujer", approxAge: 30, notes: "", opening: i < 3, appearances: [{ startS: 0, endS: 4 }] }));
+    // Cinco avatares de la biblioteca (como 50, 59, 43, 14 y 16 del caso real).
+    const ids: number[] = [];
+    for (let i = 0; i < 5; i++) {
+      const { rows } = await getPool().query(
+        "insert into avatars (name, \"group\", mime, size, sha256, data, created_by) values ($1, 'mujer', 'image/jpeg', 3, $2, '\\x010203', $3) returning id",
+        [`Avatar ${i + 1}`, `sha-167-${i}-${Date.now()}`, ana.id],
+      );
+      ids.push(Number(rows[0].id));
+    }
+    const autoAvatars = ids.map((avatarId, i) => ({ personId: people[i].id, avatarId }));
+    await getPool().query(
+      `update video_analyses set auto_avatar_id = $2, result = result || $3::jsonb where id = (select id from video_analyses where video_id = $1 and status = 'done' order by version desc limit 1)`,
+      [videos[0].id, cast ? ids[0] : null, JSON.stringify(cast ? { people, autoAvatars } : { people: [], autoAvatars: [] })],
+    );
+    // «Automático» en el vídeo y en el desglose: el desglose sigue al día (como el 277 del caso real).
+    await getPool().query("update videos set avatar_mode = 'automatico', avatar_photo_id = null where id = $1", [videos[0].id]);
+    await getPool().query("update video_analyses set avatar_mode = 'automatico', avatar_photo_id = null where video_id = $1", [videos[0].id]);
+    return { batchId, ids, video: await getVideoFor(ana, videos[0].id) };
+  }
+
+  it("el manifiesto del clip usa los cinco avatares asignados, nunca «avatar_pending»", async () => {
+    const { video, ids } = await approvedWithCast(true);
+    const manifest = clipManifest(video, await manifestRefsFor(ana, video));
+    expect(manifest.some((item) => item.source.kind === "avatar_pending")).toBe(false);
+    expect(manifest.filter((item) => item.source.kind === "avatar").map((item) => (item.source as { avatarId: number }).avatarId)).toEqual(ids);
+    // Si después de aprobar cambia el encargo (aquí, el modelo del clip), el reparto con el que se hizo la imagen sigue.
+    await getPool().query("update videos set clip_model = 'hf_mult_replace_object' where id = $1", [video.id]);
+    const changed = await getVideoFor(ana, video.id);
+    const again = clipManifest(changed, await manifestRefsFor(ana, changed));
+    expect(again.some((item) => item.source.kind === "avatar_pending")).toBe(false);
+    expect(again.filter((item) => item.source.kind === "avatar").map((item) => (item.source as { avatarId: number }).avatarId)).toEqual(ids);
+  });
+
+  it("si aun así falta el avatar del clip, el vídeo sigue en el lote y se rehace el desglose", async () => {
+    const { batchId, video } = await approvedWithCast(false);
+    const before = (await getPool().query("select count(*)::int as n from video_analyses where video_id = $1", [video.id])).rows[0].n;
+    await advanceBatch(batchId, deps);
+    const after = await getVideoFor(ana, video.id);
+    expect({ skipped: after.autoSkipped, stop: after.autoStop }).toEqual({ skipped: false, stop: after.autoStop });
+    expect(after.autoStop).not.toBe("Ningún avatar encaja: elige uno antes de generar.");
+    expect((await getPool().query("select count(*)::int as n from video_analyses where video_id = $1", [video.id])).rows[0].n).toBeGreaterThan(before);
+  });
 });
