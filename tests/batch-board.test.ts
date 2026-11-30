@@ -1,6 +1,7 @@
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { CorrectionForm } from "@/components/videos/correction-form";
+import { CardInstructions as CardInstructionsForTest } from "@/components/batches/card-instructions";
 import { describe, expect, it } from "vitest";
 import {
   analysisState,
@@ -42,6 +43,7 @@ const row = (over: Partial<BatchRowJson> = {}): BatchRowJson => ({
   productId: 1,
   productName: "P",
   note: null,
+  adaptation: null,
   editReferenceUrl: null,
   clipModel: "auto",
   clipModelResolved: "hf_mult_motion_control",
@@ -361,4 +363,13 @@ it("la corrección está en la tarjeta: campo etiquetado, obligatorio y envío d
   expect(html).toMatch(/<button[^>]*disabled/);
   expect(html).toContain("Corregir y volver a generar");
   expect(html).not.toContain('role="dialog"');
+});
+
+it("las indicaciones de la tarjeta se ven enteras tras enviar el lote (botón «Ver indicaciones»)", () => {
+  const long = "replica los dos primeros clips con Genjutsu Motion Transfer. El resto con Seedance 2.5: " + "x".repeat(400);
+  const html = renderToStaticMarkup(createElement(CardInstructionsForTest, { row: row({ note: "fondo de Action", adaptation: long, kind: "adaptacion_concepto" }) }));
+  expect(html).toContain("Ver indicaciones");
+  expect(html).toContain("Genjutsu Motion Transfer");
+  expect(html).toContain("fondo de Action");
+  expect(renderToStaticMarkup(createElement(CardInstructionsForTest, { row: row({ note: null, adaptation: null }) }))).toBe("");
 });
