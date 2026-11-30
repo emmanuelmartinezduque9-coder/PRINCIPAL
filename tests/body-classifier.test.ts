@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import type { LlmCall, LlmGateway } from "@/llm/gateway";
-import { classifyLibraryClips, sweepClipClassification } from "@/server/videos/body-classifier";
+import { backfillProductBodies, classifyLibraryClips, sweepClipClassification } from "@/server/videos/body-classifier";
 import { listProductBodies, markBody } from "@/server/videos/bodies";
 import { addProductPhoto } from "@/server/photos";
 import { createVideo } from "@/server/videos/videos";
@@ -59,14 +59,43 @@ describe("cuerpos automáticos", () => {
     ]);
     expect(await classifyLibraryClips(user, fake)).toBe(0);
   });
-  it("no da de alta ganchos ni cuerpos de poca confianza", async () => {
+  it("da de alta como cuerpo todo clip reconocido del producto, también los ganchos, pero no los de poca confianza (orden de Emmanuel, 30/11/2026)", async () => {
     const user = await makeUser("colaborador"), product = await makeProduct(user);
     const a = await clip(user.id), b = await clip(user.id);
     await classifyLibraryClips(user, gateway([
       { clipId: a.id, productId: product.id, role: "gancho", confidence: 99, label: "Presentación" },
       { clipId: b.id, productId: product.id, role: "cuerpo", confidence: 60, label: "Posible uso" },
     ]));
-    expect(await listProductBodies(user, product.id)).toEqual([]);
+    expect((await listProductBodies(user, product.id)).map((body) => body.label)).toEqual(["Presentación"]);
+  });
+  it("el mismo prompt que un clip de un vídeo, o el nombre del producto en el prompt, da el producto sin visión (clip del súper de HaarZauber)", async () => {
+    const user = await makeUser("colaborador"), product = await makeProduct(user);
+    const video = await createVideo(user, product.id);
+    const prompt = "Use the source video as the authority for all actions, camera movement, cuts and timing; set in a supermarket";
+    const fromVideo = await clip(user.id, video.id);
+    await getDb().update(schema.libraryClips).set({ prompt }).where(eq(schema.libraryClips.id, fromVideo.id));
+    const twin = await clip(user.id);
+    await getDb().update(schema.libraryClips).set({ prompt }).where(eq(schema.libraryClips.id, twin.id));
+    const named = await clip(user.id);
+    await getDb().update(schema.libraryClips).set({ prompt: `A woman shows the ${product.name} in a car` }).where(eq(schema.libraryClips.id, named.id));
+    await classifyLibraryClips(user, gateway([]), [fromVideo.id]);
+    const fake = gateway([]);
+    await classifyLibraryClips(user, fake);
+    expect(fake.call).not.toHaveBeenCalled();
+    expect((await listProductBodies(user, product.id)).length).toBe(3);
+  });
+  it("la pasada de una vez recupera los clips ya clasificados sin producto y los ganchos reconocidos", async () => {
+    const user = await makeUser("colaborador"), product = await makeProduct(user);
+    const video = await createVideo(user, product.id);
+    const prompt = "Use the source video as the authority for all actions, camera movement, cuts and timing; set in a supermarket";
+    const known = await clip(user.id, video.id);
+    await getDb().update(schema.libraryClips).set({ prompt, detectedProductId: product.id, classifiedRole: "cuerpo", confidence: 100, classifiedAt: new Date(), classificationMethod: "video" }).where(eq(schema.libraryClips.id, known.id));
+    const lost = await clip(user.id);
+    await getDb().update(schema.libraryClips).set({ prompt, detectedProductId: null, classifiedRole: "otro", confidence: 20, classifiedAt: new Date(), classificationMethod: "vision" }).where(eq(schema.libraryClips.id, lost.id));
+    const hook = await clip(user.id);
+    await getDb().update(schema.libraryClips).set({ detectedProductId: product.id, classifiedRole: "gancho", confidence: 95, classifiedAt: new Date(), classificationMethod: "vision" }).where(eq(schema.libraryClips.id, hook.id));
+    expect(await backfillProductBodies(user)).toBe(3);
+    expect(await backfillProductBodies(user)).toBe(0);
   });
   it("sin miniatura no convierte una suposición del prompt en cuerpo", async () => {
     const user = await makeUser("colaborador"), product = await makeProduct(user);
@@ -77,7 +106,7 @@ describe("cuerpos automáticos", () => {
     const [label] = await getDb().select().from(schema.libraryClips);
     expect(label.confidence).toBe(79);
   });
-  it("un vídeo solo gancho conserva su producto sin convertirse en cuerpo", async () => {
+  it("el clip de un vídeo solo gancho queda como cuerpo de su producto (rotulado como gancho)", async () => {
     const user = await makeUser("colaborador"), product = await makeProduct(user);
     const video = await createVideo(user, product.id);
     await getDb().update(schema.videos).set({ kind: "solo_gancho" }).where(eq(schema.videos.id, video.id));
@@ -85,7 +114,7 @@ describe("cuerpos automáticos", () => {
     const fake = gateway([]);
     await classifyLibraryClips(user, fake);
     expect(fake.call).not.toHaveBeenCalled();
-    expect(await listProductBodies(user, product.id)).toEqual([]);
+    expect((await listProductBodies(user, product.id)).map((body) => body.label)).toEqual(["Gancho del producto"]);
     const [label] = await getDb().select().from(schema.libraryClips);
     expect(label).toMatchObject({ detectedProductId: product.id, classifiedRole: "gancho" });
   });
