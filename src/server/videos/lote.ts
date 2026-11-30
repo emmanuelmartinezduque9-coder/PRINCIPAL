@@ -287,8 +287,11 @@ const modelOf = (g: Generation) => (g.request as { model?: string } | null)?.mod
 const blockedClips = (row: Row) => {
   // «Desde cero» genera siempre con Seedance, aunque la columna guarde otro modelo.
   const current = row.video.kind === "desde_cero" || (row.tramo ?? 0) > 0 ? SEEDANCE : resolveClipModel(row.video.clipModel, row.video.segmentDurationMs);
-  return row.clips.filter((g) => g.status === "failed" && g.error === BLOCKED && modelOf(g) === current).length;
+  // Al volver a incluir el vídeo, los bloqueos de antes ya no cuentan (`sys:bloqueos-desde`: el último clip de entonces).
+  const since = Number(row.video.ownerAnswers.find((answer) => answer.key === BLOCKS_SINCE)?.answer ?? 0);
+  return row.clips.filter((g) => g.id > since && g.status === "failed" && g.error === BLOCKED && modelOf(g) === current).length;
 };
+const BLOCKS_SINCE = "sys:bloqueos-desde";
 
 /**
  * Reintentos solos de un clip bloqueado por el filtro de Higgsfield (`nsfw` / `ip_detected`). Como
@@ -978,6 +981,10 @@ export async function includeBatchVideo(user: AuthUser, batchId: number, videoId
   const video = await getVideoFor(user, videoId);
   if (video.batchId !== batch.id || video.createdBy !== user.id) throw new HttpError(404, VIDEO_NOT_IN_BATCH);
   await getDb().update(schema.videos).set({ autoSkipped: false, updatedAt: new Date() }).where(eq(schema.videos.id, video.id));
+  // Los bloqueos del filtro de antes no cuentan para los reintentos de ahora (si no, vuelve a salir al instante).
+  const [lastClip] = await getDb().select({ id: schema.generations.id }).from(schema.generations)
+    .where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.kind, "clip"))).orderBy(desc(schema.generations.id)).limit(1);
+  if (lastClip) await saveAnswer(video.id, { key: BLOCKS_SINCE, question: "Vuelto a incluir", answer: String(lastClip.id), inBrief: false });
   // Un lote ya «listo» o «montado» vuelve al paso que le falta al vídeo que entra: sin eso no pediría su imagen o su
   // clip (vídeo 171, lote 21: se reincluyó con el lote en «listo» y no pedía el clip).
   if (batch.status === "listo" || batch.status === "montado") {
