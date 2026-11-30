@@ -1,6 +1,6 @@
-import type { ElevenLabsPort, ElevenLabsDubRequest } from "./port";
+import type { ElevenLabsPort, ElevenLabsDubRequest, SpeechRequest } from "./port";
 export function createFakeElevenLabs(options: { autoComplete?: boolean } = {}) {
-  const calls: Array<{ method: string; args: { request?: ElevenLabsDubRequest; dubbingId?: string } }> = [];
+  const calls: Array<{ method: string; args: { request?: ElevenLabsDubRequest; dubbingId?: string; speech?: SpeechRequest } }> = [];
   const state = { jobs: {} as Record<string, "dubbed" | "failed" | "processing"> };
   let failure: Error | undefined;
   const port: ElevenLabsPort = {
@@ -16,7 +16,7 @@ export function createFakeElevenLabs(options: { autoComplete?: boolean } = {}) {
       return state.jobs[dubbingId] ?? "failed";
     },
     async speech(_userId, input) {
-      calls.push({ method: "speech", args: { dubbingId: input.text } });
+      calls.push({ method: "speech", args: { dubbingId: input.text, speech: input } });
       return Buffer.from("VOZ");
     },
     async audio(_userId, dubbingId) {

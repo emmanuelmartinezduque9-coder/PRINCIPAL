@@ -1655,6 +1655,24 @@ export interface EditOverride {
    * la caja»). Sin él, el clip entero. Opcional: las filas antiguas no lo tienen.
    */
   ganchoHastaS?: number | null;
+  /**
+   * Indicaciones de voz del doblaje pedidas en «¿Qué quieres cambiar?» (orden de Emmanuel, 30/11/2026; vídeo 165):
+   * se acumulan y, por hablante, la última manda. Con ellas el doblaje rehace la voz de esas frases (nunca reutiliza la
+   * de antes). Opcional: las filas antiguas no lo tienen.
+   */
+  voz?: VoiceDirection[];
+}
+
+/** Cómo tiene que sonar la voz doblada de un hablante (`hablante`: el de la referencia por su género, o todos). */
+export interface VoiceDirection {
+  hablante: "mujer" | "hombre" | "todos";
+  /** Género de la voz doblada; `null`: el de la referencia. */
+  genero: "mujer" | "hombre" | null;
+  /** Energía o emoción; `null`: la de la referencia. */
+  energia: "alta" | "normal" | "calma" | null;
+  /** Lo demás que pidió, tal cual (p. ej. «que no susurre, que imite la emoción de la referencia»). */
+  notas: string;
+  at: string;
 }
 
 /**
