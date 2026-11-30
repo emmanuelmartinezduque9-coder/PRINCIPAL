@@ -813,7 +813,9 @@ def encima(video, voz, salida, tramos, destino):
         raise Fallo('Ningún tramo de voz cae dentro del vídeo montado')
     # La canción baja bajo la voz con rampas de 0,3 s (sin cortes).
     rampa = int(0.3 * RATE)
-    suave = np.convolve(zona, np.ones(2 * rampa + 1) / (2 * rampa + 1), 'same')
+    # Media móvil con suma acumulada (una convolución de 0,6 s sobre todo el audio tardaba minutos).
+    acumulada = np.concatenate([[0.0], np.cumsum(np.pad(zona.astype('float64'), (rampa, rampa)))])
+    suave = ((acumulada[2 * rampa + 1:] - acumulada[:-(2 * rampa + 1)]) / (2 * rampa + 1))[:n].astype(np.float32)
     suave = np.maximum(suave, zona)
     bajada = 1 - (1 - 10 ** (-BAJADA_CANCION_DB / 20)) * np.clip(suave * 2, 0, 1)
     tocado = suave > 0
