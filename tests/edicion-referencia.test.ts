@@ -14,7 +14,9 @@ import type { AuthUser } from "@/server/auth";
 import { saveCredential } from "@/server/credentials";
 import { REFERENCE_EDIT_INSTRUCTIONS, refineSwitch, targetPlace, withLocalPlaces, withoutThirdParties } from "@/server/videos/edicion-referencia";
 import { setAssignments } from "@/server/access";
-import { requestEditChange, undoEditChangesOnce } from "@/server/videos/cambio-montaje";
+import { clipChangeHint, MAX_CHANGE_CHARS, requestEditChange, undoEditChangesOnce } from "@/server/videos/cambio-montaje";
+import { registerRequestBuilder } from "@/server/videos/generations";
+import { advanceOwnerRedo } from "@/server/videos/owner-redo";
 import { startEdit, type EditSpec } from "@/server/videos/edits";
 import { processReference } from "@/server/videos/intake";
 import { claimRun, runEdit, type MontajeDeps } from "@/server/videos/montaje-nube";
@@ -59,10 +61,16 @@ let ana: AuthUser;
 const calls: Array<LlmCall<unknown>> = [];
 /** Lo que contesta Claude al «¿Qué quieres cambiar?» del montaje (`cambio-montaje.ts`). */
 let changeAnswer: Record<string, unknown> = {};
+/** Lo que contesta Claude a «¿esto se arregla montando o volviendo a generar el clip?»; `null`: no contesta (falla). */
+let clipAnswer: Record<string, unknown> | null = { regenerar_clip: false, correccion_clip: null };
 
 const gateway: LlmGateway = {
   async call<T>(request: LlmCall<T>): Promise<LlmResult<T>> {
     calls.push(request as LlmCall<unknown>);
+    if (request.stepKey.includes(":clip-o-montaje:")) {
+      if (!clipAnswer) throw new Error("Claude no está disponible.");
+      return { text: "", data: clipAnswer as T, model: "prueba", usage: { inputTokens: 0, outputTokens: 0 } as never, costMicros: 0, spendEntryId: 0, ruleVersions: {}, webSources: [] };
+    }
     if (request.stepKey.includes(":cambio:")) {
       return { text: "", data: changeAnswer as T, model: "prueba", usage: { inputTokens: 0, outputTokens: 0 } as never, costMicros: 0, spendEntryId: 0, ruleVersions: {}, webSources: [] };
     }
@@ -97,6 +105,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await truncateAll();
   calls.length = 0;
+  clipAnswer = { regenerar_clip: false, correccion_clip: null };
   store = new LocalStore(path.join(dir, `objetos-${Math.random().toString(36).slice(2)}`), Buffer.alloc(32, 7));
   setObjectStoreForTests(store);
   ana = await makeUser("dueno");
@@ -128,7 +137,7 @@ async function videoWithClip(over: Partial<typeof schema.videos.$inferInsert> = 
 async function mount(videoId: number) {
   const { runId } = await startEdit(ana, videoId);
   const outcome = await runEdit((await claimRun(new Date()))!, deps());
-  const [row] = await getDb().select().from(schema.editRuns).where(eq(schema.editRuns.id, runId));
+  const [row] = await getDb().select().from(schema.editRuns).where(eq(schema.editRuns.id, runId!));
   return { outcome, row, spec: row.spec as EditSpec };
 }
 
@@ -349,7 +358,7 @@ describe("«¿Qué quieres cambiar?» en el montaje", () => {
     };
     const { runId, reportId } = await requestEditChange(ana, video.id, "  que el primer rótulo diga que es en Berlín  ");
     expect(await runNext()).toBe("done");
-    const [row] = await getDb().select().from(schema.editRuns).where(eq(schema.editRuns.id, runId));
+    const [row] = await getDb().select().from(schema.editRuns).where(eq(schema.editRuns.id, runId!));
     expect(cueTexts(row)).toEqual(["Eisfans in Berlin, RENNT zu|EisWerk ❄️🍦", "Kommentiere „EisWerk“ für den Link 😅"]);
     expect(row.notes).toContain("Cambio pedido aplicado: El primer rótulo dice Berlin.");
     // A Claude le llega la ficha actual (los rótulos leídos) y el cambio tal cual.
@@ -402,7 +411,7 @@ describe("«¿Qué quieres cambiar?» en el montaje", () => {
     expect(sent).toContain("YA están aplicados");
     expect(sent).toContain("1. que el primer rótulo diga que es en Berlín");
     expect(sent).toContain("quita el emoji del último rótulo");
-    const [row] = await getDb().select().from(schema.editRuns).where(eq(schema.editRuns.id, runId));
+    const [row] = await getDb().select().from(schema.editRuns).where(eq(schema.editRuns.id, runId!));
     expect(cueTexts(row)).toEqual(["Eisfans in Berlin, RENNT zu|EisWerk ❄️🍦", "Kommentiere „EisWerk“ für den Link"]);
     expect((await getVideoFor(ana, video.id)).editOverride?.cambios.map((c) => c.texto)).toEqual(["que el primer rótulo diga que es en Berlín", "quita el emoji del último rótulo"]);
     // Volver a montar sin cambio nuevo: los dos cambios siguen.
@@ -419,7 +428,7 @@ describe("«¿Qué quieres cambiar?» en el montaje", () => {
     expect(await runNext()).toBe("deferred");
     expect((await getVideoFor(ana, video.id)).songId).toBe(song.id);
     expect(await runNext()).toBe("done");
-    const [row] = await getDb().select().from(schema.editRuns).where(eq(schema.editRuns.id, runId));
+    const [row] = await getDb().select().from(schema.editRuns).where(eq(schema.editRuns.id, runId!));
     expect((row.spec as EditSpec).song?.id).toBe(song.id);
     expect(row.status).toBe("done");
   });
@@ -438,5 +447,123 @@ describe("«¿Qué quieres cambiar?» en el montaje", () => {
     expect(calls.find((c) => c.stepKey.includes(":cambio:"))!.userId).toBe(samuel.id);
     const [report] = await getDb().select().from(schema.problemReports).where(eq(schema.problemReports.videoId, video.id));
     expect(report.createdBy).toBe(samuel.id);
+  });
+
+  describe("volver a generar el vídeo desde la caja de corrección (orden de Emmanuel, 30/11/2026)", () => {
+    const fake = createFakeHiggsfield();
+    const genDeps = { higgsfield: fake.port, fetch: async () => new Response(new Uint8Array(mp4)) };
+
+    /** Un vídeo montado con su imagen aprobada y su clip, listo para «Rehacer vídeo». */
+    async function mounted(over: Partial<typeof schema.videos.$inferInsert> = {}) {
+      // El clip de verdad necesita referencia y desglose: aquí, un constructor de prueba (el prompt real lo fija flujo-automatico).
+      registerRequestBuilder("clip", async () => ({
+        request: { model: "seedance_2_5", mode: "omni_reference", prompt: "@Video1 sets the pace.", aspectRatio: "9:16", duration: 10, resolution: "480p", generateAudio: false, bitrateMode: "high", medias: [{ role: "video_references", value: "ref" }] },
+        count: 1,
+      }));
+      await saveCredential(ana.id, "higgsfield", { accessToken: "a", refreshToken: "r", clientId: "c" }, { needsReconnect: false });
+      await store.putBuffer("referencias/x/ref.mp4", mp4, { contentType: "video/mp4" });
+      const video = await videoWithClip({ referenceStorageKey: "referencias/x/ref.mp4", ...over });
+      const db = getDb();
+      const [frame] = await db.insert(schema.generations).values({ videoId: video.id, kind: "frame", round: 1, status: "done", userId: ana.id, request: {}, count: 1, quotedCredits: 2 }).returning({ id: schema.generations.id });
+      const [result] = await db.insert(schema.generationResults).values({ generationId: frame.id, index: 0, jobId: "aprobada", ok: true }).returning({ id: schema.generationResults.id });
+      await db.update(schema.videos).set({ approvedFrameResultId: result.id }).where(eq(schema.videos.id, video.id));
+      expect((await mount(video.id)).outcome).toBe("done");
+      return video;
+    }
+    const clips = async (videoId: number) =>
+      (await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, videoId)).orderBy(schema.generations.id)).filter((g) => g.kind === "clip");
+
+    it("los textos quemados del original vuelven a generar el clip con la corrección y después se monta solo, conservando los rótulos", async () => {
+      const video = await mounted();
+      // Un cambio anterior de rótulos que tiene que seguir después.
+      changeAnswer = { rotulos: [{ desde_s: 0, texto: "Eisfans in Berlin|EisWerk ❄️", cta: false }], texto_principal: "EISWERK", cta: "Kommentiere", cambia_cancion: false, cancion_id: null, doblar: "igual", resumen: "Berlin." };
+      await requestEditChange(ana, video.id, "que el primer rótulo diga que es en Berlín", new Date(), { gateway, deps: genDeps });
+      expect(await runNext()).toBe("done");
+      const editsBefore = (await getDb().select().from(schema.editRuns).where(eq(schema.editRuns.videoId, video.id))).length;
+
+      clipAnswer = { regenerar_clip: true, correccion_clip: "quita los textos del vídeo original" };
+      const answer = await requestEditChange(ana, video.id, "quita los textos del vídeo original y vuelve a hacer la edición", new Date(), { gateway, deps: genDeps });
+      expect(answer).toMatchObject({ runId: null, regenerating: true });
+      // Claude decidió con el cambio tal cual.
+      expect(JSON.stringify(calls.filter((c) => c.stepKey.includes(":clip-o-montaje:")).at(-1)!.content)).toContain("quita los textos del vídeo original y vuelve a hacer la edición");
+      // Un intento nuevo del clip (el del dueño), con la corrección guardada en el anterior: «rechazar es corregir».
+      const rows = await clips(video.id);
+      expect(rows).toHaveLength(2);
+      expect(rows[0].rejectReason).toBe("quita los textos del vídeo original");
+      expect(rows[1]).toMatchObject({ ownerOverride: true, status: "intent" });
+      // No se monta todavía; el cambio queda pendiente con su parte del clip y los rótulos de antes siguen.
+      expect((await getDb().select().from(schema.editRuns).where(eq(schema.editRuns.videoId, video.id))).length).toBe(editsBefore);
+      const waiting = await getVideoFor(ana, video.id);
+      expect(waiting.ownerRedo).toMatchObject({ kind: "clip" });
+      expect(waiting.editOverride?.pendiente).toMatchObject({ texto: "quita los textos del vídeo original y vuelve a hacer la edición", clip: "quita los textos del vídeo original" });
+      expect(waiting.editOverride?.rotulos?.[0].texto).toBe("Eisfans in Berlin|EisWerk ❄️");
+
+      // Llega el clip y su Topaz: el montaje sale solo, con el cambio y sin darlo por no aplicable.
+      await getDb().update(schema.generations).set({ status: "done" }).where(eq(schema.generations.id, rows[1].id));
+      await getDb().insert(schema.generationResults).values({ generationId: rows[1].id, index: 0, jobId: "clip-nuevo", ok: true, url: CLIP });
+      const [up] = await getDb().insert(schema.generations).values({ videoId: video.id, kind: "upscale", round: 1, status: "done", userId: ana.id, request: {}, count: 1, quotedCredits: 1 }).returning({ id: schema.generations.id });
+      await getDb().insert(schema.generationResults).values({ generationId: up.id, index: 0, jobId: "topaz", ok: true, url: CLIP });
+      await advanceOwnerRedo(video.id, genDeps);
+      changeAnswer = { rotulos: [{ desde_s: 0, texto: "Eisfans in Berlin|EisWerk ❄️", cta: false }], texto_principal: "EISWERK", cta: "Kommentiere", cambia_cancion: false, cancion_id: null, doblar: "igual", resumen: "Nada más que cambiar en el montaje." };
+      expect(await runNext()).toBe("done");
+      const sent = JSON.stringify(calls.filter((c) => c.stepKey.includes(":cambio:")).at(-1)!.content);
+      expect(sent).toContain("YA se hizo");
+      expect(sent).toContain("1. que el primer rótulo diga que es en Berlín");
+      await advanceOwnerRedo(video.id, genDeps);
+      const after = await getVideoFor(ana, video.id);
+      expect(after.ownerRedo).toBeNull();
+      expect(after.editOverride?.pendiente).toBeNull();
+      expect(after.editOverride?.rotulos?.[0].texto).toBe("Eisfans in Berlin|EisWerk ❄️");
+      expect(after.editOverride?.cambios.at(-1)?.resumen).toMatch(/^Clip generado otra vez con la corrección «quita los textos del vídeo original»\./);
+    });
+
+    it("un cambio de rótulos solo se vuelve a montar (no gasta en un clip)", async () => {
+      const video = await mounted();
+      changeAnswer = { rotulos: [{ desde_s: 0, texto: "Ohne Emoji", cta: false }], texto_principal: "EISWERK", cta: "Kommentiere", cambia_cancion: false, cancion_id: null, doblar: "igual", resumen: "Sin emojis." };
+      const answer = await requestEditChange(ana, video.id, "quita los emojis de los rótulos", new Date(), { gateway, deps: genDeps });
+      expect(answer).toMatchObject({ regenerating: false });
+      expect(answer.runId).not.toBeNull();
+      expect(await clips(video.id)).toHaveLength(1);
+    });
+
+    it("«Volver a generar el vídeo con esta corrección» lo fuerza; solo el dueño", async () => {
+      const video = await mounted();
+      const samuel = await makeUser("colaborador", { name: "Samuel" });
+      await setAssignments(ana, samuel.id, [video.productId]);
+      await expect(requestEditChange(samuel, video.id, "la chica más sonriente", new Date(), { regenerate: true, gateway, deps: genDeps })).rejects.toMatchObject({ status: 403 });
+      // Forzado: ni se pregunta a Claude; la corrección es el texto entero.
+      const answer = await requestEditChange(ana, video.id, "la chica más sonriente", new Date(), { regenerate: true, gateway, deps: genDeps });
+      expect(answer.regenerating).toBe(true);
+      expect(calls.some((c) => c.stepKey.includes(":clip-o-montaje:"))).toBe(false);
+      expect((await clips(video.id))[0].rejectReason).toBe("la chica más sonriente");
+    });
+
+    it("en un lote terminado, el lote vuelve a clips (como volver a incluir, PR 28)", async () => {
+      const [batch] = await getDb().insert(schema.batches).values({ name: "Terminado", createdBy: ana.id, status: "montado", budgetCredits: 0 } as never).returning({ id: schema.batches.id });
+      const video = await mounted({ batchId: batch.id });
+      clipAnswer = { regenerar_clip: true, correccion_clip: "quita los subtítulos quemados" };
+      await requestEditChange(ana, video.id, "quita los subtítulos quemados", new Date(), { gateway, deps: genDeps });
+      const [after] = await getDb().select().from(schema.batches).where(eq(schema.batches.id, batch.id));
+      expect(after.status).toBe("clips");
+    });
+
+    it("sin Claude, los textos quemados del original se reconocen igual; nuestros rótulos no", async () => {
+      expect(clipChangeHint("quita los textos del vídeo original y vuelve a hacer la edición")).toBe(true);
+      expect(clipChangeHint("se ven los subtítulos quemados de la referencia")).toBe(true);
+      expect(clipChangeHint("quita la marca de agua")).toBe(true);
+      expect(clipChangeHint("el primer rótulo que diga Berlin")).toBe(false);
+      const video = await mounted();
+      clipAnswer = null;
+      const answer = await requestEditChange(ana, video.id, "quita los textos del vídeo original", new Date(), { gateway, deps: genDeps });
+      expect(answer.regenerating).toBe(true);
+    });
+
+    it("acepta cambios largos como el rechazo (20 000 caracteres, PR 19)", async () => {
+      expect(MAX_CHANGE_CHARS).toBe(20_000);
+      const video = await mounted();
+      await expect(requestEditChange(ana, video.id, "x".repeat(20_001), new Date(), { gateway })).rejects.toMatchObject({ status: 400 });
+      changeAnswer = { rotulos: [], texto_principal: "EISWERK", cta: "Kommentiere", cambia_cancion: false, cancion_id: null, doblar: "igual", resumen: "Nada." };
+      await expect(requestEditChange(ana, video.id, `que el rótulo diga ${"muy ".repeat(1500)}largo`, new Date(), { gateway })).resolves.toMatchObject({ regenerating: false });
+    });
   });
 });

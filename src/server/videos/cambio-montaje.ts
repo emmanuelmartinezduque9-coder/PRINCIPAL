@@ -13,6 +13,8 @@ import type { ReferenceCue } from "@/server/videos/edicion-referencia";
 import { queueEdit } from "@/server/videos/edits";
 import { createReport } from "@/server/videos/mejoras/reports";
 import { audioColumns, getVideoFor } from "@/server/videos/videos";
+import type { GenDeps } from "@/server/videos/generations";
+import { MAX_REPORT_CHARS } from "@/lib/mejoras";
 import type { EditMap } from "@/server/videos/mapa-montaje";
 
 /**
@@ -22,33 +24,116 @@ import type { EditMap } from "@/server/videos/mapa-montaje";
  *
  * - Al pedirlo: el cambio queda en el vídeo (`edit_override.pendiente`), como reporte en «Mejoras» ligado a la
  *   versión que se vio (si es una corrección general, Mejoras la aprende para los demás) y el montaje a la cola.
+ * - Si el cambio toca lo que se ve DENTRO del clip (textos quemados del original, personas, producto, entorno…) o lo
+ *   fuerza «Volver a generar el vídeo con esta corrección», primero se vuelve a generar el clip (`redoFromCard`) y el
+ *   montaje sale solo después con el cambio aún pendiente (orden de Emmanuel, 30/11/2026).
  * - En el montaje, después de leer los rótulos de la referencia: Claude (la pasarela: el Mac del dueño si está
  *   listo) aplica el cambio a la ficha (rótulos, orden y tiempos, emojis, CTA, música, doblaje) y solo a lo que
  *   pide. Los rótulos cambiados se guardan (`edit_override.rotulos`) para los montajes siguientes.
  */
 
-export const MAX_CHANGE_CHARS = 2_000;
+/**
+ * Sin límite práctico, como el motivo del rechazo (PR 19: 20 000 caracteres). Antes eran 2 000 y cortaba los cambios
+ * largos dictados.
+ */
+export const MAX_CHANGE_CHARS = 20_000;
 
-/** Pide el cambio y vuelve a montar ese vídeo. Cualquiera que vea el vídeo. 409 si ya se está montando o no hay clip. */
-export async function requestEditChange(user: AuthUser, videoId: number, instruction: unknown, now: Date = new Date()): Promise<{ runId: number; reportId: number }> {
+/**
+ * Lo que solo se arregla volviendo a GENERAR el clip (orden de Emmanuel, 30/11/2026: «eso se tiene que organizar
+ * desde la base, que es la generación de vídeo»): los textos quemados que copió de la referencia, las personas, los
+ * objetos, el producto o el entorno de la imagen. Lo nuestro (rótulos, música, doblaje, tiempos) se arregla montando.
+ */
+export const CLIP_CHANGE_INSTRUCTIONS = `Decides si un cambio pedido sobre un anuncio en vídeo YA MONTADO se arregla montando otra vez o hay que volver a GENERAR el clip con IA.
+
+Se arregla MONTANDO (regenerar_clip false): nuestros rótulos (el texto que pone el montaje encima), sus emojis, tiempos u orden, la llamada a la acción, la música, el doblaje o la voz, los cortes, la duración o el orden de los planos.
+
+Hay que volver a GENERAR el clip (regenerar_clip true): lo que está DENTRO de la imagen generada: textos, subtítulos, rótulos o marcas de agua quemados que copió del vídeo original o de referencia; las personas (cara, pelo, ropa, gestos), los objetos, el producto (forma, color, variante, cómo se usa), el entorno o el sitio, la luz, los movimientos o la acción.
+
+Si pide las dos cosas, regenerar_clip true. correccion_clip: solo la parte que toca el clip, en español y fiel a sus palabras (p. ej. «quita los textos del vídeo original»); null si regenerar_clip es false.
+Responde solo con el JSON pedido.`;
+
+const clipChangeSchema = z.object({ regenerar_clip: z.boolean(), correccion_clip: z.string().max(MAX_CHANGE_CHARS).nullable() });
+
+/** Respaldo sin Claude: los textos quemados del original (el caso de Emmanuel), nunca nuestros rótulos. */
+const BURNED_TEXT = /(textos?|r[oó]tulos?|subt[ií]tulos?|letras?|letreros?)\b[^.]{0,40}\b(quemad|del (v[ií]deo )?original|de la referencia|del v[ií]deo de referencia)|marcas? de agua/i;
+
+export function clipChangeHint(text: string): boolean {
+  return BURNED_TEXT.test(text);
+}
+
+/** ¿Hay que volver a generar el clip? La corrección para el clip, o `null` si basta con montar. */
+export async function clipCorrectionFor(user: AuthUser, video: { id: number; productId: number }, text: string, key: string, gateway?: LlmGateway): Promise<string | null> {
+  try {
+    const answer = await (gateway ?? getGateway()).call<z.infer<typeof clipChangeSchema>>({
+      tier: "small",
+      stepKey: `montaje:${video.id}:clip-o-montaje:${key}`,
+      userId: user.id,
+      productId: video.productId,
+      rules: [],
+      instructions: CLIP_CHANGE_INSTRUCTIONS,
+      content: [textPart(`El cambio que se pide:\n${text}`)],
+      maxTokens: 800,
+      schema: clipChangeSchema,
+    });
+    const data = clipChangeSchema.safeParse(answer.data);
+    if (data.success) return data.data.regenerar_clip ? data.data.correccion_clip?.trim() || text : null;
+  } catch (error) {
+    console.warn(`[montaje] Vídeo ${video.id}: no se pudo decidir con Claude si el cambio toca el clip (${error instanceof Error ? error.message : error}); se mira el texto.`);
+  }
+  return clipChangeHint(text) ? text : null;
+}
+
+export interface EditChangeOptions {
+  /** «Volver a generar el vídeo con esta corrección»: el clip se vuelve a generar aunque el cambio parezca de montaje. */
+  regenerate?: boolean;
+  gateway?: LlmGateway;
+  deps?: GenDeps;
+}
+
+export interface EditChangeRequest {
+  /** El montaje en cola; `null` si primero se vuelve a generar el clip (el montaje sale solo después). */
+  runId: number | null;
+  reportId: number;
+  /** Se vuelve a generar el clip con esta corrección (y luego se monta conservando los rótulos y cambios). */
+  regenerating: boolean;
+}
+
+/**
+ * Pide el cambio. Si toca lo que se ve dentro del clip (o lo fuerza «Volver a generar el vídeo con esta corrección»),
+ * se vuelve a generar el clip con esa corrección (`redoFromCard`, un intento, sus correcciones acumuladas) y el montaje
+ * sale solo después, conservando rótulos, voz y cambios; si no, se vuelve a montar. Cualquiera que vea el vídeo puede
+ * pedir un cambio de montaje; volver a generar es del dueño (como «Rehacer vídeo»). 409 si ya se está montando.
+ */
+export async function requestEditChange(user: AuthUser, videoId: number, instruction: unknown, now: Date = new Date(), options: EditChangeOptions = {}): Promise<EditChangeRequest> {
   const text = typeof instruction === "string" ? instruction.trim() : "";
   if (!text) throw new HttpError(400, "Escribe qué quieres cambiar.");
-  if (text.length > MAX_CHANGE_CHARS) throw new HttpError(400, `Como mucho ${MAX_CHANGE_CHARS} caracteres.`);
+  if (text.length > MAX_CHANGE_CHARS) throw new HttpError(400, `Como mucho ${MAX_CHANGE_CHARS.toLocaleString("es-ES")} caracteres.`);
   const video = await getVideoFor(user, videoId);
   if (video.editStatus === "en_marcha") throw new HttpError(409, "Ya se está montando este vídeo: espera a que termine.");
+  const owner = user.role === "dueno";
+  if (options.regenerate && !owner) throw new HttpError(403, "Solo el dueño puede volver a generar el vídeo.");
   const product = await getProductFor(user, video.productId);
   // El reporte primero: queda ligado a la versión que se vio (la última montada).
-  const report = await createReport(user, { stage: "montaje", body: `Cambio pedido en el montaje: ${text}`, videoId, page: `/videos/${videoId}` });
+  const report = await createReport(user, { stage: "montaje", body: `Cambio pedido en el montaje: ${text}`.slice(0, MAX_REPORT_CHARS), videoId, page: `/videos/${videoId}` });
+  // Volver a generar sale del dueño: lo pide él a mano o el cambio toca lo que se ve dentro del clip.
+  const clip = options.regenerate ? text : owner ? await clipCorrectionFor(user, video, text, String(report.id), options.gateway) : null;
   const previous = video.editOverride ?? null;
   const override: EditOverride = {
+    ...(previous ?? {}),
     rotulos: previous?.rotulos ?? null,
     cambios: previous?.cambios ?? [],
-    pendiente: { texto: text, por: user.id, reportId: report.id, at: now.toISOString() },
+    pendiente: { texto: text, por: user.id, reportId: report.id, at: now.toISOString(), ...(clip ? { clip } : {}) },
   };
   await getDb().update(schema.videos).set({ editOverride: override }).where(eq(schema.videos.id, videoId));
   try {
+    if (clip) {
+      // Un import tardío: owner-redo trae el lote, que ya depende del montaje.
+      const { redoFromCard } = await import("@/server/videos/owner-redo");
+      await redoFromCard(user, video.batchId, videoId, "clip", clip, options.deps);
+      return { runId: null, reportId: report.id, regenerating: true };
+    }
     const { runId } = await queueEdit({ ...video, editOverride: override }, product, user.id, now);
-    return { runId, reportId: report.id };
+    return { runId, reportId: report.id, regenerating: false };
   } catch (error) {
     await getDb().update(schema.videos).set({ editOverride: previous }).where(eq(schema.videos.id, videoId));
     throw error;
@@ -120,6 +205,8 @@ export interface EditChangeInput {
   dub: boolean;
   /** Los cambios que ya pidió antes en este vídeo (en orden), ya aplicados a la ficha: se conservan. */
   previous?: string[];
+  /** La parte del cambio que ya se hizo volviendo a generar el clip (no se da por no aplicable). */
+  clipDone?: string | null;
   /** Los planos del último montaje (vídeo 172): con él los rótulos van en segundos del vídeo montado y por plano. */
   map?: EditMap | null;
   /** Si los tiempos de `cues` ya son del vídeo montado (rótulos fijados antes con el mapa) o de la referencia. */
@@ -176,6 +263,9 @@ export async function applyEditChange(input: EditChangeInput): Promise<EditChang
         ? [textPart(`Cambios que ya pidió antes en este vídeo, en orden, y que YA están aplicados en la ficha (consérvalos todos; si el nuevo contradice uno, manda el nuevo):\n${input.previous.map((c, i) => `${i + 1}. ${c}`).join("\n")}`)]
         : []),
       textPart(`El cambio que se pide:\n${input.instruction}`),
+      ...(input.clipDone
+        ? [textPart(`La parte de este cambio que toca el vídeo generado («${input.clipDone}») YA se hizo: el clip se volvió a generar con esa corrección. No la pongas en no_aplicable ni en el resumen; aplica aquí solo lo que sea del montaje (si no queda nada, deja la ficha igual).`)]
+        : []),
     ],
     maxTokens: 3_000,
     schema: answerSchema,
@@ -246,7 +336,7 @@ export async function saveEditChange(videoId: number, override: EditOverride, re
     ...override,
     rotulos: keepCues || result.cuesInOutput ? result.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, ...(c.plano ? { plano: c.plano } : {}) })) : override.rotulos,
     ...(keepCues || result.cuesInOutput ? { rotulosEnSalida: result.cuesInOutput } : {}),
-    cambios: done ? [...override.cambios, { ...done, resumen: changeSummary(result) }].slice(-30) : override.cambios,
+    cambios: done ? [...override.cambios, { ...done, resumen: `${done.clip ? `Clip generado otra vez con la corrección «${done.clip}». ` : ""}${changeSummary(result)}` }].slice(-30) : override.cambios,
     pendiente: null,
     ...(result.voice ? { voz: mergeVoiceDirections(override.voz ?? [], result.voice, now) } : {}),
     ...(result.strongSeparation ? { separacionFuerte: now.toISOString() } : {}),
