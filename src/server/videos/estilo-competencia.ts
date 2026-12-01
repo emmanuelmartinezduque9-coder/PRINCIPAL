@@ -68,6 +68,9 @@ export async function refreshCompetitorStyle(ctx:JobContext, fingerprint:string,
   if (await cached(`product:${productId}`)) return;
   const store = getObjectStore(); if (!store) throw new Error("Sin almacén para fotogramas de competencia");
   const prompt = await fs.readFile(path.join(process.cwd(),"scripts/estilo-competencia/PROMPT_ANALISIS.md"),"utf8");
+  // Se piden las 5 descargas a la vez y se espera a que estén (antes se pedía una, fallaba el trabajo y solo avanzaba un
+  // vídeo por intento: 01/12/2026, @wheelray_).
+  await requestAllDownloads(candidates.map((c) => c.url));
   const videos:Observed[] = [];
   for (const c of candidates) {
     const key = `post:${productId}:${hash(c.url)}`;
@@ -78,7 +81,8 @@ export async function refreshCompetitorStyle(ctx:JobContext, fingerprint:string,
       let media = await ensureLinkMedia(c.url);
       if (!media) throw new Error("Enlace de competencia no válido");
       if (media.status !== "ready") { await fetchInCloud(media); media = (await ensureLinkMedia(c.url))!; }
-      if (media.status !== "ready") { await requestFromMac(media); throw new Error("Descarga de competencia pendiente del Mac"); }
+      if (media.status !== "ready") media = await waitForMedia(c.url);
+      if (!media || media.status !== "ready") throw new Error("Descarga de competencia pendiente del Mac");
       const dir = await fs.mkdtemp(path.join(os.tmpdir(),"estilo-"));
       try {
         const file = path.join(dir,"video.mp4");
@@ -118,6 +122,30 @@ export async function refreshCompetitorStyle(ctx:JobContext, fingerprint:string,
   }
   await save(`product:${productId}`,productId,fingerprint,{synthesis,videos} satisfies Style);
 }
+/** Pide a la vez todas las descargas que falten (nube o, si no se puede, el Mac). */
+async function requestAllDownloads(urls: string[]) {
+  for (const url of urls) {
+    try {
+      let media = await ensureLinkMedia(url);
+      if (!media || media.status === "ready") continue;
+      await fetchInCloud(media);
+      media = await ensureLinkMedia(url);
+      if (media && media.status !== "ready") await requestFromMac(media);
+    } catch (e) { console.warn(`[estilo competencia] No se pudo pedir ${url}:`, e instanceof Error ? e.message : String(e)); }
+  }
+}
+
+/** Espera (como mucho 15 min) a que el Mac entregue un vídeo pedido. */
+async function waitForMedia(url: string, maxMs = 15 * 60_000) {
+  const until = Date.now() + maxMs;
+  let media = await ensureLinkMedia(url);
+  while (media && media.status !== "ready" && media.status !== "failed" && Date.now() < until) {
+    await new Promise((r) => setTimeout(r, 10_000));
+    media = await ensureLinkMedia(url);
+  }
+  return media;
+}
+
 export function stylePrompt(synthesis:unknown) { return STYLE_ORDER + "\n<estilo_competencia>" + JSON.stringify(synthesis) + "</estilo_competencia>"; }
 /** Nunca espera descargas ni llamadas de visión en el lote. */
 export async function competitorStyleContent(ctx:JobContext):Promise<Exclude<LlmContent,string>> {
