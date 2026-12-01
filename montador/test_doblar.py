@@ -244,7 +244,10 @@ class Mezcla(unittest.TestCase):
         self.assertTrue(buena['conservada'])
         self.assertFalse(mala['conservada'])
         self.assertEqual([f['palabra'] for f in mala['faltan']], ['of', 'the', 'year'])
-        self.assertFalse(doblar.comprobar_letra(original, original, excluida, None)['conservada'])
+        # Sin Whisper no se mide y no se para el doblaje.
+        sin = doblar.comprobar_letra(original, original, excluida, None)
+        self.assertFalse(sin['comprobado'])
+        self.assertTrue(sin['conservada'])
 
     def test_bajo_la_voz_doblada_suena_el_instrumental_sin_la_voz_original(self):
         # Orden de Emmanuel (30/11/2026): la canción limpia bajo el diálogo; la música del separador de diálogo ya no se usa.

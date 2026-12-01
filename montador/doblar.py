@@ -649,7 +649,8 @@ def comprobar_letra(original, resultado, excluida, w):
     """
     import re
     if w is None:
-        return dict(comprobado=False, conservada=False, faltan=[])
+        # Sin Whisper no se puede medir: no se para el doblaje por eso (el lote nunca se para).
+        return dict(comprobado=False, conservada=True, faltan=[])
     libre = excluida == 0
     bordes = np.diff(np.r_[False, libre, False].astype(int))
     faltan = []
