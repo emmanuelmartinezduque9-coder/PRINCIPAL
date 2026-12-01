@@ -530,12 +530,12 @@ function RowCard({
             <Textarea
               id={`idea-${row.key}`}
               aria-label={row.kind === "desde_cero" ? "Tu idea (de principio a fin)" : "Qué adaptación quieres"}
-              placeholder={row.kind === "desde_cero" ? "Escribe el vídeo toma a toma: quién sale, dónde, qué hace y en qué orden. Los rótulos que quieras fijos, entre comillas." : "Qué adaptación quieres"}
+              placeholder={row.kind === "desde_cero" ? "Escribe el vídeo toma a toma: quién sale, dónde, qué hace y en qué orden. Los rótulos que quieras fijos, entre comillas." : row.note.trim() ? "Qué adaptación quieres (opcional: ya vale lo de Indicaciones)" : "Qué adaptación quieres"}
               value={row.adaptation}
               maxLength={MAX_ADAPTATION}
               rows={2}
               onChange={(event) => onChange({ adaptation: event.target.value })}
-              className={cn("min-h-16 resize-y", row.adaptation.trim() === "" && (row.kind === "desde_cero" ? "border-brand/40" : "border-kind-adapt/40"))}
+              className={cn("min-h-16 resize-y", row.adaptation.trim() === "" && row.note.trim() === "" && (row.kind === "desde_cero" ? "border-brand/40" : "border-kind-adapt/40"))}
             />
             {row.kind === "desde_cero" ? <p className="text-xs text-muted-foreground">El vídeo de referencia solo marca el ritmo y la edición (planos, cortes, canción y rótulos).</p> : null}
           </div>
@@ -863,7 +863,7 @@ export function NewBatch() {
   const complete = filled.every(
     (group) =>
       group.productId !== null &&
-      group.rows.every((row) => avatarOf(group, row) !== null && (!["adaptacion_concepto", "desde_cero"].includes(row.kind) || row.adaptation.trim() !== "")),
+      group.rows.every((row) => avatarOf(group, row) !== null && (!["adaptacion_concepto", "desde_cero"].includes(row.kind) || row.adaptation.trim() !== "" || row.note.trim() !== "")),
   );
   const automaticName = autoBatchName(new Date(), filled.map((group) => productOf(group.productId)?.name ?? ""));
   const canCreate = rowCount > 0 && complete && !anyTooBig && !anyMissing && !busy;
@@ -907,7 +907,8 @@ export function NewBatch() {
                 ...avatarBody(avatar!),
                 variantId: row.variant,
                 kind: row.kind,
-                adaptation: ["adaptacion_concepto", "desde_cero"].includes(row.kind) ? row.adaptation.trim() : null,
+                // Lo escrito en «Indicaciones» basta como adaptación (orden de Emmanuel, 01/12/2026: no se exige rellenar las dos).
+                adaptation: ["adaptacion_concepto", "desde_cero"].includes(row.kind) ? row.adaptation.trim() || row.note.trim() : null,
                 ...(row.kind === "solo_gancho" ? { hookSeconds: row.hookSeconds } : {}),
                 ...(["solo_gancho", "adaptacion_concepto"].includes(row.kind) ? { bodyClipIds: row.bodies, bodyClipTrims: Object.fromEntries(Object.entries(row.bodyClipTrims ?? {}).filter(([id]) => row.bodies.includes(Number(id)))) } : {}),
                 note: row.note.trim() || null,
