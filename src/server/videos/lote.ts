@@ -812,6 +812,9 @@ export async function sendBatch(user: AuthUser, batchId: number): Promise<Batch>
     const notes = await withProductNotes(row.video);
     if (done && staleness(done, notes).staleReason === null) continue;
     if ((await missingForAnalysis(user, row.video, briefOf(notes))) !== null) continue;
+    // Adaptación con Seedance: antes del desglose, el análisis de la competencia del producto (obligatorio, una sola vez).
+    if ((row.video.kind === "adaptacion_concepto" || row.video.kind === "desde_cero")
+      && !(await (await import("@/server/videos/estilo-competencia")).competitorStyleReady({ jobName: "video.desglose", userId: user.id, productId: row.video.productId }))) continue;
     try {
       await requestAnalysis(user, row.video.id);
     } catch (error) {
@@ -1439,6 +1442,9 @@ async function advanceQuestions(user: AuthUser, batch: Batch, rows: Row[], deps:
     if (asks.get(row.video.id)?.state !== "needsAnalysis") continue;
     const notes = await withProductNotes(row.video);
     if ((await missingForAnalysis(user, row.video, briefOf(notes))) !== null) continue;
+    // Adaptación con Seedance: antes del desglose, el análisis de la competencia del producto (obligatorio, una sola vez).
+    if ((row.video.kind === "adaptacion_concepto" || row.video.kind === "desde_cero")
+      && !(await (await import("@/server/videos/estilo-competencia")).competitorStyleReady({ jobName: "video.desglose", userId: user.id, productId: row.video.productId }))) continue;
     try {
       await requestAnalysis(user, row.video.id);
     } catch (error) {

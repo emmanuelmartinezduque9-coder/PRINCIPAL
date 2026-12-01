@@ -2104,3 +2104,12 @@ export const splitTests = pgTable("split_tests", {
   check("split_tests_pillar", sql`${t.pillar} in ('gancho','texto','fondo','cancion')`),
   check("split_tests_status", sql`${t.status} in ('en_marcha','ganador','perdedor','pendiente','cancelado')`),
 ]);
+
+/** Caché visual independiente de los desgloses de producción. */
+export const competitorStyleCache = pgTable("competitor_style_cache", {
+  key: text("key").primaryKey(),
+  productId: bigint("product_id", { mode: "number" }).notNull().references(() => products.id, { onDelete: "cascade" }),
+  fingerprint: text("fingerprint").notNull(),
+  data: jsonb("data").notNull(),
+  updatedAt: instant("updated_at").notNull().defaultNow(),
+});
