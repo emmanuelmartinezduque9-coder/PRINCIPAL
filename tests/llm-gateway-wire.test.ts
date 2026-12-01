@@ -46,7 +46,7 @@ const okMessage = {
   id: "msg_local",
   type: "message",
   role: "assistant",
-  model: "claude-haiku-5-5",
+  model: "claude-opus-5-5",
   content: [{ type: "text", text: "hola" }],
   stop_reason: "end_turn",
   stop_sequence: null,
@@ -153,17 +153,17 @@ afterAll(() => {
 });
 
 describe("pasarela a Claude con el cliente real contra un servidor local", () => {
-  it("el nivel pequeño: una sola petición, con la clave solo en su cabecera y sin modelo de reserva", async () => {
+  it("el nivel pequeño: una sola petición, con la clave solo en su cabecera y con modelo de reserva", async () => {
     const r = await getGateway().call(req("small"));
 
-    expect(r).toMatchObject({ text: "hola", costMicros: 2_000, model: "claude-haiku-5-5" });
+    expect(r).toMatchObject({ text: "hola", costMicros: 80_000, model: "claude-opus-5-5" });
     expect(seen).toHaveLength(1);
     expect(seen[0].method).toBe("POST");
     expect(seen[0].url).toBe("/v1/messages");
     expect(seen[0].headers.authorization).toBe(`Bearer ${FAKE_KEY}`);
-    expect(seen[0].headers["anthropic-beta"]).toBeUndefined();
+    expect(seen[0].headers["anthropic-beta"]).toBe("server-side-fallback-2026-07-01");
     expect(seen[0].body).toEqual({
-      model: "claude-haiku-5-5",
+      model: "claude-opus-5-5",
       max_tokens: 1_000,
       system: [
         {
@@ -175,17 +175,18 @@ describe("pasarela a Claude con el cliente real contra un servidor local", () =>
       ],
       messages: [{ role: "user", content: PROMPT }],
       output_config: { effort: "low" },
+      fallbacks: "default",
     });
     expect(JSON.stringify(seen[0].body)).not.toContain(FAKE_KEY);
-    expect(await onlyEntry()).toMatchObject({ status: "settled", cost: 2_000 });
+    expect(await onlyEntry()).toMatchObject({ status: "settled", cost: 80_000 });
   });
 
   it("el nivel mediano pide el modelo de reserva con su cabecera beta", async () => {
-    respond = (res) => reply(res, 200, { ...okMessage, model: "claude-sonnet-5-5" });
+    respond = (res) => reply(res, 200, { ...okMessage, model: "claude-opus-5-5" });
     await getGateway().call(req("medium"));
     expect(seen).toHaveLength(1);
     expect(seen[0].headers["anthropic-beta"]).toBe("server-side-fallback-2026-07-01");
-    expect(seen[0].body).toMatchObject({ model: "claude-sonnet-5-5", fallbacks: "default", output_config: { effort: "medium" } });
+    expect(seen[0].body).toMatchObject({ model: "claude-opus-5-5", fallbacks: "default", output_config: { effort: "high" } });
     expect(seen[0].body).not.toHaveProperty("betas");
   });
 

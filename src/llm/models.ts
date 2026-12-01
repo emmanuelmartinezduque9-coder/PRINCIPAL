@@ -6,16 +6,17 @@
 
 export type ModelTier = "small" | "medium";
 
-export const MODELS: Record<ModelTier, string> = { small: "claude-haiku-5-5", medium: "claude-sonnet-5-5" };
+/** Todo con Claude Opus 5.5 (orden de Emmanuel, 01/12/2026: «quiero que el lote trabaje con Opus 5.5»). */
+export const MODELS: Record<ModelTier, string> = { small: "claude-opus-5-5", medium: "claude-opus-5-5" };
 
 /** Esfuerzo (`output_config.effort`) de cada nivel. Va fijo por nivel: cambiarlo invalida la caché. */
-export const EFFORT: Record<ModelTier, "low" | "medium"> = { small: "low", medium: "medium" };
+export const EFFORT: Record<ModelTier, "low" | "medium" | "high"> = { small: "low", medium: "high" };
 
 /**
  * Modelo al que el servidor pasa un rechazo de los filtros de seguridad (`fallbacks: "default"`).
- * Haiku no tiene. Se usa para reservar también ese segundo intento.
+ * Se usa para reservar también ese segundo intento.
  */
-export const FALLBACK_MODELS: Partial<Record<ModelTier, string>> = { medium: "claude-sonnet-5" };
+export const FALLBACK_MODELS: Partial<Record<ModelTier, string>> = { small: "claude-opus-5", medium: "claude-opus-5" };
 
 export interface Usage {
   /** Tokens de entrada a precio normal (sin contar lo leído o escrito en caché). */
@@ -44,6 +45,10 @@ interface Pricing {
 }
 
 const PRICING: Record<string, Pricing> = {
+  // 4 / 20 US$ por millón; leer de la caché, 0,20 US$; escribir (5 min), 5 US$.
+  "claude-opus-5-5": { rates: { input: 4_000, output: 20_000, cacheRead: 200, cacheWrite: 5_000 } },
+  // Reserva de Opus 5.5 ante un rechazo de los filtros: 5 / 25 US$.
+  "claude-opus-5": { rates: { input: 5_000, output: 25_000, cacheRead: 500, cacheWrite: 6_250 } },
   // 0,10 / 0,50 US$ por millón hasta 100 000 tokens de entrada; 0,50 / 2,50 US$ por encima.
   "claude-haiku-5-5": {
     rates: { input: 100, output: 500, cacheRead: 10, cacheWrite: 125 },

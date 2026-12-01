@@ -99,7 +99,7 @@ const goodAnswer = {
   resultado: {
     text: '{"angulo":"Ahorra tiempo"}',
     structured: { angulo: "Ahorra tiempo" },
-    model: "claude-sonnet-5-5",
+    model: "claude-opus-5-5",
     usage: { inputTokens: 1200, outputTokens: 80, cacheReadTokens: 0, cacheWriteTokens: 0 },
     apiEquivalentMicros: 3_200,
     webSources: [],
@@ -185,11 +185,11 @@ describe("llamada hecha en el Mac", () => {
     expect(task.job.system).toContain("Propón un ángulo.");
     expect(task.job.content).toEqual(req(dueno).content);
     expect(task.job.jsonSchema).toMatchObject({ type: "object", properties: { angulo: { type: "string" } } });
-    expect(task.job).toMatchObject({ model: "claude-sonnet-5-5", effort: "medium", maxTokens: 2_000, web: null });
+    expect(task.job).toMatchObject({ model: "claude-opus-5-5", effort: "high", maxTokens: 2_000, web: null });
 
     const rows = await ledger();
     expect(rows).toHaveLength(1);
-    expect(rows[0]).toMatchObject({ status: "settled", cost: 0, reserved: 0, step: "angulos:proponer", model: "claude-sonnet-5-5" });
+    expect(rows[0]).toMatchObject({ status: "settled", cost: 0, reserved: 0, step: "angulos:proponer", model: "claude-opus-5-5" });
     expect(rows[0].detail).toMatchObject({ via: "mac", apiEquivalentMicros: 3_200, macTaskId: task.taskId });
 
     // La tarea ya no guarda el mensaje (ni la foto): solo la respuesta.
