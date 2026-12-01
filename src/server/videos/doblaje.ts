@@ -155,6 +155,7 @@ export interface DoblarResult {
 /** Lo que `doblar.py mezclar` mide en cada intento (normal y, si no queda limpia, con el separador fuerte). */
 export interface MixCheck {
   limpia: boolean;
+  letra?: { comprobado: boolean; conservada: boolean; faltan: Array<{ desde: number; hasta: number; palabra: string }> };
   nivel: "normal" | "fuerte";
   /** Voz que queda en la música bajo la voz doblada (tramo de 100 ms más fuerte, dB). */
   voz_db: number | null;
@@ -173,8 +174,9 @@ export interface MixCheck {
  * Versión de la mezcla del doblaje. Al subirla, los doblajes hechos con voz guardada se vuelven a mezclar en el siguiente
  * montaje (sin pagar otra voz). 2 (30/11/2026, vídeo 165): instrumental del separador de música bajo la voz doblada, voz
  * limitada antes de mezclar y comprobación obligatoria de que la música queda sin voz.
+ * 3 (01/12/2026, vídeo 189): quitar habla solo en ventanas originales; conservar y comprobar letra fuera.
  */
-export const MIX_VERSION = 2;
+export const MIX_VERSION = 3;
 
 /** Una frase corta con lo medido en el último intento de la mezcla (para las notas y la pregunta). */
 export function describeMixCheck(check: MixCheck | undefined): string {
@@ -644,7 +646,7 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
     // sin voz bajo el doblaje y lo comprueba (vídeo 165). Sin voz guardada no se toca: rehacerla costaría otro doblaje.
     if (!ctx.voiceOnly && row?.status === "done" && row.storageKey && (row.raw as { vozKey?: string } | null)?.vozKey && (row.raw as { mezclaVersion?: number } | null)?.mezclaVersion !== MIX_VERSION) {
       await update(row.id, { status: "failed", error: "Mezcla del doblaje de una versión anterior: se vuelve a mezclar con la voz guardada" });
-      ctx.notes.push("Mezcla del doblaje rehecha con la voz ya doblada: música del separador de música bajo la voz y comprobación de que no queda voz");
+      ctx.notes.push("Mezcla del doblaje rehecha con la voz ya doblada: sustracción del habla solo en sus ventanas originales y comprobación de letra conservada");
       row = undefined;
     }
     if (ctx.voiceOnly && row?.status === "done") {
@@ -874,6 +876,11 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
     };
     const stopDirty = async (mix: DoblarResult): Promise<DubOutcome> => {
       const { checks, last } = dirty(mix);
+      if (last?.letra && !last.letra.conservada) {
+        const detail = last.letra.comprobado ? `Falta letra de la canción: ${last.letra.faltan.map((f) => f.palabra).join(" ")}` : "No se pudo comprobar la letra de la canción con Whisper";
+        await update(row!.id, { status: "failed", error: detail.slice(0, 500), raw: { ...((row!.raw as object | null) ?? {}), limpieza: checks } });
+        return { kind: "failed", shown: detail, detail };
+      }
       await update(row!.id, { status: "failed", error: `Música con voz bajo el doblaje: ${describeMixCheck(last)}`.slice(0, 500), raw: { ...((row!.raw as object | null) ?? {}), limpieza: checks } });
       const shown = `La música bajo el diálogo doblado sigue con voz aun con el separador fuerte (${describeMixCheck(last)}). ¿Lo monto con el audio original sin traducir?`;
       return { kind: "failed", shown, detail: "música con voz bajo el doblaje" };

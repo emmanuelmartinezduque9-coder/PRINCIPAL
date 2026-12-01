@@ -628,7 +628,7 @@ describe("la música bajo el doblaje queda sin voz (orden de Emmanuel, 30/11/202
     const { outcome, row } = await mount(video.id);
     expect(outcome).toBe("done");
     expect(dubCalls()).toHaveLength(1);
-    expect(row.notes).toContain("Mezcla del doblaje rehecha con la voz ya doblada: música del separador de música bajo la voz y comprobación de que no queda voz");
+    expect(row.notes).toContain("Mezcla del doblaje rehecha con la voz ya doblada: sustracción del habla solo en sus ventanas originales y comprobación de letra conservada");
     const rows = await dubRows();
     expect(rows.map((r) => r.status)).toEqual(["failed", "done"]);
     expect(rows[1].raw).toMatchObject({ provider: "elevenlabs-voz-guardada", mezclaVersion: MIX_VERSION });
