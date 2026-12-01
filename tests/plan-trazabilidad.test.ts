@@ -112,6 +112,12 @@ describe("Colores pedidos por toma: comprobación determinista antes de gastar (
     const { requestedColors } = await import("@/server/videos/tomas");
     expect(requestedColors(nota143)).toEqual(["verde", "rojo", "amarillo"]);
     expect(requestedColors("Uno, digamos, el primer clip con el color del producto en amarillo, luego azul y luego rojo.")).toEqual(["amarillo", "azul", "rojo"]);
+    // Lote 35, vídeo 194: la enumeración repartida en dos frases y el último color repetido.
+    const nota194 = "Quiero que en el primer clip en funcionamiento, en uno de los paisajes, la luz sea color roja. En el segundo amarillo y en la otra azul, en la última azul.";
+    expect(requestedColors(nota194)).toEqual(["rojo", "amarillo", "azul", "azul"]);
+    const { colorMismatch } = await import("@/server/videos/tomas");
+    expect(colorMismatch(nota194, [{ lightColor: "rojo" }, { lightColor: "amarillo" }, { lightColor: "azul" }])).toBeNull();
+    expect(colorMismatch(nota194, [{ lightColor: "amarillo" }, { lightColor: "azul" }, { lightColor: "azul" }])).not.toBeNull();
     expect(requestedColors(nota144)).toEqual(["azul", "amarillo"]);
     expect(requestedColors("Que se vea la luz de colores de noche")).toBeNull();
   });
