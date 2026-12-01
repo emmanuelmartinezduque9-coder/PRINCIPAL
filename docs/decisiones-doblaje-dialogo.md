@@ -279,6 +279,58 @@ Cambios en `montador/doblar.py mezclar`, siempre activos con «Traducción»:
 
 Lo medido queda en `dubs.raw.limpieza` y en las notas del montaje.
 
+## 01/12/2026: canción elegida igual a la referencia + Traducción
+
+Aprobado por Emmanuel («así está perfecto»), vídeo 189, HaarZauber 07: canción nº 13, id 12,
+«It's the Most Wonderful Time of the Year», limpia desde biblioteca, sincronizada con la referencia y con la voz
+limpia de ElevenLabs encima. Bajo la voz, la canción baja 6 dB con fundidos de 250 ms. Esta ruta no usa separadores
+locales, ni para montar la música ni para comprobar la mezcla.
+
+Implementación:
+
+- `doblar.py sincronizar-cancion` decodifica canción y referencia a mono de 8 kHz. Busca el máximo de correlación
+  cruzada normalizada mediante FFT, excluyendo las ventanas de habla clasificadas. Normaliza medias y energías
+  por cada solapamiento y exige al menos 3 s y la mitad de la referencia útil. Correlación ≥ 0,5 acepta la misma
+  grabación. Convención: segundo de canción = segundo de referencia + desfase; admite ambos signos.
+- La ganancia se estima sobre las mismas muestras sin habla. `startMs`/`dropMs` siguen construyendo el montaje
+  inicial; solo una coincidencia sustituye esa pista por la canción alineada. Sin coincidencia se conserva el flujo
+  anterior, incluido el doblaje selectivo cuando existe `dobladoSolo`.
+- El mapa `salida - plan-aplicado.json` manda: `hook` y `replica` usan `in_frame`, `out_frame`, `speed`, `start_s`
+  y `end_s`. Cada plano recupera su segundo de canción; fuera de los planos de referencia continúa desde el punto
+  alcanzado. La voz también sigue recortes y velocidades (FFmpeg `atempo` conserva su tono).
+- Con coincidencia se ponen TODAS las frases clasificadas como habla, aunque exista `dobladoSolo`; los fragmentos
+  que el montaje ha recortado no se añaden. La voz guardada se reutiliza. Si hace falta una nueva, Whisper transcribe,
+  se clasifica habla/canto y `preparar-dialogo` envía únicamente las ventanas de habla a ElevenLabs; el conector ya
+  usa `drop_background_audio=true`. No se ejecutan BandIt/MDX ni la mezcla con música separada en esta ruta.
+- `encima --sincronizada` comprueba el idioma de destino y las palabras de la voz en el MP4 con Whisper, sin recurrir
+  a un separador. La pista añadida es cero fuera de las ventanas; además compara el audio exterior con la canción
+  (correlación ≥ 0,99). Mide el pico de TODO el MP4 decodificado, que debe ser ≤ 0,891 (−1 dBFS). La canción
+  sincronizada sola también pasa esa comprobación de pico. Si falla la comprobación, no entrega el montaje.
+- Las notas guardan: «canción elegida sincronizada con la referencia (correlación X, desfase Y s)», además del
+  resultado de Whisper, correlación exterior y pico. La ruta nueva no cambia `mezclar`.
+
+Validación local sin red, 01/12/2026:
+
+- Pruebas nuevas Python: referencia sintética desplazada +3 s y −3 s (detección y ganancia), canción distinta (no
+  sincroniza ni escribe resultado), montaje con salto de plano y velocidad ×2 (tiempos, frecuencia y volumen), y
+  voz con velocidad ×2, comprobación simulada de Whisper y prohibición explícita de llamar al separador.
+- Pruebas TS nuevas: diálogo completo repartido entre `hook`/`replica`, cortes y velocidades; conservación del
+  comportamiento selectivo anterior. Configuración sin PostgreSQL: `vitest.cancion-sincronizada.config.mts`.
+- Medición opcional con `hz7/test3/song12.mp3` y `hz7/out/stems/original.wav`: excluyendo el diálogo 1,51–4,47 s,
+  correlación **0,740488**, desfase **−0,005 s**, ganancia **0,7149568115**. Con audio completo: **0,666240**,
+  **−0,005 s**. Son medidas de estos archivos decodificados; no se fuerza el desfase manual aprobado de 0 s ni se
+  sustituye la medida por el 0,79 de la prueba manual. Ambas mediciones aceptan la misma grabación.
+- No se ha ejecutado un doblaje real nuevo ni una comprobación real de Whisper del MP4 final: la prueba de mezcla
+  nueva simula Whisper y verifica audio real con FFmpeg. Las pruebas con PostgreSQL no arrancan en este entorno:
+  `listen EPERM: operation not permitted 127.0.0.1`.
+
+Resultados exactos de los comandos finales: `python -I montador/test_doblar.py`, **36 ejecutadas, 35 correctas y 1
+omitida** (`falta librosa`); `vitest run --config vitest.cancion-sincronizada.config.mts --configLoader native`,
+**1 archivo, 2 pruebas correctas**; `tsc --noEmit`, **salida 0**; ESLint de los TS modificados y de la configuración,
+**salida 0**; `git diff --check`, **sin errores**. El intento con la configuración normal de Vitest para
+`doblaje.test.ts` y `doblaje-selectivo.test.ts` se detuvo en el arranque de PostgreSQL (EPERM), antes de ejecutar casos.
+No se hizo commit.
+
 
 ## Conservar la letra tras el diálogo (01/12/2026, vídeo 189, HaarZauber 07, montaje 248)
 
