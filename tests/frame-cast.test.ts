@@ -10,7 +10,7 @@ vi.mock("@/server/products", () => ({ getProductFor: async () => ({ countries: [
 vi.mock("@/server/videos/analysis", () => ({ analysisExtras: mock.extras }));
 vi.mock("@/server/videos/videos", () => ({ latestDoneAnalysis: mock.done, withProductNotes: async (v: unknown) => v, readVideoFrame: async () => ({ data: Buffer.from("first-frame") }) }));
 vi.mock("@/server/avatars", () => ({ isChoosableAvatar: mock.choosable }));
-import { ensureAutomaticCast } from "@/server/videos/frame-cast";
+import { ensureAutomaticCast, mergeOpeningCast } from "@/server/videos/frame-cast";
 const user = { id: 1, role: "dueno" } as AuthUser;
 const video = { id: 115, productId: 1, avatarMode: "automatico", batchId: null, segmentDurationMs: 5000 } as Video;
 const people = ["madre", "hijo"].map((id) => ({ id, gender: "mujer" as const, approxAge: 35, notes: id, opening: true, appearances: [{ startS: 0, endS: 5 }] }));
@@ -70,4 +70,28 @@ it("la ropa y el papel de la nota no se exigen al avatar: van a wardrobe (vídeo
   mock.call.mockResolvedValueOnce({ data: { people } }).mockResolvedValueOnce({ data: { complete: true, people: [{ personId: "madre", requirements: [], wardrobe: ["uniforme de policía alemana"] }, { personId: "hijo", requirements: [], wardrobe: [] }] } });
   await ensureAutomaticCast(user, { ...video, note: "dos policías alemanes" } as Video);
   expect(mock.extras.mock.calls[0][0].people[0]).toMatchObject({ hardRequirements: [], wardrobe: ["uniforme de policía alemana"] });
+});
+
+it("vídeo 191 (lote 32): la tarjeta cambia los niños por mujeres de 35-45; el inventario de 10 niños no pide avatares de niños", async () => {
+  const women = ([["p1", 40], ["p2", 37], ["p3", 43]] as const).map(([id, approxAge]) => ({ id, gender: "mujer" as const, approxAge, notes: `${id} adulta`, opening: true, hardRequirements: [], wardrobe: [], appearances: [{ startS: 0, endS: 4 }] }));
+  const kids = Array.from({ length: 10 }, (_, i) => ({ id: `p${i + 1}`, gender: [2, 3, 5].includes(i) ? "hombre" as const : "mujer" as const, approxAge: 6, notes: `niño ${i + 1}` }));
+  mock.done.mockResolvedValue({ id: 314, staleReason: null, autoAvatarId: 8, result: { people: women, autoAvatars: [{ personId: "p1", avatarId: 8 }, { personId: "p2", avatarId: 35 }, { personId: "p3", avatarId: 59 }] } });
+  mock.call.mockResolvedValueOnce({ data: { people: kids } }).mockResolvedValueOnce({ data: { complete: true, people: kids.map((k) => ({ personId: k.id, requirements: [], wardrobe: [] })) } });
+  mock.extras.mockImplementation(async (result: { people: Array<{ id: string }> }) => ({ autoAvatarId: 8, extras: { autoAvatars: result.people.map((p, i) => ({ personId: p.id, avatarId: 100 + i })) } }));
+  await ensureAutomaticCast(user, { ...video, id: 191, note: "replica el primer clip de este video y cambia los niños por mujerres adultas de 35-45 años" } as Video);
+  expect(mock.call.mock.calls[0][0].stepKey).toBe("opening-cast-v3:314");
+  const cast = mock.extras.mock.calls[0][0].people as Array<{ id: string; gender: string; approxAge: number }>;
+  expect(cast).toHaveLength(10);
+  expect(cast.every((p) => p.gender === "mujer" && p.approxAge >= 35 && p.approxAge <= 45)).toBe(true);
+  expect(cast.slice(0, 3).map((p) => p.approxAge)).toEqual([40, 37, 43]);
+  expect(mock.set).toHaveBeenCalled();
+});
+
+it("sin cambio de la tarjeta, las caras omitidas conservan la edad y el sexo que se ven", () => {
+  const known = [{ id: "madre", gender: "mujer" as const, approxAge: 35, notes: "madre", opening: true, appearances: [{ startS: 0, endS: 5 }] }];
+  const cast = mergeOpeningCast(known, [{ id: "madre", gender: "mujer", approxAge: 34, notes: "madre al centro" }, { id: "hijo", gender: "hombre", approxAge: 7, notes: "niño a la derecha" }], 5);
+  expect(cast).toEqual([
+    { ...known[0], notes: "madre al centro", opening: true },
+    { id: "hijo", gender: "hombre", approxAge: 7, notes: "niño a la derecha", opening: true, appearances: [{ startS: 0, endS: 5 }] },
+  ]);
 });
