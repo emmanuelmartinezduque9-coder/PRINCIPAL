@@ -250,7 +250,7 @@ export async function agentHeartbeat(
 ): Promise<{ claudeReady: boolean }> {
   const claude = clip(info.claude, MAX_INFO) || null;
   const codex = clip(info.codex, MAX_INFO) || null;
-  const [before] = await getDb().select({ info: agents.info }).from(agents).where(eq(agents.id, agentId));
+  const [before] = await getDb().select({ info: agents.info, lastSeenAt: agents.lastSeenAt }).from(agents).where(eq(agents.id, agentId));
   await getDb()
     .update(agents)
     .set({ lastSeenAt: now, info: { version: clip(info.version, MAX_INFO), ytDlp: clip(info.ytDlp, MAX_INFO) || null, claude, codex, claudeMotivo: claude ? null : clip(info.claudeMotivo, 300) || null } })
@@ -258,7 +258,10 @@ export async function agentHeartbeat(
   // Claude Code acaba de tener sesión en el Mac (primera vez, o tras volver a conectarlo): los
   // trabajos en pausa (sin saldo en la API, «Solo Mac»…) se reanudan ya y van al Mac, sin esperar a
   // la pasada de cada hora.
-  const claudeReady = (claude !== null || codex !== null) && !before?.info?.claude && !before?.info?.codex;
+  // También al volver tras un corte (más de 90 s sin señales): mientras, las llamadas fueron a la API y, sin saldo allí,
+  // quedaron en pausa (lote 37, vídeo 17, 01/12/2026: corte de red de 30 s y desglose parado una hora).
+  const backAfterGap = !!before?.lastSeenAt && now.getTime() - before.lastSeenAt.getTime() > 90_000;
+  const claudeReady = (claude !== null || codex !== null) && ((!before?.info?.claude && !before?.info?.codex) || backAfterGap);
   if (claudeReady) {
     try {
       const { resumePausedJobs } = await import("@/jobs/boss");

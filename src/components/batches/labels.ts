@@ -299,7 +299,8 @@ export function pendingAction(row: BatchRowJson): string | null {
   if (row.skipped) return "Volver a incluir";
   if (row.redoPending) return "Ver avance";
   if (row.frame.current?.rejectReason || row.clip.current?.rejectReason) return "Escribir corrección";
-  if (row.needsAdaptation || row.analysis?.status === "paused") return "Responder";
+  // Un desglose en pausa por saldo no tiene nada que contestar: se reanuda solo (lote 37, vídeo 17, 01/12/2026).
+  if (row.needsAdaptation) return "Responder";
   if (ready.review(row)) return "Revisar imagen";
   if (row.edit.status === "fallido") return "Responder";
   return "Ver avance";
