@@ -46,11 +46,24 @@ if [ -t 0 ]; then
   echo "Al terminar, copia la ficha que aparece (empieza por «sk-ant-oat»)."
   echo
   mkdir -p "$HOME/.principal-tools/claude-config"
-  CLAUDE_CONFIG_DIR="$HOME/.principal-tools/claude-config" env -u ANTHROPIC_API_KEY "$CLAUDE" setup-token || true
+  # La ficha se recoge sola de lo que escribe «setup-token» (01/12/2026: al pegarla en la terminal llegaba partida en dos
+  # líneas y no valía). El registro temporal se borra en cuanto se lee.
+  REGISTRO="$(mktemp)"
+  CLAUDE_CONFIG_DIR="$HOME/.principal-tools/claude-config" script -q "$REGISTRO" env -u ANTHROPIC_API_KEY "$CLAUDE" setup-token || true
+  AUTO="$(perl -pe 's/\e\[[0-9;?]*[A-Za-z]//g; s/\e\][^\a]*\a//g' "$REGISTRO" | LC_ALL=C tr -d '\r\n' | LC_ALL=C grep -o 'sk-ant-oat[0-9A-Za-z_-]*' | tail -1 | sed -E 's/(Store|You|Use).*$//' || true)"
+  rm -f "$REGISTRO"
   echo
+  if [ -n "$AUTO" ] && FICHA="$(limpiar "$AUTO")"; then
+    echo "Ficha recogida sola (no hace falta pegar nada)."
+  fi
+  unset AUTO
   for intento in 1 2 3 4 5; do
+    [ -n "$FICHA" ] && break
     PEGADO=""
     read -r -s -p "Pega aquí la ficha de Claude (una sola vez) y pulsa Intro: " PEGADO || true
+    # La ficha sale partida en dos líneas en la terminal: al pegarla llega con un salto de línea en medio. Se juntan las
+    # líneas que lleguen pegadas justo después (01/12/2026: la segunda mitad caía en la terminal y la ficha no valía).
+    while IFS= read -r -s -t 1 MAS; do PEGADO="$PEGADO$MAS"; done
     echo
     if FICHA="$(limpiar "$PEGADO")"; then break; fi
     FICHA=""
