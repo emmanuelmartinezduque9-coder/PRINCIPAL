@@ -718,3 +718,22 @@ export function nextWait(outcome, previous = 0) {
   if (outcome === "blocked") return TOOLS_RETRY_MS;
   return POLL_MS;
 }
+
+/** Avisos nativos sin red ni dependencias. Un reloj por motor, como mucho cada dos horas. */
+export function sessionNotifier(spawn, now = Date.now) {
+  const last = new Map();
+  return (engine, state) => {
+    const missing = !state.bin && (state.auth || /no tiene sesión|rechaza.*sesión|rechazado la sesión/.test(state.reason ?? ""));
+    if (!missing) return;
+    const time = now();
+    if (last.has(engine) && time - last.get(engine) < 2 * 60 * 60_000) return;
+    last.set(engine, time);
+    const message = engine === "claude"
+      ? "Tu Mac perdió la sesión de Claude: los lotes van por la API (se paga). Abre Terminal y lanza: bash agente-mac/conectar-claude.sh"
+      : "Codex sin sesión de ChatGPT: ejecuta codex login";
+    try {
+      const child = spawn("/usr/bin/osascript", ["-e", `display notification ${JSON.stringify(message)} with title "PRINCIPAL"`], { stdio: "ignore" });
+      child.on("error", () => {}); // Un aviso fallido nunca detiene el lote.
+    } catch { /* El agente sigue aunque macOS no pueda mostrar el aviso. */ }
+  };
+}

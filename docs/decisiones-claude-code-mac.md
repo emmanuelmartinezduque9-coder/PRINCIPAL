@@ -290,3 +290,52 @@ Sin `--desde`, incluye todo; sin `--salida`, escribe `informe-comparacion.md` en
 Agrupa por paso y muestra cada llamada, las dos salidas lado a lado (principio y final si son
 largas), los milisegundos, si Codex pasó Zod y una columna **veredicto** vacía para rellenarla a mano.
 Las comparaciones pendientes y las salidas sin validar se distinguen de un fallo de esquema.
+
+## Aviso inmediato de sesión perdida (orden «Sí, avísame», 01/12/2026)
+
+Del 24/11 al 01/12 hubo 294 llamadas por API (8,94 $) con
+`detail.macFallback = "apagado"`. El dueño quiere enterarse; los lotes siguen por API.
+No se cambia el modo del Mac, no se pausa nada ni se pide confirmar.
+
+- `agente-mac/lib.mjs`: `sessionNotifier` lanza directamente `/usr/bin/osascript -e`
+  con `display notification … with title "PRINCIPAL"`. Texto de Claude:
+  «Tu Mac perdió la sesión de Claude: los lotes van por la API (se paga). Abre Terminal y lanza: bash agente-mac/conectar-claude.sh».
+  Codex: «Codex sin sesión de ChatGPT: ejecuta codex login».
+  `agente.mjs` lo llama al comprobar las sesiones (incluido el arranque) y al recibir
+  un rechazo real de autenticación de Claude. Cada motor tiene su propio reloj en memoria:
+  como mucho una notificación cada dos horas durante esa ejecución, también si recupera
+  y vuelve a perder sesión dentro de esas dos horas. Se comprueba de nuevo cada cinco minutos.
+  No avisa por binario ausente o un fallo genérico. Un error de osascript no detiene el agente.
+  No añade archivos al instalador: el código está en el `lib.mjs` que ya instala.
+- `src/server/spend.ts`: consulta exclusivamente las llamadas liquidadas a Claude del
+  dueño en las dos últimas horas, con `detail.macFallback` no nulo; cuenta, suma el coste
+  real en microdólares y toma la primera hora. Excluye lo anterior a la última llamada
+  liquidada con `via: mac`, y excluye llamadas futuras y de otras personas.
+- `src/server/claude-mac.ts`: combina esa consulta con el último latido de una ficha
+  vigente del dueño. Un latido reciente (90 s) con Claude listo oculta el aviso.
+  Sin sesión y con latido reciente también avisa con cero llamadas; un latido anterior
+  a la última llamada por Mac no vuelve a activar por sí solo el aviso.
+- `GET /api/mac/aviso` exige sesión de dueño. La cabecera común (`AppShell`) muestra
+  la franja en todas las pantallas, incluido Lotes; consulta cada 15 s mientras la
+  pestaña está activa. Usa la hora local del navegador, coste en dólares con dos decimales
+  y el comando copiable. Desaparece al detectar la recuperación o caducar los fallbacks.
+  Las tablas siguen en sus módulos: gasto en `spend.ts`, agentes en `claude-mac.ts`.
+
+Validación en este entorno:
+
+- `npx tsc --noEmit`: correcto.
+- Se añadieron dos pruebas sin red de notificaciones: arranque, dos motores, límite
+  de dos horas, recuperación y nueva pérdida, errores de osascript y fallos sin relación
+  con la sesión.
+- Se añadieron dos pruebas PostgreSQL en `tests/claude-mac.test.ts`: ventana temporal,
+  dueño, JSON nulo, coste y recuperación por llamada Mac; aviso por latido y recuperación.
+  La ejecución con la configuración habitual quedó bloqueada en el arranque de PostgreSQL:
+  `listen EPERM: operation not permitted 127.0.0.1`; esos casos no pudieron ejecutarse.
+- Con configuración temporal sin globalSetup, notificaciones, agente, Claude, Codex
+  y límites: 111 pruebas aprobadas y una fallida, de 112. El fallo fue la prueba existente
+  de Codex «corta Codex al tope y usa Claude» (`TestTimeoutError`, límite 20000 ms).
+  La configuración temporal se elimina; no se cambia la configuración del proyecto.
+- Repetición aislada sin Codex: `tests/agente-mac-avisos.test.ts`,
+  `tests/agente-mac.test.ts`, `tests/agente-mac-claude.test.ts` y
+  `tests/boundaries.test.ts`: 4 archivos y 100 pruebas aprobadas. TypeScript volvió
+  a terminar correctamente; `git diff --check` también.

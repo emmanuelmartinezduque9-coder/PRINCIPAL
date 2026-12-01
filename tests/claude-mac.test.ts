@@ -394,3 +394,38 @@ describe("motor por paso y comparación", () => {
     expect(await getDb().select().from(schema.agentTasks)).toHaveLength(2);
   });
 });
+
+describe("aviso de sesión y gasto reciente del dueño", () => {
+  async function entry(at: Date, detail: object, userId = dueno.id, costMicros = 120_000) {
+    await getDb().insert(schema.spendEntries).values({ userId, provider: "claude", model: "claude-opus-5-5",
+      stepKey: "aviso:test", status: "settled", reservedMicros: 0, costMicros, createdAt: at, detail });
+  }
+
+  it("muestra fallbacks recientes propios, suma coste y desaparece tras una llamada por Mac", async () => {
+    const { macSessionWarning } = await import("@/server/claude-mac");
+    const now = new Date("2026-12-01T12:00:00Z");
+    await getDb().update(schema.agents).set({ lastSeenAt: null }).where(eq(schema.agents.id, agentId));
+    await entry(new Date("2026-12-01T09:00:00Z"), { macFallback: "apagado" });
+    await entry(new Date("2026-12-01T11:00:00Z"), { macFallback: "apagado" });
+    await entry(new Date("2026-12-01T11:30:00Z"), { macFallback: "auth" });
+    await entry(new Date("2026-12-01T11:40:00Z"), { macFallback: "apagado" }, ana.id);
+    await entry(new Date("2026-12-01T11:45:00Z"), { macFallback: null });
+    expect(await macSessionWarning(dueno, now)).toEqual({ calls: 2, costMicros: 240_000, since: "2026-12-01T11:00:00.000Z" });
+    expect(await macSessionWarning(ana, now)).toBeNull();
+    await entry(new Date("2026-12-01T11:50:00Z"), { via: "mac" }, dueno.id, 0);
+    expect(await macSessionWarning(dueno, now)).toBeNull();
+    await entry(new Date("2026-12-01T11:55:00Z"), { macFallback: "apagado" });
+    expect((await macSessionWarning(dueno, now))?.calls).toBe(1);
+    expect(await macSessionWarning(dueno, new Date("2026-12-01T15:00:00Z"))).toBeNull();
+  });
+
+  it("avisa solo con latido reciente sin Claude y se limpia al recuperar sesión", async () => {
+    const { macSessionWarning } = await import("@/server/claude-mac");
+    const now = new Date();
+    await agentHeartbeat(agentId, { version: "1.8.0", ytDlp: null, claude: null }, now);
+    expect(await macSessionWarning(dueno, now)).toEqual({ calls: 0, costMicros: 0, since: now.toISOString() });
+    await entry(new Date(now.getTime() - 30_000), { macFallback: "apagado" });
+    await agentHeartbeat(agentId, { version: "1.8.0", ytDlp: null, claude: "2.1" }, now);
+    expect(await macSessionWarning(dueno, now)).toBeNull();
+  });
+});

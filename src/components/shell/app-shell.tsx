@@ -8,6 +8,7 @@ import { useEffect, useRef } from "react";
 import type { AuthUser } from "@/server/auth";
 import { api } from "@/lib/api";
 import { cn, initials } from "@/lib/utils";
+import { MacSessionWarning } from "./mac-session-warning";
 import { Brand } from "./brand";
 import { ThemeToggle } from "./theme-toggle";
 import { useNewBatchDraft } from "@/components/batches/draft-provider";
@@ -270,7 +271,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         </header>
 
         <main className="flex flex-1 flex-col px-4 pt-6 pb-28 md:px-10 md:pt-8 md:pb-10">
-          <div className="mx-auto flex w-full max-w-[1240px] flex-1 flex-col">{children}</div>
+          <div className="mx-auto flex w-full max-w-[1240px] flex-1 flex-col"><MacSessionWarning owner={data?.user?.role === "dueno"} />{children}</div>
         </main>
       </div>
 
