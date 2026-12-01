@@ -771,7 +771,93 @@ def mezclar(carpeta, doblaje, salida, ventanas=None, fuerte=False, silenciar=Non
                 pico_en_ventanas=ultimo['pico'], fuerte=ultimo['nivel'] == 'fuerte', limpia=ultimo['limpia'], limpieza=intentos)
 
 
-BAJADA_CANCION_DB = 6.0   # la canción baja esto bajo la voz que se pone encima (y vuelve en 0,3 s)
+def preparar_dialogo(fuente, carpeta, ventanas):
+    """Ventanas de habla para ElevenLabs (drop_background_audio=true), sin separación local."""
+    carpeta = Path(carpeta)
+    carpeta.mkdir(parents=True, exist_ok=True)
+    x = leer(fuente)
+    mask = np.zeros(len(x), np.float32)
+    for a, b in ventanas:
+        mask[max(0, round(a * RATE)):min(len(x), round(b * RATE))] = 1
+    audio = carpeta / 'dialogue-input.wav'
+    escribir_wav(audio, x * mask[:, None])
+    ffmpeg('-f', 'lavfi', '-i', NEGRO, '-i', audio, '-c:v', 'libx264', '-preset', 'ultrafast',
+           '-c:a', 'aac', '-shortest', carpeta / 'dialogue-only.mp4')
+    return dict(ok=True)
+
+
+def correlacion_cancion(cancion, referencia, excluir=(), rate=8000):
+    """Desfase: segundo de canción = segundo de referencia + desfase. Sin modelos ni red.
+
+    NCC con máscara de habla y energía de cada solapamiento; exige al menos 3 s
+    y la mitad de la referencia útil para no aceptar coincidencias en los bordes.
+    """
+    def mono(path):
+        return np.frombuffer(ffmpeg('-i', path, '-ac', 1, '-ar', rate, '-f', 'f32le', '-'), '<f4').astype(np.float64)
+    song, ref = mono(cancion), mono(referencia)
+    mask = np.ones(len(ref))
+    for a, b in excluir:
+        mask[max(0, int(a * rate)):min(len(ref), int(b * rate))] = 0
+    if mask.sum() < 3 * rate or len(song) < 3 * rate:
+        return dict(ok=True, coincide=False, correlacion=0, desfase=0)
+    # Correlación lineal FFT (también admite desfases negativos).
+    size = 1 << (len(song) + len(ref) - 2).bit_length()
+    def corr(a, b):
+        return np.fft.irfft(np.fft.rfft(a, size) * np.fft.rfft(b[::-1], size), size)[:len(a) + len(b) - 1]
+    ones = np.ones(len(song))
+    count = corr(ones, mask)
+    sy, sy2 = corr(song, mask), corr(song * song, mask)
+    sx, sx2 = corr(ones, ref * mask), corr(ones, ref * ref * mask)
+    cross = corr(song, ref * mask)
+    safe = np.maximum(count, 1)
+    denom = np.sqrt(np.maximum(0, sy2 - sy * sy / safe) * np.maximum(0, sx2 - sx * sx / safe))
+    score = np.divide(cross - sx * sy / safe, denom, out=np.zeros_like(cross), where=denom > 1e-10)
+    score[count < max(3 * rate, mask.sum() * .5)] = 0
+    best = int(np.argmax(score))
+    offset = (best - len(ref) + 1) / rate
+    gain = max(0, cross[best] / max(sy2[best], 1e-12))
+    return dict(ok=True, coincide=bool(score[best] >= .5), correlacion=round(float(score[best]), 6),
+                desfase=offset, ganancia=float(gain))
+
+
+def sincronizar_cancion(video, cancion, referencia, plan, salida, excluir=()):
+    result = correlacion_cancion(cancion, referencia, excluir)
+    if not result['coincide']:
+        return result
+    applied = json.loads(Path(plan).read_text())
+    fps = applied.get('frames', 0) / applied.get('duration_s', 1) or 30
+    planos = applied.get('planos', [])
+    if not planos or not any(p['role'] in ('hook', 'replica') for p in planos):
+        raise Fallo('Falta el mapa de planos de la referencia para sincronizar la canción')
+    song = leer(cancion)
+    n = round(duracion(video) * RATE)
+    audio = np.zeros((n, 2), np.float32)
+    # Fuera de la referencia continúa la canción; cada plano replicado impone su tiempo exacto.
+    cursor = result['desfase']
+    for p in planos:
+        start, end = max(0, round(p['start_s'] * RATE)), min(n, round(p['end_s'] * RATE))
+        speed = float(p.get('speed') or 1)
+        if p['role'] in ('hook', 'replica'):
+            cursor = p['in_frame'] / fps + result['desfase']
+        else:
+            speed = 1
+        indexes = (cursor + np.arange(max(0, end - start)) / RATE * speed) * RATE
+        for ch in range(2):
+            audio[start:end, ch] = np.interp(indexes, np.arange(len(song)), song[:, ch], left=0, right=0)
+        cursor += (end - start) / RATE * speed
+    audio *= result['ganancia']
+    audio = limitar(audio, np.ones(n, np.float32))
+    tmp = Path(str(salida) + '.wav')
+    escribir_wav(tmp, audio)
+    ffmpeg('-i', video, '-i', tmp, '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '256k', '-shortest', salida)
+    tmp.unlink(missing_ok=True)
+    pico = float(np.abs(leer(salida)).max())
+    if pico > PICO_MAX:
+        raise Fallo(f'La canción sincronizada supera −1 dBFS (pico {pico:.6f})')
+    return dict(**result, salida=str(salida), pico=pico)
+
+
+BAJADA_CANCION_DB = 6.0   # bajo el diálogo (250 ms en la canción sincronizada)
 MIN_PALABRAS_OIDAS = 2
 # La voz doblada nunca se corta (vídeo 166, montaje 242: «3, 2, 1. Mal sie…»): cada tramo se alarga mientras siga
 # sonando la voz, con huecos de como mucho HUECO_VOZ_S y hasta MAX_ALARGAR_S por lado, aunque pise el plano siguiente.
@@ -814,7 +900,7 @@ def unir(tramos):
     return out
 
 
-def encima(video, voz, salida, tramos, destino):
+def encima(video, voz, salida, tramos, destino, sincronizada=False):
     """La voz doblada (`voz`, en el tiempo de la referencia) puesta SOBRE el audio del vídeo montado (la canción elegida) solo
     en `tramos` [(desde, hasta, en)]: la voz de [desde, hasta] suena a partir del segundo `en` del vídeo (vídeo 166: con la
     canción «navideña2», solo la cuenta atrás en alemán; ninguna otra voz). Cada tramo se alarga hasta donde de verdad
@@ -836,20 +922,37 @@ def encima(video, voz, salida, tramos, destino):
     w = whisper()
     # Cada tramo, hasta donde de verdad suena la voz doblada (nunca a mitad de palabra o de frase), y unidos si se pisan.
     alargados = []
-    for desde, hasta, en in tramos:
-        a2, b2 = ampliar(v, desde, hasta, hueco=HUECO_VOZ_S, maximo=MAX_ALARGAR_S)
-        a2, b2 = min(a2, desde), max(b2, hasta)
-        alargados.append((a2, b2, en - (desde - a2)))
-    for desde, hasta, en in unir(alargados):
-        a = max(0, int((desde - ANTES_S) * RATE))
-        b = min(len(v), int((hasta + DESPUES_S) * RATE))
-        t = int((en - (desde - a / RATE)) * RATE)
+    for tramo in tramos:
+        desde, hasta, en = tramo[:3]
+        if sincronizada:
+            alargados.append((desde, hasta, en, tramo[3] if len(tramo) > 3 else 1))
+        else:
+            a2, b2 = ampliar(v, desde, hasta, hueco=HUECO_VOZ_S, maximo=MAX_ALARGAR_S)
+            a2, b2 = min(a2, desde), max(b2, hasta)
+            alargados.append((a2, b2, en - (desde - a2)))
+    for tramo in (alargados if sincronizada else unir(alargados)):
+        desde, hasta, en = tramo[:3]
+        speed = tramo[3] if len(tramo) > 3 else 1
+        a = max(0, int((desde - (0 if sincronizada else ANTES_S)) * RATE))
+        b = min(len(v), int((hasta + (0 if sincronizada else DESPUES_S)) * RATE))
+        t = int((en - (desde - a / RATE) / speed) * RATE)
         if b <= a or t >= n:
             colocados.append(dict(desde=desde, hasta=hasta, en=en, colocado=False))
             continue
         # El texto ENTERO de esa voz (Whisper sobre la voz sola): lo que después tiene que oírse en el vídeo montado.
         esperado = ' '.join(fr['texto'] for fr in frases(w, v[a:b], vad=False)).strip() if w is not None else ''
         trozo = v[a:b].copy()
+        if speed != 1 and len(trozo):
+            # atempo conserva el tono del doblaje al seguir la velocidad del plano.
+            factors, remaining = [], speed
+            while remaining > 2:
+                factors.append(2); remaining /= 2
+            while remaining < .5:
+                factors.append(.5); remaining /= .5
+            factors.append(remaining)
+            raw = ffmpeg('-f', 'f32le', '-ar', RATE, '-ac', 2, '-i', 'pipe:0',
+                         '-af', ','.join(f'atempo={x}' for x in factors), '-f', 'f32le', '-', entrada=trozo.astype('<f4').tobytes())
+            trozo = np.frombuffer(raw, '<f4').reshape(-1, 2).copy()[:round((hasta - desde) * RATE / speed)]
         if t < 0:
             trozo, t = trozo[-t:], 0
         trozo = trozo[:n - t]
@@ -863,8 +966,8 @@ def encima(video, voz, salida, tramos, destino):
                               oir=(round(t / RATE, 2), round((t + len(trozo)) / RATE, 2))))
     if not zona.any():
         raise Fallo('Ningún tramo de voz cae dentro del vídeo montado')
-    # La canción baja bajo la voz con rampas de 0,3 s (sin cortes).
-    rampa = int(0.3 * RATE)
+    # La ruta sincronizada aprobada usa rampas de 250 ms; la selectiva conserva 300 ms.
+    rampa = int((0.25 if sincronizada else 0.3) * RATE)
     # Media móvil con suma acumulada (una convolución de 0,6 s sobre todo el audio tardaba minutos).
     acumulada = np.concatenate([[0.0], np.cumsum(np.pad(zona.astype('float64'), (rampa, rampa)))])
     suave = ((acumulada[2 * rampa + 1:] - acumulada[:-(2 * rampa + 1)]) / (2 * rampa + 1))[:n].astype(np.float32)
@@ -882,7 +985,7 @@ def encima(video, voz, salida, tramos, destino):
     k = min(len(final), n)
     fuera = ~tocado[:k]
     igual = float(np.corrcoef(final[:k][fuera].ravel(), x[:k][fuera].ravel())[0, 1]) if fuera.sum() > RATE // 10 else 1.0
-    pico = round(float(np.abs(final[:k][tocado[:k]]).max()), 3)
+    pico = float(np.abs(final[:k]).max())
     oido = []
     for c in colocados:
         if not c.get('colocado'):
@@ -890,7 +993,7 @@ def encima(video, voz, salida, tramos, destino):
         a, b = int(max(0, c['oir'][0] - 0.2) * RATE), int(min(k / RATE, c['oir'][1] + 0.3) * RATE)
         trozo = final[a:b]
         frs = frases(w, trozo, vad=False) if w is not None else []
-        if w is not None and not any(fr.get('idioma') == destino for fr in frs):
+        if not sincronizada and w is not None and not any(fr.get('idioma') == destino for fr in frs):
             # Con la canción debajo Whisper puede dudar: también sobre las voces separadas del tramo.
             frs = frases(w, voces_mdx(trozo)[0], vad=False) or frs
         texto = ' '.join(fr['texto'] for fr in frs).strip()
@@ -899,7 +1002,7 @@ def encima(video, voz, salida, tramos, destino):
         parte, ultima = cobertura(c.get('esperado', ''), texto, destino)
         entera = bool(c.get('esperado')) and parte >= MIN_COBERTURA and ultima
         c.update(oido=texto[:200], idiomas=idiomas, cobertura=parte, ultima_palabra=ultima,
-                 se_oye=bool(w is not None and destino in idiomas and palabras >= MIN_PALABRAS_OIDAS and entera))
+                 se_oye=bool(w is not None and destino in idiomas and palabras >= (1 if sincronizada else MIN_PALABRAS_OIDAS) and entera))
         oido.append(c)
     problemas = []
     if w is None:
@@ -972,12 +1075,21 @@ def main(argv=None):
     m.add_argument('--ventanas', nargs='*', help='desde:hasta del diálogo: la voz doblada solo suena ahí')
     m.add_argument('--fuerte', action='store_true', help='empezar ya con el separador fuerte (otra pasada y hueco entero)')
     m.add_argument('--silenciar', nargs='*', help='desde:hasta de frases que no se doblan ni se oyen (instrumental)')
+    direct = cmds.add_parser('preparar-dialogo')
+    direct.add_argument('fuente', type=Path)
+    direct.add_argument('carpeta', type=Path)
+    direct.add_argument('--ventanas', nargs='+', required=True)
+    sync = cmds.add_parser('sincronizar-cancion')
+    for name in ('video', 'cancion', 'referencia', 'plan', 'salida'):
+        sync.add_argument(name, type=Path)
+    sync.add_argument('--excluir', nargs='*', default=[])
     en = cmds.add_parser('encima')
     en.add_argument('video', type=Path)
     en.add_argument('voz', type=Path)
     en.add_argument('salida', type=Path)
     en.add_argument('--tramos', nargs='+', required=True, help='desde:hasta:en — la voz de [desde, hasta] (s de la voz) suena en el segundo «en» del vídeo')
     en.add_argument('--destino', required=True, help='idioma que tiene que oírse (ISO 639-1)')
+    en.add_argument('--sincronizada', action='store_true')
     a = p.parse_args(argv)
     try:
         if a.orden == 'transcribir':
@@ -1006,8 +1118,12 @@ def main(argv=None):
                 d, h = tramo.split(':')
                 clips.append((Path(ruta), float(d), float(h)))
             r = colocar(a.base, a.salida, clips, a.segundos)
+        elif a.orden == 'preparar-dialogo':
+            r = preparar_dialogo(a.fuente, a.carpeta, [tuple(map(float, x.split(':'))) for x in a.ventanas])
+        elif a.orden == 'sincronizar-cancion':
+            r = sincronizar_cancion(a.video, a.cancion, a.referencia, a.plan, a.salida, [tuple(map(float, x.split(':'))) for x in a.excluir])
         elif a.orden == 'encima':
-            r = encima(a.video, a.voz, a.salida, [tuple(float(v) for v in x.split(':')) for x in a.tramos], a.destino)
+            r = encima(a.video, a.voz, a.salida, [tuple(float(v) for v in x.split(':')) for x in a.tramos], a.destino, a.sincronizada)
         elif a.orden == 'verificar':
             r = verificar(a.video, a.carpeta, a.destino, a.origen)
         else:

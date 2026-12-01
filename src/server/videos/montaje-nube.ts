@@ -898,6 +898,34 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     }
 
     const output = path.join(work, "salida.mp4");
+    // Canción coincidente: sustituir la base antes de añadir los sonidos y voces de otras tomas.
+    let only = override?.dobladoSolo?.frases ?? [];
+    let syncedSong = false;
+    if (song && spec.dubDialogue) {
+      const syncRef = path.join(dir, "referencia-sync.m4a");
+      const saved = await readReferenceAudio(spec.videoId);
+      let available = false;
+      if (saved) { await fs.writeFile(syncRef, saved.data); available = true; }
+      else if (referenceFile) available = await extractAudio(referenceFile, syncRef);
+      if (available) {
+        const phrases = await referencePhrasesFor(spec.videoId, syncRef, dir, doblar, { userId: run.requestedBy, gateway: deps.gateway, learned });
+        const aligned = path.join(dir, "salida-cancion-sincronizada.mp4");
+        const sync = await doblar(["sincronizar-cancion", output, song.path, syncRef,
+          path.join(work, "revision", "salida - plan-aplicado.json"), aligned,
+          "--excluir", ...phrases.filter((f) => f.tipo === "habla").map((f) => `${f.desde}:${f.hasta}`)]) as unknown as
+          { ok: boolean; coincide?: boolean; correlacion?: number; desfase?: number; error?: string };
+        if (!sync.ok) {
+          await finishFailed(run, montajeFailure(sync.error ?? "no se pudo comprobar la canción elegida"), "sincronización de canción", nowOf(deps), notes);
+          return "failed";
+        }
+        if (sync.coincide) {
+          await fs.rename(aligned, output);
+          syncedSong = true;
+          notes.push(`canción elegida sincronizada con la referencia (correlación ${sync.correlacion}, desfase ${sync.desfase} s)`);
+        }
+      }
+    }
+
     // 3a. El sonido de los clips de Seedance en sus tramos (orden de Emmanuel, 30/11/2026: «necesitan el puto audio»):
     // sin canción lo sustituye; con canción va debajo (`audio-propio.ts`). Después se comprueba que esos tramos suenan.
     let ownAudio: OwnAudioResult | null = null;
@@ -1036,11 +1064,9 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       if (track && !(await mixVoices(output, track, dir))) notes.push("Tomas generadas: no se pudieron mezclar las voces sobre la canción");
     }
 
-    // 3d. Con canción elegida y «doblar solo estas frases» (vídeo 166): la voz doblada de esas frases encima de la canción,
-    // en su sitio del gancho; ninguna otra voz. Se comprueba en el MP4 que se oye en su tramo y que el resto es la canción
-    // igual; si no, no se da por hecho.
-    const only = override?.dobladoSolo?.frases ?? [];
-    if (song && spec.dubDialogue && only.length) {
+    // 3d. Canción coincidente: todo el diálogo; otras canciones: las frases selectivas de siempre.
+    // La comprobación de la voz se hace en el MP4 final, con la canción debajo.
+    if (song && spec.dubDialogue && (only.length || syncedSong)) {
       if (!store) notes.push("Sin almacén de archivos: la voz doblada no se pone");
       else {
         const refAudio = path.join(dir, "referencia-para-voz.m4a");
@@ -1064,7 +1090,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           videoId: spec.videoId, requestedAt: run.createdAt, audio: refAudio, language: spec.product.language, forced: spec.dubForced === true,
           referenceVideo: referenceFile, dir, store, notes, elevenlabs: deps.elevenlabs, fetch: deps.fetch, now: deps.now,
           pollSeconds: deps.dubPollSeconds, gateway: deps.gateway, learned, doblar,
-          voiceDirections: override?.voz ?? [], strongSeparation: override?.separacionFuerte ?? null, onlyPhrases: only,
+          voiceDirections: override?.voz ?? [], strongSeparation: override?.separacionFuerte ?? null, onlyPhrases: syncedSong ? null : only, voiceOnly: syncedSong,
         });
         if (dub.kind === "defer") {
           await defer(run, dub.delayMs, nowOf(deps));
@@ -1074,36 +1100,47 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           await finishFailed(run, dub.shown, dub.detail, nowOf(deps), notes);
           return "failed";
         }
-        if (dub.kind === "skip" || !dub.voice) {
+        if ((dub.kind === "skip" && !syncedSong) || (dub.kind === "ready" && !dub.voice)) {
           await finishFailed(run, montajeFailure("no hay voz doblada de las frases pedidas (la referencia no tiene diálogo que doblar ahí)"), "sin voz doblada", nowOf(deps), notes);
           return "failed";
         }
-        let applied: AppliedPlan = {};
-        try {
-          applied = JSON.parse(await fs.readFile(path.join(work, "revision", "salida - plan-aplicado.json"), "utf8")) as AppliedPlan;
-        } catch {
-          applied = {};
+        if (dub.kind === "ready" && dub.voice) {
+          let applied: AppliedPlan = {};
+          try {
+            applied = JSON.parse(await fs.readFile(path.join(work, "revision", "salida - plan-aplicado.json"), "utf8")) as AppliedPlan;
+          } catch {
+            applied = {};
+          }
+          if (syncedSong) {
+            const phrases = await referencePhrasesFor(spec.videoId, referenceFile, dir, doblar, { userId: run.requestedBy, gateway: deps.gateway, learned });
+            only = phrases.filter((f) => f.tipo === "habla").map((f) => ({ desde_s: f.desde, hasta_s: f.hasta, texto: f.texto }));
+            if (!only.length) {
+              // Nunca un vídeo traducido sin su diálogo dado por bueno en silencio.
+              await finishFailed(run, montajeFailure("no encuentro las frases del diálogo de la referencia para poner la voz doblada sobre la canción"), "sin frases de diálogo", nowOf(deps), notes);
+              return "failed";
+            }
+          }
+          const placed = placeOnEdit(only, applied, syncedSong);
+          const missing = placed.fuera.map((f) => `«${f.texto}» (${f.desde}–${f.hasta} s)`);
+          const withVoice = path.join(dir, "salida-con-voz.mp4");
+          const over = placed.tramos.length
+            ? ((await doblar(["encima", output, dub.voice, withVoice, "--tramos", ...placed.tramos.map((t) => `${t.desde}:${t.hasta}:${t.en}${syncedSong ? `:${t.speed ?? 1}` : ""}`), "--destino", spec.product.language, ...(syncedSong ? ["--sincronizada"] : [])])) as unknown as OverSongResult)
+            : syncedSong ? { ok: true, bien: true, tramos: [], fuera_igual: 1 } satisfies OverSongResult : null;
+          if (!over?.ok || !over.bien || missing.length) {
+            const why = [
+              ...(missing.length ? [`${missing.join(", ")} no cae en el gancho replicado`] : []),
+              ...(over?.ok ? (over.problemas ?? []) : [over?.error ?? "no se pudo poner la voz"]),
+            ].join("; ");
+            const shown = `La voz doblada de ${only.map((f) => `«${f.texto}»`).join(", ")} no quedó bien sobre la canción (${why.slice(0, 260)}). ¿La pongo en otro momento del vídeo?`;
+            await recordChangeCheck(spec.videoId, `No quedó como se pidió: ${why}`).catch(() => undefined);
+            await finishFailed(run, shown, `voz sobre la canción: ${why}`, nowOf(deps), notes);
+            return "failed";
+          }
+          if (placed.tramos.length) await fs.rename(withVoice, output);
+          const verdict = `Voz doblada encima de «${song.title}», ${syncedSong ? "en todas las frases de diálogo" : "solo en las frases pedidas"}: ${describeOverSong(over)}`;
+          notes.push(verdict);
+          await recordChangeCheck(spec.videoId, verdict).catch(() => undefined);
         }
-        const placed = placeOnEdit(only, applied);
-        const missing = placed.fuera.map((f) => `«${f.texto}» (${f.desde}–${f.hasta} s)`);
-        const withVoice = path.join(dir, "salida-con-voz.mp4");
-        const over = placed.tramos.length
-          ? ((await doblar(["encima", output, dub.voice, withVoice, "--tramos", ...placed.tramos.map((t) => `${t.desde}:${t.hasta}:${t.en}`), "--destino", spec.product.language])) as unknown as OverSongResult)
-          : null;
-        if (!over?.ok || !over.bien || missing.length) {
-          const why = [
-            ...(missing.length ? [`${missing.join(", ")} no cae en el gancho replicado`] : []),
-            ...(over?.ok ? (over.problemas ?? []) : [over?.error ?? "no se pudo poner la voz"]),
-          ].join("; ");
-          const shown = `La voz doblada de ${only.map((f) => `«${f.texto}»`).join(", ")} no quedó bien sobre la canción (${why.slice(0, 260)}). ¿La pongo en otro momento del vídeo?`;
-          await recordChangeCheck(spec.videoId, `No quedó como se pidió: ${why}`).catch(() => undefined);
-          await finishFailed(run, shown, `voz sobre la canción: ${why}`, nowOf(deps), notes);
-          return "failed";
-        }
-        await fs.rename(withVoice, output);
-        const verdict = `Voz doblada encima de «${song.title}», solo en las frases pedidas: ${describeOverSong(over)}`;
-        notes.push(verdict);
-        await recordChangeCheck(spec.videoId, verdict).catch(() => undefined);
       }
     }
 

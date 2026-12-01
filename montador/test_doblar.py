@@ -533,5 +533,84 @@ class TranscribirCancion(unittest.TestCase):
             with self.assertRaisesRegex(doblar.Fallo, 'Falta Whisper'):
                 doblar.transcribir(Path('/referencia.mp4'))
 
+@unittest.skipUnless(HAS_NUMPY and FFMPEG, 'necesita numpy y ffmpeg')
+class CancionSincronizada(unittest.TestCase):
+    def test_detecta_desfase_y_volumen_fuera_del_habla(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            rng = np.random.default_rng(189)
+            song = rng.normal(0, .1, 8000 * 16).astype(np.float32)
+            ref = song[8000 * 3:8000 * 13].copy() * .4
+            ref[16000:32000] += rng.normal(0, .3, 16000)
+            def save(name, x):
+                doblar.ffmpeg('-f', 'f32le', '-ar', 8000, '-ac', 1, '-i', 'pipe:0', d / name, entrada=x.astype('<f4').tobytes())
+            save('song.wav', song); save('ref.wav', ref)
+            r = doblar.correlacion_cancion(d / 'song.wav', d / 'ref.wav', [(2, 4)])
+            self.assertTrue(r['coincide'])
+            self.assertAlmostEqual(r['desfase'], 3, places=3)
+            self.assertGreater(r['correlacion'], .99)
+            self.assertAlmostEqual(r['ganancia'], .4, places=3)
+            # Desfase negativo: la referencia tiene tres segundos anteriores a la canción.
+            save('late.wav', song[8000 * 3:])
+            save('full.wav', song)
+            r = doblar.correlacion_cancion(d / 'late.wav', d / 'full.wav')
+            self.assertTrue(r['coincide'])
+            self.assertAlmostEqual(r['desfase'], -3, places=3)
+
+    def test_mapa_de_planos_y_velocidad_sin_separador(self):
+        import json
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            # Tres segundos a 220 Hz y tres a 440 Hz; el mapa salta al segundo 3 y lo acelera.
+            t = np.arange(6 * RATE) / RATE
+            song = (.1 * np.sin(2 * np.pi * np.where(t < 3, 220, 440) * t)).astype(np.float32)
+            doblar.escribir_wav(d / 'song.wav', np.repeat(song[:, None], 2, axis=1))
+            video_con(d / 'song.wav', d / 'input.mp4', 3)
+            plan = dict(frames=90, duration_s=3, planos=[
+                dict(role='replica', in_frame=90, out_frame=150, speed=2, start_s=0, end_s=1),
+                dict(role='hook', in_frame=0, out_frame=60, speed=1, start_s=1, end_s=3)])
+            (d / 'plan.json').write_text(json.dumps(plan))
+            with patch.object(doblar, 'correlacion_cancion', return_value=dict(ok=True, coincide=True, desfase=0, correlacion=1, ganancia=.5)), \
+                 patch.object(doblar, 'voces_mdx', side_effect=AssertionError('no debe separar')):
+                r = doblar.sincronizar_cancion(d / 'input.mp4', d / 'song.wav', 'unused', d / 'plan.json', d / 'out.mp4')
+            self.assertTrue(r['coincide'])
+            x = leer(d / 'out.mp4')[:, 0]
+            for a, b, hz in ((.1, .8, 880), (1.2, 2.8, 220)):
+                seg = x[round(a * RATE):round(b * RATE)]
+                peak = np.fft.rfftfreq(len(seg), 1 / RATE)[np.argmax(abs(np.fft.rfft(seg)))]
+                self.assertAlmostEqual(peak, hz, delta=2)
+                self.assertAlmostEqual(float(np.sqrt(np.mean(seg ** 2))), .05 / np.sqrt(2), delta=.002)
+
+    def test_voz_sincronizada_sigue_velocidad_y_no_separa(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            tono(d / 'song.wav', 220, 4, volumen=.1)
+            tono_en(d / 'voice.wav', 1200, 4, 1, 3, volumen=.2)
+            video_con(d / 'song.wav', d / 'input.mp4', 4)
+            heard = [dict(texto='Hallo', idioma='de')]
+            with patch.object(doblar, 'whisper', return_value=object()), \
+                 patch.object(doblar, 'frases', return_value=heard), \
+                 patch.object(doblar, 'voces_mdx', side_effect=AssertionError('no debe separar')):
+                r = doblar.encima(d / 'input.mp4', d / 'voice.wav', d / 'out.mp4', [(1, 3, 2, 2)], 'de', sincronizada=True)
+            self.assertTrue(r['bien'], r['problemas'])
+            self.assertGreater(r['fuera_igual'], .99)
+            self.assertLessEqual(r['pico'], doblar.PICO_MAX)
+            self.assertAlmostEqual(r['tramos'][0]['oir'][0], 2, delta=.02)
+            self.assertAlmostEqual(r['tramos'][0]['oir'][1], 3, delta=.1)
+
+    def test_cancion_distinta_no_sincroniza_ni_escribe_salida(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            d = Path(tmp)
+            rng = np.random.default_rng(12)
+            for name in ('song.wav', 'ref.wav'):
+                x = rng.normal(0, .1, 8000 * 10).astype('<f4')
+                doblar.ffmpeg('-f', 'f32le', '-ar', 8000, '-ac', 1, '-i', 'pipe:0', d / name, entrada=x.tobytes())
+            r = doblar.sincronizar_cancion('unused.mp4', d / 'song.wav', d / 'ref.wav', 'unused.json', d / 'out.mp4')
+            self.assertFalse(r['coincide'])
+            self.assertLess(r['correlacion'], .5)
+            self.assertFalse((d / 'out.mp4').exists())
+
 if __name__ == '__main__':
     unittest.main(verbosity=2)
