@@ -1,4 +1,3 @@
-import { competitorStyleContent } from "@/server/videos/estilo-competencia";
 import { examplesFor } from "@/server/videos/aprendizaje/ejemplos";
 import { ensureCardPlan, phaseOrders, type CardPlan } from "@/server/videos/card-plan";
 import type { ReferencePerson, AutoPersonAvatar } from "@/lib/video-people";
@@ -88,7 +87,7 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
   const cardPlan = await ensureCardPlan(ctx, video, brief, deps.gateway);
   const planContent = textPart(phaseOrders(cardPlan, "desglose") + "\nPlan completo: " + JSON.stringify(cardPlan));
   extra = [...(typeof extra === "string" ? [textPart(extra)] : extra), planContent];
-  if (brief.kind === "adaptacion_concepto" || brief.kind === "desde_cero") extra = [...extra, ...await competitorStyleContent(ctx)];
+  if (brief.kind === "adaptacion_concepto" || brief.kind === "desde_cero") extra = [...extra, ...await (await import("@/server/videos/estilo-competencia")).competitorStyleContent(ctx)];
   const variants = product.kind === "cancion" ? [] : await listVariants(user, video.productId);
   const refs = await manifestRefsFor(user, video, { forAnalysis: true });
   if (brief.kind === "desde_cero") {
