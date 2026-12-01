@@ -147,3 +147,7 @@ Empezar por la situación que Emmanuel quiere que el público reconozca y escrib
 Construir una secuencia breve. Para problema–agitación–solución, mostrar primero una consecuencia concreta, agravar esa misma situación con un gesto distinto, introducir el producto al resolverla y comparar el resultado en condiciones equivalentes. Para otro ángulo, elegir la estructura que se ajuste a la idea. La agitación merece segundos solo si añade información. Un plano detalle de la mano puede explicar mejor el mecanismo que otra reacción a cámara.
 
 Preparar una fila por toma: tiempo provisional, texto propuesto para la edición posterior en el idioma del mercado, qué se ve al entrar, acción físicamente posible, qué se ve al salir y motivo del corte. Escribir textos cortos que añadan el pensamiento del cliente. Definir la continuidad del avatar, el vestuario, la lateralidad, los objetos y el progreso de la demostración. Elegir avatar por papel y contexto acreditado; localizar idioma, lugares y rutinas sin deducir nacionalidad por rasgos.
+
+## Orden de Emmanuel (01/12/2026)
+
+«descargar los 5 vídeos más virales de la cuenta de la competencia, analizarlos con el analizador de vídeos, sacar prompts del análisis y, en base a lo que yo quiera adaptar, que las tomas tengan sentido y se parezcan visualmente a la cuenta de referencia».

@@ -49,6 +49,19 @@ export async function listProductsFor(user: AuthUser, archived: ArchivedFilter =
  * Id y nombre de TODOS los productos activos, sin mirar quién los ve. Solo para reconocer de qué producto es un clip
  * de la biblioteca por su prompt (`body-classifier.ts`); el cuerpo luego lo ve quien ve el producto.
  */
+/** Fotos de un producto con esos papeles (análisis de la competencia: verdad física del producto). */
+export async function productPhotosWithRoles(productId: number, roles: string[], limit = 8) {
+  return getDb().select({ role: schema.productPhotos.role, mime: schema.productPhotos.mime, data: schema.productPhotos.data }).from(schema.productPhotos)
+    .where(and(eq(schema.productPhotos.productId, productId), inArray(schema.productPhotos.role, roles))).limit(limit);
+}
+
+/** Quién creó cada producto (para los trabajos que se piden en su nombre). */
+export async function productCreators(ids: number[]): Promise<Map<number, number>> {
+  if (!ids.length) return new Map();
+  const rows = await getDb().select({ id: schema.products.id, by: schema.products.createdBy }).from(schema.products).where(inArray(schema.products.id, ids));
+  return new Map(rows.map((r) => [r.id, r.by ?? 1]));
+}
+
 export async function listActiveProductNames(): Promise<Array<{ id: number; name: string }>> {
   return getDb().select({ id: schema.products.id, name: schema.products.name }).from(schema.products).where(isNull(schema.products.archivedAt));
 }

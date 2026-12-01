@@ -1,0 +1,205 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { createHash } from "node:crypto";
+import { and, eq, inArray, desc } from "drizzle-orm";
+import { z } from "zod";
+import { getDb, schema } from "@/db/client";
+import { imagePart, textPart, type LlmContent } from "@/llm/content";
+import { getGateway, type LlmGateway } from "@/llm/gateway";
+import { runProgramOutput } from "@/server/media/programs";
+import { ensureLinkMedia, fetchInCloud, requestFromMac, downloadLinkMedia } from "@/server/link-media";
+import { ensureLinkProfile, profileDataOf, requestProfileFromMac, topReels } from "@/server/link-profiles";
+import { getObjectStore } from "@/lib/object-store";
+import { productCreators, productPhotosWithRoles } from "@/server/products";
+import { runStep, type JobContext } from "@/jobs/steps";
+
+export const STYLE_TTL = 7 * 86400_000;
+export const STYLE_ORDER = `La tarjeta manda en el QUÉ (tienda, fila, colores y acciones); la competencia manda en el CÓMO se ve. Cada escena que muestre producto, caja, instalación o funcionamiento copia una receta observada para ese papel: encuadre, distancia, luz y sitio. Respeta la verdad física del producto. NUNCA inventes un tipo de toma que no esté en los vídeos de la competencia ni una forma de montar el producto distinta. Si falta evidencia, describe la limitación sin inventar una demostración. Transfiere estas instrucciones concretas a imagePrompt, videoPrompt y a cada escena de generatedBody. La tienda que nombra la tarjeta es la única marca de tienda en todas las escenas (bolsas, carteles); nunca otra cadena.`;
+export const shotSchema = z.object({
+  papel: z.enum(["gancho", "producto", "caja", "instalación", "funcionamiento", "resultado", "cta"]),
+  sitio: z.string(), luz: z.string(), momento: z.string(), distancia: z.string(), angulo: z.string(), movimiento: z.string(), accion: z.string(), productoVisible: z.string(), montajeUsoFisico: z.string(), inicio: z.number(), duracion: z.number().positive(),
+});
+export const observedSchema = z.object({ puntos: z.string(), tomas: z.array(shotSchema).min(1) });
+const synthesisSchema = z.object({ verdadFisica: z.string(), recetas: z.array(z.object({ papel: shotSchema.shape.papel, tomas: z.array(z.object({ receta: z.string(), fuente: z.string(), toma: z.number().int().nonnegative() })).min(1).max(3) })) });
+type Candidate = { url: string; views: number | null };
+export function selectTopFive<T extends Candidate>(posts: T[]): T[] {
+  return [...new Map(posts.map(p => [p.url, p])).values()].sort((a,b) => (b.views ?? -1) - (a.views ?? -1) || a.url.localeCompare(b.url)).slice(0,5);
+}
+export function cacheFresh(row: { fingerprint: string; updatedAt: Date } | undefined, fingerprint: string, now = new Date()) {
+  return !!row && row.fingerprint === fingerprint && now.getTime() - row.updatedAt.getTime() < STYLE_TTL;
+}
+const hash = (x: unknown) => createHash("sha256").update(JSON.stringify(x)).digest("hex");
+export async function competitorCandidates(productId: number): Promise<Candidate[]> {
+  const db = getDb();
+  const accounts = await db.select().from(schema.socialAccounts).where(and(eq(schema.socialAccounts.productId, productId), eq(schema.socialAccounts.kind, "competidor")));
+  if (!accounts.length) return [];
+  const posts = await db.select().from(schema.socialPosts).where(and(inArray(schema.socialPosts.accountId, accounts.map(a=>a.id)), eq(schema.socialPosts.excluded,false)));
+  const metrics = posts.length ? await db.select().from(schema.socialMetrics).where(inArray(schema.socialMetrics.postId,posts.map(p=>p.id))).orderBy(desc(schema.socialMetrics.observedAt), desc(schema.socialMetrics.id)) : [];
+  const latest = new Map<number, number | null>();
+  for (const m of metrics) if (!latest.has(m.postId)) latest.set(m.postId,m.views);
+  const candidates: Candidate[] = posts.filter(p=>latest.get(p.id) != null).map(p=>({ url:p.url, views:latest.get(p.id)! }));
+  for (const a of accounts) {
+    if (posts.some(p=>p.accountId === a.id && latest.get(p.id) != null)) continue;
+    if (a.network !== "instagram" && a.network !== "tiktok") continue;
+    const handle = a.handle.replace(/^@/, "");
+    const profile = await ensureLinkProfile(a.network === "instagram" ? `https://www.instagram.com/${handle}/` : `https://www.tiktok.com/@${handle}`);
+    const data = profileDataOf(profile.data);
+    if (data) candidates.push(...topReels(data,5).map(r=>({url:r.url,views:r.vistas})));
+    else await requestProfileFromMac(profile);
+  }
+  return selectTopFive(candidates);
+}
+export async function analyzeCompetitor(gateway: LlmGateway, ctx: JobContext, key: string, prompt: string, frames: Exclude<LlmContent,string>) {
+  const answer = await gateway.call({ tier:"medium", stepKey:key, userId:ctx.userId, productId:ctx.productId, rules:[], instructions:prompt + "\nDevuelve los diez puntos en puntos y JSON por toma según el esquema. Solo evidencia visible; no inventes audio ni montaje físico oculto. Describe dónde se fija y cómo se usa físicamente el producto; distingue observación de incertidumbre. Los tiempos entregados son medidos.", content:frames, maxTokens:12000, schema:observedSchema });
+  return observedSchema.parse(answer.data);
+}
+const table = schema.competitorStyleCache;
+async function cached(key: string) { const [r] = await getDb().select().from(table).where(eq(table.key,key)); return r; }
+async function save(key:string, productId:number, fingerprint:string, data:unknown) {
+  await getDb().insert(table).values({key,productId,fingerprint,data}).onConflictDoUpdate({target:table.key,set:{fingerprint,data,updatedAt:new Date()}});
+}
+type Observed = { url:string; analysis:z.infer<typeof observedSchema>; frames:string[][] };
+type Style = { synthesis:z.infer<typeof synthesisSchema>; videos:Observed[] };
+export async function refreshCompetitorStyle(ctx:JobContext, fingerprint:string, candidates:Candidate[], gateway = getGateway()) {
+  if (!ctx.productId) return;
+  const productId = ctx.productId;
+  // Una sola vez por producto (orden de Emmanuel, 01/12/2026): si ya está, no se rehace.
+  if (await cached(`product:${productId}`)) return;
+  const store = getObjectStore(); if (!store) throw new Error("Sin almacén para fotogramas de competencia");
+  const prompt = await fs.readFile(path.join(process.cwd(),"scripts/estilo-competencia/PROMPT_ANALISIS.md"),"utf8");
+  const videos:Observed[] = [];
+  for (const c of candidates) {
+    const key = `post:${productId}:${hash(c.url)}`;
+    const previous = await cached(key);
+    if (cacheFresh(previous,c.url)) { videos.push(previous!.data as Observed); continue; }
+    const revision = `${fingerprint}:${previous?.updatedAt.getTime() ?? 0}`;
+    const observed = await runStep(ctx, `${key}:${revision}`, async () => {
+      let media = await ensureLinkMedia(c.url);
+      if (!media) throw new Error("Enlace de competencia no válido");
+      if (media.status !== "ready") { await fetchInCloud(media); media = (await ensureLinkMedia(c.url))!; }
+      if (media.status !== "ready") { await requestFromMac(media); throw new Error("Descarga de competencia pendiente del Mac"); }
+      const dir = await fs.mkdtemp(path.join(os.tmpdir(),"estilo-"));
+      try {
+        const file = path.join(dir,"video.mp4");
+        if (!await downloadLinkMedia(media,file)) throw new Error("No se pudo descargar competencia");
+        const result = await runProgramOutput("python3",[path.join(process.cwd(),"scripts/estilo-competencia/cortes.py"),file,dir],{timeoutMs:300000});
+        if (result.code !== 0) throw new Error("Falló el detector de cortes de competencia");
+        const shots = JSON.parse(result.stdout) as {inicio:number;duracion:number;frames:string[]}[];
+        const content:Exclude<LlmContent,string> = [textPart(`Fuente ${c.url}`)];
+        const frameKeys:string[][] = [];
+        for (const [i,s] of shots.entries()) {
+          content.push(textPart(`Toma ${i}, inicio ${s.inicio}, duración ${s.duracion}; imágenes inicio y mitad`));
+          const keys:string[]=[];
+          for (const [j,f] of s.frames.entries()) {
+            const bytes = await fs.readFile(f); const objectKey = `competencia/${productId}/${hash(c.url)}/${fingerprint}/${i}-${j}.jpg`;
+            await store.putBuffer(objectKey,bytes,{contentType:"image/jpeg"}); keys.push(objectKey); content.push(imagePart(bytes,"image/jpeg"));
+          }
+          frameKeys.push(keys);
+        }
+        const analysis = await analyzeCompetitor(gateway,ctx,`${key}:${revision}:vision`,prompt,content);
+        if (analysis.tomas.length !== shots.length) throw new Error("El análisis no cubre todas las tomas");
+        analysis.tomas.forEach((t,i)=>{t.inicio=shots[i].inicio;t.duracion=shots[i].duracion;});
+        const value = {url:c.url,analysis,frames:frameKeys}; await save(key,productId,c.url,value); return value;
+      } finally { await fs.rm(dir,{recursive:true,force:true}); }
+    });
+    videos.push(observed);
+  }
+  const photos = await productPhotosWithRoles(productId,["articulo","funcionamiento","embalaje"]);
+  const content:Exclude<LlmContent,string> = [textPart(JSON.stringify(videos.map(v=>({url:v.url,analysis:v.analysis}))))];
+  for (const p of photos) if (["image/jpeg","image/png","image/webp"].includes(p.mime)) content.push(textPart(`Foto real del producto: ${p.role}`),imagePart(Buffer.from(p.data),p.mime as "image/jpeg"));
+  const oldStyle = await cached(`product:${productId}`);
+  const synthesisKey = `estilo:${productId}:${fingerprint}:${oldStyle?.updatedAt.getTime() ?? 0}:sintesis`;
+  const answer = await runStep(ctx, synthesisKey,()=>gateway.call({tier:"medium",stepKey:synthesisKey,userId:ctx.userId,productId,rules:[],instructions:"Sintetiza el estilo observado: 1–3 recetas por papel presente, con fuente URL y toma indexada desde 0. Verdad física del producto basada en vídeos y fotos; no deduzcas mecanismos invisibles ni inventes papeles ausentes. Expresa incertidumbres y discrepancias.",content,maxTokens:8000,schema:synthesisSchema}));
+  const synthesis = synthesisSchema.parse(answer.data);
+  for (const role of synthesis.recetas) for (const recipe of role.tomas) {
+    const video = videos.find(v=>v.url===recipe.fuente);
+    if (!video?.analysis.tomas[recipe.toma] || video.analysis.tomas[recipe.toma].papel !== role.papel) throw new Error("Síntesis sin evidencia de toma para ese papel");
+  }
+  await save(`product:${productId}`,productId,fingerprint,{synthesis,videos} satisfies Style);
+}
+export function stylePrompt(synthesis:unknown) { return STYLE_ORDER + "\n<estilo_competencia>" + JSON.stringify(synthesis) + "</estilo_competencia>"; }
+/** Nunca espera descargas ni llamadas de visión en el lote. */
+export async function competitorStyleContent(ctx:JobContext):Promise<Exclude<LlmContent,string>> {
+  if (!ctx.productId) return [];
+  try {
+    const ready = await cached(`product:${ctx.productId}`);
+    if (ready) return styleContent(ready.data as Style);
+    const candidates = await competitorCandidates(ctx.productId);
+    if (!candidates.length) return [textPart("Estilo competencia: sin vídeos disponibles; continúa con el flujo habitual. La tienda que nombra la tarjeta es la única marca de tienda en todas las escenas (bolsas, carteles); nunca otra cadena.")];
+    const fingerprint = hash(candidates.map(c=>c.url).sort());
+    const row = await cached(`product:${ctx.productId}`);
+    if (!row) {
+      const { queueCompetitorStyle } = await import("@/jobs/estilo-competencia");
+      await queueCompetitorStyle(ctx,fingerprint,candidates);
+      return [textPart("Estilo competencia pendiente de análisis en cola; continúa con el flujo habitual. La tienda que nombra la tarjeta es la única marca de tienda en todas las escenas (bolsas, carteles); nunca otra cadena.")];
+    }
+    return styleContent(row.data as Style);
+  } catch (e) { console.warn("[estilo competencia] Se continúa sin estilo:", e instanceof Error ? e.message : String(e)); return [textPart("Estilo competencia no disponible; continúa con el flujo habitual. La tienda que nombra la tarjeta es la única marca de tienda en todas las escenas (bolsas, carteles); nunca otra cadena.")]; }
+}
+
+async function styleContent(style: Style): Promise<Exclude<LlmContent,string>> {
+    const content:Exclude<LlmContent,string> = [textPart(stylePrompt(style.synthesis))];
+    const store = getObjectStore();
+    if (store) for (const recipe of style.synthesis.recetas) for (const r of recipe.tomas) {
+      const video=style.videos.find(v=>v.url===r.fuente); const keys=video?.frames[r.toma];
+      if (!keys) continue;
+      for (const key of keys) {
+        const dir=await fs.mkdtemp(path.join(os.tmpdir(),"estilo-ref-"));
+        try { const f=path.join(dir,"frame.jpg"); await store.download(key,f); content.push(textPart(`Referencia visual de competencia, papel ${recipe.papel}, ${r.fuente}, toma ${r.toma}. Solo receta visual y uso físico; no identidad ni texto editorial.`),imagePart(await fs.readFile(f),"image/jpeg")); }
+        finally { await fs.rm(dir,{recursive:true,force:true}); }
+      }
+    }
+    return content;
+}
+
+/** Cuánto espera como mucho una adaptación al análisis de la competencia antes de seguir sin él (el lote nunca se para). */
+export const STYLE_MAX_WAIT_MS = 3 * 3600_000;
+
+/**
+ * ¿Puede escribirse ya el desglose de una adaptación? Obligatorio (orden de Emmanuel, 01/12/2026): si el producto tiene
+ * cuenta de competencia y aún no está analizada, se pide el análisis y el lote espera (como espera a Pinterest). Solo si
+ * pasan STYLE_MAX_WAIT_MS sin poder analizarla (p. ej. sin acceso a Instagram) sigue sin él y lo deja en el registro.
+ */
+export async function competitorStyleReady(ctx: JobContext): Promise<boolean> {
+  if (!ctx.productId) return true;
+  if (await cached(`product:${ctx.productId}`)) return true;
+  const accounts = await getDb().select({ id: schema.socialAccounts.id }).from(schema.socialAccounts)
+    .where(and(eq(schema.socialAccounts.productId, ctx.productId), eq(schema.socialAccounts.kind, "competidor")));
+  if (!accounts.length) return true;
+  const pendingKey = `pendiente:${ctx.productId}`;
+  let pending = await cached(pendingKey);
+  if (!pending) { await save(pendingKey, ctx.productId, "pendiente", { desde: new Date().toISOString() }); pending = await cached(pendingKey); }
+  if (pending && Date.now() - pending.updatedAt.getTime() > STYLE_MAX_WAIT_MS) {
+    console.warn(`[estilo competencia] Producto ${ctx.productId}: ${STYLE_MAX_WAIT_MS / 3600_000} h sin poder analizar la competencia; la adaptación sigue sin él.`);
+    return true;
+  }
+  const candidates = await competitorCandidates(ctx.productId);
+  if (candidates.length) {
+    const { queueCompetitorStyle } = await import("@/jobs/estilo-competencia");
+    await queueCompetitorStyle(ctx, hash(candidates.map((c) => c.url).sort()), candidates);
+  }
+  return false;
+}
+
+/** Pasada única para todos los productos con cuenta de competencia y sin análisis (cada hora hasta que estén todos). */
+export async function queueMissingCompetitorStyles(): Promise<number> {
+  const accounts = await getDb().selectDistinct({ productId: schema.socialAccounts.productId }).from(schema.socialAccounts)
+    .where(eq(schema.socialAccounts.kind, "competidor"));
+  const ids = accounts.map((a) => a.productId).filter((id): id is number => id !== null);
+  const creators = await productCreators(ids);
+  const rows = ids.map((productId) => ({ productId, userId: creators.get(productId) ?? null }));
+  let queued = 0;
+  for (const row of rows) {
+    if (row.productId === null || (await cached(`product:${row.productId}`))) continue;
+    try {
+      const ctx = { jobName: "video.estilo-competencia", userId: row.userId ?? 1, productId: row.productId };
+      const candidates = await competitorCandidates(row.productId);
+      if (!candidates.length) continue;
+      const { queueCompetitorStyle } = await import("@/jobs/estilo-competencia");
+      await queueCompetitorStyle(ctx, hash(candidates.map((c) => c.url).sort()), candidates);
+      queued += 1;
+    } catch (e) { console.warn(`[estilo competencia] Producto ${row.productId}:`, e instanceof Error ? e.message : String(e)); }
+  }
+  return queued;
+}
