@@ -8,7 +8,7 @@ import { getDb, getSetting, schema, setSetting } from "@/db/client";
 import type { MacAnswer, MacBridge, MacJob, MacOutcome, MacRoute } from "@/llm/gateway";
 import { authRequired, getActiveUser, LOCAL_USER, type AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
-import { monthRange } from "@/server/spend";
+import { recentMacFallbacks, monthRange } from "@/server/spend";
 
 /**
  * Claude del dueño en su Mac (`claude_code`, agente 1.8.0). Las llamadas a Claude del dueño (desglose,
@@ -381,3 +381,16 @@ export const macBridge: MacBridge = {
   route: (userId, stepKey) => macRoute(userId, new Date(), stepKey),
   run: (input) => runOnMac(input),
 };
+
+/** Aviso informativo del dueño: no altera la ruta ni la ejecución de los lotes. */
+export async function macSessionWarning(owner: AuthUser, now: Date = new Date()) {
+  if (owner.role !== "dueno") return null;
+  const mac = await lastSeenOf(owner.id);
+  if (isOnline(mac.lastSeenAt, now) && mac.claude) return null;
+  const recent = await recentMacFallbacks(owner.id, now);
+  const missing = isOnline(mac.lastSeenAt, now) && !mac.claude &&
+    (!recent.recoveredAt || mac.lastSeenAt! > recent.recoveredAt);
+  if (!recent.calls && !missing) return null;
+  return { calls: recent.calls, costMicros: recent.costMicros,
+    since: recent.since ?? mac.lastSeenAt!.toISOString() };
+}

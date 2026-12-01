@@ -515,3 +515,23 @@ export async function recordMacSpend(input: {
     .returning({ id: entries.id });
   return { entryId: row.id };
 }
+
+/** Libro reciente del dueño desde la última llamada satisfactoria por el Mac. */
+export async function recentMacFallbacks(userId: number, now: Date) {
+  const entries = schema.spendEntries;
+  const recent = and(eq(entries.userId, userId), eq(entries.provider, "claude"),
+    gte(entries.createdAt, new Date(now.getTime() - 2 * 60 * 60_000)), lt(entries.createdAt, new Date(now.getTime() + 1)));
+  const [recovered] = await getDb().select({ at: entries.createdAt }).from(entries)
+    .where(and(recent, eq(entries.status, "settled"), sql`${entries.detail}->>'via' = 'mac'`))
+    .orderBy(sql`${entries.createdAt} desc`, sql`${entries.id} desc`).limit(1);
+  const [fallback] = await getDb().select({
+    calls: sql<number>`count(*)::int`.mapWith(Number),
+    costMicros: sql<number>`coalesce(sum(${entries.costMicros}), 0)::bigint`.mapWith(Number),
+    since: sql<string | null>`min(${entries.createdAt})`,
+  }).from(entries).where(and(recent, eq(entries.status, "settled"),
+    sql`${entries.detail}->>'macFallback' is not null`,
+    recovered ? sql`${entries.createdAt} > ${recovered.at}` : undefined));
+  return { calls: fallback.calls, costMicros: fallback.costMicros,
+    since: fallback.since ? new Date(fallback.since).toISOString() : null,
+    recoveredAt: recovered?.at ?? null };
+}

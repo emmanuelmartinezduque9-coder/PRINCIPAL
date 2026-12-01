@@ -18,6 +18,7 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import {
+  sessionNotifier,
   acquireLock,
   BAD_TOKEN_MESSAGE,
   checkTools,
@@ -134,6 +135,7 @@ log("Listo para traer enlaces (también los que pide el montaje en la nube).");
 // Desde 1.8.0 hace las llamadas a Claude del dueño con el Claude Code de este Mac (su plan, no la
 // API), varias a la vez y aparte de los enlaces. Si Claude Code no tiene sesión, la web lo sabe por
 // el latido y esas llamadas van por la API hasta que la tenga.
+const notifySession = sessionNotifier(spawnTracked);
 let claude = { bin: null, reason: "Comprobando Claude Code…" };
 async function refreshClaude() {
   const before = claude.bin;
@@ -147,12 +149,14 @@ async function refreshClaude() {
   claude = await checkClaude(deps, process.env, { verify: true });
   if (claude.bin && !before) log(`Claude Code ${claude.version} listo: las llamadas a Claude del dueño se hacen en este Mac.`);
   if (!claude.bin) log(claude.reason);
+  notifySession("claude", claude);
 }
 let codex = { bin: null };
 async function refreshCodex() {
   codex = await checkCodex(deps);
   if (codex.bin) log("Codex listo con la sesión de ChatGPT del dueño.");
   else log(codex.reason);
+  notifySession("codex", codex);
 }
 await Promise.all([refreshClaude(), refreshCodex()]);
 setInterval(() => void refreshCodex(), CLAUDE_CHECK_MS);
@@ -194,6 +198,7 @@ async function claudeSlot() {
       // Perdió la sesión: deja de recoger y la web pasa a la API en el siguiente latido.
       claude = { bin: null, reason: "Claude Code ha rechazado la sesión en una llamada de verdad (ficha caducada o mal pegada): lanza «bash agente-mac/conectar-claude.sh». Mientras, tus lotes van por la API." };
       log(claude.reason);
+      notifySession("claude", claude);
       void beat();
       continue;
     }
