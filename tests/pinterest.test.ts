@@ -252,8 +252,8 @@ describe("la imagen inicial lleva siempre referencias de Pinterest", () => {
     const done = await runOfVideo(v.id);
     expect(done.status).toBe("ready");
     const refs = done.refs as Array<{ pinId: string; reason: string; sha256: string }>;
-    // Candidatas 3 y 1 (las 4 de la primera búsqueda y después las de la segunda), en ese orden.
-    expect(refs.map((r) => r.pinId)).toEqual(["de3", "de1"]);
+    // El gateway devuelve dos elecciones, pero solo se guarda la primera.
+    expect(refs.map((r) => r.pinId)).toEqual(["de3"]);
     expect(refs[0].reason).toBe("Salón real de móvil con árbol.");
     // Claude miró con visión las 8 candidatas y el fotograma, con sus medidas; con los filtros del dueño.
     const content = calls[1].messages[0].content as Array<{ type: string; text?: string }>;
@@ -261,26 +261,46 @@ describe("la imagen inicial lleva siempre referencias de Pinterest", () => {
     expect(content.some((b) => b.text?.includes("1080×1440 px"))).toBe(true);
     expect(JSON.stringify(calls[0])).toContain("hechas con iPhone, verticales y orgánicas");
     expect(JSON.stringify(calls[1])).toContain("es cuadrada u horizontal");
-    expect(await readyPinterestRefs(v.id)).toHaveLength(2);
+    expect(await readyPinterestRefs(v.id)).toHaveLength(1);
 
     const { request } = await buildFrameRequest(ana, await getVideoFor(ana, v.id), deps);
     const image = request as { prompt: string; medias: Array<{ value: string }> };
-    // Orden del método aprobado: composición, sala, avatar, realismo; el artículo no se ve en esta toma y no va.
-    expect(image.medias).toHaveLength(4);
+    // Orden del método aprobado: composición, sala, avatar; el artículo no se ve en esta toma y no va.
+    expect(image.medias).toHaveLength(3);
     const view = await videoView(ana, v.id);
-    expect(view.imageManifest.map((m) => m.role)).toEqual(["composicion", "pinterest", "avatar", "pinterest"]);
-    // El prompt reescrito con el método aprobado, con los números reales: sala 2, avatar 3, realismo 4.
+    expect(view.imageManifest.map((m) => m.role)).toEqual(["composicion", "pinterest", "avatar"]);
+    // El prompt reescrito con el método aprobado: sala 2, avatar 3.
     expect(image.prompt).toContain("Replace all original living room scenery with the exact living room in image 2.");
     expect(image.prompt).toContain("Reference image 2 is the EXACT requested background, not an inspiration.");
     expect(image.prompt).toContain("the woman in image 3 and only her");
     expect(image.prompt).toContain("When a room, space or environment reference is supplied, its observed lighting is the primary authority");
-    expect(image.prompt).toContain("Image 4 is realism reference only for texture.");
+    expect(image.prompt).not.toContain("realism reference");
     expect(image.prompt).toContain("NEGATIVE: no source captions");
     expect(image.prompt).not.toContain("{ROOM}");
-    expect(image.prompt.split("\n\n")).toHaveLength(8);
+    expect(image.prompt.split("\n\n")).toHaveLength(7);
     const uploaded = fake.calls.filter((c) => c.method === "uploadMedia").map((c) => (c.args as { filename: string }).filename);
-    // En la prueba las dos candidatas bajan el mismo archivo: se sube una sola vez.
+    // Solo se sube la candidata elegida.
     expect(uploaded.filter((name) => name.startsWith("pinterest-"))).toHaveLength(1);
+  });
+
+  it("una búsqueda antigua con dos fotos solo adjunta la primera; conserva el realismo subido a mano", async () => {
+    await requirePinterestRefs(v.id).catch(() => {});
+    await runPinterest((await runOfVideo(v.id)).id, pinterestDeps());
+    const run = await runOfVideo(v.id);
+    const first = (run.refs as Array<{ sha256: string }>)[0];
+    const oldSecond = { ...first, sha256: bank[0], sourceUrl: "https://pinterest.test/old-second" };
+    await getDb().update(schema.videoPinterestRefs).set({ refs: [first, oldSecond] }).where(eq(schema.videoPinterestRefs.id, run.id));
+    expect(await readyPinterestRefs(v.id)).toEqual([first.sha256]);
+    const built = await buildFrameRequest(ana, await getVideoFor(ana, v.id), deps);
+    expect((await videoView(ana, v.id)).imageManifest.filter((m) => m.role === "pinterest")).toHaveLength(1);
+    expect(built.request.prompt).not.toContain("realism reference");
+
+    await getDb().update(schema.videoPinterestRefs).set({ refs: [first, oldSecond, { ...oldSecond, sourceUrl: "subida-a-mano" }] }).where(eq(schema.videoPinterestRefs.id, run.id));
+    expect(await readyPinterestRefs(v.id)).toEqual([first.sha256, bank[0]]);
+    const manual = await buildFrameRequest(ana, await getVideoFor(ana, v.id), deps);
+    expect((await videoView(ana, v.id)).imageManifest.filter((m) => m.role === "pinterest")).toHaveLength(2);
+    // La subida a mano sí se adjunta (su párrafo lo escribe el prompt con sala cuando la búsqueda ya la trae).
+    expect((manual.request as { medias: unknown[] }).medias.length).toBeGreaterThan((built.request as { medias: unknown[] }).medias.length);
   });
 
   it("lo que él aprueba alimenta el banco: su referencia puesta a mano pasa a las aprobadas", async () => {
@@ -332,7 +352,7 @@ describe("la imagen inicial lleva siempre referencias de Pinterest", () => {
     const [row] = await getDb().select().from(schema.generations).where(eq(schema.generations.id, second.generationId));
     const request = row.request as { prompt: string; medias: unknown[] };
     expect(row.round).toBe(2);
-    expect(request.medias).toHaveLength(4);
+    expect(request.medias).toHaveLength(3);
     expect(request.prompt).toContain("EXACT requested background");
   });
 
@@ -718,7 +738,7 @@ describe("referencias del clip de otro entorno, sin otra apertura", () => {
     await runPinterest(run.id, pinterestDeps({ gateway }));
     const done = await runOfVideo(v.id);
     expect(done).toMatchObject({ tramo: 1, status: "ready", framePrompt: null, basePromptSha: null });
-    expect(done.refs).toHaveLength(2);
+    expect(done.refs).toHaveLength(1);
     expect(calls).toHaveLength(2); // Solo escena y elección: no hay prompt de otra imagen.
   });
 

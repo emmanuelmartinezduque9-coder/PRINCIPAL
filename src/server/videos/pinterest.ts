@@ -50,7 +50,12 @@ import { placeOf, tramoKind, tramosOf, type Tramo } from "@/server/videos/tramos
 
 export const PINTEREST_JOB = "video.pinterest";
 /** Cuántas fotos de Pinterest acompañan a cada imagen inicial. */
-export const MAX_PINTEREST_REFS = 2;
+/**
+ * UNA sola foto de referencia de entorno por imagen (orden de Emmanuel, 01/12/2026: «solo tendría que usar una
+ * imagen de referencia»; con la segunda, de «realismo», las imágenes salían cada vez más falsas). La que suba él a
+ * mano como «realismo» o «ambiente» sigue yendo, porque la ha elegido él.
+ */
+export const MAX_PINTEREST_REFS = 1;
 /** Candidatas que mira Claude, como mucho. */
 const MAX_CANDIDATES = 24;
 /** Lado largo de las miniaturas que mira Claude y de las fotos que se guardan. */
@@ -311,7 +316,8 @@ export async function readyPinterest(
   if (analysisId === null) return none;
   const run = await runOf(videoId, analysisId, tramo);
   if (run?.status !== "ready") return none;
-  const refs = ((run.refs as PinterestRef[] | null) ?? []).map((ref) => ref.sha256);
+  // Búsquedas hechas antes del 01/12/2026 guardaron dos fotos: solo va la primera (la sala), más lo subido a mano.
+  const refs = ((run.refs as PinterestRef[] | null) ?? []).filter((ref, i) => i === 0 || ref.sourceUrl === "subida-a-mano").map((ref) => ref.sha256);
   const approvedMethod = run.framePrompt !== null;
   const scene = run.scene as { productHidden?: boolean; packagingHidden?: boolean } | null;
   return { refs, manualEnvironmentRefs: ((run.refs as PinterestRef[] | null) ?? []).slice(0, 1).filter((ref) => ref.sourceUrl === "subida-a-mano").map((ref) => ref.sha256), approvedMethod, productHidden: approvedMethod && scene?.productHidden === true, packagingHidden: approvedMethod && scene?.packagingHidden === true };
@@ -414,7 +420,8 @@ const sceneSchema: z.ZodType<PinterestScene> = z.object({
 const pickSchema = z.object({
   picks: z
     .array(z.object({ n: z.number().int().min(1), reason: z.string().min(1).describe("Por qué vale, en español y en una frase.") }))
-    .max(MAX_PINTEREST_REFS)
+    // Tolera elecciones de más; ambos consumidores recortan al límite del dueño.
+    .max(5)
     .describe("Las mejores, de mejor a peor; vacío si ninguna vale."),
   rejected: z.string().describe("En una frase, qué falla en las que no valen."),
 });
@@ -632,7 +639,7 @@ async function bankThumb(hash: string, cached: Buffer | null): Promise<Buffer | 
 
 const BANK_INSTRUCTIONS = `Eliges, del banco de referencias que el dueño ya eligió a mano y aprobó en lotes anteriores, las fotos que acompañarán a la imagen inicial de un anuncio como referencia de entorno y realismo (no aportan personas, producto ni encuadre: eso sale de otras referencias). Todas son válidas para él; tu trabajo es elegir la que mejor encaja con la escena.
 
-El sitio tiene que encajar con el tipo de producto y su uso (un cepillo de pelo no va en un supermercado ni en un salón cualquiera: peluquería, tienda de belleza, baño o tocador). Elige por este orden: el mismo tipo de sitio que la toma y que la acción quepa (salón con sofá y árbol para una escena de sofá navideña; cocina para preparar; congelador para sacar algo del congelador; tienda para comprar); la época y la decoración (si la escena es navideña, una con decoración navideña clara); la luz y el momento del día del primer fotograma; el punto de vista (un POV desde el sofá si la toma lo es); y, a igualdad, una usada en la misma cuenta. Elige como mucho ${MAX_PINTEREST_REFS}, de mejor a peor, por su número: la primera será el fondo EXACTO de la imagen (la sala que se reproduce entera), así que tiene que ser del mismo tipo de sitio y dejar sitio a la acción; la segunda, si la eliges, solo aporta textura de foto real (realismo), así que basta con que sea una foto real cotidiana de luz parecida. Si de verdad ninguna es del mismo tipo de sitio, elige la más cercana y dilo en el motivo.`;
+El sitio tiene que encajar con el tipo de producto y su uso (un cepillo de pelo no va en un supermercado ni en un salón cualquiera: peluquería, tienda de belleza, baño o tocador). Elige por este orden: el mismo tipo de sitio que la toma y que la acción quepa (salón con sofá y árbol para una escena de sofá navideña; cocina para preparar; congelador para sacar algo del congelador; tienda para comprar); la época y la decoración (si la escena es navideña, una con decoración navideña clara); la luz y el momento del día del primer fotograma; el punto de vista (un POV desde el sofá si la toma lo es); y, a igualdad, una usada en la misma cuenta. Elige como mucho ${MAX_PINTEREST_REFS}, de mejor a peor, por su número: será el fondo EXACTO de la imagen (la sala que se reproduce entera), así que tiene que ser del mismo tipo de sitio y dejar sitio a la acción. Si de verdad ninguna es del mismo tipo de sitio, elige la más cercana y dilo en el motivo.`;
 
 /** Elige del banco con visión y deja lista la búsqueda (sin bajar nada: las fotos ya están en el almacén). */
 async function pickFromBank(
@@ -1126,6 +1133,10 @@ async function composeFramePrompt(
   };
 }
 
+/** El prompt con sala sin el párrafo que cita la foto de realismo. */
+export const withoutRealism = (prompt: string): string =>
+  prompt.split(/\n\s*\n/).filter((paragraph) => !paragraph.includes(REALISM_TAG)).join("\n\n");
+
 /** Marca de una etiqueta sin foto en el manifiesto (nunca llega al prompt: su frase se quita). */
 const UNRESOLVED = "\u0000";
 
@@ -1168,9 +1179,11 @@ export async function approvedFramePrompt(videoId: number, imagePrompt: string, 
   const byRole = (role: ManifestItem["role"]) => manifest.filter((item) => item.role === role);
   const pins = byRole("pinterest");
   const articles = byRole("articulo");
-  return dropUnresolved(run.framePrompt
+  // Sin segunda foto, fuera el párrafo de realismo entero (nunca «image 2 is realism reference» sobre la sala).
+  const framePrompt = pins.length > 1 ? run.framePrompt : withoutRealism(run.framePrompt);
+  return dropUnresolved(framePrompt
     .replaceAll(ROOM_TAG, number(pins[0]))
-    .replaceAll(REALISM_TAG, number(pins[1] ?? pins[0]))
+    .replaceAll(REALISM_TAG, number(pins[1]))
     .replaceAll("{AVATAR}", number(byRole("avatar")[0]))
     .replaceAll("{PACKAGING}", number(byRole("embalaje")[0]))
     .replaceAll("{EFFECT}", number(byRole("funcionamiento")[0]))

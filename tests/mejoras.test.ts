@@ -196,7 +196,7 @@ describe("reportar, clasificar y aplicar (con base de datos)", () => {
 
     const fake = fakeMessages([{ text: classification(), usage: { inputTokens: 800, outputTokens: 120 } }]);
     await classifyReport(report.id, { gateway: createGateway({ client: fake.client }) });
-    expect(fake.calls[0].model).toBe("claude-haiku-5-5");
+    expect(fake.calls[0].model).toBe("claude-opus-5-5");
     const { rows: after } = await pool.query("select status, problem_type, fix_kind, correction_id from problem_reports where id = $1", [report.id]);
     expect(after[0]).toMatchObject({ status: "aplicado", problem_type: "producto", fix_kind: "regla" });
     expect(after[0].correction_id).not.toBeNull();
@@ -204,7 +204,7 @@ describe("reportar, clasificar y aplicar (con base de datos)", () => {
     expect(await learnedSuffix("clip", producto.id)).toBe("");
     // El gasto queda en el libro de gasto de quien reportó.
     const { rows: spend } = await pool.query("select user_id, model from spend_entries");
-    expect(spend[0]).toMatchObject({ user_id: ana.id, model: "claude-haiku-5-5" });
+    expect(spend[0]).toMatchObject({ user_id: ana.id, model: "claude-opus-5-5" });
   });
 
   it("un fallo de código va a la cola del coordinador; al apuntar el commit pasa a «cambio aplicado»", async () => {

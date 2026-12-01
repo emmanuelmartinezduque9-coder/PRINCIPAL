@@ -52,7 +52,7 @@ describe("lo que reservan las imágenes", () => {
     const images = Array.from({ length: 24 }, () => imagePart(Buffer.from("abc"), "image/jpeg"));
     const without = await reservedFor(base);
     const withImages = await reservedFor([...base, ...images]);
-    // Escritura en caché del mediano y de su reserva (2,50 US$ por millón cada uno) y recargo del 10 %.
-    expect(Math.abs(withImages - without - 660_000)).toBeLessThanOrEqual(10);
+    // Escritura en caché de Opus 5.5 (5 US$/M) y de su reserva Opus 5 (6,25 US$/M) y recargo del 10 %.
+    expect(Math.abs(withImages - without - 1_485_000)).toBeLessThanOrEqual(10);
   });
 });

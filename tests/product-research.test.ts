@@ -71,8 +71,8 @@ describe("pasarela con búsqueda en internet", () => {
     const { rows } = await getPool().query<{ cost: string; detail: { webSearches?: number } }>("select cost_micros as cost, detail from spend_entries order by id");
     expect(rows).toHaveLength(2);
     expect(rows[0].detail.webSearches).toBe(3);
-    // Sonnet 5.5: 10 000 × 2 $/M + 1 000 × 10 $/M = 0,03 $ = 30 000 µ$, más 3 búsquedas.
-    expect(Number(rows[0].cost)).toBe(30_000 + 3 * WEB_SEARCH_MICROS);
+    // Opus 5.5: 10 000 × 4 $/M + 1 000 × 20 $/M = 0,06 $ = 60 000 µ$, más 3 búsquedas.
+    expect(Number(rows[0].cost)).toBe(60_000 + 3 * WEB_SEARCH_MICROS);
     expect(result.costMicros).toBe(Number(rows[0].cost) + Number(rows[1].cost));
   });
 

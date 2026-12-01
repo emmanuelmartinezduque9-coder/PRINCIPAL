@@ -114,47 +114,47 @@ describe("pasarela a Claude: la llamada", () => {
     const r = await createGateway({ client }).call({ ...req(ana, producto), tier: "small" });
 
     expect(calls).toHaveLength(1);
-    expect(calls[0]).toMatchObject({ model: "claude-haiku-5-5", max_tokens: 1_000 });
+    expect(calls[0]).toMatchObject({ model: "claude-opus-5-5", max_tokens: 1_000 });
     expect(r.text).toBe("hola");
     expect(r.data).toBeNull();
-    expect(r.model).toBe("claude-haiku-5-5");
+    expect(r.model).toBe("claude-opus-5-5");
     expect(r.usage).toEqual({ inputTokens: 10_000, outputTokens: 2_000, cacheReadTokens: 0, cacheWriteTokens: 0 });
-    expect(r.costMicros).toBe(2_000);
+    expect(r.costMicros).toBe(80_000);
     expect(await entry(r.spendEntryId)).toMatchObject({
       status: "settled",
       userId: ana.id,
       productId: producto.id,
       provider: "claude",
       stepKey: "angulos:proponer",
-      costMicros: 2_000,
-      model: "claude-haiku-5-5",
+      costMicros: 80_000,
+      model: "claude-opus-5-5",
       inputTokens: 10_000,
       outputTokens: 2_000,
       cacheReadTokens: 0,
       cacheWriteTokens: 0,
     });
     // El resumen de gasto cuenta ya el coste real, no lo reservado.
-    expect((await spendSummary(ana)).spentMicros).toBe(2_000);
+    expect((await spendSummary(ana)).spentMicros).toBe(80_000);
   });
 
-  it("el nivel pequeño va con esfuerzo bajo y sin modelo de reserva (Haiku no lo admite)", async () => {
+  it("el nivel pequeño va a Opus con esfuerzo bajo y modelo de reserva", async () => {
     const { client, calls } = fakeMessages([{ text: "ok" }]);
     await createGateway({ client }).call({ ...req(ana, producto), tier: "small" });
     expect(calls[0].output_config).toEqual({ effort: "low" });
-    expect(calls[0]).not.toHaveProperty("fallbacks");
-    expect(calls[0]).not.toHaveProperty("betas");
+    expect(calls[0].fallbacks).toBe("default");
+    expect(calls[0].betas).toEqual(["server-side-fallback-2026-07-01"]);
   });
 
-  it("el nivel mediano va a Sonnet con esfuerzo medio y modelo de reserva del servidor para los rechazos", async () => {
+  it("el nivel mediano va a Opus con esfuerzo alto y modelo de reserva del servidor para los rechazos", async () => {
     const { client, calls } = fakeMessages([{ text: "ok" }]);
     const r = await createGateway({ client }).call({ ...req(ana, producto), tier: "medium" });
     expect(calls[0]).toMatchObject({
-      model: "claude-sonnet-5-5",
-      output_config: { effort: "medium" },
+      model: "claude-opus-5-5",
+      output_config: { effort: "high" },
       fallbacks: "default",
       betas: ["server-side-fallback-2026-07-01"],
     });
-    expect(r.model).toBe("claude-sonnet-5-5");
+    expect(r.model).toBe("claude-opus-5-5");
   });
 
   it("no manda parámetros que estos modelos rechazan ni pide respuesta en flujo", async () => {
@@ -221,9 +221,9 @@ describe("pasarela a Claude: la llamada", () => {
     const usage = { inputTokens: 500, outputTokens: 1_000, cacheReadTokens: 6_000, cacheWriteTokens: 2_000 };
     const { client } = fakeMessages([{ text: "ok", usage }]);
     const r = await createGateway({ client }).call({ ...req(ana, producto), tier: "medium" });
-    // 500 × 2 + 1 000 × 10 + 6 000 × 0,10 + 2 000 × 2,50 micro-dólares.
-    expect(r.costMicros).toBe(1_000 + 10_000 + 600 + 5_000);
-    expect(await entry(r.spendEntryId)).toMatchObject({ costMicros: 16_600, cacheReadTokens: 6_000, cacheWriteTokens: 2_000 });
+    // 500 × 4 + 1 000 × 20 + 6 000 × 0,20 + 2 000 × 5 micro-dólares.
+    expect(r.costMicros).toBe(2_000 + 20_000 + 1_200 + 10_000);
+    expect(await entry(r.spendEntryId)).toMatchObject({ costMicros: 33_200, cacheReadTokens: 6_000, cacheWriteTokens: 2_000 });
   });
 
   it("rechaza una petición mal formada antes de reservar o llamar", async () => {
@@ -259,10 +259,10 @@ describe("pasarela a Claude: reserva antes de llamar", () => {
     const r = await createGateway({ client: spy }).call(request);
 
     expect(during).toHaveLength(1);
-    expect(during[0]).toMatchObject({ status: "reserved", costMicros: null, userId: ana.id, model: "claude-haiku-5-5" });
+    expect(during[0]).toMatchObject({ status: "reserved", costMicros: null, userId: ana.id, model: "claude-opus-5-5" });
     // Toda la entrada a precio de escritura en caché y toda la salida permitida.
     const inputChars = reglas[0].body.length + request.instructions.length + (request.content as string).length;
-    expect(during[0].reservedMicros).toBeGreaterThanOrEqual(estimateMaxCostMicros("claude-haiku-5-5", inputChars, 2_000));
+    expect(during[0].reservedMicros).toBeGreaterThanOrEqual(estimateMaxCostMicros("claude-opus-5-5", inputChars, 2_000));
     expect(during[0].reservedMicros).toBeGreaterThan(r.costMicros);
     expect(await entry(r.spendEntryId)).toMatchObject({ status: "settled", costMicros: r.costMicros });
   });
@@ -273,9 +273,9 @@ describe("pasarela a Claude: reserva antes de llamar", () => {
     const small = await gateway.call({ ...req(ana, producto), tier: "small" });
     const medium = await gateway.call({ ...req(ana, producto), tier: "medium" });
     const inputChars = reglas[0].body.length + "instrucciones del paso".length + "Producto: cepillo de bambú.".length;
-    const oneAttempt = estimateMaxCostMicros("claude-sonnet-5-5", inputChars, 1_000);
+    const oneAttempt = estimateMaxCostMicros("claude-opus-5-5", inputChars, 1_000);
     expect((await entry(medium.spendEntryId)).reservedMicros).toBeGreaterThanOrEqual(2 * oneAttempt);
-    expect((await entry(small.spendEntryId)).reservedMicros).toBeLessThan(oneAttempt);
+    expect((await entry(small.spendEntryId)).reservedMicros).toBe((await entry(medium.spendEntryId)).reservedMicros);
   });
 
   it("una foto reserva un margen fijo, no el tamaño de su archivo", async () => {
@@ -290,8 +290,8 @@ describe("pasarela a Claude: reserva antes de llamar", () => {
     const withoutPhoto = await gateway.call({ ...req(ana, producto), content: [text] });
     const extra = (await entry(withPhoto.spendEntryId)).reservedMicros - (await entry(withoutPhoto.spendEntryId)).reservedMicros;
     // Unos 5 000 tokens de entrada como mucho por foto, lejos del millón que saldría de contar sus letras.
-    expect(extra).toBeGreaterThanOrEqual(computeCostMicros("claude-haiku-5-5", { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 5_000 }));
-    expect(extra).toBeLessThan(2_000);
+    expect(extra).toBeGreaterThanOrEqual(computeCostMicros("claude-opus-5-5", { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 5_000 }));
+    expect(extra).toBeLessThan(70_000);
   });
 
   it("por encima del tope se niega y NO llama al modelo", async () => {
@@ -322,8 +322,8 @@ describe("pasarela a Claude: reserva antes de llamar", () => {
 
   it("si el peor caso no cabe en lo que queda, se niega aunque el coste real fuese a caber", async () => {
     const { client, calls } = fakeMessages([{ text: "barato", usage: { inputTokens: 10, outputTokens: 10 } }]);
-    // Quedan 100 micro-dólares; la llamada real costaría 6, pero el peor caso son más de 500.
-    await setUserCap(dueno, ana.id, 100);
+    // Quedan 1 000 micro-dólares; el coste real sería 240, pero la reserva de Opus supera ese tope.
+    await setUserCap(dueno, ana.id, 1_000);
     await expect(createGateway({ client }).call(req(ana, producto))).rejects.toBeInstanceOf(LlmCapReachedError);
     expect(calls).toHaveLength(0);
   });
@@ -478,7 +478,7 @@ describe("pasarela a Claude: cuando la llamada falla", () => {
       id: "msg_1",
       type: "message",
       role: "assistant",
-      model: "claude-haiku-5-5",
+      model: "claude-opus-5-5",
       content: [{ type: "text", text: "hola" }],
       stop_reason: "end_turn",
       stop_details: null,
@@ -500,7 +500,7 @@ describe("pasarela a Claude: cuando la llamada falla", () => {
       ["tokens en texto", { ...valid, usage: { input_tokens: "10", output_tokens: "10" } }],
       [
         "un intento sin tokens",
-        { ...valid, usage: { ...valid.usage, iterations: [{ type: "message", model: "claude-haiku-5-5" }] } },
+        { ...valid, usage: { ...valid.usage, iterations: [{ type: "message", model: "claude-opus-5-5" }] } },
       ],
       ["un objeto vacío", {}],
       ["nada", null],
@@ -526,7 +526,7 @@ describe("pasarela a Claude: cuando la llamada falla", () => {
     const { client } = fakeMessages([
       {
         raw: {
-          model: "claude-haiku-5-5",
+          model: "claude-opus-5-5",
           content: [{ type: "text", text: "hola" }],
           stop_reason: "end_turn",
           usage: { input_tokens: 1.5, output_tokens: -5 },
@@ -550,7 +550,7 @@ describe("pasarela a Claude: respuestas que no sirven se cobran igual", () => {
     await expect(attempt).rejects.toBeInstanceOf(LlmRefusalError);
     await expect(attempt).rejects.toMatchObject({ category: "bio", message: "Claude ha rechazado esta petición." });
     const row = await onlyEntry();
-    expect(row).toMatchObject({ status: "settled", costMicros: 1_000, inputTokens: 10_000 });
+    expect(row).toMatchObject({ status: "settled", costMicros: 40_000, inputTokens: 10_000 });
     expect(row.detail).toMatchObject({ stopReason: "refusal", refusalCategory: "bio" });
   });
 
@@ -560,7 +560,7 @@ describe("pasarela a Claude: respuestas que no sirven se cobran igual", () => {
     ]);
     await expect(createGateway({ client }).call(req(ana, producto))).rejects.toBeInstanceOf(LlmTruncatedError);
     const row = await onlyEntry();
-    expect(row).toMatchObject({ status: "settled", costMicros: 1_500, outputTokens: 1_000 });
+    expect(row).toMatchObject({ status: "settled", costMicros: 60_000, outputTokens: 1_000 });
     expect(row.detail).toMatchObject({ stopReason: "max_tokens" });
   });
 
@@ -580,7 +580,7 @@ describe("pasarela a Claude: respuestas que no sirven se cobran igual", () => {
       effort: "low",
       format: { type: "json_schema", schema: { type: "object", required: ["ok"] } },
     });
-    expect(await entry(r.spendEntryId)).toMatchObject({ status: "settled", costMicros: 2_000 });
+    expect(await entry(r.spendEntryId)).toMatchObject({ status: "settled", costMicros: 80_000 });
   });
 
   it("con schema, si los datos no validan, falla tras cobrar", async () => {
@@ -591,7 +591,7 @@ describe("pasarela a Claude: respuestas que no sirven se cobran igual", () => {
       const { client } = fakeMessages([{ text, usage: { inputTokens: 10_000, outputTokens: 2_000 } }]);
       const attempt = createGateway({ client }).call({ ...req(ana, null), schema });
       await expect(attempt).rejects.toBeInstanceOf(LlmInvalidOutputError);
-      expect(await onlyEntry()).toMatchObject({ status: "settled", costMicros: 2_000 });
+      expect(await onlyEntry()).toMatchObject({ status: "settled", costMicros: 80_000 });
     }
   });
 });
@@ -601,14 +601,14 @@ describe("pasarela a Claude: el coste real, sin maquillar", () => {
     const { client } = fakeMessages([
       {
         text: "respuesta del modelo de reserva",
-        model: "claude-sonnet-5",
+        model: "claude-opus-5",
         // Lo de arriba describe solo el intento que respondió; la cuenta completa está en los intentos.
         usage: { inputTokens: 400, outputTokens: 1_000, cacheReadTokens: 10_000 },
         attempts: [
-          { type: "message", model: "claude-sonnet-5-5", usage: { inputTokens: 500, cacheWriteTokens: 10_000 } },
+          { type: "message", model: "claude-opus-5-5", usage: { inputTokens: 500, cacheWriteTokens: 10_000 } },
           {
             type: "fallback_message",
-            model: "claude-sonnet-5",
+            model: "claude-opus-5",
             usage: { inputTokens: 400, outputTokens: 1_000, cacheReadTokens: 10_000 },
           },
         ],
@@ -616,18 +616,18 @@ describe("pasarela a Claude: el coste real, sin maquillar", () => {
     ]);
     const r = await createGateway({ client }).call({ ...req(ana, producto), tier: "medium" });
 
-    const declined = 500 * 2 + 10_000 * 2.5; // Sonnet 5.5: entrada y escritura en caché
-    const served = 400 * 2 + 1_000 * 10 + 10_000 * 0.2; // Sonnet 5: su lectura de caché es más cara
+    const declined = 500 * 4 + 10_000 * 5; // Opus 5.5: entrada y escritura en caché
+    const served = 400 * 5 + 1_000 * 25 + 10_000 * 0.5; // Opus 5: su lectura de caché es más cara
     expect(r.costMicros).toBe(declined + served);
-    expect(r.model).toBe("claude-sonnet-5");
+    expect(r.model).toBe("claude-opus-5");
     expect(r.text).toBe("respuesta del modelo de reserva");
     expect(r.usage).toEqual({ inputTokens: 900, outputTokens: 1_000, cacheReadTokens: 10_000, cacheWriteTokens: 10_000 });
     const row = await entry(r.spendEntryId);
-    expect(row).toMatchObject({ status: "settled", model: "claude-sonnet-5", costMicros: declined + served, inputTokens: 900 });
+    expect(row).toMatchObject({ status: "settled", model: "claude-opus-5", costMicros: declined + served, inputTokens: 900 });
     expect(row.detail).toMatchObject({
       attempts: [
-        { type: "message", model: "claude-sonnet-5-5", costMicros: declined },
-        { type: "fallback_message", model: "claude-sonnet-5", costMicros: served },
+        { type: "message", model: "claude-opus-5-5", costMicros: declined },
+        { type: "fallback_message", model: "claude-opus-5", costMicros: served },
       ],
     });
   });
@@ -637,11 +637,11 @@ describe("pasarela a Claude: el coste real, sin maquillar", () => {
     const { client } = fakeMessages([{ text: "ok", usage: { inputTokens: 50_000, outputTokens: 1_000 } }]);
     const r = await createGateway({ client }).call(req(ana, producto));
     const row = await entry(r.spendEntryId);
-    expect(r.costMicros).toBe(5_500);
-    expect(row.reservedMicros).toBeLessThan(5_500);
-    expect(row).toMatchObject({ status: "settled", costMicros: 5_500 });
+    expect(r.costMicros).toBe(220_000);
+    expect(row.reservedMicros).toBeLessThan(220_000);
+    expect(row).toMatchObject({ status: "settled", costMicros: 220_000 });
     expect(row.detail).toMatchObject({ overrun: true });
-    expect((await spendSummary(ana)).spentMicros).toBe(5_500);
+    expect((await spendSummary(ana)).spentMicros).toBe(220_000);
   });
 
   it("una llamada normal no lleva marca de exceso ni de resultado desconocido", async () => {
@@ -673,8 +673,8 @@ describe("pasarela a Claude: el coste real, sin maquillar", () => {
     const gateway = createGateway({ client });
     const us = await gateway.call(req(ana, producto));
     const global = await gateway.call(req(ana, producto));
-    expect(us.costMicros).toBe(2_200);
-    expect(global.costMicros).toBe(2_000);
+    expect(us.costMicros).toBe(88_000);
+    expect(global.costMicros).toBe(80_000);
     expect((await entry(us.spendEntryId)).detail).toMatchObject({ inferenceGeo: "us" });
   });
 });

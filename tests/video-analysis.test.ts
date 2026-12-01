@@ -196,7 +196,7 @@ describe("desglose con Claude", () => {
 
     expect(calls).toHaveLength(1);
     const call = calls[0];
-    expect(call.model).toBe("claude-sonnet-5-5");
+    expect(call.model).toBe("claude-opus-5-5");
     expect(call.max_tokens).toBe(16_000);
     for (const slug of ["adaptacion-de-conceptos", "imagen-nano-banana", "video-seedance"]) {
       expect(systemText(call)).toContain(`<regla nombre="${slug}">`);
