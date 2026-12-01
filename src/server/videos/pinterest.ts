@@ -367,7 +367,8 @@ export async function pinterestView(videoId: number): Promise<PinterestView | nu
   if (analysisId === null) return null;
   const run = await runOf(videoId, analysisId);
   if (!run) return null;
-  const refs = (run.refs as PinterestRef[] | null) ?? [];
+  // Solo las que se adjuntan: la primera y lo subido a mano (búsquedas de antes del 01/12/2026 guardaron dos).
+  const refs = ((run.refs as PinterestRef[] | null) ?? []).filter((ref, n) => n === 0 || ref.sourceUrl === "subida-a-mano");
   return {
     status: run.status,
     error: run.error,
