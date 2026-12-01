@@ -16,7 +16,7 @@ export interface AppliedPlan {
 
 export interface Placed {
   /** [desde, hasta] de la frase en la referencia y el segundo del vídeo montado en el que empieza. */
-  tramos: Array<{ desde: number; hasta: number; en: number; texto: string }>;
+  tramos: Array<{ desde: number; hasta: number; en: number; texto: string; speed?: number }>;
   /** Frases que no caen en ningún plano del gancho (no se pueden colocar). */
   fuera: Array<{ desde: number; hasta: number; texto: string }>;
 }
@@ -24,11 +24,22 @@ export interface Placed {
 const FPS_DEFAULT = 30;
 
 /** Dónde suena cada frase de la referencia en el vídeo montado (por los planos del gancho, con su velocidad). */
-export function placeOnEdit(phrases: Array<{ desde_s: number; hasta_s: number; texto: string }>, applied: AppliedPlan): Placed {
+export function placeOnEdit(phrases: Array<{ desde_s: number; hasta_s: number; texto: string }>, applied: AppliedPlan, synchronized = false): Placed {
   const fps = applied.frames && applied.duration_s ? applied.frames / applied.duration_s : FPS_DEFAULT;
-  const hooks = (applied.planos ?? []).filter((p) => p.role === "hook");
+  const hooks = (applied.planos ?? []).filter((p) => p.role === "hook" || (synchronized && p.role === "replica"));
   const placed: Placed = { tramos: [], fuera: [] };
   for (const f of phrases) {
+    if (synchronized) {
+      for (const p of hooks) {
+        const desde = Math.max(f.desde_s, p.in_frame / fps);
+        const hasta = Math.min(f.hasta_s, p.out_frame / fps);
+        if (hasta <= desde) continue;
+        const speed = p.speed || 1;
+        placed.tramos.push({ desde, hasta, en: p.start_s + (desde - p.in_frame / fps) / speed, speed, texto: f.texto });
+      }
+      // Una frase recortada fuera de la referencia no pertenece al vídeo final.
+      continue;
+    }
     const plano = hooks.find((p) => f.desde_s >= p.in_frame / fps - 0.05 && f.desde_s < p.out_frame / fps);
     if (!plano) {
       placed.fuera.push({ desde: f.desde_s, hasta: f.hasta_s, texto: f.texto });
