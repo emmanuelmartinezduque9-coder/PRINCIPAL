@@ -335,9 +335,21 @@ export function colorsIn(text: string): string[] {
  */
 export function requestedColors(cardText: string): string[] | null {
   const sentences = cardText.split(/(?<=[.!?\n])\s+/);
-  const lists = sentences.filter((s) => ORDER_WORDS.test(s)).map(colorsIn).filter((list) => list.length >= 2);
-  return lists.sort((a, b) => b.length - a.length)[0] ?? null;
+  // La enumeración puede repartirse en frases seguidas (lote 35, vídeo 194: «…en el primer clip… la luz sea color roja.
+  // En el segundo amarillo y en la otra azul…»): se juntan las frases seguidas con palabras de orden y colores.
+  const runs: string[][] = [];
+  let run: string[] = [];
+  for (const sentence of sentences) {
+    const colors = ORDER_WORDS.test(sentence) ? colorsIn(sentence) : [];
+    if (colors.length) run.push(...colors);
+    else if (run.length) { runs.push(run); run = []; }
+  }
+  if (run.length) runs.push(run);
+  return runs.filter((list) => list.length >= 2).sort((a, b) => b.length - a.length)[0] ?? null;
 }
+
+/** Sin repeticiones seguidas («en la otra azul, en la última azul» repite el mismo color de la misma toma). */
+const collapsed = (colors: string[]) => colors.filter((color, i) => color !== colors[i - 1]);
 
 type ColorScene = { description?: string; videoPrompt?: string; lightColor?: string | null };
 
@@ -368,7 +380,8 @@ export function colorMismatch(cardText: string, scenes: ColorScene[] | null | un
   const expected = requestedColors(cardText);
   if (!expected || !scenes?.length) return null;
   const field = sceneColors(scenes);
-  if (field) return field.length === expected.length && field.every((c, i) => c === expected[i]) ? null : { expected, got: field };
+  const same = (wanted: string[], got: string[]) => got.length === wanted.length && got.every((c, i) => c === wanted[i]);
+  if (field) return same(expected, field) || same(collapsed(expected), field) ? null : { expected, got: field };
   const text = scenes.flatMap((scene) => colorsIn(`${scene.description ?? ""}`));
   return inOrder(expected, text) ? null : { expected, got: text };
 }
