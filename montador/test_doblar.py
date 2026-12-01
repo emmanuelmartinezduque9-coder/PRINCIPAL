@@ -108,10 +108,13 @@ class Mezcla(unittest.TestCase):
         self.separador = SeparadorDePrueba()
         self._mdx, self._whisper = doblar.voces_mdx, doblar.whisper
         doblar.voces_mdx = lambda x: self.separador(x)
-        doblar.whisper = lambda: None
+        self._frases = doblar.frases
+        doblar.whisper = lambda: object()
+        doblar.frases = lambda *args, **kwargs: []
 
     def tearDown(self):
         doblar.voces_mdx, doblar.whisper = self._mdx, self._whisper
+        doblar.frases = self._frases
         shutil.rmtree(self.dir, ignore_errors=True)
 
     def test_la_musica_y_los_efectos_quedan_igual_y_solo_cambia_la_voz(self):
@@ -213,6 +216,36 @@ class Mezcla(unittest.TestCase):
         self.separador = SeparadorDePrueba(quita)
         return doblar.mezclar(carpeta, d / 'doblaje.wav', d / 'm.m4a', [(1.0, 2.0)])
 
+    def test_letra_tras_dialogo_se_conserva_con_doblaje_alargado_normal_y_fuerte(self):
+        # 500 Hz = canto que MDX eliminaría; 1200 Hz = alemán que continúa sobre él.
+        for fuerte in (False, True):
+            with self.subTest(fuerte=fuerte), tempfile.TemporaryDirectory() as d:
+                d = Path(d)
+                t = np.arange(4 * RATE) / RATE
+                musica = 0.1 * np.sin(2 * np.pi * 220 * t)
+                voces = 0.1 * np.sin(2 * np.pi * 500 * t) * (t >= 1)
+                doblar.escribir_wav(d / 'mix.wav', np.repeat((musica + voces)[:, None], 2, axis=1))
+                tono_en(d / 'speech.wav', 500, 4, 1, 2, volumen=0.1)
+                tono_en(d / 'dub.wav', 1200, 4, 1, 3.2, volumen=0.1)
+                r = doblar.mezclar(d, d / 'dub.wav', d / 'out.m4a', [(1, 2)], fuerte=fuerte)
+                self.assertTrue(r['limpia'])  # el canto durante la cola NO es habla residual
+                x = leer(d / 'out.m4a')[int(2.1 * RATE):int(2.9 * RATE), 0]
+                amplitud = lambda hz: 2 * abs(np.mean(x * np.exp(-2j * np.pi * hz * np.arange(len(x)) / RATE)))
+                self.assertGreater(amplitud(500), 0.09)
+                self.assertGreater(amplitud(1200), 0.09)
+
+    def test_comprobacion_letra_detecta_palabras_perdidas_en_cola_alargada(self):
+        original = np.ones((3 * RATE, 2), np.float32)
+        excluida = np.zeros(3 * RATE, np.float32)
+        excluida[:RATE] = 1
+        doblar.frases = lambda w, x, vad=True: [dict(texto='of the year' if x.mean() > 0.5 else 'with the kids', no_habla=0)]
+        buena = doblar.comprobar_letra(original, original, excluida, object())
+        mala = doblar.comprobar_letra(original, original * 0, excluida, object())
+        self.assertTrue(buena['conservada'])
+        self.assertFalse(mala['conservada'])
+        self.assertEqual([f['palabra'] for f in mala['faltan']], ['of', 'the', 'year'])
+        self.assertFalse(doblar.comprobar_letra(original, original, excluida, None)['conservada'])
+
     def test_bajo_la_voz_doblada_suena_el_instrumental_sin_la_voz_original(self):
         # Orden de Emmanuel (30/11/2026): la canción limpia bajo el diálogo; la música del separador de diálogo ya no se usa.
         with tempfile.TemporaryDirectory() as d:
@@ -286,6 +319,7 @@ class Mezcla(unittest.TestCase):
             self.assertGreater(banda(220), 20 * banda(500))   # en la frase callada: la canción, sin la voz inglesa
 
     def test_encima_pone_la_voz_sobre_la_cancion_solo_en_su_tramo(self):
+        doblar.whisper = lambda: None
         # Vídeo 166: con la canción elegida, la cuenta atrás alemana en su segundo; el resto, la canción igual.
         with tempfile.TemporaryDirectory() as d:
             d = Path(d)
