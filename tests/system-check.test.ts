@@ -26,9 +26,9 @@ describe("comprobación del sistema", () => {
   it("la comprobación recorre cola → reglas → pasarela → libro de gasto con el modelo pequeño", async () => {
     const { client, calls } = fakeMessages([{ text: "OK", usage: { inputTokens: 3_000, outputTokens: 2 } }]);
     const r = await runSystemCheck(ctx(dueno), { gateway: createGateway({ client }) });
-    expect(r).toMatchObject({ ok: true, model: "claude-haiku-5-5" });
+    expect(r).toMatchObject({ ok: true, model: "claude-opus-5-5" });
     expect(r.costMicros).toBeGreaterThan(0);
-    expect(r.costMicros).toBeLessThan(10_000); // menos de un céntimo
+    expect(r.costMicros).toBeLessThan(20_000); // menos de dos céntimos (Opus 5.5)
     expect(calls).toHaveLength(1);
     expect(calls[0].max_tokens).toBe(1024);
     expect((await spendSummary(dueno)).spentMicros).toBe(r.costMicros);
@@ -100,7 +100,7 @@ describe("más casos de la comprobación", () => {
   it("una respuesta cortada pero con texto cuenta como correcta y deja el gasto apuntado", async () => {
     const { client } = fakeMessages([{ text: "O", stopReason: "max_tokens", usage: { inputTokens: 3_000, outputTokens: 1024 } }]);
     const r = await runSystemCheck(ctx(dueno), { gateway: createGateway({ client }) });
-    expect(r).toMatchObject({ ok: true, model: "claude-haiku-5-5" });
+    expect(r).toMatchObject({ ok: true, model: "claude-opus-5-5" });
     expect(r.costMicros).toBeGreaterThan(0);
     expect((await spendSummary(dueno)).spentMicros).toBe(r.costMicros);
     expect(r.stages.libro?.ok).toBe(true);

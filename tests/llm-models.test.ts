@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { computeCostMicros, EFFORT, estimateMaxCostMicros, hasPrice, MODELS, type Usage } from "@/llm/models";
+import { computeCostMicros, EFFORT, FALLBACK_MODELS, estimateMaxCostMicros, hasPrice, MODELS, type Usage } from "@/llm/models";
 
 const u = (over: Partial<Usage>): Usage => ({
   inputTokens: 0,
@@ -10,13 +10,19 @@ const u = (over: Partial<Usage>): Usage => ({
 });
 
 describe("modelos y niveles", () => {
-  it("dos niveles: el pequeño es Haiku con esfuerzo bajo y el mediano Sonnet con esfuerzo medio", () => {
-    expect(MODELS).toEqual({ small: "claude-haiku-5-5", medium: "claude-sonnet-5-5" });
-    expect(EFFORT).toEqual({ small: "low", medium: "medium" });
+  it("dos niveles de Opus: esfuerzo bajo y alto", () => {
+    expect(MODELS).toEqual({ small: "claude-opus-5-5", medium: "claude-opus-5-5" });
+    expect(EFFORT).toEqual({ small: "low", medium: "high" });
+    expect(FALLBACK_MODELS).toEqual({ small: "claude-opus-5", medium: "claude-opus-5" });
   });
 });
 
 describe("computeCostMicros", () => {
+  it("Opus 5.5 y su reserva incluyen entrada, salida y caché", () => {
+    const usage = u({ inputTokens: 10_000, outputTokens: 2_000, cacheReadTokens: 100_000, cacheWriteTokens: 10_000 });
+    expect(computeCostMicros("claude-opus-5-5", usage)).toBe(150_000);
+    expect(computeCostMicros("claude-opus-5", usage)).toBe(212_500);
+  });
   it("Haiku: 0,10 US$ de entrada y 0,50 US$ de salida por millón", () => {
     expect(computeCostMicros("claude-haiku-5-5", u({ inputTokens: 10_000, outputTokens: 2_000 }))).toBe(2_000);
   });
@@ -85,7 +91,7 @@ describe("estimateMaxCostMicros", () => {
 
   it("nunca queda por debajo del coste real de una llamada de ese tamaño", () => {
     const usage = u({ cacheWriteTokens: 1_000, outputTokens: 1_000 });
-    for (const model of ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-sonnet-5"]) {
+    for (const model of ["claude-haiku-5-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-opus-5-5", "claude-opus-5"]) {
       expect(estimateMaxCostMicros(model, 3_000, 1_000)).toBeGreaterThanOrEqual(computeCostMicros(model, usage));
     }
   });
