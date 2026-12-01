@@ -588,7 +588,8 @@ PICO_MAX = 0.891
 # volumen, llegaba a 1,77 y el limitador de la mezcla tenía que bajar 7,7 dB de golpe la música con ella: sonaba bombeada
 # y distorsionada). Limitada la voz, la música apenas se toca.
 LIMITE_VOZ = 0.6
-# Bajo la voz doblada no puede quedar voz (orden de Emmanuel, 30/11/2026, vídeo 165: «quiero que separes completamente la
+# Dentro del habla ORIGINAL no puede quedar voz (fuera se conserva el canto, vídeo 189).
+# Orden de Emmanuel, 30/11/2026, vídeo 165: «quiero que separes completamente la
 # canción del diálogo, que la canción se escuche limpia»). Se mide en la música que queda debajo del doblaje: la voz que
 # encuentra el separador de voces en su tramo de 100 ms más fuerte (por debajo de UMBRAL_VOZ_FONDO_DB, nada audible bajo una
 # voz a −16 dB) y Whisper no tiene que entender ninguna palabra en ella.
@@ -621,7 +622,7 @@ def limitar(x, zona, limite=LIMITE_PICO):
 
 def voz_bajo_el_doblaje(fondo, zona, w=None):
     """¿Queda voz en la música que suena bajo la voz doblada? `fondo` ([n, 2]) es la mezcla SIN la voz doblada y `zona`
-    (0–1) dónde suena el doblaje. Devuelve el nivel de voz (separador de voces, tramo de 100 ms más fuerte, en dB), las
+    (0–1) interior del habla original, sin la cola ampliada del doblaje. Devuelve el nivel de voz (separador de voces, tramo de 100 ms más fuerte, en dB), las
     palabras que Whisper entienda en esa voz y `limpia` (sin palabras y por debajo de UMBRAL_VOZ_FONDO_DB)."""
     v, _ = voces_mdx(fondo)
     v = v[:len(zona)] * zona[:len(v), None]
@@ -642,24 +643,37 @@ def voz_bajo_el_doblaje(fondo, zona, w=None):
     return dict(limpia=not palabras and voz_db <= UMBRAL_VOZ_FONDO_DB, voz_db=voz_db, palabras=palabras, whisper=w is not None)
 
 
+def comprobar_letra(original, resultado, excluida, w):
+    """Whisper sin VAD fuera del habla ORIGINAL, incluida la cola del doblaje alargado.
+    Compara palabras en orden y con multiplicidad, en cada hueco por separado.
+    """
+    import re
+    if w is None:
+        # Sin Whisper no se puede medir: no se para el doblaje por eso (el lote nunca se para).
+        return dict(comprobado=False, conservada=True, faltan=[])
+    libre = excluida == 0
+    bordes = np.diff(np.r_[False, libre, False].astype(int))
+    faltan = []
+    for a, b in zip(np.flatnonzero(bordes == 1), np.flatnonzero(bordes == -1)):
+        if b - a < RATE // 4:
+            continue
+        def palabras(x):
+            texto = ' '.join(f['texto'] for f in frases(w, x[a:b], vad=False) if f['no_habla'] <= MAX_NO_HABLA)
+            return re.findall(r"[^\W_]+", texto.casefold())
+        esperadas, oidas = palabras(original), iter(palabras(resultado))
+        for palabra in esperadas:
+            if not any(p == palabra for p in oidas):
+                faltan.append(dict(desde=round(a / RATE, 3), hasta=round(b / RATE, 3), palabra=palabra))
+    return dict(comprobado=True, conservada=not faltan, faltan=faltan)
+
+
 def mezclar(carpeta, doblaje, salida, ventanas=None, fuerte=False, silenciar=None):
-    """La edición traducida (orden del dueño, 29/11/2026: la canción tiene que quedar idéntica a la original).
-
-    Con `ventanas` [(desde, hasta)] del diálogo:
-      - FUERA de las ventanas suena el audio ORIGINAL completo (`mix.wav`), sin pasar por ningún separador ni limitador.
-      - DENTRO de cada ventana (con HUECO_* de margen y fundidos de FUNDIDO_MEZCLA_S), donde se habla, la voz original se
-        sustituye: suena el INSTRUMENTAL del audio original (UVR MDX-Net Inst HQ 3, el modelo de música; vídeo 165: la
-        música del separador de diálogo dejaba restos de voz —Whisper oía «Huh?»— y sonaba sucia) + la voz doblada.
-      - La voz doblada solo suena en las ventanas (con ANTES_S/DESPUES_S): lo que el servicio de doblaje genere fuera
-        no entra (vídeo 83).
-    Siempre se comprueba que bajo la voz doblada no quede voz (`voz_bajo_el_doblaje`) y que el pico no pase de −1 dBFS.
-    Si no está limpia, se repite con el separador fuerte: otra pasada del separador sobre el instrumental y el hueco en la
-    ventana entera. `fuerte` empieza directamente por ahí. El resultado dice en `limpia` si quedó limpia y en `limpieza`
-    lo medido en cada intento. Sin `ventanas`, la mezcla de antes (música + efectos + voz doblada).
-
-    `silenciar` [(desde, hasta)]: frases de habla que NO se doblan y tampoco se oyen (vídeo 166: «solo la cuenta atrás; a
-    partir del segundo clip no se tiene que escuchar ninguna voz»): ahí suena el instrumental, sin voz, y también se
-    comprueba que no quede voz."""
+    """Sustrae la voz separada SOLO dentro del habla original, con fundidos de 60 ms internos.
+    El doblaje puede alargarse sin ampliar la sustracción: fuera queda el original con su letra.
+    `silenciar` elimina otras frases habladas con el mismo límite. Comprueba limpieza solo en
+    el habla original, picos y palabras de la referencia fuera del habla en el resultado AAC.
+    La segunda pasada fuerte tampoco amplía ventanas. Sin ventanas, mezcla heredada de pistas.
+    """
     carpeta = Path(carpeta)
     largo = duracion(carpeta / 'speech.wav')
     if not tiene_audio(doblaje):
@@ -677,6 +691,7 @@ def mezclar(carpeta, doblaje, salida, ventanas=None, fuerte=False, silenciar=Non
     voz = ajustar(leer(doblaje))
     pico_voz = round(float(np.abs(voz).max()), 3)
     voz = limitar(voz, np.ones(n, np.float32), LIMITE_VOZ)
+    originales = list(ventanas)
     # La voz doblada nunca se corta (vídeo 166): cada ventana llega hasta donde acaba de verdad la voz doblada.
     ventanas = [(min(a, a2), max(b, b2)) for a, b in ventanas for a2, b2 in [ampliar(voz, a, b, hueco=HUECO_VOZ_S, maximo=MAX_ALARGAR_S)]]
     f = max(1, int(FUNDIDO_MEZCLA_S * RATE))
@@ -695,46 +710,38 @@ def mezclar(carpeta, doblaje, salida, ventanas=None, fuerte=False, silenciar=Non
             m[i0:i1] = np.maximum(m[i0:i1], w)
         return m
 
-    # El hueco solo donde de verdad suena voz hablada (la original de la pista de voz o la doblada): Whisper alarga a veces
-    # una frase sobre segundos de canción (vídeo 98: «That's exactly the little lift I wanted» de 12,2 a 22 s, hablada de
-    # 20 a 22). Fuera de eso, aunque esté en la ventana, sigue el original.
+    doblada = mascara(ANTES_S, DESPUES_S)[:, None]
+    # Nunca ampliar el hueco con la voz alemana ni con actividad del canto separado.
+    # Fundidos cortos DENTRO de las ventanas de habla originales, sin margen sobre la letra.
     hablada = ajustar(leer(carpeta / 'speech.wav'))
     paso = int(0.02 * RATE)
-
-    def activa(x):
-        k = len(x) // paso
-        db = 20 * np.log10(np.sqrt(np.mean(np.square(x[:k * paso].mean(axis=1).reshape(k, paso)), axis=1)) + 1e-9)
-        on = db > UMBRAL_HABLADA_DB
-        margen = int(0.25 / 0.02)
-        on = np.convolve(on.astype(float), np.ones(2 * margen + 1), 'same') > 0
-        m = np.repeat(on.astype(np.float32), paso)
-        return np.pad(m, (0, n - len(m)))[:n]
-
-    suave = max(1, int(FUNDIDO_MEZCLA_S * RATE))
-    voz_activa = np.convolve(np.maximum(activa(hablada), activa(voz)), np.ones(suave) / suave, 'same').astype(np.float32)
-    doblada = mascara(ANTES_S, DESPUES_S)[:, None]
-    # Lo que se comprueba: la música justo debajo de la voz doblada (donde suena; la letra de la canción que empiece al
-    # acabar la frase no es «voz bajo el doblaje»).
-    bajo_doblaje = doblada[:, 0] * activa(voz)
-    # Y ahí, siempre el instrumental entero (sin fundidos que dejen pasar la voz original bajo la doblada).
-    cubre = np.convolve((bajo_doblaje > 0).astype(np.float32), np.ones(2 * suave + 1), 'same') > 0
-    cubre = np.convolve(cubre.astype(np.float32), np.ones(suave) / suave, 'same').astype(np.float32)
-    # Las frases que se callan: instrumental entero en toda la frase (con su margen), y se comprueban como el resto.
-    callar = mascara(HUECO_ANTES_S + RELLENO_S, HUECO_DESPUES_S + RELLENO_S, silenciar or [])
-    cubre = np.maximum(cubre, callar)
-    comprobar_zona = np.maximum(bajo_doblaje, (callar > 0).astype(np.float32))
+    bloques = np.pad(hablada, ((0, (-n) % paso), (0, 0))).reshape(-1, paso, 2)
+    activa = np.sqrt(np.mean(np.square(bloques, dtype='float64'), axis=(1, 2))) > 10 ** (UMBRAL_HABLADA_DB / 20)
+    activa = np.convolve(activa.astype(float), np.ones(25), 'same') > 0
+    actividad = np.repeat(activa, paso)[:n].astype(np.float32)
+    actividad = np.convolve(actividad, np.ones(f) / f, 'same').astype(np.float32)
+    habla = mascara(0, 0, originales) * actividad
+    callar = mascara(0, 0, silenciar or [])
+    cubre = np.maximum(habla, callar)
+    comprobar_zona = (cubre >= 1).astype(np.float32)
+    excluida = mascara(0, 0, originales + list(silenciar or []))
+    # Excluir también los extremos exactos, donde el peso del fundido es cero.
+    for a, b in originales + list(silenciar or []):
+        excluida[max(0, int(a * RATE)):min(n, int(b * RATE))] = 1
+    # Donde suena la voz doblada (también su cola alargada) Whisper oye las dos voces a la vez: ahí no se mide la letra.
+    excluida = np.maximum(excluida, (doblada[:, 0] > 0).astype(np.float32))
     _, instrumental = voces_mdx(original)
     instrumental = ajustar(instrumental)
     w = None
     intentos = []
     for nivel in ((1,) if fuerte else (0, 1)):
         if nivel == 0:
-            fondo, hueco = instrumental, np.maximum(mascara(HUECO_ANTES_S, HUECO_DESPUES_S) * voz_activa, cubre)[:, None]
+            fondo, hueco = instrumental, cubre[:, None]
         else:
-            # Separador fuerte: otra pasada del separador de voces sobre el instrumental y el hueco en la ventana entera.
+            # Separador fuerte: otra pasada, siempre con el mismo hueco acotado al habla original.
             restos, _ = voces_mdx(instrumental)
             fondo = instrumental - ajustar(restos)
-            hueco = np.maximum(mascara(HUECO_ANTES_S + RELLENO_S, HUECO_DESPUES_S + RELLENO_S), cubre)[:, None]
+            hueco = cubre[:, None]
         bajo_la_voz = original * (1 - hueco) + fondo * hueco
         salida_audio = bajo_la_voz + voz * doblada
         # Solo donde hay doblaje puede pasarse de nivel: ahí, y solo ahí, se baja el volumen lo justo (limitador, sin
@@ -762,7 +769,9 @@ def mezclar(carpeta, doblaje, salida, ventanas=None, fuerte=False, silenciar=Non
         medida = voz_bajo_el_doblaje(bajo_la_voz, comprobar_zona, w or None)
         medida.update(nivel='fuerte' if nivel else 'normal', pico=pico_final, pico_voz_doblada=pico_voz, limitador_db=bajada_db, limitador_mas_3db_pct=bajada_3db_pct,
                       pico_dbfs=round(float(20 * np.log10(max(pico_final, 1e-9))), 2))
-        medida['limpia'] = bool(medida['limpia'] and pico_final <= PICO_MAX)
+        letra = comprobar_letra(original, ajustar(final), excluida, w or None)
+        medida['letra'] = letra
+        medida['limpia'] = bool(medida['limpia'] and pico_final <= PICO_MAX and letra['conservada'])
         intentos.append(medida)
         if medida['limpia']:
             break

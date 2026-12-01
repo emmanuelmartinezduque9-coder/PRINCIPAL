@@ -278,3 +278,26 @@ Cambios en `montador/doblar.py mezclar`, siempre activos con «Traducción»:
    pagar otra voz. Los antiguos sin voz guardada no se tocan, porque rehacerlos costaría un doblaje.
 
 Lo medido queda en `dubs.raw.limpieza` y en las notas del montaje.
+
+
+## Conservar la letra tras el diálogo (01/12/2026, vídeo 189, HaarZauber 07, montaje 248)
+
+La regla anterior de instrumental bajo toda la voz doblada queda sustituida: el doblaje alemán podía continuar
+hasta 1,5 s más que el diálogo inglés (0–4,84 s) y eliminaba «of the year» (5–7 s). Se mantienen dos ventanas:
+
+- La ventana de voz doblada se amplía hasta su final audible, como antes, para no cortar palabras alemanas.
+- La sustracción de voz separada (`original − voces MDX`) se aplica exclusivamente en las ventanas Whisper del
+  habla original, con fundidos internos de 60 ms y sin márgenes exteriores. La actividad de la pista hablada evita
+  quitar segundos mudos dentro de frases demasiado largas de Whisper. La pasada fuerte y las frases silenciadas
+  respetan los mismos límites. Fuera, el fondo es el original con su letra, también durante la cola alemana.
+
+La comprobación de música sin voz mide solo el interior del habla original (excluye los fundidos). El limitador
+sigue protegiendo la mezcla donde suena el doblaje. Una comprobación adicional transcribe sin VAD cada hueco fuera
+del habla original tanto en la referencia como en el AAC resultante: sus palabras deben aparecer en orden,
+con sus repeticiones. Incluye expresamente la cola del doblaje alargado; excluirla ocultaría este fallo.
+Si falta Whisper o faltan palabras, la mezcla no se acepta y el servidor informa de la letra ausente, sin pedir
+otro doblaje. Las medidas quedan en `dubs.raw.limpieza[].letra`.
+
+`MIX_VERSION = 3`: al siguiente montaje se reutiliza la voz guardada y se rehace la mezcla sin pagar otra voz.
+Pruebas sintéticas sin red: canto de 500 Hz inmediatamente después del habla con alemán de 1200 Hz aún sonando,
+separación normal y fuerte, y detección de palabras perdidas («of the year»). No se han llamado servicios de pago.
