@@ -15,7 +15,9 @@ import { call, scrub } from "./lib.mjs";
 /** Llamadas a la vez (cada una es un `claude` en marcha). */
 export const CLAUDE_SLOTS = 4;
 /** Lo más que dura una llamada; después se corta y la web sigue por la API. */
-export const CLAUDE_TIMEOUT_MS = 10 * 60_000;
+// 20 min (antes 10): con el análisis de la competencia un desglose tarda ~10 min y se cortaba, iba a la API sin saldo y
+// se pausaba (vídeo 194, 02/12/2026). El servidor espera hasta 25 min (MAX_WAIT_MS).
+export const CLAUDE_TIMEOUT_MS = 20 * 60_000;
 /** Cada cuánto se renueva la reserva mientras Claude piensa. */
 export const CLAUDE_BEAT_MS = 60_000;
 /** Cada cuánto se vuelve a mirar si Claude Code tiene sesión (y tras un fallo de sesión). */
