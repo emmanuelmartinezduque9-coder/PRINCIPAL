@@ -62,6 +62,9 @@ export function claudeCandidates(env = process.env, home = os.homedir(), list = 
 export function claudeEnv(env, token, job) {
   const out = {};
   for (const [key, value] of Object.entries(env)) if (!BLOCKED_ENV.test(key) && value !== undefined) out[key] = value;
+  // Claude Code corta cada petición a los 10 min (API_TIMEOUT_MS, 600 000 por defecto): un desglose con las fotos de la
+  // competencia tarda más y se cortaba justo a los 10 min (vídeo 194, 02/12/2026). Por debajo del tope del agente (20 min).
+  out.API_TIMEOUT_MS = String(CLAUDE_TIMEOUT_MS - 60_000);
   if (token) {
     out.CLAUDE_CODE_OAUTH_TOKEN = token;
     out.CLAUDE_CONFIG_DIR = CLAUDE_CONFIG_DIR;
