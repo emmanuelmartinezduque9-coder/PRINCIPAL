@@ -78,7 +78,9 @@ export function analysisStepKey(productId: number, analysisId: number): string {
   return stepKey({ jobName: ANALYSIS_JOB, userId: 0, productId }, "desglose", { analysisId });
 }
 
-const MAX_TOKENS = 16_000;
+// 40 000 (antes 16 000): con el análisis de la competencia y el pensamiento de Opus 5.5 la respuesta no cabía y fallaba
+// («exceeded the 16000 output token maximum», vídeo 194, 02/12/2026).
+const MAX_TOKENS = 40_000;
 
 /** Pide el desglose a Claude (con `extra` al final del contenido, para una reescritura). */
 async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, callKey: string, user: AuthUser, video: Video, extra: LlmContent) {

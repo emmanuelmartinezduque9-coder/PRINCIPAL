@@ -190,9 +190,9 @@ describe("pasarela a Claude con el cliente real contra un servidor local", () =>
     expect(seen[0].body).not.toHaveProperty("betas");
   });
 
-  it("cada llamada tiene 10 minutos como mucho y ningún reintento automático", async () => {
+  it("cada llamada tiene 20 minutos como mucho y ningún reintento automático", async () => {
     await getGateway().call(req("small"));
-    expect(seen[0].headers["x-stainless-timeout"]).toBe("600");
+    expect(seen[0].headers["x-stainless-timeout"]).toBe("1200");
     expect(seen[0].headers["x-stainless-retry-count"]).toBe("0");
   });
 

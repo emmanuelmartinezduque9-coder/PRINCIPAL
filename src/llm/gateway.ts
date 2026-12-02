@@ -38,7 +38,8 @@ import { recordMacSpend, releaseSpend, reserveSpend, settleSpend, SpendCapError 
  * entera, y una más larga no cabría en el tiempo máximo de la llamada. Este es el único límite
  * (con el tiempo máximo fijado, el SDK no pone el suyo).
  */
-export const MAX_OUTPUT_TOKENS = 16_000;
+// 40 000 (antes 16 000): el desglose con el análisis de la competencia no cabía (vídeo 194, 02/12/2026).
+export const MAX_OUTPUT_TOKENS = 40_000;
 
 /** Cabecera beta del modelo de reserva del servidor (`fallbacks`). */
 const FALLBACK_BETA = "server-side-fallback-2026-07-01";
@@ -63,11 +64,11 @@ const MAX_CONTINUATIONS = 2;
 const FRAMING_CHARS = 600;
 
 /**
- * Tiempo máximo de una llamada: 10 minutos, porque una respuesta de `MAX_OUTPUT_TOKENS` en el
+ * Tiempo máximo de una llamada: 20 minutos, porque una respuesta de `MAX_OUTPUT_TOKENS` en el
  * nivel mediano puede tardar más de 7. Si se agota no se sabe si el proveedor la cobró. Por eso
  * las llamadas van en el proceso en segundo plano, no dentro de una petición web.
  */
-const REQUEST_TIMEOUT_MS = 600_000;
+const REQUEST_TIMEOUT_MS = 20 * 60_000;
 
 type MessagesClient = Pick<Anthropic["beta"]["messages"], "create"> & Partial<Pick<Anthropic["beta"]["messages"], "stream">>;
 type CreateParams = Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
