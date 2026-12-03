@@ -1090,9 +1090,7 @@ async function composeFramePrompt(
         content: problem
           ? [
               ...content,
-              textPart(
-                `El prompt anterior describía mal el producto de la variante «${variant!.name}»: ${problem}. Vuelve a escribirlo describiendo el color, el acabado y la forma SOLO a partir de image {ARTICLE}.`,
-              ),
+              textPart(problem),
             ]
           : content,
         maxTokens: 6_000,
@@ -1111,7 +1109,14 @@ async function composeFramePrompt(
     const problem = await runStep(ctx, checkKey, () => variantMismatch(gateway, { stepKey: checkKey, userId: ctx.userId, productId: ctx.productId }, variant.name, product, variantPhoto.jpeg));
     if (problem === null) break;
     console.warn(`[pinterest] Vídeo ${run.videoId}: el producto no coincide con la variante «${variant.name}» (${problem}); se reescribe el prompt.`);
-    written = await write(rewrite, problem);
+    written = await write(rewrite, `El prompt anterior describía mal el producto de la variante «${variant.name}»: ${problem}. Vuelve a escribirlo describiendo el color, el acabado y la forma SOLO a partir de image {ARTICLE}.`);
+  }
+  // Orden del dueño (03/12/2026, PlusterMaler vídeo 4 del lote 39): «las cajas tienen que ser las de
+  // PlusterMaler». Si el prompt describe cajas en la toma pero dice que la caja no se ve, la foto de la caja
+  // no se adjuntaba y salían cartones genéricos: se reescribe una vez con la caja real.
+  if (!isSong && !written.packagingVisible && productPhotos.some((photo) => photo.tag === "{PACKAGING}") && describesBoxes(written)) {
+    console.warn(`[pinterest] Vídeo ${run.videoId}: el prompt describe cajas pero no usa la caja del producto; se reescribe con image {PACKAGING}.`);
+    written = await write(MAX_VARIANT_REWRITES + 1, "La toma muestra cajas o envases (en el párrafo composition o product): son las cajas del producto del encargo. Devuelve packagingVisible=true y en el párrafo product escribe que todas esas cajas son la caja exacta de image {PACKAGING} (su diseño, colores e impresión), nunca cartones lisos ni genéricos.");
   }
   const paragraphs = [
     written.composition.trim(),
@@ -1134,6 +1139,11 @@ async function composeFramePrompt(
     effectPrompt: !isSong && written.effectVisible ? written.effectPrompt : null,
     christmasTv: written.christmasTv === true,
   };
+}
+
+/** Si el prompt escrito describe cajas o envases en la toma (para adjuntar la caja real del producto). */
+export function describesBoxes(written: { composition: string; product: string }): boolean {
+  return /\b(boxes|box|cartons?|packag\w*|packets?)\b/i.test(`${written.composition} ${written.product}`);
 }
 
 /** El prompt con sala sin el párrafo que cita la foto de realismo. */
