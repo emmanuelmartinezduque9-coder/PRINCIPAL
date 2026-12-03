@@ -44,3 +44,20 @@ Si Higgsfield rechaza el envío por falta de créditos, la generación queda `no
 - Si Higgsfield no comunica el cargo real en ninguna respuesta disponible, `credits_spent` queda desconocido (`null`), sin estimarlo. Las sumas existentes solo pueden incluir los cargos conocidos; esto no demuestra gasto cero. No se han contrastado los campos de cargo con un envío real en esta sesión.
 - Una pausa evita nuevos envíos al observarla. Las llamadas que ya estaban en vuelo cuando llega el rechazo no se pueden cancelar; sus trabajos y cargos se siguen registrando.
 - No se han modificado las reglas de rondas, la aprobación visual, las referencias obligatorias ni el número de imágenes por intento.
+
+## Corrección de los fallos de la batería del dueño
+
+Leídos completos `../fails-wt-precios.txt` y `../vitest-wt-precios.log`: cuatro fallos en tres archivos; 145 archivos pasaron. Sin cambiar de rama ni crear commits.
+
+- **Reparto duplicado (lote 39): regresión corregida en código.** Al quitar la cotización se había eliminado también la reparación del reparto que ejecutaba el constructor de imagen antes de pasar a imágenes. `autoConfirmBatch` vuelve a ejecutar `ensureAutomaticCast`, sin precios, saldo ni subidas. Mantiene el tratamiento existente de errores: la persona pendiente queda como pregunta y los otros vídeos pueden seguir. La prueba original de `tests/lote-automatico.test.ts` queda intacta, con todas sus comprobaciones de Pinterest, continuidad y ausencia de generación del vídeo pendiente.
+- **Trabajos de otra generación: expectativa anterior actualizada.** Se conserva exactamente la exclusión de `j2` y el estado enviado con solo `j1`. El puerto simulado de respuesta tardía comunica un cargo real total de 4. La orden nueva exige guardar ese cargo comunicado, sin sustituirlo por una estimación proporcional de 2 basada en los trabajos adoptados. Solo se cambia el importe esperado de ese caso; la prueba de reconciliación parcial sigue esperando 2 cuando solo existe ese cargo en el historial.
+- **Saldo insuficiente del clip: expectativa anterior actualizada.** Ahora se comprueba un único intento de `submitVideo` y ninguna consulta de saldo/cotización. Es el proveedor quien rechaza el envío. Se conservan las comprobaciones originales de `not_sent`, texto `NO_CREDITS`, una sola generación e imagen aprobada intacta.
+- **Ruta del clip: expectativa anterior actualizada.** El cuerpo vacío debe devolver 202 según la orden expresa de quitar la confirmación de precio. Se mantienen permisos, presupuesto neutro de compatibilidad, petición construida, aprobación inexistente y rechazo sin resultado.
+
+### Verificación de esta corrección
+
+- `npx tsc --noEmit`: salida 0.
+- `npx eslint`: salida 0; cero errores y los nueve avisos previos en archivos ajenos a esta corrección.
+- `git diff --check`: correcto.
+- Intentado `npx vitest run tests/generations.test.ts tests/lote-automatico.test.ts tests/video-clip.test.ts tests/migration-avatar-mode.test.ts`. El setup global no puede abrir el puerto de PostgreSQL en este sandbox: `listen EPERM: operation not permitted 127.0.0.1`. No se ejecutó ningún caso; queda pendiente verificar los cambios con PostgreSQL fuera de esta restricción. Log del intento: `/tmp/precios-fix-tests.log`.
+- `tests/migration-avatar-mode.test.ts`: no figura entre los fallos del log completo entregado (solo fallan los cuatro casos enumerados). No hay timeout de hook en ese log. Revisado el archivo y la configuración de 60 s; esta rama no modifica la prueba, las migraciones ni su setup. El intento de repetirla queda bloqueado por el mismo EPERM. Se deja intacta; no se amplía el timeout ni se atribuye un fallo intermitente sin evidencia.

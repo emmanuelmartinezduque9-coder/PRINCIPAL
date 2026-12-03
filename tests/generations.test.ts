@@ -610,7 +610,8 @@ describe("pedir una generación", () => {
     );
     const { generationId: id } = await requestGeneration(ana, v.id, "frame", { expectedCredits: 4 }, deps);
     await submitGeneration(id, { ...deps, higgsfield: lateReply(["j1", "j2"]) });
-    expect(await rowOf(id)).toMatchObject({ status: "submitted", jobIds: ["j1"], creditsSpent: 2 });
+    // El cargo comunicado corresponde al envío completo; no se estima por trabajos adoptados.
+    expect(await rowOf(id)).toMatchObject({ status: "submitted", jobIds: ["j1"], creditsSpent: 4 });
   });
 
   it("caída a mitad del envío: al volver no se reenvía; se adopta lo que aparece en el historial", async () => {

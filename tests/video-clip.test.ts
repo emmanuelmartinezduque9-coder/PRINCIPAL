@@ -482,7 +482,7 @@ describe("petición del clip", () => {
     expect((await ok.json()).video.clipResolution).toBe("1080p");
   });
 
-  it("créditos justos para la imagen pero no para el clip: lo dice y la imagen aprobada sigue ahí", async () => {
+  it("saldo insuficiente rechazado al enviar el clip: lo dice y conserva la imagen aprobada", async () => {
     fake.state.credits = 14;
     await readyForClip(); // la imagen gasta 4: quedan 10
     const approved = (await fresh()).approvedFrameResultId;
@@ -493,7 +493,8 @@ describe("petición del clip", () => {
     expect((await fresh()).approvedFrameResultId).toBe(approved);
     const { rows } = await getPool().query("select count(*)::int as n from generations where kind = 'clip'");
     expect(rows[0].n).toBe(1);
-    expect(fake.calls.some((c) => c.method === "submitVideo")).toBe(false);
+    expect(fake.calls.filter((c) => c.method === "submitVideo")).toHaveLength(1);
+    expect(fake.calls.some((c) => c.method === "balance" || c.method === "quoteVideo")).toBe(false);
   });
 });
 
@@ -878,8 +879,8 @@ describe("rutas del clip", () => {
     expect(quote.status).toBe(200);
     expect(await quote.json()).toMatchObject({ credits: 0, enough: true, round: 1 });
 
-    expect((await generarRoute(post({}), params(v.id))).status).toBe(400);
-    const generated = await generarRoute(post({ expectedCredits: 18 }), params(v.id));
+    // La orden del dueño elimina la confirmación de precio: basta un cuerpo vacío.
+    const generated = await generarRoute(post({}), params(v.id));
     expect(generated.status).toBe(202);
     const { generationId } = await generated.json();
     const { rows } = await getPool().query("select kind, status, request from generations where id = $1", [generationId]);

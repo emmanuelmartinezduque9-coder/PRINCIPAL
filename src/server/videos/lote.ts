@@ -1158,8 +1158,18 @@ async function requestFor(user: AuthUser, batch: Batch, rows: Row[], row: Row, k
 }
 
 /** Pasa automáticamente a imágenes sin cotizaciones ni estimaciones. */
-async function autoConfirmBatch(_user: AuthUser, batch: Batch, rows: Row[], _deps: GenDeps): Promise<void> {
-  void _user; void _deps;
+async function autoConfirmBatch(user: AuthUser, batch: Batch, rows: Row[], _deps: GenDeps): Promise<void> {
+  void _deps;
+  // La reparación del reparto antes vivía en la cotización. Sigue siendo obligatoria
+  // antes de pasar a imágenes, aunque ya no se consulte ningún precio.
+  const { ensureAutomaticCast } = await import("@/server/videos/frame-cast");
+  for (const row of rows) {
+    try {
+      await ensureAutomaticCast(user, row.video);
+    } catch (error) {
+      await onRequestError(user, batch, row, "frame", error);
+    }
+  }
   if (!rows.length) return;
   const updated = await moveBatch(batch, "imagenes", { budgetCredits: null, estimates: null, confirmedAt: new Date(), pause: null });
   if (updated) await kickBatch(updated);
