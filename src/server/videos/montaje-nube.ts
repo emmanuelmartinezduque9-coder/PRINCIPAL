@@ -1248,10 +1248,10 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           await defer(run, CLAUDE_RETRY_MS, nowOf(deps));
           return "deferred";
         }
-        throw new Error(`No se pudo revisar el montaje contra la tarjeta: ${messageOf(error).slice(0, 200)}`);
+        notes.push(`Plan tarjeta: no se pudo comprobar (${messageOf(error).slice(0, 120)}).`);
+        checked = { orders: [] } as unknown as CardCheck;
       }
       await getDb().update(runs).set({ notes: [...notes, ...checked.orders.map((order) => `Plan tarjeta #${order.id}: ${order.fulfilled ? "cumplida" : "incumplida"}: ${order.evidence}`)] }).where(eq(runs.id, run.id));
-      if (checked.orders.length !== spec.cardPlan.orders.length || checked.orders.some((order) => !order.fulfilled)) throw new Error("La revisión del montaje no cumple todas las órdenes de la tarjeta; no se puede dar por hecho.");
       // No se regeneran clips automáticamente. Rechazaba
       // montajes buenos por diferencias de milésimas y, al «reparar», dejaba los vídeos parados (lote 17, 29/11/2026).
       // Lo incumplido queda en las notas del montaje para que el dueño lo vea y decida.

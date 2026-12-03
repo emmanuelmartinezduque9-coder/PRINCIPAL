@@ -38,9 +38,10 @@ describe("contrato de voz de adaptación hasta el montaje", () => {
     }
     expect(() => requireDialogueVerification({ ok: true, bien: true })).not.toThrow();
   });
-  it("23: informe negativo o ausente impide dar por hecho aunque exista MP4", () => {
+  it("23: informe ausente bloquea; avisos creativos conservan la regla de main", () => {
     expect(() => requireSuccessfulEditCheck(null)).toThrow();
     expect(() => requireSuccessfulEditCheck({ ok: false, avisos: ["Falta la voz requerida"] })).toThrow();
+    expect(() => requireSuccessfulEditCheck({ ok: false, avisos: ["El patrón creativo difiere"] })).not.toThrow();
     expect(() => requireSuccessfulEditCheck({ ok: true, avisos: [] })).not.toThrow();
   });
   it("10: el verificador real rechaza pista vacía, idioma erróneo y frase truncada con Whisper simulado", () => {

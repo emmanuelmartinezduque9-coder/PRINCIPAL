@@ -5,7 +5,7 @@ import { functionalKnowledgeDependency, functionalPlanNeedsRefresh, type Functio
 
 /** Misma clave para análisis, frame y clip: las correcciones del dueño invalidan evidencia antigua. */
 export async function ensureVideoFunctionalKnowledge(video: Video): Promise<FunctionalDependency> {
-  if (!["adaptacion_concepto", "desde_cero", "solo_gancho"].includes(video.kind)) return { ready: true, missing: [], revision: "not-required" };
+  if (!["adaptacion_concepto", "solo_gancho"].includes(video.kind)) return { ready: true, missing: [], revision: "not-required" };
   const brief = await withProductNotes(video);
   const text = [brief.note, brief.adaptation, brief.answers, brief.productNotes].filter(Boolean).join("\n");
   const dependency = await functionalKnowledgeDependency({ jobName: "video.desglose", userId: video.createdBy, productId: video.productId }, text,

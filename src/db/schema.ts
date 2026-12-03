@@ -642,7 +642,7 @@ export const videos = pgTable(
      * Modelo elegido expresamente, o null sin elección. Adaptación sin elección usa Seedance;
      * réplica/gancho conservan Motion Transfer implícito. Los valores históricos se conservan.
      */
-    clipModel: text("clip_model"),
+    clipModel: text("clip_model").default("hf_mult_motion_control"),
     /** La imagen inicial aprobada (un resultado de una generación `frame` de este vídeo). */
     approvedFrameResultId: bigint("approved_frame_result_id", { mode: "number" }).references(
       (): AnyPgColumn => generationResults.id,

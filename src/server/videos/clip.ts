@@ -1,8 +1,6 @@
-import { ensureVideoFunctionalKnowledge } from "@/server/videos/functional-dependency";
 import { modelForPart, segmentAudioProblem, segmentPrompt } from "@/server/videos/segment-plan";
 import { adaptationCheckOptions } from "@/server/videos/adaptation-validation";
 import { cardPlanOf, phaseOrders } from "@/server/videos/card-plan";
-import { functionalEvidenceFrames } from "@/server/videos/estilo-competencia";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -202,7 +200,7 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   if (analysis.staleReason === "reference") throw new HttpError(409, REFERENCE_CHANGED);
   if (analysis.staleReason === "brief") throw new HttpError(409, BRIEF_CHANGED);
   if (video.adaptedFrom && (analysis.result as import("@/server/videos/analysis").Analysis | null)?.mecanica?.movimientoCompatible === false && ["hf_mult_motion_control", "auto"].includes(video.clipModel ?? "")) throw new HttpError(409, "Los movimientos del origen no sirven al producto de destino. Elige el modelo para reconstruir la demostración.");
-  const functional = await ensureVideoFunctionalKnowledge(video);
+  const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(video);
   if (!functional.ready) throw new HttpError(409, `Esperando evidencia funcional: ${functional.missing.join(", ")}`, "FUNCTIONAL_EVIDENCE_PENDING");
   const segments = cardPlanOf(analysis.result)?.segments ?? [];
   if (video.kind === "adaptacion_concepto" && !segments.length) throw new HttpError(409, "Repite el desglose: falta el contrato de segmentos y audio de esta adaptación.", PROMPT_ERROR);
@@ -291,13 +289,13 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   }
   // Se anexan al manifiesto final: los índices anteriores no se desplazan.
   if (functional.knowledge) {
-    const evidence = functionalEvidenceFrames(functional.knowledge);
+    const evidence = (await import("@/server/videos/estilo-competencia")).functionalEvidenceFrames(functional.knowledge);
     for (const frame of evidence) {
       const index = manifest.filter(item => item.tag.startsWith("@Image") || item.tag.startsWith("image")).length + 1;
       if (index > MAX_IMAGE_REFS[model]) break;
       const tag = model === SEEDANCE ? `@Image${index}` : genjutsuImageTag(index);
       manifest.push({ index, tag, source: { kind: "functional_frame", objectKey: frame.key, sourceHash: frame.sourceHash }, role: "funcionamiento" });
-      paragraphs.push(`${tag}: verified physical evidence from ${frame.source}, ${frame.start}–${frame.end}s (hash ${frame.sourceHash}). Use ONLY product geometry, installation contact/orientation and control/result; never copy the competitor identity, background or text. Preserve the selected product variant in every shot.`);
+      paragraphs.push(`${tag}: verified physical evidence, ${frame.start}–${frame.end}s. Use ONLY product geometry, installation contact/orientation and control/result; never copy the competitor identity, background or text. Preserve the selected product variant in every shot.`);
     }
   }
   const [lastClip] = await getDb().select({ reason: schema.generations.rejectReason }).from(schema.generations)

@@ -16,8 +16,11 @@ describe("elección expresa sin selector nuevo", () => {
       expect(resolveVideoClipModel({ ...selected, clipModel: submittedClipModel(selected), segmentDurationMs: 10_000 })).toBe(clipModel);
     }
   });
-  it("la réplica y solo gancho conservan su modelo implícito", () => {
-    for (const kind of ["replicar", "solo_gancho"]) expect(resolveVideoClipModel({ kind, clipModel: null, segmentDurationMs: 10_000 })).toBe(MOTION_TRANSFER);
+  it("la réplica y solo gancho conservan null histórico y auto de main", () => {
+    for (const kind of ["replicar", "solo_gancho"]) {
+      expect(resolveVideoClipModel({ kind, clipModel: null, segmentDurationMs: 10_000 })).toBe(SEEDANCE);
+      expect(resolveVideoClipModel({ kind, clipModel: "auto", segmentDurationMs: 10_000 })).toBe(MOTION_TRANSFER);
+    }
   });
   it("recargar conserva si el dueño tocó el selector", () => {
     const draft = { ...emptyDraft(), groups: [{ ...newGroup(1), rows: [row, { ...row, key: "b", clipModelExplicit: true }] }] };

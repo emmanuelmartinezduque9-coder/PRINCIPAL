@@ -1,3 +1,4 @@
+import { variantForKnowledge } from "@/server/variants";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -11,7 +12,7 @@ import { runProgramOutput } from "@/server/media/programs";
 import { ensureLinkMedia, fetchInCloud, requestFromMac, downloadLinkMedia } from "@/server/link-media";
 import { ensureLinkProfile, profileDataOf, requestProfileFromMac, topReels } from "@/server/link-profiles";
 import { getObjectStore } from "@/lib/object-store";
-import { productCreators, productPhotosWithRoles } from "@/server/products";
+import { getProductFor, productCreators, productPhotosWithRoles } from "@/server/products";
 import { runStep, type JobContext } from "@/jobs/steps";
 
 /** Versiona también las claves de pasos: un análisis antiguo nunca acredita función. */
@@ -91,12 +92,10 @@ export function knowledgeMatches(value: unknown, ctx: JobContext, scope: Functio
 }
 async function requireKnowledgeOwner(ctx: JobContext) {
   if (!ctx.productId) throw new Error("Conocimiento sin producto");
-  const [product] = await getDb().select().from(schema.products).where(eq(schema.products.id, ctx.productId));
-  if (!product) throw new Error("Producto no disponible");
-  if (product.createdBy !== ctx.userId) {
-    const [assignment] = await getDb().select().from(schema.productAssignments).where(and(eq(schema.productAssignments.productId, ctx.productId), eq(schema.productAssignments.userId, ctx.userId)));
-    if (!assignment) throw new Error("Conocimiento del producto no disponible para este propietario");
-  }
+  const { getActiveUser } = await import("@/server/auth");
+  const user = await getActiveUser(ctx.userId);
+  if (!user) throw new Error("Propietario no disponible");
+  await getProductFor(user, ctx.productId);
 }
 async function validKnowledge(ctx: JobContext, scope: FunctionalScope = {}) {
   await requireKnowledgeOwner(ctx);
@@ -111,8 +110,7 @@ export async function refreshCompetitorStyle(ctx:JobContext, fingerprint:string,
   const existing = await validKnowledge(ctx, scope);
   if (existing && cacheFresh(existing, fingerprint)) {
     const required = requiredFunctionalCapabilities(scope.corrections ?? "");
-    const [variant] = scope.variantId == null ? [] : await getDb().select().from(schema.productVariants)
-      .where(and(eq(schema.productVariants.id, scope.variantId), eq(schema.productVariants.productId, productId)));
+    const variant = scope.variantId == null ? undefined : await variantForKnowledge(productId, scope.variantId);
     const covered = functionalCoverage((existing.data as Style).functional, required, variant?.name ?? null);
     if (covered.length === required.length) return;
     // Mismas fuentes y correcciones: releerlas no convierte desconocido en observado.
@@ -169,7 +167,7 @@ export async function refreshCompetitorStyle(ctx:JobContext, fingerprint:string,
   }
   let photos = await productPhotosWithRoles(productId,["articulo","funcionamiento","embalaje"]);
   if (scope.variantId != null) {
-    const [variant] = await getDb().select().from(schema.productVariants).where(and(eq(schema.productVariants.id, scope.variantId), eq(schema.productVariants.productId, productId)));
+    const variant = await variantForKnowledge(productId, scope.variantId);
     if (!variant) throw new Error("Variante no disponible para este producto");
     const ids = new Set([...variant.articlePhotoIds, variant.packagingPhotoId]);
     photos = photos.filter(photo => ids.has(photo.id));
@@ -335,7 +333,7 @@ export async function functionalKnowledgeDependency(ctx: JobContext, text: strin
   const knowledge = row?.data as CompetitorKnowledge | undefined;
   let variant: string | null = null;
   if (scope.variantId != null) {
-    const [selected] = await getDb().select().from(schema.productVariants).where(and(eq(schema.productVariants.id, scope.variantId), eq(schema.productVariants.productId, ctx.productId)));
+    const selected = await variantForKnowledge(ctx.productId, scope.variantId);
     if (!selected) throw new Error("Variante no disponible para este producto");
     variant = selected.name;
   }

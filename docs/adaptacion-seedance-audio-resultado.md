@@ -12,7 +12,7 @@ Sigue sin comprobarse visualmente si el MP4 real 143 omitió desembalaje, instal
 
 ## Regla efectiva de modelos
 
-- Nuevas tarjetas sin elección conservan `clip_model = null`. Migración `0076` retira NOT NULL y el default. El control existente conserva `clipModelExplicit`; solo una interacción expresa envía un valor, incluso si se vuelve a elegir la opción mostrada. No hay selector nuevo.
+- Las adaptaciones nuevas sin elección conservan `clip_model = null`. Migración `0077_clip_model_explicit` retira NOT NULL y conserva el default de main para el resto de vídeos. El control existente conserva `clipModelExplicit`; solo una interacción expresa envía un valor, incluso si se vuelve a elegir la opción mostrada. No hay selector nuevo.
 - Adaptación sin elección expresa: Seedance para todo el vídeo. Las tomas narrativas se describen dentro de esa llamada, sin producir un clip por toma. Desde cero mantiene su recorrido existente.
 - Réplica y solo gancho sin elección: Motion Transfer, con los límites existentes. En solo gancho la elección afecta al gancho; cuerpo descrito nuevo usa Seedance y cuerpo manual se reutiliza. La elección de grupo se aplica a tarjetas sin elección propia, respetando trabajos de clip ya enviados.
 - Una elección expresa de tarjeta/grupo prevalece. Una instrucción expresa por segmento necesita respaldo literal en la tarjeta. Contradicción o Motion Transfer con diálogo produce pregunta antes del proveedor, mediante el recorrido de cumplimiento existente.
@@ -34,7 +34,7 @@ El plan separa los hablantes de quienes callan y guarda idioma y frase literal. 
 
 `EditSpec.dialogueRequired` y `preserveClipAudio` llevan el contrato al montaje y al plan Python. Al descargar Topaz, `montaje-nube.ts` consulta su trabajo de origen dentro del mismo vídeo y remuxa imagen `0:v:0` de Topaz con audio `1:a:0` del original. También se recupera antes del empalme de partes. La ruta de descarga del clip pasa por el mismo remux para Topaz; no redirige a la copia muda del proveedor y limpia el temporal al cerrar la transmisión.
 
-Tras el render, `audio_propio.py` repone el audio de los clips hablados; con canción conserva la voz y baja la música. Los cuerpos hablados participan en este paso. Antes de guardar, Whisper escucha el MP4 final por ventana y exige pista, voz, idioma y todas las palabras de la frase en orden. Una pista vacía, solo música, idioma incorrecto o frase truncada falla. Una revisión ausente, negativa o fallida tampoco permite «hecho». No se regenera automáticamente un clip rechazado. El doblaje sigue siendo exclusivamente ElevenLabs.
+Tras el render, `audio_propio.py` repone el audio de los clips hablados; con canción conserva la voz y baja la música. Los cuerpos hablados participan en este paso. Antes de guardar, Whisper escucha el MP4 final por ventana y exige pista, voz, idioma y todas las palabras de la frase en orden. Una pista vacía, solo música, idioma incorrecto o frase truncada falla. Un informe técnico ausente o bloqueante impide «hecho», igual que main. Los avisos creativos y la revisión visual de la tarjeta solo informan; el contrato de diálogo obligatorio se verifica por separado. No se regenera automáticamente un clip rechazado. El doblaje sigue siendo exclusivamente ElevenLabs.
 
 ## Pruebas y límites
 
@@ -61,7 +61,7 @@ Aplicar la migración en el entorno de prueba/despliegue por el recorrido habitu
 
 ## Archivos tocados
 
-Persistencia/UI: `drizzle/0076_clip_model_explicit.sql`, `drizzle/meta/_journal.json`, `src/db/schema.ts`, `src/lib/clip-models.ts`, `src/components/batches/{draft,new-batch,batch-board}.tsx` (draft es `.ts`), `src/components/videos/{brief-panel,clip-model-picker}.tsx`, `src/server/videos/{videos,batches,brief,comprobacion}.ts`.
+Persistencia/UI: `drizzle/0077_clip_model_explicit.sql`, `drizzle/meta/_journal.json`, `src/db/schema.ts`, `src/lib/clip-models.ts`, `src/components/batches/{draft,new-batch,batch-board}.tsx` (draft es `.ts`), `src/components/videos/{brief-panel,clip-model-picker}.tsx`, `src/server/videos/{videos,batches,brief,comprobacion}.ts`.
 
 Plan/flujo: `src/server/videos/{segment-plan,card-plan,analysis,clip,frame,manifest,desde-cero,tomas,plan-produccion,autopilot,lote}.ts`.
 
@@ -70,3 +70,32 @@ Conocimiento: `src/server/videos/{estilo-competencia,functional-dependency}.ts`,
 Audio: `src/app/api/videos/[videoId]/clip/descargar/route.ts`, `src/server/videos/{dialogue-contract,audio-propio,edits,montaje-nube}.ts`, `montador/{audio_propio,montar_auto,montador}.py`.
 
 Pruebas: `tests/{adaptacion-seedance-audio,adaptacion-audio-montaje,clip-model-explicit,seedance-request,estilo-competencia,estilo-competencia-db,adaptar-entre-cuentas,video-analysis}.test.ts`, `tests/helpers/{fake-llm,fixtures}.ts`. Documentación: este informe, `docs/adaptacion-seedance-audio.md`, `docs/adaptacion-estilo-competencia.md`.
+
+
+## Corrección de regresiones tras unir main (03/12/2026)
+
+Se conserva la rama `adaptacion-seedance-audio`, sin commits. No se modifican las pruebas existentes de autocomprobación, boundaries, comprobaciones internas, montador, Pinterest, vídeo, agente ni lotes.
+
+- Modelos: `null`/`undefined` históricos en réplica y solo gancho vuelven a Seedance, exactamente como `resolveClipModel` de main; `auto` conserva Motion Transfer y su mínimo. Adaptación sin elección usa Seedance. Se mantiene el DEFAULT de Motion Transfer en esquema y migración; solo una adaptación nueva sin elección explícita inserta null. La fixture vuelve a restaurar el DEFAULT de main al terminar, evitando contaminar los archivos posteriores.
+- Migración 0077: su marca temporal es posterior a 0076, para que el registro y la comprobación de última migración sean coherentes.
+- Arquitectura: las lecturas de producto usan `getProductFor` y las variantes pasan por `variants.ts`. Los imports de conocimiento funcional y los lectores de vídeo de packaging son dinámicos, evitando arrastrar el grafo de canciones al cargar módulos.
+- Montaje: los avisos creativos vuelven a ser informativos en TypeScript y Python. La revisión visual de tarjeta tampoco bloquea. El contrato de voz conserva su bloqueo específico. Sin diálogo requerido, el plan de audio Python conserva exactamente su estructura anterior. El plan de tarjeta sin segmentos tampoco añade `sourceText`.
+- Evidencia funcional: los adjuntos mantienen su procedencia en el manifiesto interno; el prompt del proveedor describe su función sin direcciones ni hashes, respetando el validador existente. Se limita la dependencia funcional a adaptación y solo gancho; la propagación del modelo del grupo queda limitada a adaptación.
+
+### Pruebas cambiadas en esta corrección
+
+1. `tests/seedance-request.test.ts`, 7–8: la fixture declara el papel de `@Video1`, que sí adjunta; no se relaja el validador. Se conserva la exigencia de diálogo alemán y bloqueo de Motion Transfer sin subir medios.
+2. El mismo archivo, 14/19: declara el papel de `@Video1` y, al añadir la foto de artículo, el de `@Image2`. Así comprueba realmente la evidencia funcional y el desplazamiento al índice 3 sin enviar prompts inválidos.
+3. `tests/clip-model-explicit.test.ts`: se corrige una expectativa nueva de esta rama que atribuía Motion Transfer a null histórico. Se exige Seedance para null y Motion Transfer para auto, conforme a main.
+4. `tests/adaptacion-audio-montaje.test.ts`: se precisa el nombre del caso 23 y se añade una aserción de aviso creativo no bloqueante. Se conserva la aserción de voz obligatoria ausente bloqueante.
+5. `tests/helpers/fixtures.ts`: restaura el DEFAULT de main al terminar; no modifica expectativas.
+
+### Verificación
+
+- Siete suites sin PostgreSQL: **45/45 pruebas pasan** (`boundaries`, `comprobaciones-internas`, `seedance-request`, `autocomprobacion-montaje`, `clip-model-explicit`, `adaptacion-seedance-audio`, `adaptacion-audio-montaje`). Se ejecutaron con configuración temporal sin globalSetup, eliminada después.
+- `python3 -I -B montador/test_montar_auto.py`: **44 pruebas, OK, 10 omitidas**.
+- La ejecución completa `npx vitest run` se intentó: no llega a ejecutar pruebas porque el sandbox deniega abrir el puerto de PostgreSQL (`listen EPERM 127.0.0.1`). No se afirma que las suites con base de datos pasen; requieren volver a ejecutarlas en tu entorno PostgreSQL.
+
+- `npx tsc --noEmit`: **OK** (código 0).
+- `npx eslint .`: **OK** (código 0). Se repitió tras eliminar la configuración temporal de pruebas.
+- `git diff --check`: **OK**.

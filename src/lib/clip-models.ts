@@ -133,8 +133,8 @@ export function sourceProblem(model: ClipModel, segmentDurationMs: number): stri
 /** La ausencia de elección se conserva en DB; el tipo decide solo el valor implícito. */
 export function resolveVideoClipModel(video: { kind?: string; clipModel?: string | null; segmentDurationMs?: number | null }): ClipModel {
   if (video.kind === "desde_cero" || video.clipModel === undefined) return SEEDANCE;
-  const choice = video.clipModel == null || video.clipModel === "auto"
-    ? video.kind === "adaptacion_concepto" ? SEEDANCE : DEFAULT_CLIP_MODEL_CHOICE
+  const choice = video.kind === "adaptacion_concepto" && (video.clipModel == null || video.clipModel === "auto")
+    ? SEEDANCE
     : video.clipModel;
   return resolveClipModel(choice, video.segmentDurationMs);
 }

@@ -204,7 +204,7 @@ export async function insertVideo(
   const [{ n }] = await tx.select({ n: count() }).from(schema.videos).where(eq(schema.videos.productId, productId));
   const [video] = await tx
     .insert(schema.videos)
-    .values({ ...values, productId, createdBy: user.id, title: `Vídeo ${n + 1}` })
+    .values({ ...values, ...(values.kind === "adaptacion_concepto" && values.clipModel === undefined ? { clipModel: null } : {}), productId, createdBy: user.id, title: `Vídeo ${n + 1}` })
     .returning();
   return video;
 }

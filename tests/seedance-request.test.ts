@@ -55,7 +55,7 @@ it("construye la petición Seedance del 171 sin PROMPT_ERROR, con los adjuntos y
 it("7–8: el diálogo alemán llega al payload Seedance y se bloquea Motion Transfer antes de subir medios", async () => {
   fixture.refs = { photos: [], variant: null, avatar: null };
   fixture.result = { cardPlan: { version: 1, bodySource: "reference", orders: [], segments: [{ id: "talk", function: "encuentro", startS: 0, endS: 5, part: "whole", requirementIds: [], requirements: [], references: [], evidence: [], dependencies: [], visibleResult: "policías preguntan", verification: "voz alemana", prompt: "Police ask a cyclist", effectiveModel: SEEDANCE, audio: { dialogue: [{speaker:"policías",silent:false,language:"de",text:"Was haben Sie an Ihrem Fahrrad?"}], ambience:"street", music:"edit" } }] } };
-  const video = { id: 200, createdBy: 1, productId: 1, kind: "replicar", referenceStatus: "ready", referenceMediaId: "reference-video", segmentDurationMs: 5000, clipModel: SEEDANCE, frameUse: "start_image", clipResolution: "480p", approvedFrameResultId: 123, avatarMode: "nadie", environmentPhotoId: null, variantId: null, videoPrompt: "@Image1 is the approved opening." } as unknown as Video;
+  const video = { id: 200, createdBy: 1, productId: 1, kind: "replicar", referenceStatus: "ready", referenceMediaId: "reference-video", segmentDurationMs: 5000, clipModel: SEEDANCE, frameUse: "start_image", clipResolution: "480p", approvedFrameResultId: 123, avatarMode: "nadie", environmentPhotoId: null, variantId: null, videoPrompt: "@Video1 gives the camera movement and action. @Image1 is the approved opening." } as unknown as Video;
   const payload = await buildClipRequest({ id: 1 } as AuthUser, video, {});
   expect("generateAudio" in payload.request && payload.request.generateAudio).toBe(true);
   expect(payload.request.prompt).toContain("Was haben Sie an Ihrem Fahrrad?");
@@ -72,11 +72,12 @@ it("14,19: la evidencia funcional llega al proveedor y sus índices siguen el ma
   fixture.knowledge = {version:2,userId:1,productId:1,variantId:null,functional:[shot],videos:[{url:shot.source,analysis:{functionalShots:[shot]},frames:[["competencia/owner-1/1/source/frame.jpg"]]}]};
   fixture.result = {};
   fixture.refs = {photos:[],variant:null,avatar:null};
-  const video = { id: 201, createdBy: 1, productId: 1, kind: "replicar", referenceStatus: "ready", referenceMediaId: "reference-video", segmentDurationMs: 5000, clipModel: SEEDANCE, frameUse: "start_image", clipResolution: "480p", approvedFrameResultId: 123, avatarMode: "nadie", environmentPhotoId: null, variantId: null, videoPrompt: "@Image1 is the approved opening." } as unknown as Video;
+  const video = { id: 201, createdBy: 1, productId: 1, kind: "replicar", referenceStatus: "ready", referenceMediaId: "reference-video", segmentDurationMs: 5000, clipModel: SEEDANCE, frameUse: "start_image", clipResolution: "480p", approvedFrameResultId: 123, avatarMode: "nadie", environmentPhotoId: null, variantId: null, videoPrompt: "@Video1 gives the camera movement and action. @Image1 is the approved opening." } as unknown as Video;
   const first = await buildClipRequest({id:1} as AuthUser,video,{});
   expect(first.request.prompt).toContain("@Image2: verified physical evidence");
   expect(first.request.medias.at(-1)).toEqual({role:"image_references",value:`functional-${shot.sourceHash}.jpg`});
   fixture.refs.photos = [{id:57,role:"articulo",mime:"image/jpeg",size:1}];
+  video.videoPrompt += " @Image2 is the exact product.";
   const changed = await buildClipRequest({id:1} as AuthUser,video,{});
   expect(changed.request.prompt).toContain("@Image3: verified physical evidence");
   expect(changed.request.medias.slice(-2)).toEqual([{role:"image_references",value:"foto-57.jpg"},{role:"image_references",value:`functional-${shot.sourceHash}.jpg`}]);

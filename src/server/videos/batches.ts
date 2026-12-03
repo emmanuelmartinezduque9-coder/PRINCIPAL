@@ -205,7 +205,7 @@ export async function setBatchProductClipModel(user: AuthUser, batchId: number, 
       const videos = schema.videos;
       const generations = schema.generations;
       await tx.update(videos).set({ clipModel: clean, updatedAt: new Date() }).where(and(
-        eq(videos.batchId, batch.id), eq(videos.productId, productId), isNull(videos.clipModel),
+        eq(videos.batchId, batch.id), eq(videos.productId, productId), eq(videos.kind, "adaptacion_concepto"), isNull(videos.clipModel),
         sql`not exists (select 1 from ${generations} where ${generations.videoId} = ${videos.id}
           and ${generations.kind} like 'clip%' and ${generations.status} in ('intent', 'submitting', 'submitted', 'unknown', 'done'))`,
       ));
@@ -396,7 +396,7 @@ export async function addVideoToBatch(
   const [groupModel] = await getDb().select({ clipModel: schema.batchProducts.clipModel }).from(schema.batchProducts)
     .where(and(eq(schema.batchProducts.batchId, batch.id), eq(schema.batchProducts.productId, input.productId)));
   const clipModel = input.clipModel === undefined || input.clipModel === null
-    ? groupModel?.clipModel == null ? null : checkClipModel(groupModel.clipModel)
+    ? (snapshot || input.kind === "adaptacion_concepto") && groupModel?.clipModel != null ? checkClipModel(groupModel.clipModel) : null
     : checkClipModel(input.clipModel);
   if (selectedOnly && snapshot && resolveVideoClipModel({ kind: "adaptacion_concepto", clipModel, segmentDurationMs: snapshot.sourceVideo.segmentDurationMs }) !== "seedance_2_5") throw new HttpError(409, "Para adaptar solo algunos tramos elige Seedance. Este modelo usa el vídeo fuente entero y aún no hay un recorte seguro de su referencia, audio y montaje; no se enviarán tomas que no has elegido.");
   const references = await checkReferences(input.references);

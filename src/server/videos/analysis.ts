@@ -1,5 +1,4 @@
 import { modelForPart } from "@/server/videos/segment-plan";
-import { ensureVideoFunctionalKnowledge } from "@/server/videos/functional-dependency";
 import { adaptationMechanicsSchema, type AdaptationMechanics } from "@/server/videos/adaptation-rules";
 import { examplesFor } from "@/server/videos/aprendizaje/ejemplos";
 import { ensureCardPlan, phaseOrders, type CardPlan } from "@/server/videos/card-plan";
@@ -89,7 +88,7 @@ const MAX_TOKENS = 40_000;
 async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, callKey: string, user: AuthUser, video: Video, extra: LlmContent) {
   const product = await getProductFor(user, video.productId);
   const brief = briefOf(await withProductNotes(video));
-  const functional = await ensureVideoFunctionalKnowledge(video);
+  const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(video);
   if (!functional.ready) throw new HttpError(409, `Esperando evidencia funcional: ${functional.missing.join(", ")}`, "FUNCTIONAL_EVIDENCE_PENDING");
   const cardPlan = await ensureCardPlan(ctx, { ...video, functionalRevision: functional.revision, functionalKnowledge: functional.knowledge }, brief, deps.gateway);
   if (functional.revision !== "not-required") cardPlan.functionalRevision = functional.revision;
@@ -999,7 +998,7 @@ async function insertAnalysis(
   options: { onlyNewReference?: boolean } = {},
 ): Promise<{ analysisId: number } | null> {
   await requireBatchRunning(video.id);
-  const functional = await ensureVideoFunctionalKnowledge(video);
+  const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(video);
   if (!functional.ready) throw new HttpError(409, `Esperando evidencia funcional: ${functional.missing.join(", ")}`, "FUNCTIONAL_EVIDENCE_PENDING");
   const analysisId = await getDb().transaction(async (tx) => {
     await tx.execute(analysisLock(video.id));

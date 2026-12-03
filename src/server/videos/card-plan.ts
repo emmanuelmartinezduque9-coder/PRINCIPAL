@@ -53,7 +53,7 @@ export async function ensureCardPlan(ctx: JobContext, video: { id: number; cutsM
     if (audibleRequested && segments && !segments.some(s => s.audio.dialogue.some(d => !d.silent && d.text.trim()))) throw new HttpError(409, "El plan omitió el diálogo audible pedido por la tarjeta.");
     const audioProblem = segments && segmentAudioProblem(segments);
     if (audioProblem) throw new HttpError(409, audioProblem, "SEGMENT_AUDIO_CONFLICT");
-    return { ...plan, sourceText: cardText(brief), orders, segments };
+    return { ...plan, ...(segments?.length ? { sourceText: cardText(brief), segments } : {}), orders };
   });
 }
 

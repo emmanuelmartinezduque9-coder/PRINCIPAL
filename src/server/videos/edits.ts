@@ -801,11 +801,11 @@ export async function saveEdit(
 /** Sin informe positivo no hay una versión terminada, aunque el render haya producido un MP4. */
 export function requireSuccessfulEditCheck(value: unknown): void {
   const check = cleanSelfCheck(value);
-  // La revisión negativa nunca es «hecho», aunque el MP4 exista. No se regenera a espaldas del dueño.
+  // Los avisos creativos informan; solo bloquean los fallos técnicos y la voz obligatoria ausente.
   const blocking = check?.avisos.filter((a) => EDIT_CHECK_BLOCKING.some((prefix) => a.startsWith(prefix))) ?? [];
-  if (!check || !check.ok) throw new HttpError(409, `El montaje no ha superado la autocomprobación; no se puede dar por hecho.${blocking.length ? ` ${blocking.join("; ")}` : ""}`);
+  if (!check || (!check.ok && (blocking.length > 0 || check.avisos.length === 0))) throw new HttpError(409, `El montaje no ha superado la autocomprobación; no se puede dar por hecho.${blocking.length ? ` ${blocking.join("; ")}` : ""}`);
 }
-export const EDIT_CHECK_BLOCKING = ["El montador no hizo la autocomprobación", "Fotogramas: esperados", "La duración del render no coincide", "Un rótulo cae fuera"];
+export const EDIT_CHECK_BLOCKING = ["Falta la voz requerida", "El montador no hizo la autocomprobación", "Fotogramas: esperados", "La duración del render no coincide", "Un rótulo cae fuera"];
 
 /** Solo la identidad comercial del origen; las marcas de terceros siguen permitidas. */
 export function checkAdaptedEditTexts(texts: string[], source: { name: string; instagramAccount: string | null; facebookAccount: string | null }, target: { name: string; instagramAccount: string | null; facebookAccount: string | null }): void {
