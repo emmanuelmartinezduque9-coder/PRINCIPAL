@@ -1,9 +1,10 @@
+import Anthropic from "@anthropic-ai/sdk";
 import http from "node:http";
 import type { AddressInfo } from "node:net";
 import { inspect } from "node:util";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { getPool } from "@/db/client";
-import { getGateway, LlmCallError, type LlmCall } from "@/llm/gateway";
+import { createGateway, LlmCallError, type LlmCall } from "@/llm/gateway";
 import type { AuthUser } from "@/server/auth";
 import { makeUser } from "./helpers/fixtures";
 import { truncateAll } from "./helpers/global-setup";
@@ -66,6 +67,18 @@ const req = (tier: "small" | "medium"): LlmCall<unknown> => ({
   content: PROMPT,
   maxTokens: 1_000,
 });
+
+/** Transporte real solo contra el servidor local e inyectado sin puente Mac. */
+function testGateway() {
+  const sdk = new Anthropic({
+    apiKey: process.env.ANTHROPIC_API_KEY,
+    baseURL: `http://127.0.0.1:${port}`,
+    maxRetries: 0,
+    timeout: 20 * 60_000,
+    logLevel: "warn",
+  });
+  return createGateway({ mac: null, client: sdk.beta.messages });
+}
 
 async function onlyEntry() {
   const { rows } = await getPool().query<{ status: string; cost: number | null; reserved: number; detail: unknown }>(
@@ -154,7 +167,7 @@ afterAll(() => {
 
 describe("pasarela a Claude con el cliente real contra un servidor local", () => {
   it("el nivel pequeño: una sola petición, con la clave solo en su cabecera y con modelo de reserva", async () => {
-    const r = await getGateway().call(req("small"));
+    const r = await testGateway().call(req("small"));
 
     expect(r).toMatchObject({ text: "hola", costMicros: 80_000, model: "claude-opus-5-5" });
     expect(seen).toHaveLength(1);
@@ -183,7 +196,7 @@ describe("pasarela a Claude con el cliente real contra un servidor local", () =>
 
   it("el nivel mediano pide el modelo de reserva con su cabecera beta", async () => {
     respond = (res) => reply(res, 200, { ...okMessage, model: "claude-opus-5-5" });
-    await getGateway().call(req("medium"));
+    await testGateway().call(req("medium"));
     expect(seen).toHaveLength(1);
     expect(seen[0].headers["anthropic-beta"]).toBe("server-side-fallback-2026-07-01");
     expect(seen[0].body).toMatchObject({ model: "claude-opus-5-5", fallbacks: "default", output_config: { effort: "high" } });
@@ -191,7 +204,7 @@ describe("pasarela a Claude con el cliente real contra un servidor local", () =>
   });
 
   it("cada llamada tiene 20 minutos como mucho y ningún reintento automático", async () => {
-    await getGateway().call(req("small"));
+    await testGateway().call(req("small"));
     expect(seen[0].headers["x-stainless-timeout"]).toBe("1200");
     expect(seen[0].headers["x-stainless-retry-count"]).toBe("0");
   });
@@ -201,9 +214,9 @@ describe("pasarela a Claude con el cliente real contra un servidor local", () =>
     // Con otra clave el cliente del SDK se crea aquí mismo, mientras esta prueba vigila la consola
     // (el SDK se queda con la consola que hay al crearse).
     process.env.ANTHROPIC_API_KEY = OTHER_KEY;
-    await getGateway().call(req("small"));
+    await testGateway().call(req("small"));
     respond = (res) => reply(res, 500, apiError("api_error"));
-    await expect(getGateway().call({ ...req("small"), stepKey: "prueba:cable:2" })).rejects.toBeInstanceOf(LlmCallError);
+    await expect(testGateway().call({ ...req("small"), stepKey: "prueba:cable:2" })).rejects.toBeInstanceOf(LlmCallError);
     expect(seen).toHaveLength(2);
     // Con el nivel fijado en «warn» el SDK no escribe ni el detalle ni los avisos de cada petición. Solo
     // queda la línea de la pasarela con el motivo que dio la API (24/11/2026), sin nada de la petición.
@@ -216,11 +229,11 @@ describe("pasarela a Claude con el cliente real contra un servidor local", () =>
   });
 
   it("si la clave del entorno cambia, la siguiente llamada ya usa la nueva", async () => {
-    await getGateway().call(req("small"));
+    await testGateway().call(req("small"));
     process.env.ANTHROPIC_API_KEY = OTHER_KEY;
-    await getGateway().call({ ...req("small"), stepKey: "prueba:cable:2" });
+    await testGateway().call({ ...req("small"), stepKey: "prueba:cable:2" });
     process.env.ANTHROPIC_API_KEY = FAKE_KEY;
-    await getGateway().call({ ...req("small"), stepKey: "prueba:cable:3" });
+    await testGateway().call({ ...req("small"), stepKey: "prueba:cable:3" });
     expect(seen.map((request) => request.headers.authorization)).toEqual([
       `Bearer ${FAKE_KEY}`,
       `Bearer ${OTHER_KEY}`,
@@ -230,7 +243,7 @@ describe("pasarela a Claude con el cliente real contra un servidor local", () =>
 
   it("un error del servidor no se reintenta solo: una petición, y lo reservado queda apuntado", async () => {
     respond = (res) => reply(res, 500, apiError("api_error"));
-    await expect(getGateway().call(req("small"))).rejects.toMatchObject({ charged: "desconocido", status: 500 });
+    await expect(testGateway().call(req("small"))).rejects.toMatchObject({ charged: "desconocido", status: 500 });
     expect(seen).toHaveLength(1);
     const row = await onlyEntry();
     expect(row).toMatchObject({ status: "settled", cost: row.reserved, detail: { outcome: "unknown" } });
@@ -245,7 +258,7 @@ describe("pasarela a Claude con el cliente real contra un servidor local", () =>
       ana = await makeUser("colaborador", { name: "Ana" });
       seen = [];
       respond = (res) => reply(res, status, apiError(type));
-      await expect(getGateway().call(req("small"))).rejects.toMatchObject({ charged: "no", status });
+      await expect(testGateway().call(req("small"))).rejects.toMatchObject({ charged: "no", status });
       expect(seen).toHaveLength(1);
       expect(await onlyEntry()).toMatchObject({ status: "released", cost: null });
     }
@@ -253,7 +266,7 @@ describe("pasarela a Claude con el cliente real contra un servidor local", () =>
 
   it("si el servidor corta la conexión a medias, no se sabe si cobró: lo reservado queda apuntado", async () => {
     respond = (res) => res.destroy();
-    await expect(getGateway().call(req("small"))).rejects.toMatchObject({ charged: "desconocido", status: null });
+    await expect(testGateway().call(req("small"))).rejects.toMatchObject({ charged: "desconocido", status: null });
     expect(seen).toHaveLength(1);
     const row = await onlyEntry();
     expect(row).toMatchObject({ status: "settled", cost: row.reserved, detail: { outcome: "unknown" } });
@@ -271,7 +284,7 @@ describe("pasarela a Claude con el cliente real contra un servidor local", () =>
       ana = await makeUser("colaborador", { name: "Ana" });
       seen = [];
       respond = (res) => reply(res, 200, body, contentType);
-      const attempt = getGateway().call(req("small"));
+      const attempt = testGateway().call(req("small"));
       await expect(attempt, contentType).rejects.toBeInstanceOf(LlmCallError);
       await expect(attempt, contentType).rejects.toMatchObject({ charged: "desconocido" });
       await expect(attempt, contentType).rejects.not.toThrow(/int[eé]ntalo|de nuevo/i);
@@ -283,7 +296,7 @@ describe("pasarela a Claude con el cliente real contra un servidor local", () =>
 
   it("la clave no aparece en el error ni en el libro", async () => {
     respond = (res) => reply(res, 500, apiError("api_error"));
-    const error: unknown = await getGateway()
+    const error: unknown = await testGateway()
       .call(req("small"))
       .catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(LlmCallError);
@@ -293,7 +306,7 @@ describe("pasarela a Claude con el cliente real contra un servidor local", () =>
 
   it("si la conexión se rechaza antes de enviar nada, la reserva se libera", async () => {
     await stopServer(); // nadie escucha en el puerto: la conexión se rechaza de verdad
-    await expect(getGateway().call(req("small"))).rejects.toMatchObject({ charged: "no", status: null });
+    await expect(testGateway().call(req("small"))).rejects.toMatchObject({ charged: "no", status: null });
     expect(seen).toHaveLength(0);
     expect(await onlyEntry()).toMatchObject({ status: "released", cost: null });
   });

@@ -230,7 +230,7 @@ export function SourceZone({
         onBlur={() => {
           if (text.trim()) commit(text);
         }}
-        className="field-sizing-content max-h-32 min-h-5 w-full min-w-0 resize-none bg-transparent text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
+        className={cn("field-sizing-content max-h-32 min-h-5 w-full min-w-0 resize-none bg-transparent text-foreground outline-none placeholder:text-muted-foreground", pasteOff && "cursor-not-allowed")}
       />
     </div>
   ) : null;

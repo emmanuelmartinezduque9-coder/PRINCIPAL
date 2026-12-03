@@ -21,9 +21,7 @@ import { recentMacFallbacks, monthRange } from "@/server/spend";
  * texto o el JSON. Para quien llama a la pasarela no cambia nada: el mismo contrato.
  *
  * - Quién: cada persona usa su Mac o, si no tiene, el del dueño de su organización.
- * - Modo (Ajustes → Mac): `mac_primero` (por defecto: Mac; si está apagado, sin plan o falla, la API
- *   dentro de los topes, y se apunta), `solo_mac` (si el Mac no puede, el paso queda en pausa y sigue
- *   solo cuando vuelve) o `api` (como antes).
+ * - Modo fijo: `solo_mac`. Apagado o límite pausa; fallo o tamaño se reintenta por la cola.
  * - Coste: lo hecho en el Mac se apunta en el libro a 0 $ con `detail.via = "mac"` y lo que habría
  *   costado en la API (`apiEquivalentMicros`), para ver el ahorro.
  * - La tarea lleva el mensaje en `payload` mientras espera (fotos en base64; nunca secretos) y se vacía
@@ -31,8 +29,8 @@ import { recentMacFallbacks, monthRange } from "@/server/spend";
  */
 
 export const CLAUDE_CODE_TASK = "claude_code";
-export type MacMode = "mac_primero" | "solo_mac" | "api";
-export const MAC_MODES: readonly MacMode[] = ["mac_primero", "solo_mac", "api"];
+export type MacMode = "solo_mac";
+export const MAC_MODES: readonly MacMode[] = ["solo_mac"];
 export const MAC_MODE_SETTING = "claude.mac.mode";
 /** Hasta cuándo no se manda nada al Mac porque Claude Code dijo que se llegó al límite del plan. */
 export const MAC_LIMIT_SETTING = "claude.mac.limitUntil";
@@ -42,11 +40,11 @@ export const LIMIT_PAUSE_MS = 30 * 60_000;
 export const MAC_ONLINE_MS = 90_000;
 /** Cada cuánto mira la pasarela si el Mac ya contestó. */
 export const POLL_MS = 1_500;
-/** Lo más que espera la pasarela a una tarea (cola + respuesta); después, la API (o pausa con «solo Mac»). */
+/** Lo más que espera la pasarela a una tarea (cola + respuesta); después, error reintentable del paso. */
 export const MAX_WAIT_MS = 25 * 60_000;
 /** Si una tarea en cola no la recoge nadie en este tiempo aunque el Mac dé señales (agente antiguo), se deja. */
 export const UNCLAIMED_MS = 3 * 60_000;
-/** Lo más que pesa el mensaje que se manda al Mac (fotos incluidas); uno mayor va a la API. */
+/** Lo más que pesa el mensaje que se manda al Mac (fotos incluidas); uno mayor devuelve un error reintentable. */
 export const MAX_JOB_BYTES = 24 * 1024 * 1024;
 /** Lo más que pesa la respuesta del Mac. */
 export const MAX_ANSWER_CHARS = 2 * 1024 * 1024;
@@ -61,14 +59,18 @@ const sleepMs = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms)
 
 // ───────────────────────── Modo (Ajustes) ─────────────────────────
 
-export async function getMacMode(): Promise<MacMode> {
-  const value = await getSetting<string>(MAC_MODE_SETTING);
-  return MAC_MODES.includes(value as MacMode) ? (value as MacMode) : "mac_primero";
+/**
+ * Orden del dueño (03/12/2026): «quiero que quites esa mierda de la API… que todo trabaje localmente y
+ * solo se pueda localmente, tanto para mí como para las personas que usan mi aplicación». Siempre
+ * «solo Mac»: si el Mac no puede, el paso espera; nunca se va a la API de pago.
+ */
+export async function getMacMode(): Promise<"solo_mac"> {
+  return "solo_mac";
 }
 
 export async function setMacMode(owner: AuthUser, mode: unknown): Promise<MacMode> {
   if (owner.role !== "dueno") throw new HttpError(403, "Solo el dueño puede hacer esto.");
-  if (!MAC_MODES.includes(mode as MacMode)) throw new HttpError(400, "Modo no válido.");
+  if (mode !== "solo_mac") throw new HttpError(400, "Modo no válido.");
   await setSetting(MAC_MODE_SETTING, mode);
   return mode as MacMode;
 }
@@ -107,15 +109,12 @@ async function lastSeenOf(userId: number): Promise<{ has: boolean; lastSeenAt: D
 
 const isOnline = (lastSeenAt: Date | null, now: Date) => lastSeenAt !== null && now.getTime() - lastSeenAt.getTime() <= MAC_ONLINE_MS;
 
-/**
- * Por dónde va una llamada de `userId`: `null` si va a la API como siempre (no tiene un
- * Mac disponible o eligió «Solo API»). Si no, el modo y si el Mac se puede usar ahora (o por qué no).
- */
-export async function macRoute(userId: number, now: Date = new Date(), stepKey = ""): Promise<MacRoute | null> {
+/** Disponibilidad del Mac ejecutor; sin Mac registrado también se espera localmente. */
+export async function macRoute(userId: number, now: Date = new Date(), stepKey = ""): Promise<MacRoute> {
   const mac = await lastSeenOf(userId);
-  if (!mac.has) return null;
   const mode = await getMacMode();
-  if (mode === "api") return null;
+  // Sin Mac registrado tampoco hay API: el paso espera a que haya un Mac (orden del 03/12/2026).
+  if (!mac.has) return { mode, usable: false, reason: "apagado" };
   const engine = (await getMacEngines())[macStepOf(stepKey)];
   if (engine === "claude" && await limitedUntil(now)) return { mode, usable: false, reason: "limite" };
   // Codex/comparar admite cualquiera de los dos; Claude conserva su requisito de sesión.

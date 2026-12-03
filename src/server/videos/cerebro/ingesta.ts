@@ -1,3 +1,4 @@
+import { productMacRequester } from "@/server/products";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { listCerebroProducts } from "@/server/products";
@@ -137,7 +138,7 @@ export async function cerebroSweep(now = new Date()): Promise<void> {
         if (every === null) continue;
         if (profile.agentTaskId === null || now.getTime() - profile.updatedAt.getTime() > every * 3600000) {
           await resetLinkProfile(url);
-          const [product] = account.productId === null ? [] : await getDb().select({ createdBy: schema.products.createdBy }).from(schema.products).where(eq(schema.products.id, account.productId));
+          const product = account.productId === null ? undefined : await productMacRequester(account.productId);
           await requestProfileFromMac(await ensureLinkProfile(url), now, product?.createdBy);
         }
       } catch (error) { cerebroError(error); }

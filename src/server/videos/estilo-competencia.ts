@@ -1,3 +1,4 @@
+import { productMacRequester } from "@/server/products";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -32,7 +33,7 @@ export function cacheFresh(row: { fingerprint: string; updatedAt: Date } | undef
 const hash = (x: unknown) => createHash("sha256").update(JSON.stringify(x)).digest("hex");
 export async function competitorCandidates(productId: number): Promise<Candidate[]> {
   const db = getDb();
-  const [product] = await db.select({ createdBy: schema.products.createdBy }).from(schema.products).where(eq(schema.products.id, productId));
+  const product = await productMacRequester(productId);
   const accounts = await db.select().from(schema.socialAccounts).where(and(eq(schema.socialAccounts.productId, productId), eq(schema.socialAccounts.kind, "competidor")));
   if (!accounts.length) return [];
   const posts = await db.select().from(schema.socialPosts).where(and(inArray(schema.socialPosts.accountId, accounts.map(a=>a.id)), eq(schema.socialPosts.excluded,false)));

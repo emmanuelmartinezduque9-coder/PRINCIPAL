@@ -19,18 +19,9 @@ import type { RuleSnapshot } from "@/server/rules";
 import { recordMacSpend, releaseSpend, reserveSpend, settleSpend, SpendCapError } from "@/server/spend";
 
 /**
- * Pasarela única a Claude: toda llamada a un modelo pasa por aquí. Antes de llamar reserva en el
- * libro de gasto el peor caso de la llamada (si no cabe en el tope, no se llama) y al volver
- * apunta el coste real. Solo `src/llm` importa el SDK de Anthropic.
- *
- * Orden de una llamada: validar → (dueño con Mac: su Claude Code, ver abajo) → clave → reservar
- * (queda confirmado en la base de datos antes de llamar) → llamar → liquidar con el coste real →
- * mirar por qué paró → validar los datos.
- *
- * Las llamadas del dueño con un Mac conectado van primero a ese Mac (`src/server/claude-mac.ts`):
- * su Claude Code con el plan de suscripción, a 0 $ en el libro. Si el Mac está apagado, llegó al
- * límite del plan o falla, siguen por la API de siempre (modo «Mac primero») o quedan en pausa
- * (modo «solo Mac»). Para quien llama no cambia nada.
+ * Pasarela única a Claude. En producción ejecuta exclusivamente en el Mac del dueño,
+ * también para colaboradores. Apagado/límite pausa; fallo/tamaño produce error reintentable.
+ * El transporte de API solo se conserva para clientes inyectados en pruebas sin Mac.
  */
 
 /**
@@ -68,7 +59,7 @@ const FRAMING_CHARS = 600;
  * nivel mediano puede tardar más de 7. Si se agota no se sabe si el proveedor la cobró. Por eso
  * las llamadas van en el proceso en segundo plano, no dentro de una petición web.
  */
-const REQUEST_TIMEOUT_MS = 20 * 60_000;
+
 
 type MessagesClient = Pick<Anthropic["beta"]["messages"], "create"> & Partial<Pick<Anthropic["beta"]["messages"], "stream">>;
 type CreateParams = Anthropic.Beta.Messages.MessageCreateParamsNonStreaming;
@@ -159,19 +150,19 @@ export interface MacAnswer {
 
 export type MacFailure = "apagado" | "limite" | "fallo" | "grande";
 export type MacOutcome = { ok: true; taskId: number; answer: MacAnswer } | { ok: false; reason: MacFailure; detail: string };
-export type MacRoute = { mode: "mac_primero" | "solo_mac"; usable: true } | { mode: "mac_primero" | "solo_mac"; usable: false; reason: MacFailure };
+export type MacRoute = { mode: "solo_mac"; usable: true } | { mode: "solo_mac"; usable: false; reason: MacFailure };
 
 /** El puente con el Mac (el real está en `src/server/claude-mac.ts`; en pruebas, uno de mentira). */
 export interface MacBridge {
-  /** `null`: esta llamada va a la API como siempre. */
+  /** `null` se trata como Mac apagado; nunca habilita la API. */
   route(userId: number, stepKey?: string): Promise<MacRoute | null>;
   /** `schema` vive solo en el servidor: nunca se serializa en el MacJob. */
   run(input: { userId: number; stepKey: string; job: MacJob; schema?: z.ZodType }): Promise<MacOutcome>;
 }
 
 const MAC_PAUSED: Record<MacFailure, string> = {
-  apagado: "El Mac está apagado: las llamadas a Claude siguen cuando vuelva a estar conectado.",
-  limite: "Claude Code del Mac ha llegado al límite del plan: se sigue cuando se renueve.",
+  apagado: "Esperando al Mac del dueño: se reanuda cuando vuelva a estar conectado.",
+  limite: "Esperando al Mac del dueño: ha llegado al límite del plan; se reanuda cuando se renueve.",
   fallo: "El Mac no ha podido hacer esta llamada a Claude.",
   grande: "Esta llamada es demasiado grande para el Mac.",
 };
@@ -208,7 +199,7 @@ const RETRY_LATER = "Claude no ha respondido. Inténtalo de nuevo dentro de unos
 const INVALID_REQUEST = "La petición a Claude no es válida; se repite sola.";
 const UNREADABLE_ANSWER = "Claude ha devuelto una respuesta que no se entiende; se repite sola.";
 
-export const NO_CREDIT = "Sin saldo en la API de Claude: se sigue solo en cuanto se recargue.";
+export const NO_CREDIT = "Esperando al Mac del dueño.";
 
 /** ¿La API de Claude rechazó la llamada por falta de créditos? */
 export function isNoCredit(error: unknown, status: number | null): boolean {
@@ -641,34 +632,13 @@ function parseData<T>(schema: z.ZodType<T>, text: string): T {
   return parsed.data;
 }
 
-/**
- * Crea una pasarela. Sin `client` usa el cliente real, con la clave de `ANTHROPIC_API_KEY`, que
- * se lee del entorno en cada llamada (si cambia, el cliente se crea de nuevo), solo vive en la
- * memoria del proceso y nunca se escribe en registros ni respuestas. `client` y `now` existen
- * para las pruebas: `now` fija la fecha del apunte y el código de la aplicación no debe pasarlo.
- */
+/** Crea la pasarela local; solo un cliente inyectado sin Mac permite ensayar el transporte API. */
 export function createGateway(deps: { client?: MessagesClient; now?: () => Date; mac?: MacBridge | null } = {}): LlmGateway {
-  const mac = deps.mac === undefined ? macBridge : deps.mac;
-  let real: { apiKey: string; client: MessagesClient } | null = null;
-
+  const mac = deps.mac === undefined ? (deps.client ? null : macBridge) : deps.mac;
   function resolveClient(): MessagesClient {
-    if (deps.client) return deps.client;
-    const apiKey = process.env.ANTHROPIC_API_KEY?.trim();
-    if (!apiKey) throw new LlmNotConfiguredError();
-    if (real?.apiKey !== apiKey) {
-      const sdk = new Anthropic({
-        apiKey,
-        // Sin reintentos automáticos: cada intento podría cobrarse y solo hay una reserva.
-        // Reintenta quien llama, con una reserva nueva.
-        maxRetries: 0,
-        timeout: REQUEST_TIMEOUT_MS,
-        // Fijo: con `ANTHROPIC_LOG=debug` en el entorno el SDK escribiría las peticiones enteras
-        // (reglas, fichas, fotos) en el registro.
-        logLevel: "warn",
-      });
-      real = { apiKey, client: sdk.beta.messages };
-    }
-    return real.client;
+    // Solo los ensayos sin puente Mac pueden inyectar un cliente de API.
+    if (!mac && deps.client) return deps.client;
+    throw new LlmNotConfiguredError();
   }
 
   /** La respuesta del Mac con el mismo contrato que la de la API; el libro la apunta a 0 $. */
@@ -724,9 +694,8 @@ export function createGateway(deps: { client?: MessagesClient; now?: () => Date;
       validate(request);
       const ruleVersions = Object.fromEntries(request.rules.map((rule) => [rule.slug, rule.version]));
 
-      // El dueño con Mac: primero su Claude Code (0 $). Si no puede, la API (o pausa con «solo Mac»).
-      let macFallback: MacFailure | null = null;
-      const route = mac ? await mac.route(request.userId, request.stepKey) : null;
+      // Dueño y colaboradores ejecutan en el Mac; nunca hay respaldo por API.
+      const route = mac ? (await mac.route(request.userId, request.stepKey) ?? { mode: "solo_mac", usable: false, reason: "apagado" } as const) : null;
       if (route && mac) {
         const engine = (await getMacEngines())[macStepOf(request.stepKey)];
         let outcome: MacOutcome = route.usable
@@ -747,12 +716,8 @@ export function createGateway(deps: { client?: MessagesClient; now?: () => Date;
             outcome = { ok: false, reason: "fallo", detail: "El Mac devolvió una salida que no pasa el esquema." };
           }
         }
-        if (route.mode === "solo_mac") {
-          if (outcome.reason === "apagado" || outcome.reason === "limite") throw new LlmCapReachedError("persona", MAC_PAUSED[outcome.reason]);
-          throw new LlmCallError("no", null, MAC_PAUSED[outcome.reason], new Error(outcome.detail));
-        }
-        macFallback = outcome.reason;
-        console.warn(`[claude] ${request.stepKey}: el Mac no pudo (${outcome.reason}: ${outcome.detail}); va por la API.`);
+        if (outcome.reason === "apagado" || outcome.reason === "limite") throw new LlmCapReachedError("persona", MAC_PAUSED[outcome.reason]);
+        throw new LlmCallError("no", null, MAC_PAUSED[outcome.reason], new Error(outcome.detail));
       }
 
       const client = resolveClient();
@@ -760,7 +725,7 @@ export function createGateway(deps: { client?: MessagesClient; now?: () => Date;
       let params = buildParams(request);
       // Respaldo: el esquema en el texto, si la API rechaza su gramática por grande.
       let schemaInText = false;
-      const baseDetail = { tier: request.tier, ruleVersions, ...(macFallback ? { macFallback } : {}) };
+      const baseDetail = { tier: request.tier, ruleVersions };
 
       /**
        * Una vuelta: reserva, llama, liquida. Con búsqueda en internet el servidor puede pausar la
@@ -912,6 +877,6 @@ let gateway: LlmGateway | null = null;
 
 /** La pasarela de la aplicación: una sola, con el cliente real. */
 export function getGateway(): LlmGateway {
-  gateway ??= createGateway();
+  gateway ??= createGateway({ mac: macBridge });
   return gateway;
 }

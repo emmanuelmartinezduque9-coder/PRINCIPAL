@@ -9,7 +9,6 @@ import {
   LlmCallError,
   LlmCapReachedError,
   LlmInvalidOutputError,
-  LlmNotConfiguredError,
   LlmRefusalError,
   LlmTruncatedError,
   MAX_OUTPUT_TOKENS,
@@ -111,7 +110,7 @@ afterEach(() => {
 describe("pasarela a Claude: la llamada", () => {
   it("llama al modelo del nivel pedido y apunta el coste real contra producto y persona", async () => {
     const { client, calls } = fakeMessages([{ text: "hola", usage: { inputTokens: 10_000, outputTokens: 2_000 } }]);
-    const r = await createGateway({ client }).call({ ...req(ana, producto), tier: "small" });
+    const r = await createGateway({ mac: null, client }).call({ ...req(ana, producto), tier: "small" });
 
     expect(calls).toHaveLength(1);
     expect(calls[0]).toMatchObject({ model: "claude-opus-5-5", max_tokens: 1_000 });
@@ -139,7 +138,7 @@ describe("pasarela a Claude: la llamada", () => {
 
   it("el nivel pequeño va a Opus con esfuerzo bajo y modelo de reserva", async () => {
     const { client, calls } = fakeMessages([{ text: "ok" }]);
-    await createGateway({ client }).call({ ...req(ana, producto), tier: "small" });
+    await createGateway({ mac: null, client }).call({ ...req(ana, producto), tier: "small" });
     expect(calls[0].output_config).toEqual({ effort: "low" });
     expect(calls[0].fallbacks).toBe("default");
     expect(calls[0].betas).toEqual(["server-side-fallback-2026-07-01"]);
@@ -147,7 +146,7 @@ describe("pasarela a Claude: la llamada", () => {
 
   it("el nivel mediano va a Opus con esfuerzo alto y modelo de reserva del servidor para los rechazos", async () => {
     const { client, calls } = fakeMessages([{ text: "ok" }]);
-    const r = await createGateway({ client }).call({ ...req(ana, producto), tier: "medium" });
+    const r = await createGateway({ mac: null, client }).call({ ...req(ana, producto), tier: "medium" });
     expect(calls[0]).toMatchObject({
       model: "claude-opus-5-5",
       output_config: { effort: "high" },
@@ -159,7 +158,7 @@ describe("pasarela a Claude: la llamada", () => {
 
   it("no manda parámetros que estos modelos rechazan ni pide respuesta en flujo", async () => {
     const { client, calls } = fakeMessages([{ text: "ok" }, { text: "ok" }]);
-    const gateway = createGateway({ client });
+    const gateway = createGateway({ mac: null, client });
     await gateway.call({ ...req(ana, producto), tier: "small" });
     await gateway.call({ ...req(ana, producto), tier: "medium" });
     for (const call of calls) {
@@ -173,7 +172,7 @@ describe("pasarela a Claude: la llamada", () => {
 
   it("las reglas van primero en system, con marca de caché, y las instrucciones después", async () => {
     const { client, calls } = fakeMessages([{ text: "ok" }]);
-    await createGateway({ client }).call(req(ana, producto));
+    await createGateway({ mac: null, client }).call(req(ana, producto));
     const system = calls[0].system as Array<{ type: string; text: string; cache_control?: unknown }>;
     expect(system).toHaveLength(2);
     expect(system[0]).toMatchObject({ type: "text", cache_control: { type: "ephemeral" } });
@@ -184,7 +183,7 @@ describe("pasarela a Claude: la llamada", () => {
 
   it("el mismo conjunto de reglas produce exactamente el mismo bloque (la caché depende de ello)", async () => {
     const { client, calls } = fakeMessages([{ text: "ok" }, { text: "ok" }]);
-    const gateway = createGateway({ client });
+    const gateway = createGateway({ mac: null, client });
     await gateway.call({ ...req(ana, producto), rules: [reglas[0], otraRegla], stepKey: "paso:a", instructions: "uno" });
     await gateway.call({ ...req(dueno, null), rules: [otraRegla, reglas[0]], stepKey: "paso:b", instructions: "dos" });
     const first = (calls[0].system as Array<{ text: string }>)[0].text;
@@ -198,7 +197,7 @@ describe("pasarela a Claude: la llamada", () => {
 
   it("devuelve qué versión de cada regla se usó", async () => {
     const { client } = fakeMessages([{ text: "ok" }, { text: "ok" }]);
-    const gateway = createGateway({ client });
+    const gateway = createGateway({ mac: null, client });
     const r = await gateway.call(req(ana, producto));
     expect(r.ruleVersions).toEqual({ "angulos-de-venta": 1 });
     const both = await gateway.call({ ...req(ana, producto), rules: [otraRegla, reglas[0]] });
@@ -212,7 +211,7 @@ describe("pasarela a Claude: la llamada", () => {
 
   it("sin reglas, system lleva solo las instrucciones y no marca caché", async () => {
     const { client, calls } = fakeMessages([{ text: "ok" }]);
-    const r = await createGateway({ client }).call({ ...req(ana, producto), rules: [] });
+    const r = await createGateway({ mac: null, client }).call({ ...req(ana, producto), rules: [] });
     expect(calls[0].system).toEqual([{ type: "text", text: "instrucciones del paso" }]);
     expect(r.ruleVersions).toEqual({});
   });
@@ -220,7 +219,7 @@ describe("pasarela a Claude: la llamada", () => {
   it("apunta lo leído y lo escrito en caché, y lo cobra a su precio", async () => {
     const usage = { inputTokens: 500, outputTokens: 1_000, cacheReadTokens: 6_000, cacheWriteTokens: 2_000 };
     const { client } = fakeMessages([{ text: "ok", usage }]);
-    const r = await createGateway({ client }).call({ ...req(ana, producto), tier: "medium" });
+    const r = await createGateway({ mac: null, client }).call({ ...req(ana, producto), tier: "medium" });
     // 500 × 4 + 1 000 × 20 + 6 000 × 0,20 + 2 000 × 5 micro-dólares.
     expect(r.costMicros).toBe(2_000 + 20_000 + 1_200 + 10_000);
     expect(await entry(r.spendEntryId)).toMatchObject({ costMicros: 33_200, cacheReadTokens: 6_000, cacheWriteTokens: 2_000 });
@@ -228,7 +227,7 @@ describe("pasarela a Claude: la llamada", () => {
 
   it("rechaza una petición mal formada antes de reservar o llamar", async () => {
     const { client, calls } = fakeMessages([]);
-    const gateway = createGateway({ client });
+    const gateway = createGateway({ mac: null, client });
     const base = req(ana, producto);
     await expect(gateway.call({ ...base, maxTokens: 0 })).rejects.toThrow(/tokens/);
     await expect(gateway.call({ ...base, maxTokens: 1.5 })).rejects.toThrow(/tokens/);
@@ -256,7 +255,7 @@ describe("pasarela a Claude: reserva antes de llamar", () => {
     } as unknown as typeof client;
 
     const request = { ...req(ana, producto), maxTokens: 2_000 };
-    const r = await createGateway({ client: spy }).call(request);
+    const r = await createGateway({ mac: null, client: spy }).call(request);
 
     expect(during).toHaveLength(1);
     expect(during[0]).toMatchObject({ status: "reserved", costMicros: null, userId: ana.id, model: "claude-opus-5-5" });
@@ -269,7 +268,7 @@ describe("pasarela a Claude: reserva antes de llamar", () => {
 
   it("el nivel mediano reserva también el intento del modelo de reserva", async () => {
     const { client } = fakeMessages([{ text: "a" }, { text: "b" }]);
-    const gateway = createGateway({ client });
+    const gateway = createGateway({ mac: null, client });
     const small = await gateway.call({ ...req(ana, producto), tier: "small" });
     const medium = await gateway.call({ ...req(ana, producto), tier: "medium" });
     const inputChars = reglas[0].body.length + "instrucciones del paso".length + "Producto: cepillo de bambú.".length;
@@ -280,7 +279,7 @@ describe("pasarela a Claude: reserva antes de llamar", () => {
 
   it("una foto reserva un margen fijo, no el tamaño de su archivo", async () => {
     const { client } = fakeMessages([{ text: "a" }, { text: "b" }]);
-    const gateway = createGateway({ client });
+    const gateway = createGateway({ mac: null, client });
     const photo = {
       type: "image" as const,
       source: { type: "base64" as const, media_type: "image/jpeg" as const, data: "A".repeat(3_000_000) },
@@ -296,7 +295,7 @@ describe("pasarela a Claude: reserva antes de llamar", () => {
 
   it("por encima del tope se niega y NO llama al modelo", async () => {
     const { client, calls } = fakeMessages([{ text: "no debería llegar" }]);
-    const gateway = createGateway({ client });
+    const gateway = createGateway({ mac: null, client });
     await setUserCap(dueno, ana.id, 0);
     const attempt = gateway.call(req(ana, producto));
     await expect(attempt).rejects.toBeInstanceOf(LlmCapReachedError);
@@ -308,7 +307,7 @@ describe("pasarela a Claude: reserva antes de llamar", () => {
   it("el error de tope no lleva cuánto se ha gastado ni cuál es el tope (son datos de todos)", async () => {
     const { client, calls } = fakeMessages([{ text: "no debería llegar" }]);
     await setGlobalCap(dueno, 0);
-    const error: unknown = await createGateway({ client })
+    const error: unknown = await createGateway({ mac: null, client })
       .call(req(ana, producto))
       .catch((caught: unknown) => caught);
     expect(error).toBeInstanceOf(LlmCapReachedError);
@@ -324,13 +323,13 @@ describe("pasarela a Claude: reserva antes de llamar", () => {
     const { client, calls } = fakeMessages([{ text: "barato", usage: { inputTokens: 10, outputTokens: 10 } }]);
     // Quedan 1 000 micro-dólares; el coste real sería 240, pero la reserva de Opus supera ese tope.
     await setUserCap(dueno, ana.id, 1_000);
-    await expect(createGateway({ client }).call(req(ana, producto))).rejects.toBeInstanceOf(LlmCapReachedError);
+    await expect(createGateway({ mac: null, client }).call(req(ana, producto))).rejects.toBeInstanceOf(LlmCapReachedError);
     expect(calls).toHaveLength(0);
   });
 
   it("una persona desactivada o inexistente no gasta ni llama", async () => {
     const { client, calls } = fakeMessages([{ text: "no" }]);
-    await expect(createGateway({ client }).call({ ...req(ana, producto), userId: 999_999 })).rejects.toMatchObject({
+    await expect(createGateway({ mac: null, client }).call({ ...req(ana, producto), userId: 999_999 })).rejects.toMatchObject({
       status: 404,
     });
     expect(calls).toHaveLength(0);
@@ -339,11 +338,11 @@ describe("pasarela a Claude: reserva antes de llamar", () => {
 
   it("la fecha de la reserva es la del servidor; solo las pruebas pueden fijarla al crear la pasarela", async () => {
     const { client } = fakeMessages([{ text: "a" }, { text: "b" }]);
-    const real = await createGateway({ client }).call(req(ana, producto));
+    const real = await createGateway({ mac: null, client }).call(req(ana, producto));
     expect(Math.abs((await entry(real.spendEntryId)).createdAt.getTime() - Date.now())).toBeLessThan(60_000);
 
     const fixed = new Date("2026-03-15T12:00:00Z");
-    const past = await createGateway({ client, now: () => fixed }).call(req(ana, producto));
+    const past = await createGateway({ mac: null, client, now: () => fixed }).call(req(ana, producto));
     expect((await entry(past.spendEntryId)).createdAt.toISOString()).toBe(fixed.toISOString());
   });
 });
@@ -354,7 +353,7 @@ describe("pasarela a Claude: cuando la llamada falla", () => {
       await truncateAll();
       ana = await makeUser("colaborador", { name: "Ana" });
       const { client, calls } = fakeMessages([{ error: fakeApiError(status) }]);
-      const attempt = createGateway({ client }).call(req(ana, null));
+      const attempt = createGateway({ mac: null, client }).call(req(ana, null));
       await expect(attempt).rejects.toBeInstanceOf(LlmCallError);
       await expect(attempt).rejects.toMatchObject({ charged: "no", status });
       expect(calls).toHaveLength(1);
@@ -371,7 +370,7 @@ describe("pasarela a Claude: cuando la llamada falla", () => {
       const error = fakeApiError(status);
       if (status === 400) error.message = "400 Your credit balance is too low to access the Anthropic API.";
       const { client } = fakeMessages([{ error }]);
-      const attempt = createGateway({ client }).call(req(ana, null));
+      const attempt = createGateway({ mac: null, client }).call(req(ana, null));
       await expect(attempt).rejects.toMatchObject({ name: "LlmCapReachedError", scope: "saldo", message: NO_CREDIT });
       expect(await onlyEntry()).toMatchObject({ status: "released", costMicros: null });
     }
@@ -382,7 +381,7 @@ describe("pasarela a Claude: cuando la llamada falla", () => {
       await truncateAll();
       ana = await makeUser("colaborador", { name: "Ana" });
       const { client } = fakeMessages([{ error: fakeApiError(status) }]);
-      await expect(createGateway({ client }).call(req(ana, null)), String(status)).rejects.toMatchObject({
+      await expect(createGateway({ mac: null, client }).call(req(ana, null)), String(status)).rejects.toMatchObject({
         charged: "no",
         status,
         message: "Claude no ha respondido. Inténtalo de nuevo dentro de unos minutos.",
@@ -397,7 +396,7 @@ describe("pasarela a Claude: cuando la llamada falla", () => {
       await truncateAll();
       ana = await makeUser("colaborador", { name: "Ana" });
       const { client } = fakeMessages([{ error: fakeConnectionError(code) }]);
-      await expect(createGateway({ client }).call(req(ana, null))).rejects.toMatchObject({
+      await expect(createGateway({ mac: null, client }).call(req(ana, null))).rejects.toMatchObject({
         charged: "no",
         status: null,
         message: RETRY_LATER,
@@ -408,7 +407,7 @@ describe("pasarela a Claude: cuando la llamada falla", () => {
 
   it("si el propio SDK para la petición antes de enviarla, la reserva se libera y no se invita a reintentar", async () => {
     const { client } = fakeMessages([{ error: fakeSdkValidationError() }]);
-    const error = (await createGateway({ client })
+    const error = (await createGateway({ mac: null, client })
       .call(req(ana, null))
       .catch((caught: unknown) => caught)) as LlmCallError;
     expect(error).toBeInstanceOf(LlmCallError);
@@ -432,7 +431,7 @@ describe("pasarela a Claude: cuando la llamada falla", () => {
       await truncateAll();
       ana = await makeUser("colaborador", { name: "Ana" });
       const { client } = fakeMessages([{ error }]);
-      const attempt = createGateway({ client }).call(req(ana, null));
+      const attempt = createGateway({ mac: null, client }).call(req(ana, null));
       await expect(attempt, label).rejects.toBeInstanceOf(LlmCallError);
       await expect(attempt, label).rejects.toMatchObject({ charged: "desconocido", status, message });
       const row = await onlyEntry();
@@ -444,7 +443,7 @@ describe("pasarela a Claude: cuando la llamada falla", () => {
 
   it("el error que sale no arrastra la respuesta ni las cabeceras del proveedor en su mensaje", async () => {
     const { client } = fakeMessages([{ error: fakeApiError(500) }]);
-    const error = (await createGateway({ client })
+    const error = (await createGateway({ mac: null, client })
       .call(req(ana, null))
       .catch((caught: unknown) => caught)) as LlmCallError;
     expect(error.message).toBe(RETRY_LATER);
@@ -465,7 +464,7 @@ describe("pasarela a Claude: cuando la llamada falla", () => {
     ];
     for (const [status, message] of messages) {
       const { client } = fakeMessages([{ error: fakeApiError(status) }]);
-      const error = (await createGateway({ client })
+      const error = (await createGateway({ mac: null, client })
         .call(req(ana, null))
         .catch((caught: unknown) => caught)) as LlmCallError;
       expect(error.message, String(status)).toBe(message);
@@ -510,7 +509,7 @@ describe("pasarela a Claude: cuando la llamada falla", () => {
       await truncateAll();
       ana = await makeUser("colaborador", { name: "Ana" });
       const { client } = fakeMessages([{ raw }]);
-      const attempt = createGateway({ client }).call(req(ana, null));
+      const attempt = createGateway({ mac: null, client }).call(req(ana, null));
       await expect(attempt, label).rejects.toBeInstanceOf(LlmCallError);
       // Reintentar no lo arregla y ya se ha apuntado un gasto: que avise al dueño.
       await expect(attempt, label).rejects.toMatchObject({ charged: "desconocido", status: null, message: UNREADABLE_ANSWER });
@@ -533,7 +532,7 @@ describe("pasarela a Claude: cuando la llamada falla", () => {
         },
       },
     ]);
-    const r = await createGateway({ client }).call(req(ana, null));
+    const r = await createGateway({ mac: null, client }).call(req(ana, null));
     const row = await entry(r.spendEntryId);
     expect(r.costMicros).toBe(row.reservedMicros);
     expect(row).toMatchObject({ status: "settled", costMicros: row.reservedMicros, inputTokens: null, outputTokens: null });
@@ -546,7 +545,7 @@ describe("pasarela a Claude: respuestas que no sirven se cobran igual", () => {
     const { client } = fakeMessages([
       { stopReason: "refusal", refusalCategory: "bio", usage: { inputTokens: 10_000, outputTokens: 0 } },
     ]);
-    const attempt = createGateway({ client }).call(req(ana, producto));
+    const attempt = createGateway({ mac: null, client }).call(req(ana, producto));
     await expect(attempt).rejects.toBeInstanceOf(LlmRefusalError);
     await expect(attempt).rejects.toMatchObject({ category: "bio", message: "Claude ha rechazado esta petición." });
     const row = await onlyEntry();
@@ -558,7 +557,7 @@ describe("pasarela a Claude: respuestas que no sirven se cobran igual", () => {
     const { client } = fakeMessages([
       { text: "a medias", stopReason: "max_tokens", usage: { inputTokens: 10_000, outputTokens: 1_000 } },
     ]);
-    await expect(createGateway({ client }).call(req(ana, producto))).rejects.toBeInstanceOf(LlmTruncatedError);
+    await expect(createGateway({ mac: null, client }).call(req(ana, producto))).rejects.toBeInstanceOf(LlmTruncatedError);
     const row = await onlyEntry();
     expect(row).toMatchObject({ status: "settled", costMicros: 60_000, outputTokens: 1_000 });
     expect(row.detail).toMatchObject({ stopReason: "max_tokens" });
@@ -566,14 +565,14 @@ describe("pasarela a Claude: respuestas que no sirven se cobran igual", () => {
 
   it("si la petición no cabe en la ventana del modelo, también cuenta como cortada", async () => {
     const { client } = fakeMessages([{ stopReason: "model_context_window_exceeded", usage: { inputTokens: 10 } }]);
-    await expect(createGateway({ client }).call(req(ana, producto))).rejects.toBeInstanceOf(LlmTruncatedError);
+    await expect(createGateway({ mac: null, client }).call(req(ana, producto))).rejects.toBeInstanceOf(LlmTruncatedError);
     expect(await onlyEntry()).toMatchObject({ status: "settled" });
   });
 
   it("con schema pide salida estructurada y devuelve los datos validados", async () => {
     const schema = z.object({ ok: z.boolean() });
     const { client, calls } = fakeMessages([{ text: '{"ok":true}', usage: { inputTokens: 10_000, outputTokens: 2_000 } }]);
-    const r = await createGateway({ client }).call({ ...req(ana, producto), schema });
+    const r = await createGateway({ mac: null, client }).call({ ...req(ana, producto), schema });
     expect(r.data).toEqual({ ok: true });
     expect(r.text).toBe('{"ok":true}');
     expect(calls[0].output_config).toMatchObject({
@@ -589,7 +588,7 @@ describe("pasarela a Claude: respuestas que no sirven se cobran igual", () => {
       await truncateAll();
       ana = await makeUser("colaborador", { name: "Ana" });
       const { client } = fakeMessages([{ text, usage: { inputTokens: 10_000, outputTokens: 2_000 } }]);
-      const attempt = createGateway({ client }).call({ ...req(ana, null), schema });
+      const attempt = createGateway({ mac: null, client }).call({ ...req(ana, null), schema });
       await expect(attempt).rejects.toBeInstanceOf(LlmInvalidOutputError);
       expect(await onlyEntry()).toMatchObject({ status: "settled", costMicros: 80_000 });
     }
@@ -614,7 +613,7 @@ describe("pasarela a Claude: el coste real, sin maquillar", () => {
         ],
       },
     ]);
-    const r = await createGateway({ client }).call({ ...req(ana, producto), tier: "medium" });
+    const r = await createGateway({ mac: null, client }).call({ ...req(ana, producto), tier: "medium" });
 
     const declined = 500 * 4 + 10_000 * 5; // Opus 5.5: entrada y escritura en caché
     const served = 400 * 5 + 1_000 * 25 + 10_000 * 0.5; // Opus 5: su lectura de caché es más cara
@@ -635,7 +634,7 @@ describe("pasarela a Claude: el coste real, sin maquillar", () => {
   it("si el coste real supera lo reservado, se apunta el real y se marca el exceso", async () => {
     // Muchos más tokens de los que cabría esperar de una petición tan corta.
     const { client } = fakeMessages([{ text: "ok", usage: { inputTokens: 50_000, outputTokens: 1_000 } }]);
-    const r = await createGateway({ client }).call(req(ana, producto));
+    const r = await createGateway({ mac: null, client }).call(req(ana, producto));
     const row = await entry(r.spendEntryId);
     expect(r.costMicros).toBe(220_000);
     expect(row.reservedMicros).toBeLessThan(220_000);
@@ -646,7 +645,7 @@ describe("pasarela a Claude: el coste real, sin maquillar", () => {
 
   it("una llamada normal no lleva marca de exceso ni de resultado desconocido", async () => {
     const { client } = fakeMessages([{ text: "ok", usage: { inputTokens: 10, outputTokens: 10 } }]);
-    const r = await createGateway({ client }).call(req(ana, producto));
+    const r = await createGateway({ mac: null, client }).call(req(ana, producto));
     const { detail } = await entry(r.spendEntryId);
     expect(detail).not.toHaveProperty("overrun");
     expect(detail).not.toHaveProperty("outcome");
@@ -656,7 +655,7 @@ describe("pasarela a Claude: el coste real, sin maquillar", () => {
   it("si responde un modelo del que no se conoce el precio, se apunta lo reservado y se marca", async () => {
     const usage = { inputTokens: 10_000, outputTokens: 2_000 };
     const { client } = fakeMessages([{ text: "ok", model: "claude-opus-9", usage }]);
-    const r = await createGateway({ client }).call({ ...req(ana, producto), tier: "medium" });
+    const r = await createGateway({ mac: null, client }).call({ ...req(ana, producto), tier: "medium" });
     const row = await entry(r.spendEntryId);
     expect(r.text).toBe("ok");
     expect(r.costMicros).toBe(row.reservedMicros);
@@ -670,7 +669,7 @@ describe("pasarela a Claude: el coste real, sin maquillar", () => {
       { text: "ok", usage, inferenceGeo: "us" },
       { text: "ok", usage, inferenceGeo: "global" },
     ]);
-    const gateway = createGateway({ client });
+    const gateway = createGateway({ mac: null, client });
     const us = await gateway.call(req(ana, producto));
     const global = await gateway.call(req(ana, producto));
     expect(us.costMicros).toBe(88_000);
@@ -680,13 +679,13 @@ describe("pasarela a Claude: el coste real, sin maquillar", () => {
 });
 
 describe("pasarela a Claude: la clave", () => {
-  it("sin ANTHROPIC_API_KEY, getGateway().call lanza LlmNotConfiguredError sin reservar", async () => {
+  it("sin ANTHROPIC_API_KEY, getGateway().call espera al Mac sin reservar", async () => {
     for (const value of [undefined, "", "   "]) {
       if (value === undefined) delete process.env.ANTHROPIC_API_KEY;
       else process.env.ANTHROPIC_API_KEY = value;
       const attempt = getGateway().call(req(ana, producto));
-      await expect(attempt).rejects.toBeInstanceOf(LlmNotConfiguredError);
-      await expect(attempt).rejects.toThrow("Falta la clave de Claude (ANTHROPIC_API_KEY).");
+      await expect(attempt).rejects.toBeInstanceOf(LlmCapReachedError);
+      await expect(attempt).rejects.toThrow("Esperando al Mac del dueño");
     }
     expect(await allEntries()).toHaveLength(0);
   });
@@ -698,7 +697,7 @@ describe("pasarela a Claude: la clave", () => {
   it("con un cliente inyectado no hace falta la clave (las pruebas nunca llaman a la API real)", async () => {
     delete process.env.ANTHROPIC_API_KEY;
     const { client } = fakeMessages([{ text: "ok" }]);
-    await expect(createGateway({ client }).call(req(ana, producto))).resolves.toMatchObject({ text: "ok" });
+    await expect(createGateway({ mac: null, client }).call(req(ana, producto))).resolves.toMatchObject({ text: "ok" });
   });
 });
 
@@ -712,7 +711,7 @@ describe("esquema demasiado grande para la API (lote 8, 24/11/2026)", () => {
     );
     const { client, calls } = fakeMessages([{ error: grammar }, { text: 'Aquí va:\n```json\n{"idea":"ok","planos":2}\n```', usage: { inputTokens: 100, outputTokens: 20 } }]);
     const schema = z.object({ idea: z.string(), planos: z.number() });
-    const result = await createGateway({ client, mac: null }).call({ ...req(ana, producto), schema });
+    const result = await createGateway({ mac: null, client }).call({ ...req(ana, producto), schema });
     expect(result.data).toEqual({ idea: "ok", planos: 2 });
     expect(calls).toHaveLength(2);
     // La primera con la gramática; la segunda sin ella y con el esquema en las instrucciones.

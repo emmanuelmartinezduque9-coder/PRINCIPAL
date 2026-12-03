@@ -11,11 +11,10 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { MAC_KEY, useMac, type MacStatus } from "@/components/videos/use-mac";
 import { api, type Serialized } from "@/lib/api";
 import { MAC_STEPS, MAC_STEP_LABELS, type MacEngine } from "@/llm/mac-engines";
-import type { MacClaudeSummary, MacMode } from "@/server/claude-mac";
+import type { MacClaudeSummary } from "@/server/claude-mac";
 import { cn } from "@/lib/utils";
 
 type Agent = NonNullable<MacStatus["agents"]>[number];
@@ -83,12 +82,10 @@ function AgentRow({ agent, onRevoke }: { agent: Agent; onRevoke: () => void }) {
 }
 
 const CLAUDE_KEY = ["ajustes", "claude"];
-const MODE_LABEL: Record<MacMode, string> = { mac_primero: "Mac primero", solo_mac: "Solo Mac", api: "Solo API" };
 const dollars = (micros: number) => (micros / 1_000_000).toLocaleString("es-ES", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
 
 /**
- * Claude para lo del dueño: con su Claude Code del Mac (plan de suscripción, 0 $) o con la API.
- * «Mac primero» usa la API solo si el Mac no puede; «Solo Mac» espera al Mac.
+ * Ejecución local para dueño y colaboradores, con motor configurable por paso.
  */
 function ClaudeOnMac() {
   const client = useQueryClient();
@@ -98,18 +95,6 @@ function ClaudeOnMac() {
     refetchInterval: 30_000,
   });
   const [saving, setSaving] = useState(false);
-  async function change(mode: string) {
-    if (!mode || mode === query.data?.mode) return;
-    setSaving(true);
-    try {
-      const next = await api<Serialized<MacClaudeSummary>>("/api/ajustes/claude", { method: "PUT", body: JSON.stringify({ mode }) });
-      client.setQueryData(CLAUDE_KEY, next);
-    } catch (error) {
-      toast.error(error instanceof Error ? error.message : "No se pudo cambiar.");
-    } finally {
-      setSaving(false);
-    }
-  }
   async function changeEngine(step: typeof MAC_STEPS[number], engine: MacEngine) {
     if (!query.data) return;
     setSaving(true);
@@ -128,20 +113,10 @@ function ClaudeOnMac() {
     <div className="flex flex-col gap-2 border-t pt-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="text-sm font-medium">Claude para tus lotes</span>
-        <ToggleGroup type="single" value={data.mode} onValueChange={(mode) => void change(mode)} disabled={saving} aria-label="Claude para tus lotes">
-          {(Object.keys(MODE_LABEL) as MacMode[]).map((mode) => (
-            <ToggleGroupItem key={mode} value={mode} className="px-3 text-xs">
-              {MODE_LABEL[mode]}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+        <span className="text-sm">Solo Mac</span>
       </div>
       <p className="text-xs text-muted-foreground">
-        {data.mode === "api"
-          ? "Todo va por la API, con su tope."
-          : data.mode === "solo_mac"
-            ? "Con el Claude Code de este Mac (tu plan). Si el Mac no puede, se espera a que pueda."
-            : "Con el Claude Code de este Mac (tu plan). Si el Mac no puede, va por la API, dentro del tope."}
+        Todo se ejecuta localmente en el Mac del dueño. Si no está disponible, se espera a que pueda.
         {data.limitUntil ? ` Ha llegado al límite del plan: vuelve a probar a las ${new Date(data.limitUntil).toLocaleTimeString("es-ES", { hour: "2-digit", minute: "2-digit" })}.` : ""}
       </p>
       <fieldset disabled={saving} className="flex flex-col gap-3 py-2">
@@ -161,7 +136,6 @@ function ClaudeOnMac() {
       </fieldset>
       <p className="text-xs" role="status">
         Este mes: {data.macCalls} {data.macCalls === 1 ? "llamada" : "llamadas"} en el Mac · ahorro {dollars(data.savedMicros)}
-        {data.apiFallbacks > 0 ? ` · ${data.apiFallbacks} por la API` : ""}
       </p>
     </div>
   );
