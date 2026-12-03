@@ -617,6 +617,7 @@ export const videos = pgTable(
      * «Qué adaptación quieres» (máx. 12.000 caracteres). Solo cuenta con `kind = adaptacion_concepto`;
      * si se pasa a `replicar` se conserva sin usarse, para no perderla por un clic.
      */
+    adaptedFrom: jsonb("adapted_from").$type<import("@/server/videos/adaptacion-cuentas").AdaptedFrom>(),
     adaptation: text("adaptation"),
     /**
      * Duración del gancho en segundos (2–8). Solo cuenta con `kind = solo_gancho`: la referencia se
@@ -2113,3 +2114,14 @@ export const competitorStyleCache = pgTable("competitor_style_cache", {
   data: jsonb("data").notNull(),
   updatedAt: instant("updated_at").notNull().defaultNow(),
 });
+
+/** Procedencia congelada de una adaptación. Solo se inserta; el origen no es una FK mutable. */
+export const videoAdaptationSources = pgTable("video_adaptation_sources", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  videoId: bigint("video_id", { mode: "number" }).notNull().references(() => videos.id, { onDelete: "cascade" }),
+  sourceVideoId: bigint("source_video_id", { mode: "number" }).notNull(),
+  operation: text("operation").$type<import("@/server/videos/adaptacion-cuentas").AdaptationOperation>().notNull(),
+  snapshot: jsonb("snapshot").$type<import("@/server/videos/adaptacion-cuentas").AdaptationSnapshot>().notNull(),
+  snapshotSha256: text("snapshot_sha256").notNull(),
+  createdAt: instant("created_at").notNull().defaultNow(),
+}, (t) => [uniqueIndex("video_adaptation_sources_video").on(t.videoId), check("video_adaptation_sources_operation", sql`${t.operation} in ('misma_cuenta_otro_mercado', 'otra_variante', 'otro_producto', 'idea_nueva')`)]);

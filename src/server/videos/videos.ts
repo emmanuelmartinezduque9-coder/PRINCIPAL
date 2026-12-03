@@ -682,7 +682,7 @@ async function castSource(video: Video): Promise<{ autoAvatarId: number | null; 
 export async function manifestRefsFor(user: AuthUser, video: Video, options: { forAnalysis?: boolean } = {}): Promise<ManifestRefs> {
   const product = await getProductFor(user, video.productId);
   const allPhotos = await listProductPhotos(user, video.productId);
-  const photos = product.kind === "cancion" ? allPhotos.filter((photo) => !["articulo", "embalaje", "funcionamiento"].includes(photo.role)) : allPhotos;
+  let photos = product.kind === "cancion" ? allPhotos.filter((photo) => !["articulo", "embalaje", "funcionamiento"].includes(photo.role)) : allPhotos;
   let variant: ManifestRefs["variant"] = null;
   let variantId: number | null = null;
   if (product.kind !== "cancion" && video.variantId !== null) {
@@ -720,6 +720,12 @@ export async function manifestRefsFor(user: AuthUser, video: Video, options: { f
       variant = { articlePhotoIds: found.articlePhotoIds, packagingPhotoId: found.packagingPhotoId };
       variantId = found.id;
     }
+  }
+  if (video.adaptedFrom && product.kind !== "cancion") {
+    const { resolveAdaptationProductPhotos } = await import("@/server/videos/adaptacion-cuentas");
+    const resolved = await resolveAdaptationProductPhotos(user, video.productId, variantId);
+    const ids = new Set([...resolved.articlePhotoIds, ...(resolved.packagingPhotoId === null ? [] : [resolved.packagingPhotoId]), ...resolved.workingPhotoIds]);
+    photos = photos.filter((photo) => !["articulo", "embalaje", "funcionamiento"].includes(photo.role) || ids.has(photo.id));
   }
   // Las fotos de Pinterest del último desglose (no en el propio desglose: aún no existen).
   const manualBackgrounds = options.forAnalysis ? (await listReferences(video.id)).filter((ref) => ref.role === "fondo").map((ref) => ref.sha256) : [];

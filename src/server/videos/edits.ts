@@ -6,7 +6,7 @@ import { getDb, getSetting, schema, setSetting } from "@/db/client";
 import { MAX_EDIT_BYTES, MAX_EDIT_TEXT } from "@/db/schema";
 import { getActiveUser, type AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
-import { getProductFor, songProducts, type Product } from "@/server/products";
+import { getProductFor, productIdentity, songProducts, type Product } from "@/server/products";
 import { parseRange, songSummaries } from "@/server/songs";
 import type { Analysis } from "@/server/videos/analysis";
 import { bodiesOfVideo, productBodyIds } from "@/server/videos/bodies";
@@ -31,7 +31,7 @@ import { canChooseSong, effectiveEditReferenceUrl, getVideoFor, hookTiming, late
  *   motivo), el lote pasa a `montado`.
  * - «Montar» / «Volver a montar» a mano: quien creó el vídeo o el dueño (`canChooseSong`).
  * - El Mac ya no monta (hasta el 23/11/2026 lo hacía): solo trae los enlaces que la nube no
- *   alcanza (`src/server/link-media.ts`). Si está apagado, el montaje sigue sin ellos y lo avisa.
+ *   alcanza (`src/server/link-media.ts`). Si falta una referencia necesaria, no se fabrica su edición.
  */
 export const NO_CLIP = "El vídeo aún no tiene clip.";
 export const CREATOR_GONE = "Quien creó el lote ya no está activo.";
@@ -281,6 +281,8 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   const original = personalized || video.kind === "desde_cero" ? null : await referenceAudioSource(video);
   const editReference = await effectiveEditReferenceUrl(video);
   const variant = video.variantId ? await variantName(video.variantId) : null;
+  const texts = editTextsFor(video, product, replicaAnalysis);
+  await requireAdaptedEditTexts(video.id, [texts.main, texts.cta]);
   return {
     version: 2,
     ...(cardPlan ? { cardPlan } : {}),
@@ -299,7 +301,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     song: song ? { id: song.id, title: song.title, dropMs: personalized ? 0 : song.dropMs, startMs: personalized ? 0 : song.startMs, durationMs: song.durationMs } : null,
     ...(lyrics ? { lyrics } : {}),
     referenceAudio: original === "web" ? { source: "web" } : original ? { source: "enlace", url: original.link } : null,
-    texts: editTextsFor(video, product, replicaAnalysis),
+    texts,
     // La del vídeo o, si no tiene, la de su producto en el lote.
     editReferenceUrl: editReference,
     replicaReference: editReference
@@ -769,6 +771,7 @@ export async function saveEdit(
   input: { videoId: number; runId: number; size: number; storageKey: string | null; bytes: Buffer | null; durationMs: number; selfCheck: EditSelfCheck | null },
   now: Date = new Date(),
 ): Promise<{ version: number }> {
+  requireSuccessfulEditCheck(input.selfCheck);
   if (input.size <= 0 || input.size > MAX_EDIT_BYTES || (input.storageKey === null && input.bytes === null)) throw new HttpError(400, "El vídeo montado no es válido.");
   await lockVideo(tx, input.videoId);
   const [{ last }] = await tx.select({ last: max(edits.version) }).from(edits).where(eq(edits.videoId, input.videoId));
@@ -789,6 +792,38 @@ export async function saveEdit(
     .set({ editStatus: "hecho", editError: null, editReview: sql`case when exists (select 1 from products where products.id = ${videos.productId} and products.phone_id is not null) then 'pendiente' else null end`, editReviewReason: null })
     .where(and(eq(videos.id, input.videoId), eq(videos.editRunId, input.runId)));
   return { version };
+}
+
+/** Sin informe positivo no hay una versión terminada, aunque el render haya producido un MP4. */
+export function requireSuccessfulEditCheck(value: unknown): void {
+  const check = cleanSelfCheck(value);
+  // Solo invalidan el montaje la falta de informe o un render que no cuadra con su línea de tiempo (mismos
+  // avisos que AVISOS_BLOQUEANTES de montador/montar_auto.py). Los avisos creativos se enseñan y no paran el lote.
+  const blocking = check?.avisos.filter((a) => EDIT_CHECK_BLOCKING.some((prefix) => a.startsWith(prefix))) ?? [];
+  if (!check || (!check.ok && (blocking.length > 0 || check.avisos.length === 0))) throw new HttpError(409, `El montaje no ha superado la autocomprobación; no se puede dar por hecho.${blocking.length ? ` ${blocking.join("; ")}` : ""}`);
+}
+export const EDIT_CHECK_BLOCKING = ["El montador no hizo la autocomprobación", "Fotogramas: esperados", "La duración del render no coincide", "Un rótulo cae fuera"];
+
+/** Solo la identidad comercial del origen; las marcas de terceros siguen permitidas. */
+export function checkAdaptedEditTexts(texts: string[], source: { name: string; instagramAccount: string | null; facebookAccount: string | null }, target: { name: string; instagramAccount: string | null; facebookAccount: string | null }): void {
+  const retained = new Set([target.name, target.instagramAccount, target.facebookAccount].filter(Boolean).map((v) => v!.toLocaleLowerCase()));
+  const forbidden = [source.name, source.instagramAccount, source.facebookAccount].filter((v): v is string => !!v?.trim() && !retained.has(v.toLocaleLowerCase()));
+  for (const name of forbidden) {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (texts.some((text) => new RegExp(`(?<![\\p{L}\\p{N}_])${escaped}(?![\\p{L}\\p{N}_])`, "iu").test(text))) {
+      throw new HttpError(409, `El texto de la adaptación aún nombra «${name}», del origen. Debe adaptarse al destino.`);
+    }
+  }
+}
+
+export async function requireAdaptedEditTexts(videoId: number, texts: string[]): Promise<void> {
+  const { getAdaptationSnapshot } = await import("@/server/videos/adaptacion-cuentas");
+  const snapshot = await getAdaptationSnapshot(videoId);
+  if (!snapshot) return;
+  const [video] = await getDb().select({ productId: videos.productId }).from(videos).where(eq(videos.id, videoId));
+  const target = video ? await productIdentity(video.productId) : undefined;
+  if (!target) throw new HttpError(404, "Producto de destino no encontrado.");
+  checkAdaptedEditTexts(texts, snapshot.sourceProduct, target);
 }
 
 /** El montaje `runId` no se pudo hacer: el vídeo lo dice con `reason` (si ese montaje sigue siendo el suyo). */

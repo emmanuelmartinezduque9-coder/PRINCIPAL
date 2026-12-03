@@ -1,3 +1,4 @@
+import { adaptationCheckOptions } from "@/server/videos/adaptation-validation";
 import { cardPlanOf, phaseOrders } from "@/server/videos/card-plan";
 import { christmasTvLine, lastWasBlocked } from "@/server/videos/tele-navidad";
 import { tramoKind } from "@/server/videos/tramos";
@@ -24,7 +25,7 @@ import { imageManifest, type ManifestItem } from "@/server/videos/manifest";
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { addApprovedToBank, approvedFramePrompt, christmasTvSeen, correctionsPrompt, hasManualEnvironment, lastSystemReason, ownerCorrections, readPinterestImage, requirePinterestRefs } from "@/server/videos/pinterest";
 import { NO_FLOATING_LOGOS } from "@/server/videos/localization";
-import { checkFramePrompt, checkImagePrompt, PROMPT_ERROR } from "@/server/videos/prompt-check";
+import { checkAdaptationPrompt, checkFramePrompt, checkImagePrompt, PROMPT_ERROR } from "@/server/videos/prompt-check";
 import {
   BRIEF_CHANGED,
   DEFAULT_FRAME_COUNT,
@@ -111,13 +112,16 @@ async function requireAnalysisDone(video: Video): Promise<void> {
   const done = await latestDoneAnalysis(video);
   if (!done || done.staleReason === "reference") throw new HttpError(400, ANALYSIS_FIRST);
   if (done.staleReason === "brief") throw new HttpError(400, BRIEF_CHANGED);
+  if (video.adaptedFrom && (done.result as import("@/server/videos/analysis").Analysis | null)?.mecanica?.movimientoCompatible === false && ["hf_mult_motion_control", "auto"].includes(video.clipModel)) throw new HttpError(409, "Los movimientos del origen no sirven al producto de destino. Elige el modelo para reconstruir la demostración.");
 }
 
 /** El `media_id` en Higgsfield de una referencia del manifiesto, subiéndola tal como está guardada si hace falta. */
 async function mediaOf(user: AuthUser, video: Video, item: ManifestItem, deps: GenDeps): Promise<string> {
   const { source } = item;
   if (source.kind === "reference_frame") {
-    const frame = await readVideoFrame(user, video.id, 0);
+    const frame = video.adaptedFrom
+      ? await (await import("@/server/videos/adaptation-context")).readAdaptationComposition(video, deps.fetch ?? fetch)
+      : await readVideoFrame(user, video.id, 0);
     return ensureMedia(user.id, { bytes: frame.data, filename: `fotograma-${video.id}.jpg`, contentType: frame.mime, type: "image" }, deps);
   }
   if (source.kind === "photo") {
@@ -211,7 +215,13 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
   // con sus marcadores puestos contra este manifiesto. Si no lo hay, el del desglose: sus números son los
   // del manifiesto del desglose y se traducen al final en una sola pasada (lo que no se adjunta se quita).
   const approved = await approvedFramePrompt(video.id, video.imagePrompt!, manifest, tramo);
-  const body = approved ?? resolveFrameCitations(video.imagePrompt!, analysisImageManifest(video, finalRefs), manifest);
+  let body: string;
+  try {
+    body = approved ?? resolveFrameCitations(video.imagePrompt!, analysisImageManifest(video, finalRefs), manifest, Boolean(video.adaptedFrom));
+  } catch (error) {
+    if (!video.adaptedFrom) throw error;
+    throw new HttpError(400, error instanceof Error ? error.message : "Referencia de adaptación sin resolver.", PROMPT_ERROR);
+  }
   // Sin frases incompatibles con el manifiesto y con UN párrafo de adjuntos (un papel por número, el reparto con su ropa).
   const written = assembleFramePrompt(body, manifest, { approved: approved !== null, people: finalRefs.people });
   const ownerRoom = manifest.some((item) => item.ownerSelected || item.role === "entorno");
@@ -224,7 +234,8 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
   });
   // Regla fija (23/11/2026, lote 3): un póster con una persona famosa en la pared hizo que Higgsfield
   // bloqueara los clips. Toda imagen inicial lo prohíbe, escriba lo que escriba el desglose.
-  const core = `${written}${tv ? ` ${tv}` : ""} ${ownerRoom ? NO_PEOPLE_PICTURES_OWNER_ROOM : NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}`;
+  const countdown = video.adaptedFrom ? await (await import("@/server/videos/adaptation-context")).adaptationCountdownRule(video, "frame") : "";
+  const core = `${written}${countdown ? ` ${countdown}` : ""}${tv ? ` ${tv}` : ""} ${ownerRoom ? NO_PEOPLE_PICTURES_OWNER_ROOM : NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}`;
   // Después, las correcciones aprendidas de los reportes («Mejoras»), literales, y las órdenes del plan de la tarjeta.
   // Todas sus correcciones a esta imagen, en orden (la última manda si se contradicen), no solo la última.
   const system = await lastSystemReason(video.id, tramoKind("frame", tramo));
@@ -234,6 +245,7 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
   // Lo que añaden las órdenes del dueño manda: ahí solo se comprueban los números.
   const errors = [
     ...checkImagePrompt(prompt, manifest),
+    ...(video.adaptedFrom ? checkAdaptationPrompt(prompt, manifest, await adaptationCheckOptions(video, finalRefs.people)) : []),
     ...checkFramePrompt(core, manifest),
     ...checkFramePrompt(prompt, manifest, { phrases: false }),
   ].filter((issue, i, all) => issue.level === "error" && all.findIndex((other) => other.message === issue.message) === i);

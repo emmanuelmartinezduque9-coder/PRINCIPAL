@@ -613,10 +613,13 @@ describe("sitios de la referencia: un frame, un clip y un Topaz por vídeo", () 
     await getPool().query("update batches set status = 'pausado', budget_credits = 0, pause = $2::jsonb where id = $1", [batch.id,
       JSON.stringify({ kind: "fallo", reason: "Pausa manual", from: "clips", videoId: null, kindOf: null })]);
     const before = (await generations()).length;
+    const framesBefore = (await getPool().query("select id from generations where video_id = $1 and kind = 'frame' order by id", [id])).rows;
     await redoFromCard(owner, batch.id, id, "clip", "Keep the camera static", deps);
     await advanceOwnerRedo(id, deps);
     await advanceBatch(batch.id, deps);
     expect(await generations()).toHaveLength(before + 1);
+    // Adaptar, caso 11: corregir el clip conserva las generaciones de la apertura.
+    expect((await getPool().query("select id from generations where video_id = $1 and kind = 'frame' order by id", [id])).rows).toEqual(framesBefore);
     const { rows: manual } = await getPool().query("select request, owner_override from generations where video_id = $1 and kind = 'clip' order by id desc limit 1", [id]);
     expect(manual[0].owner_override).toBe(true);
     expect(manual[0].request.prompt).toContain("Owner correction for this new clip: Keep the camera static");

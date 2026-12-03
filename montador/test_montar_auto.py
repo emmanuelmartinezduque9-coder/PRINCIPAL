@@ -45,6 +45,28 @@ SPEC = dict(version=1, videoId=12, title='Vídeo 12', kind='solo_gancho', produc
             song=dict(path='/tmp/c.mp3', dropMs=9320, startMs=1500), editReferenceUrl=None)
 
 
+class ComprobacionAdaptacion(unittest.TestCase):
+    def test_sin_informe_no_fabrica_ok_para_replica(self):
+        with tempfile.TemporaryDirectory() as work:
+            self.assertFalse(ma.resumen(work, copia=True)['ok'])
+
+    def test_informe_negativo_se_conserva(self):
+        with tempfile.TemporaryDirectory() as work:
+            folder = Path(work) / 'revision'
+            folder.mkdir()
+            (folder / 'salida - autocomprobacion.json').write_text(json.dumps(dict(ok=False, avisos=['Falta el revelado'])))
+            self.assertFalse(ma.resumen(work, copia=True)['ok'])
+
+    def test_replica_comprueba_fotogramas_y_duracion_del_render(self):
+        segs = [dict(section='hook', out_first=0, out_end=24)]
+        with patch.object(ma.m, 'probe', return_value=dict(streams=[dict(codec_type='video', nb_read_frames='23', duration='1.0')])):
+            self.assertFalse(ma.m.self_check_replica('render.mp4', segs, [], 24)['ok'])
+        with patch.object(ma.m, 'probe', return_value=dict(streams=[dict(codec_type='video', nb_read_frames='24', duration='1.0')])):
+            check = ma.m.self_check_replica('render.mp4', segs, [], 24)
+            self.assertTrue(check['ok'])
+            self.assertEqual(len(check['planos']), 1)
+
+
 class Pistas(unittest.TestCase):
     def test_cortes_ritmo_gancho_y_cta_en_el_ultimo_corte(self):
         p = ma.pistas_referencia(breakdown([3.2, 1.0, 0.8, 1.2, 1.0, 2.4], texts_from=5))
@@ -515,6 +537,12 @@ class TramosCuerpo(unittest.TestCase):
     def test_sin_tramo_sigue_automatico(self):
         plan, _ = ma.construir_plan(SPEC, [('hook', '/h'), ('body', '/b')], '/w', '/f.ttf', gancho=(0, 96))
         self.assertEqual(plan['clips'][1], dict(role='body', path='/b', auto=True))
+
+class AvisosCreativos(unittest.TestCase):
+    def test_solo_bloquean_los_avisos_estructurales(self):
+        self.assertTrue('corte no previsto a 1 s'.startswith(ma.AVISOS_BLOQUEANTES) is False)
+        self.assertTrue('Fotogramas: esperados 24, salida 23'.startswith(ma.AVISOS_BLOQUEANTES))
+
 
 if __name__ == '__main__':
     unittest.main(verbosity=1)

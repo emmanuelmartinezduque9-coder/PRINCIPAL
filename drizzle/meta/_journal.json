@@ -526,6 +526,13 @@
       "when": 1796156361889,
       "tag": "0074_competitor_style",
       "breakpoints": true
+    },
+    {
+      "idx": 75,
+      "version": "7",
+      "when": 1796299200000,
+      "tag": "0075_adaptacion_entre_cuentas",
+      "breakpoints": true
     }
   ]
 }

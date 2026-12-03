@@ -1,3 +1,10 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { getObjectStore } from "@/lib/object-store";
+import { ensureMedia } from "@/server/higgsfield";
+import { normalizeClip } from "@/server/media/ffmpeg";
+import { adaptationSource, adaptationProvenance, operacionDeAdaptacion, resolveAdaptationProductPhotos } from "@/server/videos/adaptacion-cuentas";
 import { captureBatchSignals, captureVideoSignals } from "@/server/videos/aprendizaje/senales";
 import { pinterestView, type PinterestView } from "@/server/videos/pinterest";
 import { checkReferences, writeReferences } from "@/server/videos/referencias";
@@ -12,7 +19,7 @@ import { coverPhotoIds, listProductPhotos } from "@/server/photos";
 import { listProductsFor, productDisplayName, productMarketsByIds } from "@/server/products";
 import { accountFileName, editFileName, editViews, openEditStream, type EditView } from "@/server/videos/edits";
 import { downloadableClipUrl, servableClipUrl } from "@/server/videos/clip";
-import { bodiesOfVideos, checkVideoBodies, checkVideoBodyTrims } from "@/server/videos/bodies";
+import { bodiesOfVideos, checkVideoBodies, checkVideoBodyTrims, productBodyIds } from "@/server/videos/bodies";
 import { costsOfVideo, type VideoCosts } from "@/server/videos/costs";
 import { generationLock, generationView, pollVideoGenerations, type GenerationView } from "@/server/videos/generations";
 import { analysisLock, type Analysis } from "@/server/videos/analysis";
@@ -354,11 +361,26 @@ export async function addVideoToBatch(
      * preparada, fotogramas, audio y desglose se reutilizan. Se generan imagen, clip y montaje nuevos.
      */
     regenerateFrom?: unknown;
+    adaptFrom?: unknown;
+    adaptationTramos?: unknown;
+    adaptationOperation?: unknown;
+    adaptationSnapshotSha256?: unknown;
+    preserveSourceSong?: unknown;
   },
 ): Promise<Video> {
   const batch = await ownBatch(user, batchId, NOT_CREATOR);
   requireOpen(batch);
-  const source = input.regenerateFrom === undefined || input.regenerateFrom === null ? null : await regenerationSource(user, input.productId, input.regenerateFrom);
+  const adapting = input.adaptFrom !== undefined && input.adaptFrom !== null;
+  if (adapting && input.regenerateFrom != null) throw new HttpError(400, "Elige adaptar o regenerar.");
+  const snapshot = adapting ? await adaptationSource(user, input.adaptFrom as number, input.adaptationTramos) : null;
+  const completeSnapshot = snapshot && input.adaptationTramos !== undefined ? await adaptationSource(user, input.adaptFrom as number) : snapshot;
+  if (snapshot && input.adaptationSnapshotSha256 !== undefined && input.adaptationSnapshotSha256 !== completeSnapshot!.snapshotSha256) throw new HttpError(409, "El origen ha cambiado desde que lo elegiste. Vuelve a seleccionar su versión aprobada.");
+  const selectedOnly = snapshot && completeSnapshot && snapshot.tramos.length !== completeSnapshot.tramos.length;
+  const selectedModel = snapshot ? resolveClipModel(typeof input.clipModel === "string" ? input.clipModel : snapshot.tramos[0]?.model ?? snapshot.sourceVideo.clipModel, snapshot.sourceVideo.segmentDurationMs) : null;
+  if (selectedOnly && selectedModel !== "seedance_2_5") throw new HttpError(409, "Para adaptar solo algunos tramos elige Seedance. Este modelo usa el vídeo fuente entero y aún no hay un recorte seguro de su referencia, audio y montaje; no se enviarán tomas que no has elegido.");
+  const source = snapshot?.sourceVideo ?? (input.regenerateFrom === undefined || input.regenerateFrom === null ? null : await regenerationSource(user, input.productId, input.regenerateFrom));
+  // Se resuelve antes de crear el destino: un creador distinto necesita su propia subida.
+  const referenceMediaId = source ? await reusableReferenceMedia(user, source) : null;
   if (source && input.linkUrl != null) throw new HttpError(400, "Un vídeo que se regenera no lleva enlace.");
 
   const note = cleanNote(input.note);
@@ -366,7 +388,7 @@ export async function addVideoToBatch(
   const clipModel = input.clipModel === undefined || input.clipModel === null ? undefined : checkClipModel(input.clipModel);
   const references = await checkReferences(input.references);
   if (input.dubDialogue !== undefined && input.dubDialogue !== null && typeof input.dubDialogue !== "boolean") throw new HttpError(400, "Elige si se traduce el diálogo.");
-  const { kind, adaptation, hookSeconds } = checkKindInput(input);
+  const { kind, adaptation, hookSeconds } = checkKindInput(snapshot ? { ...input, kind: "adaptacion_concepto", adaptation: input.adaptation || input.note || "Adaptar la mecánica del vídeo de origen al producto, variante y mercado de destino." } : input);
   if (!isAvatarMode(input.avatarMode)) throw new HttpError(400, "Valor no válido.");
   const avatarMode = input.avatarMode;
   if (avatarMode !== "elegido" && input.avatarPhotoId !== null) {
@@ -385,11 +407,16 @@ export async function addVideoToBatch(
   if (input.avatarPhotoId !== null && !photos.some((photo) => photo.id === input.avatarPhotoId && photo.role === "avatar")) {
     throw new HttpError(400, BAD_AVATAR);
   }
-  const bodyClipIds = input.bodyClipIds === undefined ? undefined : await checkVideoBodies(input.productId, input.bodyClipIds);
-  const songId = (await checkSongChoice(input.songId)) ?? null;
-  const variantId = input.variantId === undefined || input.variantId === null ? null : await checkVariantChoice(user, input.productId, input.variantId);
+  let bodyClipIds = input.bodyClipIds === undefined ? undefined : await checkVideoBodies(input.productId, input.bodyClipIds);
+  if (snapshot && snapshot.bodyClipIds.length > 0 && !bodyClipIds?.length) bodyClipIds = await productBodyIds(input.productId);
+  const songId = (await checkSongChoice(input.songId == null && snapshot && input.preserveSourceSong === true ? snapshot.songId : input.songId)) ?? null;
+  let variantId = input.variantId === undefined || input.variantId === null ? null : await checkVariantChoice(user, input.productId, input.variantId);
+  const targetPhotos = snapshot ? await resolveAdaptationProductPhotos(user, input.productId, variantId) : null;
+  if (targetPhotos) variantId = targetPhotos.variantId;
   const bodyClipTrims = await checkVideoBodyTrims(input.productId, bodyClipIds ?? [], input.bodyClipTrims ?? {});
+  const adaptedFrom = snapshot ? adaptationProvenance(snapshot, operacionDeAdaptacion({ productId: snapshot.sourceVideo.productId, variantId: snapshot.sourceVariantId }, { productId: input.productId, variantId, operation: input.adaptationOperation }), targetPhotos!) : null;
   const extras = {
+    ...(adaptedFrom ? { adaptedFrom } : {}),
     bodyClipTrims,
     batchId: batch.id,
     note,
@@ -403,24 +430,48 @@ export async function addVideoToBatch(
     ...(bodyClipIds === undefined ? {} : { bodyClipIds }),
     ...audioColumns(songId),
     editReferenceUrl,
-    ...(clipModel === undefined ? {} : { clipModel }),
+    ...(clipModel === undefined ? snapshot ? { clipModel: checkClipModel(snapshot.tramos[0]?.model ?? snapshot.sourceVideo.clipModel) } : {} : { clipModel }),
     ...(input.dubDialogue === true ? { dubDialogue: true } : {}),
   };
-  let video = input.linkUrl == null ? await createVideo(user, input.productId, extras) : await createVideoFromLink(user, input.productId, input.linkUrl, extras);
+  let video = input.linkUrl == null ? await createVideo(user, input.productId, extras, snapshot && adaptedFrom ? async (tx, created) => {
+    await tx.insert(schema.videoAdaptationSources).values({ videoId: created.id, sourceVideoId: snapshot.sourceVideo.id, operation: adaptedFrom.operation, snapshot, snapshotSha256: snapshot.snapshotSha256 });
+  } : undefined) : await createVideoFromLink(user, input.productId, input.linkUrl, extras);
   if (references.length > 0) await getDb().transaction((tx) => writeReferences(tx, video.id, references));
-  if (source) video = await reuseReference(user, source, video);
+  if (source) video = await reuseReference(user, source, video, { copyAnalysis: !snapshot, referenceMediaId: referenceMediaId!, ...(selectedOnly && snapshot ? { selectedDurationMs: snapshot.tramos.reduce((total, tramo) => {
+    const start = Number(tramo.scene?.startS);
+    const end = Number(tramo.scene?.endS);
+    const seconds = Number.isFinite(start) && Number.isFinite(end) && end > start ? end - start : Number(tramo.params.duration);
+    return total + (Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : 0);
+  }, 0) || source.segmentDurationMs! } : {}) });
   return video;
 }
 
 const NOT_REGENERABLE = "Ese vídeo no se puede regenerar: su referencia no está preparada.";
 
 /** El vídeo que se regenera: de este producto, visible para quien pide y con la referencia preparada. */
-async function regenerationSource(user: AuthUser, productId: number, value: unknown): Promise<Video> {
+export async function regenerationSource(user: AuthUser, productId: number | null, value: unknown): Promise<Video> {
   if (!Number.isSafeInteger(value) || (value as number) <= 0) throw new HttpError(400, "Elige el vídeo que quieres regenerar.");
   const source = await getVideoFor(user, value as number);
-  if (source.productId !== productId) throw new HttpError(400, "Ese vídeo es de otro producto.");
+  if (productId !== null && source.productId !== productId) throw new HttpError(400, "Ese vídeo es de otro producto.");
   if (source.referenceStatus !== "ready" || !source.referenceMediaId) throw new HttpError(400, NOT_REGENERABLE);
   return source;
+}
+
+/** El media_id pertenece a una conexión; jamás se copia entre creadores. */
+async function reusableReferenceMedia(user: AuthUser, source: Video): Promise<string> {
+  if (source.createdBy === user.id) return source.referenceMediaId!;
+  const store = getObjectStore();
+  if (!store || !source.referenceStorageKey) throw new HttpError(409, "Falta el original para trasladar la referencia a tu cuenta.");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "adaptacion-referencia-"));
+  try {
+    const original = path.join(dir, "original.mp4");
+    const normalized = path.join(dir, "referencia.mp4");
+    await store.download(source.referenceStorageKey, original);
+    await normalizeClip(original, normalized, source.segmentDurationMs!);
+    return await ensureMedia(user.id, { bytes: await fs.readFile(normalized), filename: `referencia-${source.id}.mp4`, contentType: "video/mp4", type: "video" });
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 }
 
 /**
@@ -430,7 +481,7 @@ async function regenerationSource(user: AuthUser, productId: number, value: unkn
  * con sus prompts, sin cargo; si no, el lote lo vuelve a hacer. Nunca copia generaciones: imagen,
  * clip y montaje son nuevos.
  */
-async function reuseReference(user: AuthUser, source: Video, video: Video): Promise<Video> {
+export async function reuseReference(user: AuthUser, source: Video, video: Video, options: { copyAnalysis?: boolean; referenceMediaId?: string; selectedDurationMs?: number } = {}): Promise<Video> {
   const db = getDb();
   const copied = await db.transaction(async (tx) => {
     const [updated] = await tx
@@ -442,9 +493,10 @@ async function reuseReference(user: AuthUser, source: Video, video: Video): Prom
         referenceDurationMs: source.referenceDurationMs,
         referenceWidth: source.referenceWidth,
         referenceHeight: source.referenceHeight,
-        referenceMediaId: source.referenceMediaId,
-        segmentDurationMs: source.segmentDurationMs,
-        cutsMs: source.cutsMs,
+        referenceMediaId: options.referenceMediaId ?? source.referenceMediaId,
+        referenceStorageKey: source.referenceStorageKey,
+        segmentDurationMs: options.selectedDurationMs ?? source.segmentDurationMs,
+        cutsMs: options.selectedDurationMs ? [] : source.cutsMs,
         updatedAt: new Date(),
       })
       .where(eq(schema.videos.id, video.id))
@@ -455,6 +507,7 @@ async function reuseReference(user: AuthUser, source: Video, video: Video): Prom
       select ${video.id}, mime, size, duration_ms, data from video_reference_audio where video_id = ${source.id}`);
     return updated;
   });
+  if (options.copyAnalysis === false) return copied;
   const [done] = await db
     .select()
     .from(schema.videoAnalyses)

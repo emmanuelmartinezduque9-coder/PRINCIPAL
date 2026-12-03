@@ -1,3 +1,4 @@
+import { adaptationCheckOptions } from "@/server/videos/adaptation-validation";
 import { cardPlanOf, phaseOrders } from "@/server/videos/card-plan";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -29,7 +30,7 @@ import { asHttp, registerRequestBuilder, type GenDeps, type RequestBuilder } fro
 import { clipManifest, clipPromptFor, genjutsuToSeedanceTags, remapPeopleReferences, importedPeoplePrompt, MAX_IMAGE_REFS, genjutsuImageTag, type ManifestItem } from "@/server/videos/manifest";
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { NO_FLOATING_LOGOS } from "@/server/videos/localization";
-import { checkClipPrompt, checkVideoPrompt, PROMPT_ERROR } from "@/server/videos/prompt-check";
+import { checkAdaptationPrompt, checkClipPrompt, checkVideoPrompt, PROMPT_ERROR } from "@/server/videos/prompt-check";
 import { clipPromptFromAnalysis } from "@/server/videos/clip-manifest";
 import { tramosOf, shortPlacePrompt } from "@/server/videos/tramos";
 import {
@@ -197,6 +198,7 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   if (!analysis) throw new HttpError(409, NO_ANALYSIS);
   if (analysis.staleReason === "reference") throw new HttpError(409, REFERENCE_CHANGED);
   if (analysis.staleReason === "brief") throw new HttpError(409, BRIEF_CHANGED);
+  if (video.adaptedFrom && (analysis.result as import("@/server/videos/analysis").Analysis | null)?.mecanica?.movimientoCompatible === false && ["hf_mult_motion_control", "auto"].includes(video.clipModel)) throw new HttpError(409, "Los movimientos del origen no sirven al producto de destino. Elige el modelo para reconstruir la demostración.");
   const snapshot = videoSnapshot(video, CLIP_SNAPSHOT);
   const asked = (analysis.result as { replicarHastaS?: number | null } | null)?.replicarHastaS;
   if (asked != null && (!Number.isFinite(asked) || asked <= 0 || asked * 1000 > video.segmentDurationMs!)) throw new HttpError(409, "Repite el desglose: límite de réplica inválido.");
@@ -299,9 +301,10 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
     seen: await christmasTvSeen(video.id),
   });
   const ownerOrders = `${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}${phaseOrders(cardPlanOf(analysis.result), "clip")}`;
-  const language = model === SEEDANCE ? await getProductFor(user, video.productId).then((p) => p.language, () => "") : "";
+  const language = model === SEEDANCE || video.adaptedFrom ? await getProductFor(user, video.productId).then((p) => p.language, () => "") : "";
   const sound = model === SEEDANCE ? `\n\n${seedanceSound(language)}` : "";
-  const generated = `${limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}${sound}`;
+  const countdown = video.adaptedFrom ? await (await import("@/server/videos/adaptation-context")).adaptationCountdownRule(video, "clip", language) : "";
+  const generated = `${countdown ? countdown + "\n\n" : ""}${limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}${sound}`;
   // Seedance bloqueado por el filtro de Higgsfield con el vídeo de referencia adjunto (vídeo 34, lote 21, 30/11/2026:
   // los 4 intentos con @Video1 bloqueados, los que no lo llevaban pasaron): el reintento va SIN el vídeo de
   // referencia; los [Planos] ya describen cada toma, sus tiempos, la cámara y la acción.
@@ -321,6 +324,10 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
     if (errors.length) throw new HttpError(400, [...new Set(errors.map((issue) => issue.message))].join(" "), PROMPT_ERROR);
   }
 
+  if (video.adaptedFrom) {
+    const errors = checkAdaptationPrompt(prompt, manifest, { ...(await adaptationCheckOptions(video, refs.people)), phase: "clip" });
+    if (errors.length) throw new HttpError(400, errors.map((issue) => issue.message).join(" "), PROMPT_ERROR);
+  }
   const medias: HfMediaRef[] = [];
   // Una a una y en orden: así la numeración de `@ImageN` / `image [N]` es la del manifiesto.
   for (const item of manifest) {

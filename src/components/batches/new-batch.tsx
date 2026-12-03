@@ -26,7 +26,7 @@ import { useMac } from "@/components/videos/use-mac";
 import { api, ApiError } from "@/lib/api";
 import { LinkThumb } from "@/components/videos/link-thumb";
 import { frameUrl } from "@/components/videos/labels";
-import { RegeneratePicker, type RegenerateChoice } from "./regenerate-picker";
+import { AdaptationPicker, type AdaptationChoice, RegeneratePicker, type RegenerateChoice } from "./regenerate-picker";
 import { linkLabel, parsePastedLinks } from "@/lib/links";
 import { cn } from "@/lib/utils";
 import { useAvatars } from "@/components/avatars/avatars-screen";
@@ -47,10 +47,11 @@ import { ReferenceImagesButton, ReferenceImagesField } from "@/components/videos
 import type { ReferenceImage } from "@/lib/reference-images";
 import { ownClipModel, effectiveEditReference, effectiveRefs, newGroup, nextKey, type Group, type Row, type Source } from "./draft";
 import { ClipModelSelect } from "@/components/videos/clip-model-picker";
-import { CLIP_MODEL_HINT, DEFAULT_CLIP_MODEL_CHOICE } from "@/lib/clip-models";
+import { CLIP_MODEL_HINT, DEFAULT_CLIP_MODEL_CHOICE, isClipModelChoice } from "@/lib/clip-models";
 import { useNewBatchDraft } from "./draft-provider";
 import { checkLink, EditReferenceButton, EditReferenceField } from "./edit-reference";
 import { Indications } from "./indications";
+import { ADAPTATION_OPERATIONS, ADAPTATION_OPERATION_LABELS, adaptationSummary, inferredAdaptationOperation, type AdaptationOperation } from "@/lib/adaptation-summary";
 
 /** Lo mismo que admite el servidor. */
 const MAX_REFERENCE_BYTES = 100 * 1024 * 1024;
@@ -72,6 +73,7 @@ const rowName = (row: Row) => {
   if (row.source.type === "file") return row.source.file.name;
   if (row.source.type === "missing") return row.source.name;
   if (row.source.type === "video") return `Regenerar · ${row.source.title}`;
+  if (row.source.type === "adaptation") return `Adaptar · ${row.source.account} · ${row.source.title}`;
   const { host, code } = linkLabel(row.source.url);
   return code ? `${host} ${code}` : host;
 };
@@ -84,7 +86,7 @@ function RowPreview({ row }: { row: Row }) {
         <video src={`${row.source.preview}#t=0.1`} muted playsInline preload="metadata" className="absolute inset-0 size-full object-cover" />
       ) : row.source.type === "missing" ? (
         <FileVideo className="size-5" aria-hidden />
-      ) : row.source.type === "video" ? (
+      ) : row.source.type === "video" || row.source.type === "adaptation" ? (
         // eslint-disable-next-line @next/next/no-img-element
         <img src={frameUrl(row.source.videoId, 0, row.source.version)} alt="" loading="lazy" className="absolute inset-0 size-full object-cover" />
       ) : (
@@ -455,6 +457,9 @@ function RowCard({
   onRedrop: (file: File) => void;
 }) {
   const name = rowName(row);
+  const inferredOperation = row.source.type === "adaptation" ? inferredAdaptationOperation({ productId: row.source.productId, variantId: row.source.variantId }, { productId, variantId: row.variant }) : null;
+  const operation = row.adaptationOperation ?? inferredOperation;
+  const summary = operation && row.source.type === "adaptation" ? adaptationSummary(operation, row.source.mechanics) : null;
   const [refOpen, setRefOpen] = useState(false);
   const [imagesOpen, setImagesOpen] = useState(false);
   return (
@@ -474,9 +479,13 @@ function RowCard({
               value={avatar}
               onChange={(choice) => onChange({ avatar: choice })}
             />
-            <MusicPicker value={row.song} onChange={(song) => onChange({ song })} className="max-w-40" />
+            <MusicPicker value={row.song} onChange={(song) => onChange({ song, ...(row.source.type === "adaptation" ? { preserveSourceSong: false } : {}) })} className="max-w-40" />
+            {row.source.type === "adaptation" && row.source.sourceSongId !== null && !row.song ? <label className="flex h-8 items-center gap-2 rounded-md border px-2.5 text-xs">
+              <input type="checkbox" checked={row.preserveSourceSong === true} disabled={busy} onChange={(event) => onChange({ preserveSourceSong: event.target.checked })} />
+              Conservar canción del origen
+            </label> : null}
             {/* Con canción o «desde cero» no suena el diálogo de la referencia: no hay nada que traducir. */}
-            {!row.song && row.kind !== "desde_cero" ? (
+            {!row.song && !row.preserveSourceSong && row.kind !== "desde_cero" ? (
               <TranslationSwitch
                 label={`Traducción de ${name}`}
                 checked={row.dubDialogue === true}
@@ -509,7 +518,12 @@ function RowCard({
           </div>
         </div>
         <div className="flex flex-wrap items-start gap-2.5">
-          <KindSegmented value={row.kind} onChange={(kind) => onChange({ kind })} className="max-w-full overflow-x-auto" />
+          {row.source.type === "adaptation" ? (
+            <select aria-label="Operación de adaptación" className="h-9 rounded-md border bg-background px-2 text-sm" disabled={busy} value={row.adaptationOperation ?? "auto"} onChange={(event) => onChange({ adaptationOperation: event.target.value === "auto" ? undefined : event.target.value as AdaptationOperation })}>
+              <option value="auto">{inferredOperation ? ADAPTATION_OPERATION_LABELS[inferredOperation] : "Según el destino"} · automático</option>
+              {ADAPTATION_OPERATIONS.map((value) => <option key={value} value={value}>{ADAPTATION_OPERATION_LABELS[value]}</option>)}
+            </select>
+          ) : <KindSegmented value={row.kind} onChange={(kind) => onChange({ kind })} className="max-w-full overflow-x-auto" />}
           <div className="relative min-w-60 flex-1">
             <Textarea
               aria-label="Cambios específicos"
@@ -523,6 +537,7 @@ function RowCard({
             <DictateButton iconOnly className="absolute top-1 right-1" onText={(text) => onChange({ note: appendDictation(row.note, text).slice(0, MAX_NOTE) })} />
           </div>
         </div>
+        {summary ? <div className="flex flex-col gap-1 text-xs text-muted-foreground"><p>Se conserva: {summary.preserved}.</p><p>Se adapta: {summary.adapted}.</p></div> : null}
         {row.source.type === "missing" ? <RedropZone name={name} onFile={onRedrop} disabled={busy} /> : null}
         {(row.kind === "adaptacion_concepto" || row.kind === "desde_cero") ? (
           <div className="flex flex-col gap-1.5">
@@ -823,6 +838,13 @@ export function NewBatch() {
     });
   }
 
+  function addAdaptation(groupKey: string, choice: AdaptationChoice) {
+    updateGroup(groupKey, (group) => {
+      const row = newRow({ type: "adaptation", videoId: choice.videoId, title: choice.title, version: choice.version, productId: choice.productId, variantId: choice.variantId, account: choice.account, tramos: choice.tramos, snapshotSha256: choice.snapshotSha256, sourceSongId: choice.sourceSongId, mechanics: choice.mechanics }, group);
+      return { ...group, rows: [...group.rows, { ...row, kind: "adaptacion_concepto", clipModel: isClipModelChoice(choice.clipModel) && choice.clipModel !== "auto" ? choice.clipModel : row.clipModel }] };
+    });
+  }
+
   function duplicate(groupKey: string, row: Row) {
     updateGroup(groupKey, (group) => {
       const at = group.rows.findIndex((r) => r.key === row.key);
@@ -863,7 +885,7 @@ export function NewBatch() {
   const complete = filled.every(
     (group) =>
       group.productId !== null &&
-      group.rows.every((row) => avatarOf(group, row) !== null && (!["adaptacion_concepto", "desde_cero"].includes(row.kind) || row.adaptation.trim() !== "" || row.note.trim() !== "")),
+      group.rows.every((row) => avatarOf(group, row) !== null && (!["adaptacion_concepto", "desde_cero"].includes(row.kind) || row.adaptation.trim() !== "" || row.note.trim() !== "" || row.source.type === "adaptation")),
   );
   const automaticName = autoBatchName(new Date(), filled.map((group) => productOf(group.productId)?.name ?? ""));
   const canCreate = rowCount > 0 && complete && !anyTooBig && !anyMissing && !busy;
@@ -925,6 +947,7 @@ export function NewBatch() {
                 ...(row.source.type === "link" ? { linkUrl: row.source.url } : {}),
                 // «Regenerar un vídeo»: reutiliza la referencia preparada (y el desglose) de ese vídeo.
                 ...(row.source.type === "video" ? { regenerateFrom: row.source.videoId } : {}),
+                ...(row.source.type === "adaptation" ? { adaptFrom: row.source.videoId, adaptationTramos: row.source.tramos, adaptationSnapshotSha256: row.source.snapshotSha256, preserveSourceSong: row.preserveSourceSong === true, ...(row.adaptationOperation ? { adaptationOperation: row.adaptationOperation } : {}) } : {}),
               }),
             });
             if (row.source.type === "file") enqueue(video.id, row.source.file);
@@ -1026,7 +1049,7 @@ export function NewBatch() {
                 offline={!mac.online}
                 onFiles={(files) => addFiles(group.key, files)}
                 onLinks={(links) => addLinks(group.key, links)}
-                extra={<RegeneratePicker productId={group.productId} disabled={busy} onPick={(choice) => addRegeneration(group.key, choice)} />}
+                extra={<><RegeneratePicker productId={group.productId} disabled={busy} onPick={(choice) => addRegeneration(group.key, choice)} /><AdaptationPicker disabled={busy || group.productId === null} onPick={(choice) => addAdaptation(group.key, choice)} /></>}
               />
             </div>
           </section>

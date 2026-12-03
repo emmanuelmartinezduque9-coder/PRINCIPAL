@@ -140,7 +140,7 @@ const UNRESOLVED = "\u0000";
  * la apertura es la propia imagen aprobada. Una cita cuyo papel ya no se adjunta se lleva su frase. `unknown`: los
  * números que no existían en el manifiesto del desglose (prompt escrito contra otro: hay que rehacerlo).
  */
-export function resolveClipCitations(prompt: string, from: ManifestItem[], to: ManifestItem[], importedOpening = false): { text: string; unknown: number[] } {
+export function resolveClipCitations(prompt: string, from: ManifestItem[], to: ManifestItem[], importedOpening = false, strict = false): { text: string; unknown: number[] } {
   const before = clipSlots(from);
   const after = clipSlots(to);
   const unknown: number[] = [];
@@ -155,6 +155,10 @@ export function resolveClipCitations(prompt: string, from: ManifestItem[], to: M
     const target = (importedOpening && old.role === "avatar" ? after.find((slot) => slot.role === "apertura") : undefined)
       ?? after.filter((slot) => slot.role === old.role)[ordinal]
       ?? (old.role === "avatar" ? after.find((slot) => slot.role === "apertura") : undefined);
+    if (!target && strict) {
+      if (!unknown.includes(Number(n))) unknown.push(Number(n));
+      return text;
+    }
     return target ? `${word} [${target.index}]` : `${word} [${UNRESOLVED}]`;
   });
   const text = marked.includes(UNRESOLVED) ? filterSentences(marked, (sentence) => sentence.includes(UNRESOLVED)) : marked;
@@ -286,6 +290,6 @@ export function assembleClipPrompt(body: string, manifest: ManifestItem[], optio
  */
 export function clipPromptFromAnalysis(videoPrompt: string, video: Video, refs: ManifestRefs, model: ClipModel, manifest: ManifestItem[]): { prompt: string; unknown: number[] } {
   const from = analysisClipManifest(video, refs, model);
-  const { text, unknown } = resolveClipCitations(videoPrompt, from, manifest, refs.importedOpening);
+  const { text, unknown } = resolveClipCitations(videoPrompt, from, manifest, refs.importedOpening, Boolean(video.adaptedFrom));
   return { prompt: assembleClipPrompt(text, manifest, { people: refs.people, importedOpening: refs.importedOpening }), unknown };
 }

@@ -139,6 +139,7 @@ const deps = (over: Partial<MontajeDeps> = {}): MontajeDeps => ({
   font: fontPath,
   montadorDir,
   runYtDlp: ytDlp(false),
+  gateway: { call: async <T>() => ({ data: { rotulos: [] } as T, text: "", model: "fake", usage: { inputTokens: 0, outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0 }, costMicros: 0, spendEntryId: 0, ruleVersions: {}, webSources: [] }) } as LlmGateway,
   ...over,
 });
 
@@ -585,6 +586,19 @@ describe("la nube monta", () => {
 });
 
 describe("enlaces para el montaje", () => {
+  it.each([false, null])("caso 12: un render ok con autocomprobación %s nunca acaba en hecho", async (check) => {
+    const video = await videoWithClip(dueno);
+    const { runId } = await startEdit(dueno, video.id);
+    const badDir = path.join(sampleDir, `comprobacion-fallida-${runId}-${check}`);
+    fs.mkdirSync(badDir);
+    const script = FAKE_MONTADOR.replace("'ok': True, 'avisos': [], 'planos': 7", "'ok': False, 'avisos': [], 'planos': 7");
+    fs.writeFileSync(path.join(badDir, "montar_auto.py"), check === null ? script.replace("'autocomprobacion': {", "'otro_informe': {") : script);
+    expect(await runEdit((await claimRun(new Date()))!, deps({ montadorDir: badDir }))).toBe("failed");
+    expect((await getVideoFor(dueno, video.id)).editStatus).toBe("fallido");
+    expect((await runRow(runId)).status).toBe("failed");
+    expect(await editRows(video.id)).toHaveLength(0);
+  });
+
   it("la referencia de edición se trae en la nube si se puede (una sola vez por enlace)", async () => {
     const video = await videoWithClip(dueno, { editReferenceUrl: REEL });
     await startEdit(dueno, video.id);
@@ -618,13 +632,13 @@ describe("enlaces para el montaje", () => {
     expect(await runEdit((await claimRun(new Date()))!, deps())).toBe("done");
   });
 
-  it("si el Mac no responde, monta sin la referencia y lo avisa (nada se bloquea)", async () => {
+  it("si el Mac no responde no inventa una edición sin referencia (caso 14)", async () => {
     await mac(new Date(Date.now() - 10 * 60_000));
     const video = await videoWithClip(dueno, { editReferenceUrl: REEL });
     await startEdit(dueno, video.id);
-    expect(await runEdit((await claimRun(new Date()))!, deps())).toBe("done");
-    const [edit] = await editRows(video.id);
-    expect(edit.selfCheck).toMatchObject({ referencia: false, avisos: expect.arrayContaining([expect.stringContaining("El Mac no responde")]) });
+    expect(await runEdit((await claimRun(new Date()))!, deps())).toBe("failed");
+    expect(await editRows(video.id)).toHaveLength(0);
+    expect((await getVideoFor(dueno, video.id)).editStatus).toBe("fallido");
   });
 
   it("sin Claude (API sin saldo y sin Mac) el montaje espera en vez de montar peor; al estar el Mac listo, sigue", async () => {
@@ -643,19 +657,19 @@ describe("enlaces para el montaje", () => {
     const again = (await claimRun(new Date()))!;
     expect(again.id).toBe(runId);
     expect(await wakeRunsWaitingForClaude()).toBe(0);
-    // Otro fallo cualquiera de Claude no bloquea: monta con el patrón de siempre y lo apunta.
+    // Un fallo de lectura tampoco autoriza un montaje genérico.
     const broken: LlmGateway = { call: async () => { throw new Error("roto"); } };
-    expect(await runEdit(again, deps({ runYtDlp: ytDlp(true), gateway: broken }))).toBe("done");
-    expect((await runRow(runId)).notes).toEqual(expect.arrayContaining([expect.stringContaining("No se pudo leer la edición de la referencia")]));
+    expect(await runEdit(again, deps({ runYtDlp: ytDlp(true), gateway: broken }))).toBe("failed");
+    expect(await editRows(video.id)).toHaveLength(0);
   });
 
-  it("si Claude sigue sin poder pasadas 3 horas, se monta con el patrón de siempre", async () => {
+  it("si Claude sigue sin poder pasadas 3 horas falla sin fabricar la edición", async () => {
     const noCredit: LlmGateway = { call: async () => { throw new LlmCapReachedError("saldo", "Sin saldo."); } };
     const video = await videoWithClip(dueno, { editReferenceUrl: REEL });
     const { runId } = await startEdit(dueno, video.id, T0);
     const run = (await claimRun(later(CLAUDE_WAIT_MS + 60_000)))!;
     expect(run.id).toBe(runId);
-    expect(await runEdit(run, deps({ runYtDlp: ytDlp(true), gateway: noCredit, now: () => later(CLAUDE_WAIT_MS + 60_000) }))).toBe("done");
+    expect(await runEdit(run, deps({ runYtDlp: ytDlp(true), gateway: noCredit, now: () => later(CLAUDE_WAIT_MS + 60_000) }))).toBe("failed");
   });
 
   it("una vez: los montajes de lote fallidos o hechos sin leer la referencia se vuelven a montar", async () => {

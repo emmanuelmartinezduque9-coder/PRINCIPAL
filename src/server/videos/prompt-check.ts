@@ -391,3 +391,65 @@ function checkSourceVideoPrompt(text: string, manifest: ManifestItem[]): PromptI
   if (text.length > VIDEO_MAX_CHARS) issues.push({ level: "aviso", message: VIDEO_TOO_LONG });
   return issues;
 }
+
+export interface AdaptationCheckOptions {
+  phase?: "frame" | "clip";
+  people?: ReferencePerson[];
+  /** Concrete photo ids resolved for the target article, packaging and mechanism. */
+  productPhotoIds?: number[];
+  forbiddenSourceTerms?: string[];
+  forbiddenSourceIds?: number[];
+}
+
+/** Blocking checks against the FINAL attachments; pure so previews and tests use exactly the same rules. */
+export function checkAdaptationPrompt(prompt: string, manifest: ManifestItem[], options: AdaptationCheckOptions = {}): PromptIssue[] {
+  const issues: PromptIssue[] = [];
+  const error = (message: string) => {
+    if (!issues.some((issue) => issue.message === message)) issues.push({ level: "error", message });
+  };
+  const text = expandImageLists(prompt.replace(/@Image(\d+)/g, "image [$1]"));
+  const images = manifest.filter((item) => item.role !== "video_referencia");
+  const byIndex = new Map(images.map((item) => [item.index, item]));
+  for (const match of text.matchAll(IMAGE_CITE)) {
+    if (!byIndex.has(Number(match[1]))) error(`Adaptación: image [${match[1]}] no existe en el manifiesto final.`);
+  }
+  if (/<<<|>>>|\{\{|\}\}|[\[{](?:IDIOMA|ELEMENTO|PRODUCTO|VARIANTE|AVATAR|EMBALAJE|FONDO|LANGUAGE|PRODUCT|PACKAGING)[\]}]|\[\[(?:[^\]]*)\]\]|\b(?:IMAGE|AVATAR|PRODUCT|PACKAGING|BACKGROUND)_(?:ID|INDEX|REF)\b|image\s*\[?\s*\?/i.test(text)) error("Adaptación: quedan marcadores sin resolver.");
+  for (const term of options.forbiddenSourceTerms ?? []) {
+    if (term.trim() && wholeWord(term.trim()).test(text)) error(`Adaptación: queda el nombre o identificador del origen «${term}».`);
+  }
+  if (UUID.test(text)) error("Adaptación: queda un identificador de archivo o producto sin resolver.");
+  for (const id of options.forbiddenSourceIds ?? []) {
+    if (new RegExp(`\\b(?:product|account|producto|cuenta)(?:[_\\s-]*id)?\\s*[:#=]?\\s*${id}\\b`, "i").test(text)) error(`Adaptación: queda el identificador comercial del origen ${id}.`);
+  }
+  const allowedRoles: Record<ClaimRole, ManifestItem["role"][]> = {
+    producto: ["articulo"], funcionamiento: ["funcionamiento"], caja: ["embalaje"],
+    persona: options.phase === "clip" ? ["avatar", "imagen_aprobada"] : ["avatar"],
+    entorno: options.phase === "clip" ? ["entorno", "pinterest", "imagen_aprobada"] : ["entorno", "pinterest"],
+    textura: ["entorno", "pinterest"],
+  };
+  for (const claim of clipRoleClaims(text)) {
+    const attachment = byIndex.get(claim.n);
+    if (attachment && !allowedRoles[claim.role].includes(attachment.role)) error(`Adaptación: image [${claim.n}] se usa como ${CLAIM_NAMES[claim.role]}, pero su papel adjunto es ${attachment.role}.`);
+  }
+  for (const item of images) {
+    if (["articulo", "embalaje", "funcionamiento"].includes(item.role) && options.productPhotoIds &&
+      (item.source.kind !== "photo" || !options.productPhotoIds.includes(item.source.photoId))) error(`Adaptación: ${item.tag} no es una foto del artículo/embalaje de destino resuelto.`);
+  }
+  const people = (options.people ?? []).filter((person) => options.phase === "clip" || person.opening);
+  const avatars = images.filter((item) => item.role === "avatar" && (item.source.kind === "avatar" || item.source.kind === "photo"));
+  for (const person of people) {
+    // Opening identities of a clip are carried by its newly approved TARGET frame.
+    if (options.phase === "clip" && person.opening && images.some((item) => item.role === "imagen_aprobada")) continue;
+    if (!avatars.some((item) => item.person?.id === person.id) && !(people.length === 1 && avatars.length === 1 && !avatars[0].person)) error(`Adaptación: la persona «${person.id}» no tiene referencia de identidad de destino.`);
+  }
+  const contradictions = options.phase === "clip"
+    ? clipIncompatiblePhrases(text, clipSlots(manifest), options.people)
+    : incompatiblePhrases(text, frameSlots(manifest));
+  for (const phrase of contradictions) error(`Adaptación: conservar y sustituir resulta incompatible («${phrase}»).`);
+  for (const subject of ["person", "people", "face", "identity", "background", "environment", "room"]) {
+    const keep = new RegExp(`\\b(?:keep|preserve|retain)\\b[^.;]{0,35}\\b(?:original|source|same)\\s+${subject}\\b`, "i");
+    const replace = new RegExp(`\\b(?:replace|change|substitute|rebuild)\\b[^.;]{0,35}\\b${subject}\\b`, "i");
+    if (keep.test(text) && replace.test(text)) error(`Adaptación: se pide conservar y sustituir ${subject} a la vez.`);
+  }
+  return issues;
+}

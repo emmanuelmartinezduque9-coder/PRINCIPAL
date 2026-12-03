@@ -111,7 +111,8 @@ function systemText(call: FakeCall): string {
   return (call.system as Array<{ text: string }>).map((block) => block.text).join("\n");
 }
 function blocks(call: FakeCall): Array<{ type: string; text?: string }> {
-  return call.messages[0].content as Array<{ type: string; text?: string }>;
+  const content = call.messages[0].content;
+  return typeof content === "string" ? [{ type: "text", text: content }] : content as Array<{ type: string; text?: string }>;
 }
 const texts = (call: FakeCall) => blocks(call).flatMap((block) => (block.type === "text" ? [block.text!] : []));
 
@@ -166,6 +167,32 @@ async function readyVideo(frames = 12): Promise<void> {
 }
 
 describe("desglose con Claude", () => {
+  it("adaptación otro_producto: manda el prompt literal de almohada y guarda la función con demostración de cepillo", async () => {
+    await readyVideo();
+    await updateProduct(ana, producto.id, { summary: "Cepillo portátil que peina por secciones ambos lados y los largos de la melena" });
+    await updateVideoChoices(ana, v.id, { kind: "adaptacion_concepto", adaptation: "Conserva el contraste simultáneo; muestra toda la melena peinada", clipModel: "seedance_2_5" });
+    const source = await createVideo(ana, producto.id);
+    const literal = "The foreground woman sleeps comfortably with the travel pillow while the rear woman remains uncomfortable on the train.";
+    const snapshot = { sourceVideo: source, sourceProduct: { id: producto.id, name: "Almohada", summary: "Almohada de viaje", instagramAccount: null, facebookAccount: null, language: "en", countries: ["US"] }, analysis: { id: 1, result: REPLY }, frame: { id: 1, generationId: 1, jobId: "approved-pillow-frame", url: `data:image/jpeg;base64,${jpeg.toString("base64")}`, request: {} }, clip: null, topaz: null, editRun: null, songId: null, bodyClipIds: [], tramos: [{ kind: "clip", index: 0, prompt: literal, model: "seedance_2_5", params: { duration: 6 }, frame: null }], createdAt: new Date().toISOString(), snapshotSha256: "fixture" };
+    const adapted = { sourceVideoId: source.id, sourceProductId: producto.id, sourceVariantId: null, operation: "otro_producto", tramos: [{ kind: "clip" }], snapshotSha256: "fixture" };
+    await getPool().query("update videos set adapted_from=$2::jsonb where id=$1", [v.id, JSON.stringify(adapted)]);
+    await getPool().query("insert into video_adaptation_sources(video_id,source_video_id,operation,snapshot,snapshot_sha256) values($1,$2,'otro_producto',$3::jsonb,'fixture')", [v.id, source.id, JSON.stringify(snapshot)]);
+    const mecanica = { atencion: "contraste", expectativa: "beneficio completo", problema: "pelo despeinado", quienProblema: "mujer detrás", quienSolucion: "mujer delante", oculto: "", accionRevelado: "", resultadoVisible: "melena completa peinada", ordenImprescindible: ["cepillar", "mostrar resultado"], simultaneidad: "la mujer detrás mantiene el problema", circunstancial: [], movimientoCompatible: false, mapaPorToma: [{ tramo: "clip", origen: "duerme con almohada", funcion: "contraste simultáneo", equivalenteDestino: "cepillar la melena", estadoInicial: "pelo despeinado", accion: "cepilla ambos lados y largos posteriores", resultadoVisible: "toda la melena peinada, la mujer detrás sigue despeinada" }], requisitos: [{ requisito: "Muestra el acabado completo", procedencia: "expreso" as const, citaLiteral: "muestra toda la melena peinada", tramo: "clip", referencia: "prompt real de origen", prompt: "video" as const, comprobacion: "toda la melena terminada" }] };
+    const response: Analysis = { ...REPLY, mecanica, imagePrompt: "The foreground woman holds a brush on a train.", videoPrompt: "The foreground woman brushes both sides and the rear lengths, then holds the fully finished hair. The rear woman remains struggling with her ordinary comb." };
+    const { analysisId } = await requestAnalysis(ana, v.id);
+    const fake = fakeMessages([planReply(), reply(response)]);
+    await runAnalysis(analysisId, { gateway: createGateway({ client: fake.client }) });
+    const input = texts(fake.calls.at(-1)!).join("\n");
+    expect(input).toContain(literal);
+    expect(input).toContain("Cepillo portátil que peina");
+    expect(input).toContain("otro_producto");
+    const { rows } = await getPool().query("select result,status from video_analyses where id=$1", [analysisId]);
+    expect(rows[0].status).toBe("done");
+    expect(rows[0].result.mecanica.mapaPorToma[0]).toMatchObject({ funcion: "contraste simultáneo", accion: "cepilla ambos lados y largos posteriores" });
+    expect((await getVideoFor(ana, v.id)).videoPrompt).not.toContain("sleeps");
+    expect(rows[0].result.mecanica.requisitos[0].citaLiteral).toBe("muestra toda la melena peinada");
+  });
+
   it("resuelve el momento solicitado al final del plano detectado", async () => {
     await readyVideo();
     await updateVideoChoices(ana, v.id, { note: "replica hasta que saca el buzo de la caja" });

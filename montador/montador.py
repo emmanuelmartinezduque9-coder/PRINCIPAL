@@ -796,6 +796,29 @@ def self_check(out, segs, cues, beats, P, total):
                        'cortes no previstos = detector de escena de ffmpeg 0,18 a >1 fotograma de un corte del plan')
 
 
+def self_check_replica(out, segs, cues, total):
+    """Comprueba el render contra la línea de tiempo explícita, sin imponerle el patrón TOP10."""
+    pr = probe(out)
+    video = next(s for s in pr['streams'] if s['codec_type'] == 'video')
+    frames = int(video['nb_read_frames'])
+    duration = float(video['duration'])
+    avisos = []
+    if frames != total:
+        avisos.append(f'Fotogramas: esperados {total}, salida {frames}')
+    if abs(duration - total / FPS) > 1.5 / FPS:
+        avisos.append('La duración del render no coincide con la línea de tiempo explícita')
+    for cue in cues:
+        if cue['start'] < 0 or cue['end'] > duration + 1 / FPS or cue['end'] <= cue['start']:
+            avisos.append('Un rótulo cae fuera de la línea de tiempo explícita')
+    planos = [dict(plano=i, seccion=s['section'], desde_s=r4(s['out_first'] / FPS),
+                   hasta_s=r4(s['out_end'] / FPS), dur_s=r4((s['out_end'] - s['out_first']) / FPS),
+                   max_patron_s=r4((s['out_end'] - s['out_first']) / FPS), en_beat=False, problemas=[])
+              for i, s in enumerate(segs)]
+    return dict(ok=not avisos, avisos=avisos, planos=planos, cortes_s=[r4(s['out_first'] / FPS) for s in segs[1:]],
+                cortes_en_beat=0, cortes_detectados_no_previstos_s=[], rotulos=[], _vetos={},
+                metodo='ffprobe del render: fotogramas, duración y límites de rótulos contra la línea de tiempo explícita; sin patrón creativo')
+
+
 def contact_sheets(out, rev, stem, dur, cuts):
     sheet = rev / f'{stem} - contactos.jpg'
     rows = math.ceil(dur * 2 / 6)
@@ -1036,7 +1059,7 @@ def main():
         from rotulos_layout import render_lyrics
         subtitles = render_lyrics(plan['subtitles'], dur, work, plan.get('font', FONT)) if plan.get('subtitles') else []
         audio_info = render(segs, cues + subtitles, zooms, z, au, plan, work, out, dur, t_prod)
-        chk = self_check(out, segs, cues, beats, P, total) if v1 else None
+        chk = self_check(out, segs, cues, beats, P, total) if v1 else self_check_replica(out, segs, cues, total)
         historial.append(dict(intento=intentos + 1, avisos=chk['avisos'] if chk else [],
                               planos=[(s['start_s'], s['dur_s'], s['section']) for s in segs]))
         if not chk or chk['ok'] or not chk['_vetos'] or intentos >= 2:

@@ -23,7 +23,7 @@ async function fixture(delegated=true) {
  // saveEdit únicamente marca el montaje que sigue siendo el del vídeo.
  const [run]=await getDb().insert(schema.editRuns).values({videoId:video.id,spec:{},requestedBy:user.id,status:"done"}).returning();
  await getDb().update(schema.videos).set({editRunId:run.id}).where(eq(schema.videos.id,video.id));
- await getDb().transaction(tx=>saveEdit(tx,{videoId:video.id,runId:run.id,size:4,bytes:Buffer.from("mp4!"),storageKey:null,durationMs:1000,selfCheck:null}));
+ await getDb().transaction(tx=>saveEdit(tx,{videoId:video.id,runId:run.id,size:4,bytes:Buffer.from("mp4!"),storageKey:null,durationMs:1000,selfCheck:{ok:true,avisos:[],planos:1,cortesEnBeat:null,intentos:1,referencia:false}}));
  return {user,product,phone,video,run};
 }
 describe("productos delegados al móvil",()=>{
@@ -31,7 +31,7 @@ describe("productos delegados al móvil",()=>{
    const f=await fixture(false);
    expect((await getVideoFor(f.user,f.video.id)).editReview).toBeNull();
    await setProductPhone(f.user,f.product.id,{phoneId:f.phone.id,instagramAccount:null,facebookAccount:null});
-   await getDb().transaction(tx=>saveEdit(tx,{videoId:f.video.id,runId:f.run.id,size:4,bytes:Buffer.from("mp4!"),storageKey:null,durationMs:1000,selfCheck:null}));
+   await getDb().transaction(tx=>saveEdit(tx,{videoId:f.video.id,runId:f.run.id,size:4,bytes:Buffer.from("mp4!"),storageKey:null,durationMs:1000,selfCheck:{ok:true,avisos:[],planos:1,cortesEnBeat:null,intentos:1,referencia:false}}));
    expect((await getVideoFor(f.user,f.video.id)).editReview).toBe("pendiente");
  });
  it("aprobar crea IG y Facebook una sola vez con descripción sin marcas ajenas",async()=>{
@@ -46,7 +46,7 @@ describe("productos delegados al móvil",()=>{
    const f=await fixture();await rejectEdit(f.user,f.video.id,"Quita el emoji");
    expect(requestEditChange).toHaveBeenCalledWith(f.user,f.video.id,"Quita el emoji");
    expect(await getVideoFor(f.user,f.video.id)).toMatchObject({editReview:"rechazado",editReviewReason:"Quita el emoji"});
-   await getDb().transaction(tx=>saveEdit(tx,{videoId:f.video.id,runId:f.run.id,size:4,bytes:Buffer.from("mp4!"),storageKey:null,durationMs:1000,selfCheck:null}));
+   await getDb().transaction(tx=>saveEdit(tx,{videoId:f.video.id,runId:f.run.id,size:4,bytes:Buffer.from("mp4!"),storageKey:null,durationMs:1000,selfCheck:{ok:true,avisos:[],planos:1,cortesEnBeat:null,intentos:1,referencia:false}}));
    expect(await getVideoFor(f.user,f.video.id)).toMatchObject({editReview:"pendiente",editReviewReason:null});
  });
  it("pausado no crea tareas y un fallo entregado no se repite",async()=>{
