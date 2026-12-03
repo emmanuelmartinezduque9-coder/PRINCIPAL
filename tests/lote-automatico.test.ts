@@ -16,7 +16,7 @@ import { seedRules } from "@/server/rules";
 import { runAnalysis, type Analysis } from "@/server/videos/analysis";
 import { addVideoToBatch, createBatch, getBatchFor } from "@/server/videos/batches";
 import { approveFrame, rejectFrame } from "@/server/videos/frame";
-import { finalizeGeneration, requestGeneration, submitGeneration, TIMED_OUT, type GenDeps } from "@/server/videos/generations";
+import { finalizeGeneration, NO_CREDITS, requestGeneration, submitGeneration, TIMED_OUT, type GenDeps } from "@/server/videos/generations";
 import {
   advanceBatch,
   advanceRunningBatches,
@@ -226,7 +226,7 @@ async function cycle(batchId: number, times = 1): Promise<void> {
 
 async function committed(batchId: number): Promise<number> {
   const { rows } = await getPool().query(
-    "select coalesce(sum(g.quoted_credits), 0)::int as total from generations g join videos v on v.id = g.video_id where v.batch_id = $1 and g.status <> 'not_sent'",
+    "select coalesce(sum(g.credits_spent), 0)::int as total from generations g join videos v on v.id = g.video_id where v.batch_id = $1 and g.status <> 'not_sent'",
     [batchId],
   );
   return rows[0].total;
@@ -240,7 +240,7 @@ describe("pausas por algo interno", () => {
     const saldo = await createBatch(ana, "Saldo");
     const pause = (reason: string, kind: string) => JSON.stringify({ kind, reason, from: "clips", extraCredits: 0, videoId: null, kindOf: "clip", quoted: null });
     await getPool().query("update batches set status = 'pausado', pause = $2::jsonb where id = $1", [prompt.id, pause("Video 2: Falta decir para qué sirve image [4].", "fallo")]);
-    await getPool().query("update batches set status = 'pausado', pause = $2::jsonb where id = $1", [saldo.id, pause("No tienes créditos suficientes en Higgsfield.", "saldo")]);
+    await getPool().query("update batches set status = 'pausado', pause = $2::jsonb where id = $1", [saldo.id, pause(NO_CREDITS, "saldo")]);
     await advanceRunningBatches(deps);
     // Sin vídeos, al reanudarse sigue avanzando (aquí hasta «listo»): lo que cuenta es que ya no está en pausa.
     expect((await getBatchFor(ana, prompt.id)).status).not.toBe("pausado");
@@ -288,14 +288,14 @@ describe("estados del envío", () => {
     // Sin preguntas: directo al presupuesto.
     expect(await batchQuestions(ana, batchId)).toEqual([]);
     auto = await autoView(ana, await getBatchFor(ana, batchId));
-    expect(auto).toMatchObject({ readyToConfirm: true, questions: 0, total: 3 });
+    expect(auto).toMatchObject({ readyToConfirm: false, questions: 0, total: 3 });
 
     const quote = await quoteBatch(ana, batchId, deps);
-    expect(quote).toMatchObject({ frames: 3 * FRAME, clips: 3 * CLIP_EST, total: 3 * (FRAME + CLIP_EST), balance: 1000 });
+    expect(quote).toMatchObject({ frames: 0, clips: 0, total: 0, balance: null });
     await confirmBatch(ana, batchId, { expectedCredits: quote.total }, deps);
     const confirmed = await getBatchFor(ana, batchId);
-    expect(confirmed).toMatchObject({ status: "imagenes", budgetCredits: 3 * (FRAME + CLIP_EST) });
-    expect(confirmed.estimates![String(videos[0].id)]).toEqual({ frame: FRAME, clip: CLIP_EST });
+    expect(confirmed).toMatchObject({ status: "imagenes", budgetCredits: null });
+    expect(confirmed.estimates).toBeNull();
 
     // Imágenes: todas a la vez.
     await advanceBatch(batchId, deps);
@@ -448,13 +448,13 @@ describe("preguntas del lote", () => {
     await advanceBatch(batchId, deps);
     await cycle(batchId, 2);
     expect(await statusOf(batchId)).toBe("revision_imagenes");
-    const budget = (await getBatchFor(ana, batchId)).budgetCredits!;
+
 
     await advanceRunningBatches(deps);
     const back = await getVideoFor(ana, videos[2].id);
     expect(back).toMatchObject({ autoSkipped: false, autoStop: null });
     expect((await getVideoFor(ana, videos[3].id)).autoSkipped).toBe(true);
-    expect((await getBatchFor(ana, batchId)).budgetCredits).toBeGreaterThan(budget);
+    expect((await getBatchFor(ana, batchId)).budgetCredits).toBeNull();
     // Rehace su desglose y, con él, pide su imagen; el lote sigue en la revisión.
     await runQueuedAnalyses();
     await advanceBatch(batchId, deps);
@@ -493,28 +493,27 @@ describe("preguntas del lote", () => {
 // ───────────────────────── Dinero ─────────────────────────
 
 describe("presupuesto y dinero", () => {
-  it("si el precio subió entre ver el presupuesto y confirmar, no se confirma nada", async () => {
-    const { batchId } = await batchWith(1);
+  it("confirma y pide imágenes sin cotizaciones, estimaciones ni saldo previo", async () => {
+    const { batchId } = await batchWith(2);
     await sendBatch(ana, batchId);
     await runQueuedAnalyses();
-    await expect(confirmBatch(ana, batchId, { expectedCredits: FRAME + CLIP_EST - 1 }, deps)).rejects.toMatchObject({
-      status: 409,
-      message: `El precio ha cambiado: ahora son ${FRAME + CLIP_EST} créditos. Revísalo y confirma de nuevo.`,
-    });
-    expect(await statusOf(batchId)).toBe("preguntas");
+    const quoteImages = vi.spyOn(fake.port, "quoteImages").mockRejectedValue(new Error("Prohibido cotizar"));
+    const quoteVideo = vi.spyOn(fake.port, "quoteVideo").mockRejectedValue(new Error("Prohibido cotizar"));
+    const balance = vi.spyOn(fake.port, "balance").mockRejectedValue(new Error("Prohibido consultar saldo"));
+    await confirmBatch(ana, batchId, { expectedCredits: 0 }, deps);
+    await advanceBatch(batchId, deps);
+    await sendAndFinish();
+    expect((await generations()).map((g) => [g.kind, g.status])).toEqual([["frame", "done"], ["frame", "done"]]);
+    expect(await getBatchFor(ana, batchId)).toMatchObject({ budgetCredits: null, estimates: null, pause: null });
+    expect(quoteImages).not.toHaveBeenCalled(); expect(quoteVideo).not.toHaveBeenCalled(); expect(balance).not.toHaveBeenCalled();
   });
 
-  it("un precio por encima de lo previsto no para el lote si cabe en lo autorizado", async () => {
-    const { batchId, videos } = await sentAndConfirmed(2);
-    await getPool().query("update batches set budget_credits = 1000 where id = $1", [batchId]);
-    const quoteImages = fake.port.quoteImages;
-    fake.port.quoteImages = async (userId, request, count) => ({ ...(await quoteImages(userId, request, count)), credits: 6 });
+  it("un presupuesto histórico de cero no frena el lote", async () => {
+    const { batchId } = await sentAndConfirmed(2);
+    await getPool().query("update batches set budget_credits = 0 where id = $1", [batchId]);
     await advanceBatch(batchId, deps);
     expect((await getBatchFor(ana, batchId)).pause).toBeNull();
-    expect((await generations()).map((g) => [g.videoId, g.quotedCredits])).toEqual([
-      [videos[0].id, 6],
-      [videos[1].id, 6],
-    ]);
+    expect((await active()).map((g) => g.kind)).toEqual(["frame", "frame"]);
   });
 
   it("un rechazo del dueño no regenera solo ni pausa por presupuesto: espera su corrección", async () => {
@@ -532,20 +531,23 @@ describe("presupuesto y dinero", () => {
     expect((await getVideoFor(ana, videos[0].id)).autoSkipped).toBe(false);
   });
 
-  it("sin saldo pausa con las cifras; tras recargar, «Continuar» sigue", async () => {
-    const { batchId } = await sentAndConfirmed(1);
-    fake.state.credits = 3;
+  it("sin créditos al enviar: una pregunta, ningún reintento; recargar permite continuar", async () => {
+    const { batchId } = await sentAndConfirmed(2);
+    fake.state.credits = 0;
     await advanceBatch(batchId, deps);
-    expect(await generations()).toEqual([]);
-    expect((await getBatchFor(ana, batchId)).pause).toMatchObject({
-      kind: "saldo",
-      reason: "No tienes créditos suficientes en Higgsfield: hacen falta 4 y tienes 3.",
-      extraCredits: 0,
-    });
+    for (const g of await active()) await submitGeneration(g.id, deps);
+    const batch = await getBatchFor(ana, batchId);
+    expect(batch).toMatchObject({ status: "pausado", pause: { kind: "saldo", reason: NO_CREDITS, extraCredits: 0 } });
+    expect(fake.calls.filter((c) => c.method === "submitImages")).toHaveLength(1);
+    await advanceBatch(batchId, deps);
+    for (const g of await active()) await submitGeneration(g.id, deps);
+    expect(fake.calls.filter((c) => c.method === "submitImages")).toHaveLength(1);
+    expect(fake.calls.filter((c) => /quote|balance/.test(c.method))).toHaveLength(0);
     fake.state.credits = 1000;
     await resumeBatch(ana, batchId, {});
     await advanceBatch(batchId, deps);
-    expect((await generations()).map((g) => g.status)).toEqual(["intent"]);
+    await sendAndFinish();
+    expect((await getBatchFor(ana, batchId)).pause).toBeNull();
   });
 
   it("un vídeo que falla en Higgsfield se repite solo; sin rondas, queda fuera y el resto sigue (sin pausa)", async () => {
@@ -666,7 +668,7 @@ describe("clips", () => {
     // Solo la primera aprobada: su clip sale ya, sin esperar a las otras dos.
     await approveFrame(ana, videos[0].id, await firstCandidate(videos[0].id));
     await advanceBatch(batchId, deps);
-    expect((await active()).map((g) => [g.videoId, g.kind, g.quotedCredits])).toEqual([[videos[0].id, "clip", CLIP]]);
+    expect((await active()).map((g) => [g.videoId, g.kind, g.quotedCredits])).toEqual([[videos[0].id, "clip", 0]]);
     expect(await statusOf(batchId)).toBe("revision_imagenes");
 
     // Terminado su clip, se sube a 1080p con Topaz (configuración de Codex) y no se monta todavía.
@@ -698,8 +700,8 @@ describe("clips", () => {
     expect(await statusOf(batchId)).toBe("clips");
     // Los dos clips que faltan, a la vez, cada uno con su propio precio.
     expect((await active()).map((g) => [g.kind, g.quotedCredits])).toEqual([
-      ["clip", CLIP],
-      ["clip", CLIP],
+      ["clip", 0],
+      ["clip", 0],
     ]);
   });
 
@@ -995,7 +997,7 @@ it("Pinterest de tienda agotado espera aparte: las otras dos imágenes se genera
     expect((await generations()).map((g) => g.videoId).sort()).toEqual(others.map((v) => v.id).sort());
     expect(retry).not.toHaveBeenCalled();
     const batch = await getBatchFor(ana, batchId);
-    expect(Object.keys(batch.estimates ?? {}).sort()).toEqual(others.map((v) => String(v.id)).sort());
+    expect(batch.estimates).toBeNull();
     await cycle(batchId, 2);
     expect(await statusOf(batchId)).toBe("revision_imagenes");
     expect((await approveAllFrames(ana, batchId)).approved).toBe(2);
@@ -1014,7 +1016,7 @@ it("Pinterest de tienda agotado espera aparte: las otras dos imágenes se genera
     await pinterest.markPinterestReadyForTests(rows[0].id, [{ sha256, query: "Sephora Madrid", pinId: "tienda", sourceUrl: "https://i.pinimg.com/tienda.jpg", reason: "Tienda concreta" }]);
     await advanceBatch(batchId, deps);
     expect((await generations()).some((g) => g.videoId === waiting.id && g.kind === "frame")).toBe(true);
-    expect((await getBatchFor(ana, batchId)).estimates?.[String(waiting.id)]).toBeDefined();
+    expect((await getBatchFor(ana, batchId)).estimates).toBeNull();
   } finally {
     instantPinterest(() => jpeg);
   }

@@ -2,7 +2,7 @@
 
 import { avatarImageUrl } from "@/components/avatars/labels";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, Check, Coins, CornerDownLeft, Loader2, PartyPopper, SearchX, Sparkles } from "lucide-react";
+import { ArrowUpRight, Check, CornerDownLeft, Loader2, PartyPopper, SearchX } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -12,10 +12,9 @@ import { PageHeader } from "@/components/shell/page-header";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
-import { creditsLabel, formatCredits } from "@/components/videos/labels";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import { videoHref, type BatchQuestionJson, type BatchQuoteJson, type BatchRowJson, type BatchViewJson } from "./labels";
+import { videoHref, type BatchQuestionJson, type BatchRowJson, type BatchViewJson } from "./labels";
 import { RowThumb } from "./row-thumb";
 
 const SKIP = "__saltar__";
@@ -139,96 +138,6 @@ function QuestionItem({ batchId, question, row }: { batchId: number; question: B
   );
 }
 
-/** El presupuesto del lote con todo respondido y la única confirmación. */
-function BudgetPanel({ batchId, ready, waiting }: { batchId: number; ready: boolean; waiting: number }) {
-  const router = useRouter();
-  const client = useQueryClient();
-  const [confirming, setConfirming] = useState(false);
-  const quote = useQuery({
-    queryKey: ["batch-quote", batchId],
-    queryFn: () => api<BatchQuoteJson>(`/api/lotes/${batchId}/presupuesto`, { method: "POST" }),
-    enabled: ready,
-    retry: false,
-    staleTime: Infinity,
-    refetchOnWindowFocus: false,
-  });
-  const data = quote.data;
-  const failed = data?.rows.find((row) => row.error !== null);
-  const short = data && data.balance !== null && data.total > data.balance ? data.total - data.balance : 0;
-
-  async function confirm() {
-    if (!data) return;
-    setConfirming(true);
-    try {
-      await api(`/api/lotes/${batchId}/confirmar`, { method: "POST", body: JSON.stringify({ expectedCredits: data.total }) });
-      await client.invalidateQueries({ queryKey: ["batch", batchId] });
-      router.push(`/lotes/${batchId}`);
-    } catch (error) {
-      toast.error(message(error, "No se pudo confirmar."));
-      void quote.refetch();
-    } finally {
-      setConfirming(false);
-    }
-  }
-
-  return (
-    <aside className="panel flex flex-col gap-4 p-5 lg:sticky lg:top-6">
-      <h2 className="flex items-center gap-2 text-base font-semibold">
-        <span className="grid size-8 place-items-center rounded-lg bg-brand/10 text-brand-ink"><Coins className="size-4" aria-hidden /></span>
-        Presupuesto
-      </h2>
-      {!ready ? (
-        <p className="flex items-center gap-2 text-sm text-muted-foreground">
-          {waiting > 0 ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
-          {waiting > 0 ? `Preparando ${waiting}…` : "Responde las preguntas."}
-        </p>
-      ) : quote.isLoading ? (
-        <div className="flex flex-col gap-2" aria-label="Calculando">
-          <Skeleton className="h-5 w-full" />
-          <Skeleton className="h-5 w-3/4" />
-          <Skeleton className="h-9 w-full" />
-        </div>
-      ) : quote.isError || !data ? (
-        <p role="alert" className="text-sm text-destructive">
-          {message(quote.error, "No se pudo calcular el precio.")}
-        </p>
-      ) : (
-        <>
-          <dl className="grid grid-cols-[1fr_auto] gap-x-4 gap-y-1.5 text-sm tabular-nums">
-            <dt className="text-muted-foreground">Imágenes</dt>
-            <dd className="text-right">{formatCredits(data.frames)}</dd>
-            <dt className="text-muted-foreground">Clips (estimado)</dt>
-            <dd className="text-right">~{formatCredits(data.clips)}</dd>
-            <div className="col-span-2 my-1 border-t" aria-hidden />
-            <dt className="font-medium">Total</dt>
-            <dd className="text-right font-semibold">~{creditsLabel(data.total)}</dd>
-            {data.balance !== null ? (
-              <>
-                <dt className="text-muted-foreground">Saldo</dt>
-                <dd className={cn("text-right", short > 0 && "font-medium text-destructive")}>{formatCredits(data.balance)}</dd>
-              </>
-            ) : null}
-          </dl>
-          {failed ? (
-            <p role="alert" className="text-sm text-destructive">
-              {failed.error}
-            </p>
-          ) : null}
-          {short > 0 ? (
-            <p role="alert" className="text-sm font-medium text-destructive">
-              Te faltan {creditsLabel(short)}
-            </p>
-          ) : null}
-          <Button className="h-11 gap-2 text-[0.95rem]" disabled={confirming || failed !== undefined || quote.isFetching} onClick={() => void confirm()}>
-            {confirming ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Sparkles data-icon="inline-start" />}
-            Generar lote · ~{creditsLabel(data.total)}
-          </Button>
-        </>
-      )}
-    </aside>
-  );
-}
-
 /** `/lotes/[id]/preguntas`: todas las preguntas del lote en una pantalla y, al final, el presupuesto. */
 export function BatchQuestions({ batchId }: { batchId: number }) {
   const board = useQuery({
@@ -282,7 +191,6 @@ export function BatchQuestions({ batchId }: { batchId: number }) {
 
   const rows = board.data.rows;
   const list = questions.data?.questions ?? [];
-  const waiting = auto.total - auto.steps.preguntas - new Set(list.map((q) => q.videoId)).size;
 
   // Con el lote ya generando aún puede quedar una pregunta obligatoria de un vídeo (falta la foto de una
   // persona, la caja de una variante…): se enseña; solo sin ninguna se da por respondido (lotes 35, 38 y 39:
@@ -323,7 +231,7 @@ export function BatchQuestions({ batchId }: { batchId: number }) {
           <EmptyState icon={auto.readyToConfirm ? PartyPopper : Loader2} tone={auto.readyToConfirm ? "success" : "busy"} title={auto.readyToConfirm ? "Sin preguntas" : "Preparando…"} />
         )}
         {/* Lotes nuevos: con todo respondido se autoriza solo y empieza a generar (sin «Confirmar»). */}
-        {auto.autoConfirm ? null : <BudgetPanel batchId={batchId} ready={auto.readyToConfirm} waiting={Math.max(0, waiting)} />}
+
       </div>
     </div>
   );

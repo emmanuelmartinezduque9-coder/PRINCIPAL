@@ -53,7 +53,7 @@ export { MAX_SHOTS, MIN_SHOT_MS, normalizeShots, shotClipSeconds, shotsOf, type 
  *    referencia (sus cortes, su canción sin la voz y sus rótulos, con el texto de esta idea).
  *
  * Las generaciones usan los constructores de este módulo (`buildDesdeCeroRequest`); el núcleo del dinero
- * (presupuesto, envío único, seguimiento, aprobar y rechazar) es el de siempre (`generations.ts`).
+ * (envío único, seguimiento, aprobar y rechazar) es el de siempre (`generations.ts`).
  */
 
 export const DESDE_CERO = "desde_cero";
@@ -494,7 +494,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   if (base === "upscale") {
     const clip = await finishedShotClip(video, index);
     if (!clip) throw new HttpError(409, "Todavía no hay clip que subir a 1080p.");
-    const request: HfUpscaleRequest & { estimateSeconds: number } = {
+    const request: HfUpscaleRequest = {
       model: "topaz_video",
       prompt: "",
       resolution: "1080p",
@@ -502,7 +502,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
       enhancement: { model: "thd-3", astra_params: null, params: null },
       frameInterpolation: null,
       medias: [{ role: "video_references", value: clip.jobId }],
-      estimateSeconds: shotClipSeconds(seen.segmentDurationMs!),
+
     };
     return { request, count: 1 };
   }

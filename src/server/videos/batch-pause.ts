@@ -3,11 +3,11 @@ import { getDb, schema } from "@/db/client";
 import { HttpError } from "@/server/http";
 
 /** Una pausa de lote requiere reanudación explícita, también para trabajo ya encolado. */
-export async function batchPaused(videoId: number): Promise<boolean> {
-  const [row] = await getDb().select({ status: schema.batches.status }).from(schema.videos)
+export async function batchPaused(videoId: number, onlyCredits = false): Promise<boolean> {
+  const [row] = await getDb().select({ status: schema.batches.status, pause: schema.batches.pause }).from(schema.videos)
     .innerJoin(schema.batches, eq(schema.batches.id, schema.videos.batchId))
     .where(eq(schema.videos.id, videoId));
-  return row?.status === "pausado";
+  return row?.status === "pausado" && (!onlyCredits || row.pause?.kind === "saldo");
 }
 
 export async function requireBatchRunning(videoId: number): Promise<void> {

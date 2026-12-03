@@ -17,43 +17,21 @@ import { listVariants, type VariantInfo } from "@/server/variants";
 import { missingForAnalysis, requestAnalysis, type Analysis } from "@/server/videos/analysis";
 import { getBatchFor, type Batch } from "@/server/videos/batches";
 import { briefOf, type OwnerAnswer } from "@/server/videos/brief";
-import { estimateClipCredits } from "@/server/videos/clip";
 import { PINTEREST_PENDING } from "@/server/videos/pinterest";
-import { expectsEffectPass } from "@/server/videos/efecto";
 // Registra el constructor de la imagen inicial (`frame`) en las generaciones.
 import { approveFrame, rejectFrame } from "@/server/videos/frame";
 import { tramoKind } from "@/server/videos/tramos";
-import { multiShotsOf, shotClipSeconds } from "@/server/videos/tomas";
-import { baseKindOf, type BaseGenerationKind, BLOCKED, JOB_NOT_FOUND, MAX_REGENERATIONS, TIMED_OUT, upscaleEstimate, quoteGeneration, rejectRound, SYSTEM_REJECT_PREFIX, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
+import { multiShotsOf } from "@/server/videos/tomas";
+import { baseKindOf, type BaseGenerationKind, BLOCKED, JOB_NOT_FOUND, MAX_REGENERATIONS, NO_CREDITS, TIMED_OUT, rejectRound, SYSTEM_REJECT_PREFIX, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
 import { BRIEF_CHANGED, clipModelProblem, getVideoFor, NO_AUTO_AVATAR, setVideoSong, referenceOutdated, REFERENCE_OUTDATED, staleness, updateVideoChoices, withProductNotes, type Video } from "@/server/videos/videos";
-import { CLIP_MODEL_LABEL, CLIP_MODELS, replicaLimitMs, resolveVideoClipModel, SEEDANCE, sourceProblem } from "@/lib/clip-models";
+import { CLIP_MODEL_LABEL, CLIP_MODELS, resolveVideoClipModel, SEEDANCE, sourceProblem } from "@/lib/clip-models";
 import { isPromptProblem, PROMPT_ERROR } from "@/server/videos/prompt-check";
 
 /**
- * «Enviar lote»: el dueño envía el lote una vez y no se le molesta más.
- *
- * 1. `sendBatch`: pide el desglose de cada vídeo que no tenga uno que valga y pasa a `preguntas`.
- * 2. «Preguntas del lote» (`batchQuestions` / `answerQuestion`): todo lo que hay que decidir, de
- *    todos los vídeos a la vez y ANTES de generar nada: las preguntas de Claude en el desglose y
- *    las de la aplicación (falta la foto del artículo, quién sale, un enlace que falló, un desglose
- *    fallido, un riesgo que bloquea…). Las respuestas se guardan en el vídeo y vuelven a Claude: al
- *    quedar respondidas, el desglose se repite con ellas (`answersText` en `brief.ts`).
- * 3. Presupuesto: con todo respondido, el avance lo autoriza solo (`autoConfirmBatch`, regla fija
- *    del dueño del 23/11/2026: sin botones de «¿generar?»): todas las imágenes (1 por vídeo salvo
- *    que pida más) + una estimación de todos los clips; se guarda lo autorizado (`budget_credits`).
- *    Sin saldo para todo, o si algo no se puede presupuestar, se para con ese único motivo. Los
- *    lotes de antes (`auto_confirm` = false) siguen con su «Confirmar» (`quoteBatch` / `confirmBatch`).
- * 4. `advanceBatch` (trabajo `lote.avanzar` y el seguimiento de cada minuto): pide cada imagen y,
- *    en cuanto la de un vídeo está aprobada, su clip (sin esperar a las demás); en cuanto el clip de
- *    un vídeo está hecho, lo monta en la nube (sin esperar al lote entero). Siempre por
- *    `requestGeneration` (el núcleo del dinero: su precio fresco, `expectedCredits`, su instantánea
- *    y su envío único), como mucho 2 a la vez. Si un precio supera lo previsto, el total pasaría de
- *    lo autorizado, falta saldo o algo falla, el lote queda `pausado` con el motivo y no se envía
- *    nada más hasta «Continuar».
- * 5. «Revisar imágenes» sigue siendo el paso humano; un rechazo se regenera solo (dentro de sus
- *    rondas y del presupuesto).
- * 6. Con todos los clips hechos, `listo` (y `onBatchReady`: monta lo que quede, `edits.ts`); con
- *    todos los montajes terminados (o fallidos con su motivo), `montado`.
+ * «Enviar lote» prepara las preguntas y los desgloses; pasa a imágenes automáticamente.
+ * Imágenes, clips y Topaz se piden directamente, sin cotizaciones, estimaciones ni presupuesto.
+ * Solo un rechazo real por saldo al enviar pausa el lote con una pregunta. Se mantienen
+ * las rondas, la aprobación visual, las correcciones del dueño y el envío único.
  */
 
 export const BATCH_STATUSES = ["borrador", "preguntas", "imagenes", "revision_imagenes", "clips", "listo", "montado", "pausado"] as const;
@@ -65,7 +43,7 @@ export const ADVANCE_JOB = "lote.avanzar";
 /**
  * Generaciones en marcha a la vez en un lote, como mucho (petición de Emmanuel, 23/11/2026: todas
  * las imágenes juntas y, al aprobar, todos los clips juntos). Cada una sigue pasando por el núcleo
- * (precio fresco, presupuesto del lote y envío único).
+ * (permisos, rondas y envío único).
  */
 export const AUTO_PARALLEL = 12;
 /** Reserva de un avance: si el proceso se cae a mitad, pasado esto otro puede avanzar. */
@@ -89,11 +67,10 @@ const NOT_READY = "Quedan preguntas por responder o desgloses en marcha.";
 const NOT_PAUSED = "El lote no está en pausa.";
 const NO_QUESTION = "Esa pregunta ya no está abierta.";
 const BAD_ANSWER = `Escribe la respuesta (máximo ${MAX_ANSWER} caracteres).`;
-const BAD_EXTRA = "Confirma los créditos de más antes de continuar.";
 const ONLY_CREATOR = "Solo quien creó el lote puede enviarlo.";
 const VIDEO_NOT_IN_BATCH = "Vídeo no encontrado.";
 
-const priceChanged = (total: number) => `El precio ha cambiado: ahora son ${total} créditos. Revísalo y confirma de nuevo.`;
+
 
 type Generation = typeof schema.generations.$inferSelect;
 type AnalysisRow = typeof schema.videoAnalyses.$inferSelect;
@@ -518,7 +495,7 @@ export function openClaudeQuestions(video: Video, analysis: AnalysisRow, context
 }
 
 /**
- * Lo que pasa con una fila en «Preguntas»: lista para el presupuesto, esperando (subida,
+ * Lo que pasa con una fila en «Preguntas»: lista para generar, esperando (subida,
  * enlace o desglose en marcha), con preguntas, o con el desglose por pedir (nada falta y no hay
  * uno que valga). Las preguntas de la aplicación salen de lo mismo que comprueba el desglose.
  */
@@ -879,19 +856,6 @@ export interface BatchQuote {
 }
 
 /** De 2 en 2, en orden. */
-async function inPairs<T, R>(items: readonly T[], task: (item: T) => Promise<R>): Promise<R[]> {
-  const out: R[] = new Array(items.length);
-  let next = 0;
-  const worker = async () => {
-    while (next < items.length) {
-      const index = next++;
-      out[index] = await task(items[index]);
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(AUTO_PARALLEL, items.length) }, worker));
-  return out;
-}
-
 async function readyRows(user: AuthUser, batch: Batch): Promise<Row[]> {
   if (batch.status !== "preguntas") throw new HttpError(409, NOT_ASKING);
   const rows = await rowsOf(user, batch);
@@ -901,77 +865,26 @@ async function readyRows(user: AuthUser, batch: Batch): Promise<Row[]> {
   return rows;
 }
 
-/**
- * Lo previsto del clip replicado y su Topaz: si la tarjeta limita la réplica (`replicarHastaS`, p. ej. «los dos primeros
- * clips»), solo de ese tramo, que es lo que se envía recortado (`croppedReplicaMedia`), en proporción a su duración.
- */
-export async function replicaEstimate(user: AuthUser, row: Pick<Row, "video" | "analyses">, deps: GenDeps): Promise<number> {
-  const whole = await estimateClipCredits(user, row.video, deps);
-  const segmentMs = row.video.segmentDurationMs ?? 15_000;
-  const done = row.analyses.find((a) => a.status === "done");
-  const ms = replicaLimitMs((done?.result as { replicarHastaS?: number | null } | null)?.replicarHastaS, { ...row.video, segmentDurationMs: segmentMs }) ?? segmentMs;
-  return Math.ceil((whole * ms) / segmentMs) + upscaleEstimate(Math.round(ms / 1000));
+async function quoteRows(_user: AuthUser, rows: Row[], _deps: GenDeps): Promise<BatchQuote> {
+  void _user; void _deps;
+  // Contrato antiguo, sin estimar ni acceder a Higgsfield.
+  return { rows: rows.map((row) => ({ videoId: row.video.id, frame: 0, clip: 0, error: null })), frames: 0, clips: 0, total: 0, balance: null };
 }
 
-async function quoteRows(user: AuthUser, rows: Row[], deps: GenDeps): Promise<BatchQuote> {
-  let balance: number | null = null;
-  const quoted = await inPairs(rows, async (row) => {
-    try {
-      const frame = await quoteGeneration(user, row.video.id, "frame", deps);
-      balance = frame.balance;
-      // «Desde cero»: una imagen, un clip de Seedance y un Topaz por toma.
-      if (row.parts) {
-        // El gancho de un «Solo gancho» con cuerpo generado va con su modelo (Genjutsu…); sus tomas, con Seedance.
-        let clips = row.video.kind !== "desde_cero" ? await replicaEstimate(user, row, deps) : 0;
-        for (const part of row.video.kind !== "desde_cero" ? row.parts.slice(1) : row.parts) {
-          const seconds = shotClipSeconds(part.video.segmentDurationMs ?? 4_000);
-          clips += (await estimateClipCredits(user, { ...row.video, clipModel: SEEDANCE, segmentDurationMs: seconds * 1000 }, deps)) + upscaleEstimate(seconds);
-        }
-        return { videoId: row.video.id, frame: frame.credits, clip: clips, error: null };
-      }
-      // El clip y su subida a 1080p con Topaz (que Higgsfield no presupuesta: va la previsión), solo del tramo replicado.
-      const clip = await replicaEstimate(user, row, deps);
-      // El paso del efecto del producto es una ronda de imagen más (una sola candidata): entra en el presupuesto.
-      const effect = (await expectsEffectPass(row.video.id)) ? frame.credits : 0;
-      const frames = frame.credits;
-      return { videoId: row.video.id, frame: frames + effect, clip, error: null };
-    } catch (error) {
-      if (!(error instanceof HttpError) && !isInternalCheckError(error)) throw error;
-      return { videoId: row.video.id, frame: null, clip: null, error: (error as Error).message, errorCode: error instanceof HttpError ? error.code : PROMPT_ERROR };
-    }
-  });
-  const frames = quoted.reduce((sum, r) => sum + (r.frame ?? 0), 0);
-  const clips = quoted.reduce((sum, r) => sum + (r.clip ?? 0), 0);
-  return { rows: quoted, frames, clips, total: frames + clips, balance };
-}
-
-/**
- * El presupuesto del lote con todo respondido: cada imagen con su presupuesto de Higgsfield y
- * cada clip con su estimación (`estimateClipCredits`), de 2 en 2, y el saldo. No gasta nada.
- */
+/** @deprecated Compatibilidad sin precios ni consultas al proveedor. */
 export async function quoteBatch(user: AuthUser, batchId: number, deps: GenDeps = {}): Promise<BatchQuote> {
   const batch = await ownBatch(user, batchId);
   return quoteRows(user, await readyRows(user, batch), deps);
 }
 
-/**
- * «Generar lote · ~X créditos»: la única confirmación. Vuelve a presupuestar; si algo no se puede
- * presupuestar o el total pasa de lo que vio el dueño (`expectedCredits`), 409 y nada cambia. Si
- * no, guarda lo autorizado (`budget_credits` = `expectedCredits`) y lo previsto de cada vídeo, y
- * pasa a «Imágenes».
- */
-export async function confirmBatch(user: AuthUser, batchId: number, input: { expectedCredits: unknown }, deps: GenDeps = {}): Promise<Batch> {
+/** Compatibilidad: pasa a imágenes directamente, sin autorizar ningún presupuesto. */
+export async function confirmBatch(user: AuthUser, batchId: number, input: { expectedCredits?: unknown } = {}, deps: GenDeps = {}): Promise<Batch> {
+  void input; void deps;
   const batch = await ownBatch(user, batchId);
-  const expected = input.expectedCredits;
-  if (typeof expected !== "number" || !Number.isSafeInteger(expected) || expected < 0) throw new HttpError(400, "Confirma el precio antes de generar.");
-  const quote = await quoteRows(user, await readyRows(user, batch), deps);
-  const failed = quote.rows.find((r) => r.error !== null);
-  if (failed) throw new HttpError(409, failed.error!);
-  if (quote.total > expected) throw new HttpError(409, priceChanged(quote.total));
-  const estimates = Object.fromEntries(quote.rows.map((r) => [String(r.videoId), { frame: r.frame!, clip: r.clip! }]));
+  await readyRows(user, batch);
   const [updated] = await getDb()
     .update(schema.batches)
-    .set({ status: "imagenes", budgetCredits: expected, estimates, confirmedAt: new Date(), pause: null })
+    .set({ status: "imagenes", budgetCredits: null, estimates: null, confirmedAt: new Date(), pause: null })
     .where(and(eq(schema.batches.id, batch.id), eq(schema.batches.status, "preguntas")))
     .returning();
   if (!updated) throw new HttpError(409, NOT_ASKING);
@@ -979,33 +892,25 @@ export async function confirmBatch(user: AuthUser, batchId: number, input: { exp
   return updated;
 }
 
-/**
- * «Continuar» en un lote en pausa. Con `skip`, el vídeo que la causó queda fuera del envío. Si la
- * pausa pedía créditos de más (precio o presupuesto), hay que confirmar exactamente esos
- * (`extraCredits`): se suman a lo autorizado (y, si es por precio, ese vídeo pasa a tener previsto
- * el precio nuevo). Vuelve al estado de antes y lo que falló se puede volver a pedir.
- */
+/** «Continuar» tras resolver la pregunta, sin créditos adicionales que confirmar. */
 export async function resumeBatch(user: AuthUser, batchId: number, input: { extraCredits?: unknown; skip?: unknown }): Promise<Batch> {
   const batch = await ownBatch(user, batchId);
   const pause = batch.pause;
   if (batch.status !== "pausado" || !pause) throw new HttpError(409, NOT_PAUSED);
+  // La respuesta del dueño autoriza otro envío; no se vuelve a preguntar por el rechazo anterior.
+  if (pause.kind === "saldo") {
+    const videos = await getDb().select({ id: schema.videos.id }).from(schema.videos).where(eq(schema.videos.batchId, batch.id));
+    if (videos.length) await getDb().update(schema.generations).set({ error: null })
+      .where(and(inArray(schema.generations.videoId, videos.map((v) => v.id)), eq(schema.generations.status, "not_sent"), eq(schema.generations.error, NO_CREDITS)));
+  }
   // Una pausa por un prompt interno no saca el vídeo del lote: eso se corrige solo (regla fija, 23/11/2026).
   const skip = input.skip === true && pause.videoId !== null && !isPromptProblem(pause.reason);
-  let budget = batch.budgetCredits ?? 0;
-  const estimates = { ...(batch.estimates ?? {}) };
   if (skip) {
     await getDb().update(schema.videos).set({ autoSkipped: true, updatedAt: new Date() }).where(eq(schema.videos.id, pause.videoId!));
-  } else if (pause.extraCredits > 0) {
-    if (input.extraCredits !== pause.extraCredits) throw new HttpError(400, BAD_EXTRA);
-    budget += pause.extraCredits;
-    if (pause.kind === "precio" && pause.videoId !== null && pause.kindOf && pause.quoted !== null) {
-      const current = estimates[String(pause.videoId)] ?? { frame: 0, clip: 0 };
-      estimates[String(pause.videoId)] = { ...current, [pause.kindOf]: pause.quoted };
-    }
   }
   const [updated] = await getDb()
     .update(schema.batches)
-    .set({ status: pause.from, pause: null, budgetCredits: budget, estimates, resumedAt: new Date() })
+    .set({ status: pause.from, pause: null, budgetCredits: null, estimates: null, resumedAt: new Date() })
     .where(and(eq(schema.batches.id, batch.id), eq(schema.batches.status, "pausado")))
     .returning();
   if (!updated) throw new HttpError(409, NOT_PAUSED);
@@ -1015,7 +920,7 @@ export async function resumeBatch(user: AuthUser, batchId: number, input: { extr
 
 /**
  * «Volver a incluir»: un vídeo que quedó fuera con «Saltar» vuelve al envío automático del lote y
- * sigue donde estaba (con el presupuesto ya autorizado). Solo quien creó el lote.
+ * sigue donde estaba. Solo quien creó el lote.
  */
 export async function includeBatchVideo(user: AuthUser, batchId: number, videoId: number): Promise<void> {
   let batch = await ownBatch(user, batchId);
@@ -1038,11 +943,11 @@ export async function includeBatchVideo(user: AuthUser, batchId: number, videoId
 
 // ───────────────────────── Avanzar (trabajo y seguimiento) ─────────────────────────
 
-/** Lo que el lote ya lleva comprometido desde la confirmación: cada generación con su precio (menos las que no se enviaron). */
+/** Gasto real registrado de las generaciones del lote. */
 async function committedCredits(batch: Batch): Promise<number> {
   if (!batch.confirmedAt) return 0;
   const [row] = await getDb()
-    .select({ total: sql<number>`coalesce(sum(${schema.generations.quotedCredits}), 0)::bigint`.mapWith(Number) })
+    .select({ total: sql<number>`coalesce(sum(${schema.generations.creditsSpent}), 0)::bigint`.mapWith(Number) })
     .from(schema.generations)
     .innerJoin(schema.videos, eq(schema.videos.id, schema.generations.videoId))
     .where(
@@ -1176,7 +1081,13 @@ async function resumePromptPauses(): Promise<void> {
   const paused = await getDb().select().from(schema.batches).where(eq(schema.batches.status, "pausado"));
   for (const batch of paused) {
     const pause = batch.pause;
-    if (!pause || pause.kind !== "fallo") continue;
+    if (!pause) continue;
+    if (pause.kind === "precio" || pause.kind === "presupuesto" || (pause.kind === "saldo" && pause.reason !== NO_CREDITS)) {
+      await getDb().update(schema.batches).set({ status: pause.from, pause: null, budgetCredits: null, estimates: null })
+        .where(and(eq(schema.batches.id, batch.id), eq(schema.batches.status, "pausado")));
+      continue;
+    }
+    if (pause.kind !== "fallo") continue;
     // También un clip bloqueado por el filtro de Higgsfield: ahora se reescribe y se repite solo. Y un
     // «máximo de regeneraciones» al que solo se llegó contando bloqueos (que no son rondas gastadas).
     const internal =
@@ -1230,8 +1141,6 @@ export async function onRequestError(user: AuthUser, batch: Batch, row: Row, kin
   if (status === 409 && (message.startsWith("Ya hay una generación") || message.startsWith("Estamos comprobando"))) return "skip";
   // Aún se buscan las referencias de Pinterest de la imagen (o se vuelven a buscar): el siguiente avance lo repite.
   if (status === 409 && isPinterestWait(message)) return "skip";
-  // El precio subió entre el presupuesto y el apunte: el siguiente avance vuelve a presupuestar.
-  if (status === 409 && message.startsWith("El precio ha cambiado")) return "skip";
   if (status === 409 && message.startsWith("No tienes créditos suficientes")) {
     return pauseBatch(batch, { kind: "saldo", reason: message, videoId: row.video.id, kindOf: pauseKind(kind) });
   }
@@ -1248,12 +1157,7 @@ export async function onRequestError(user: AuthUser, batch: Batch, row: Row, kin
   return "skip";
 }
 
-/**
- * Pide una generación de una fila: su presupuesto fresco; si pasa de lo previsto para ella, si el
- * total comprometido (más lo que aún queda por pedir del lote) pasaría de lo autorizado o si no
- * hay saldo, pausa el lote sin enviar nada. Si no, `requestGeneration` con ese precio como
- * `expectedCredits` (el núcleo vuelve a presupuestar, compara, y apunta una sola vez).
- */
+/** Pide directamente una generación; conserva las reglas de permisos, referencias y rondas. */
 async function requestFor(user: AuthUser, batch: Batch, rows: Row[], row: Row, kind: GenerationKind, deps: GenDeps): Promise<boolean> {
   if (row.video.ownerRedo) return false;
   if (baseKindOf(kind) === "frame" && await videoMissingPackaging(user, row.video)) return false;
@@ -1268,66 +1172,8 @@ async function requestFor(user: AuthUser, batch: Batch, rows: Row[], row: Row, k
       });
     }
   }
-  let quote: Awaited<ReturnType<typeof quoteGeneration>>;
   try {
-    quote = await quoteGeneration(user, row.video.id, kind, deps);
-  } catch (error) {
-    await onRequestError(user, batch, row, kind, error);
-    return false;
-  }
-  if (baseKindOf(kind) === "upscale") {
-    // Topaz en todos los clips lo autoriza el dueño (24/11/2026) y Higgsfield no lo presupuesta: solo
-    // se comprueba el saldo. Su previsión ya va en la del clip de los lotes nuevos.
-    if (quote.balance < quote.credits) {
-      await pauseBatch(batch, {
-        kind: "saldo",
-        reason: `No tienes créditos suficientes en Higgsfield: hacen falta ${quote.credits} y tienes ${quote.balance}.`,
-        videoId: row.video.id,
-        kindOf: "clip",
-      });
-    }
-    try {
-      await requestGeneration(user, row.video.id, kind, { expectedCredits: quote.credits }, deps);
-      return true;
-    } catch (error) {
-      await onRequestError(user, batch, row, kind, error);
-      return false;
-    }
-  }
-  const estimates = batch.estimates ?? {};
-  const own = estimates[String(row.video.id)] ?? { frame: quote.credits, clip: 0 };
-  // Un precio más alto que lo previsto no para el lote (24/11/2026): cuenta igual contra lo
-  // autorizado, que solo para si de verdad se pasa (abajo).
-  // Lo que aún queda por pedir del lote (con lo previsto), sin contar lo que se pide ahora.
-  let reserve = baseKindOf(kind) === "frame" && ["need", "failed"].includes(clipStage(row, batch)) ? own.clip : 0;
-  for (const other of rows) {
-    if (other.video.id === row.video.id) continue;
-    const est = estimates[String(other.video.id)] ?? { frame: 0, clip: 0 };
-    if (["need", "failed"].includes(frameStage(other, batch))) reserve += est.frame;
-    if (["need", "failed"].includes(clipStage(other, batch))) reserve += est.clip;
-  }
-  const committed = await committedCredits(batch);
-  const budget = batch.budgetCredits ?? 0;
-  if (committed + quote.credits + reserve > budget) {
-    const extra = committed + quote.credits + reserve - budget;
-    await pauseBatch(batch, {
-      kind: "presupuesto",
-      reason: `El lote pasaría de lo autorizado (${budget} créditos): hacen falta ${extra} más.`,
-      extraCredits: extra,
-      videoId: row.video.id,
-      kindOf: pauseKind(kind),
-    });
-  }
-  if (quote.balance < quote.credits) {
-    await pauseBatch(batch, {
-      kind: "saldo",
-      reason: `No tienes créditos suficientes en Higgsfield: hacen falta ${quote.credits} y tienes ${quote.balance}.`,
-      videoId: row.video.id,
-      kindOf: pauseKind(kind),
-    });
-  }
-  try {
-    await requestGeneration(user, row.video.id, kind, { expectedCredits: quote.credits }, deps);
+    await requestGeneration(user, row.video.id, kind, {}, deps);
     return true;
   } catch (error) {
     await onRequestError(user, batch, row, kind, error);
@@ -1335,37 +1181,21 @@ async function requestFor(user: AuthUser, batch: Batch, rows: Row[], row: Row, k
   }
 }
 
-/**
- * Con todo respondido y desglosado: autoriza el presupuesto solo y pasa a «Imágenes» (como
- * `confirmBatch`, sin botón). Cada fila pendiente espera aparte; las cotizadas siguen con su
- * presupuesto. Los fallos de instrucciones se reparan o se excluyen por vídeo.
- */
-async function autoConfirmBatch(user: AuthUser, batch: Batch, rows: Row[], deps: GenDeps): Promise<void> {
-  const quote = await quoteRows(user, rows, deps);
-  for (const failed of quote.rows.filter((r) => r.error !== null)) {
-    if (failed.errorCode === PERSON_AVATAR_PENDING || isPinterestWait(failed.error!)) continue;
-    const row = rows.find((r) => r.video.id === failed.videoId)!;
-    if (await videoMissingPackaging(user, row.video)) continue;
-    const error = new HttpError(400, failed.error!, failed.errorCode);
-    if (STALE_ANALYSIS_MESSAGES.includes(failed.error!) || isInternalCheckError(error)) {
+/** Pasa automáticamente a imágenes sin cotizaciones ni estimaciones. */
+async function autoConfirmBatch(user: AuthUser, batch: Batch, rows: Row[], _deps: GenDeps): Promise<void> {
+  void _deps;
+  // La reparación del reparto antes vivía en la cotización. Sigue siendo obligatoria
+  // antes de pasar a imágenes, aunque ya no se consulte ningún precio.
+  const { ensureAutomaticCast } = await import("@/server/videos/frame-cast");
+  for (const row of rows) {
+    try {
+      await ensureAutomaticCast(user, row.video);
+    } catch (error) {
       await onRequestError(user, batch, row, "frame", error);
-    } else {
-      await skipVideo(row.video, failed.error!);
     }
   }
-  const ready = quote.rows.filter((r) => r.error === null);
-  if (!ready.length) return;
-  if (quote.balance !== null && quote.balance < quote.total) {
-    await pauseBatch(batch, {
-      kind: "saldo",
-      reason: `No tienes créditos suficientes en Higgsfield para el lote: hacen falta unos ${quote.total} y tienes ${quote.balance}.`,
-    });
-  }
-  const estimates = Object.fromEntries(ready.map((r) => [String(r.videoId), { frame: r.frame!, clip: r.clip! }]));
-  // Se autoriza también el margen de las regeneraciones permitidas: rechazar una imagen la regenera
-  // sin parar el lote (el gasto real lo siguen limitando las rondas y el saldo).
-  const budgetCredits = quote.total * (1 + MAX_REGENERATIONS);
-  const updated = await moveBatch(batch, "imagenes", { budgetCredits, estimates, confirmedAt: new Date(), pause: null });
+  if (!rows.length) return;
+  const updated = await moveBatch(batch, "imagenes", { budgetCredits: null, estimates: null, confirmedAt: new Date(), pause: null });
   if (updated) await kickBatch(updated);
 }
 
@@ -1480,7 +1310,7 @@ async function advanceQuestions(user: AuthUser, batch: Batch, rows: Row[], deps:
     const ask = asks.get(row.video.id);
     return ask?.state === "ready" || ask?.state === "waitingDependency" || (ask?.state === "questions" && ask.questions.every(pendsOnOwner));
   });
-  if (batch.autoConfirm && ready.length > 0 && onlyOwnerPending) {
+  if (ready.length > 0 && onlyOwnerPending) {
     return autoConfirmBatch(user, batch, ready, deps);
   }
   for (const row of rows) {
@@ -1527,6 +1357,10 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
   // Sin pausas por un vídeo (regla fija del dueño, 24/11/2026): lo que falla se repite solo dentro de
   // sus rondas; sin rondas, o bloqueado por el filtro también con el prompt reescrito, ese vídeo queda
   // fuera con su motivo y los demás siguen.
+  const noCredits = rows.flatMap((row) => partsOf(row).flatMap((part) => part.frames.concat(part.clips, part.upscales)))
+    .find((g) => g.status === "not_sent" && g.error?.startsWith("No tienes créditos suficientes"));
+  if (noCredits) await pauseBatch(batch, { kind: "saldo", reason: noCredits.error!, videoId: noCredits.videoId });
+
   const skipFor = async (row: Row, kind: BaseGenerationKind, s: Stage) => {
     if (row.video.ownerRedo) return false;
     const list = kind === "frame" ? row.frames : row.clips;
@@ -1597,27 +1431,6 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
     }
   }
 
-  // Cada fila pendiente se incorpora con su presupuesto cuando se resuelve su espera.
-  if (batch.autoConfirm) {
-    const added = rows.filter((row) => !waitingAnalysis.has(row.video.id) && !batch.estimates?.[String(row.video.id)] && row.frames.length === 0);
-    if (added.length) {
-      const quote = await quoteRows(user, added, deps);
-      for (const failed of quote.rows.filter((r) => r.error !== null)) {
-        waitingAnalysis.add(failed.videoId);
-        if (failed.errorCode === PERSON_AVATAR_PENDING || isPinterestWait(failed.error!)) continue;
-        const row = added.find((r) => r.video.id === failed.videoId)!;
-        if (await videoMissingPackaging(user, row.video)) continue;
-        await onRequestError(user, batch, row, "frame", new HttpError(400, failed.error!, failed.errorCode));
-      }
-      const ready = quote.rows.filter((r) => r.error === null);
-      if (ready.length) {
-        const estimates = { ...batch.estimates, ...Object.fromEntries(ready.map((r) => [String(r.videoId), { frame: r.frame!, clip: r.clip! }])) };
-        const updated = await moveBatch(batch, batch.status as BatchStatus, { estimates, budgetCredits: (batch.budgetCredits ?? 0) + quote.total * (1 + MAX_REGENERATIONS) });
-        if (updated) batch = updated;
-      }
-    }
-  }
-
   await startFinishedEdits(user, rows, batch);
 
   const all = (row: Row) => partsOf(row).flatMap((part) => part.frames.concat(part.clips, part.upscales));
@@ -1645,7 +1458,7 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
         if (kind === "clip" && (await sanitizeAfterBlock(user, part))) continue;
         if (await requestFor(user, batch, rows, part, tramoKind(kind, part.tramo ?? 0), deps)) {
           slots -= 1;
-          // Lo recién apuntado cuenta para el presupuesto y para los huecos de la siguiente fila.
+          // Lo recién apuntado ocupa los huecos de la siguiente fila.
           rows = await rowsOf(user, batch);
           break;
         }
@@ -1755,7 +1568,7 @@ async function diagnoseBatch(batch: Batch): Promise<string> {
   const parts = [`lote ${batch.id} «${batch.name}» ${batch.status}`, `autoConfirm=${batch.autoConfirm}`, `${rows.length} vídeos`];
   if (batch.pause) parts.push(`pausa ${batch.pause.kind}: ${batch.pause.reason}`);
   if (batch.advancingAt) parts.push(`avanzando desde ${batch.advancingAt.toISOString()}`);
-  if (batch.budgetCredits !== null) parts.push(`presupuesto ${batch.budgetCredits}, comprometido ${await committedCredits(batch)}`);
+
   const asks = batch.status === "preguntas" ? await askRows(creator, rows) : new Map<number, RowAsk>();
   for (const row of rows) {
     const v = row.video;
@@ -1807,19 +1620,7 @@ export async function reincludeClaudeSkips(): Promise<number> {
     row.referenceStatus === "ready" && row.autoStop !== null && /Falta el vídeo de referencia|La subida no terminó|La subida se ha interrumpido|No se pudo preparar el vídeo de referencia/.test(row.autoStop);
   const back = rows.filter((row) => isClaudeSideFailure(row.autoStop) || arrived(row));
   for (const row of back) {
-    const [batch] = await db.select().from(schema.batches).where(eq(schema.batches.id, row.batchId!));
-    const estimates = batch.estimates ?? {};
-    const known = Object.values(estimates);
-    const average = known.length > 0 ? Math.ceil(known.reduce((sum, e) => sum + e.frame + e.clip, 0) / known.length) : 0;
-    await db.transaction(async (tx) => {
-      await tx.update(schema.videos).set({ autoSkipped: false, autoStop: null, updatedAt: new Date() }).where(eq(schema.videos.id, row.id));
-      if (batch.budgetCredits !== null && !estimates[String(row.id)]) {
-        await tx
-          .update(schema.batches)
-          .set({ budgetCredits: batch.budgetCredits + average * (1 + MAX_REGENERATIONS) })
-          .where(eq(schema.batches.id, batch.id));
-      }
-    });
+    await db.update(schema.videos).set({ autoSkipped: false, autoStop: null, updatedAt: new Date() }).where(eq(schema.videos.id, row.id));
     console.warn(`[lotes] Vídeo ${row.id} vuelve al lote ${row.batchId}: salió por un fallo de la API de Claude (${row.autoStop}).`);
   }
   return back.length;
@@ -1874,9 +1675,9 @@ export interface AutoView {
   steps: { preguntas: number; imagenes: number; revision: number; clips: number; montaje: number };
   /** Preguntas abiertas (solo en «Preguntas»). */
   questions: number;
-  /** Todo respondido y desglosado: falta confirmar el presupuesto (solo en lotes de antes del flujo automático). */
+  /** Compatibilidad: siempre false; el lote sigue automáticamente. */
   readyToConfirm: boolean;
-  /** El presupuesto se autoriza solo al quedar todo respondido. */
+  /** El lote sigue solo al quedar respondidas sus preguntas. */
   autoConfirm: boolean;
 }
 
@@ -1892,7 +1693,7 @@ export async function autoView(user: AuthUser, batch: Batch): Promise<AutoView> 
   return {
     status: batch.status as BatchStatus,
     pause: batch.pause ?? null,
-    budgetCredits: batch.budgetCredits,
+    budgetCredits: null,
     committedCredits: await committedCredits(batch),
     total: rows.length,
     skipped: all.length - rows.length,
@@ -1904,7 +1705,7 @@ export async function autoView(user: AuthUser, batch: Batch): Promise<AutoView> 
       montaje: countIf((row) => row.video.editStatus === "hecho"),
     },
     questions: asked.reduce((n, a) => n + (a.state === "questions" ? a.questions.filter(isOwnerQuestion).length : 0), 0),
-    readyToConfirm: !batch.autoConfirm && batch.status === "preguntas" && rows.length > 0 && asked.every((a) => a.state === "ready"),
-    autoConfirm: batch.autoConfirm,
+    readyToConfirm: false,
+    autoConfirm: true,
   };
 }

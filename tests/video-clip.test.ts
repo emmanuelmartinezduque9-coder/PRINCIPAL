@@ -37,6 +37,7 @@ import {
   approveResult,
   finalizeGeneration,
   quoteGeneration,
+  NO_CREDITS,
   registerRequestBuilder,
   rejectRound,
   requestGeneration,
@@ -118,6 +119,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+  registerRequestBuilder("clip", buildClipRequest);
   await truncateAll();
   resetLoginAttempts();
   delete process.env.PRINCIPAL_AUTH;
@@ -417,7 +419,7 @@ describe("petición del clip", () => {
     expect((await asHook(2)).duration).toBe(4);
     expect((await asHook(3)).duration).toBe(4);
     // Y el presupuesto es el de esos segundos (el simulado cobra 3 créditos por segundo a 480p).
-    expect(await quoteGeneration(ana, v.id, "clip", deps)).toMatchObject({ credits: 12 });
+    expect(await quoteGeneration(ana, v.id, "clip", deps)).toMatchObject({ credits: 0 });
     // Con la referencia preparada para otro gancho no se pide nada.
     await getPool().query("update videos set hook_seconds = 5 where id = $1", [v.id]);
     await expect(buildClipRequest(ana, await fresh(), deps)).rejects.toMatchObject({ status: 409, message: "El gancho ha cambiado: vuelve a subir el vídeo de referencia." });
@@ -482,7 +484,7 @@ describe("petición del clip", () => {
     await updateVideoChoices(ana, v.id, { clipResolution: "720p" });
     const { request } = await buildClipRequest(ana, await fresh(), deps);
     expect(request).toMatchObject({ resolution: "720p", duration: 6 });
-    expect(await quoteGeneration(ana, v.id, "clip", deps)).toMatchObject({ credits: 6 * 5 });
+    expect(await quoteGeneration(ana, v.id, "clip", deps)).toMatchObject({ credits: 0 });
 
     await expect(updateVideoChoices(ana, v.id, { clipResolution: "8k" })).rejects.toMatchObject({ status: 400, message: "Resolución no disponible." });
     await expect(updateVideoChoices(luis, v.id, { clipResolution: "1080p" })).rejects.toMatchObject({ status: 404 });
@@ -496,20 +498,19 @@ describe("petición del clip", () => {
     expect((await ok.json()).video.clipResolution).toBe("1080p");
   });
 
-  it("créditos justos para la imagen pero no para el clip: lo dice y la imagen aprobada sigue ahí", async () => {
+  it("saldo insuficiente rechazado al enviar el clip: lo dice y conserva la imagen aprobada", async () => {
     fake.state.credits = 14;
     await readyForClip(); // la imagen gasta 4: quedan 10
     const approved = (await fresh()).approvedFrameResultId;
     expect(approved).not.toBeNull();
-    expect(await quoteGeneration(ana, v.id, "clip", deps)).toMatchObject({ credits: 18, balance: 10, enough: false });
-    await expect(requestGeneration(ana, v.id, "clip", { expectedCredits: 18 }, deps)).rejects.toMatchObject({
-      status: 409,
-      message: "No tienes créditos suficientes en Higgsfield: hacen falta 18 y tienes 10.",
-    });
+    const { generationId } = await requestGeneration(ana, v.id, "clip", {}, deps);
+    await submitGeneration(generationId, deps);
+    expect((await getPool().query("select status, error from generations where id = $1", [generationId])).rows[0]).toMatchObject({ status: "not_sent", error: NO_CREDITS });
     expect((await fresh()).approvedFrameResultId).toBe(approved);
     const { rows } = await getPool().query("select count(*)::int as n from generations where kind = 'clip'");
-    expect(rows[0].n).toBe(0);
-    expect(fake.calls.some((c) => c.method === "submitVideo")).toBe(false);
+    expect(rows[0].n).toBe(1);
+    expect(fake.calls.filter((c) => c.method === "submitVideo")).toHaveLength(1);
+    expect(fake.calls.some((c) => c.method === "balance" || c.method === "quoteVideo")).toBe(false);
   });
 });
 
@@ -559,23 +560,16 @@ describe("Higgsfield falla al subir las fotos del clip", () => {
   });
 });
 
-describe("cambios en otra pestaña mientras se presupuesta", () => {
-  /** El simulado, pero antes de presupuestar el clip ejecuta `meanwhile` (lo que haría otra pestaña). */
-  function quotingWith(meanwhile: () => Promise<void>): GenDeps {
-    let done = false;
-    return {
-      ...deps,
-      higgsfield: {
-        ...fake.port,
-        async quoteVideo(userId, request) {
-          if (!done) {
-            done = true;
-            await meanwhile();
-          }
-          return fake.port.quoteVideo(userId, request);
-        },
-      },
-    };
+describe("cambios en otra pestaña mientras se construye la petición", () => {
+  /** El constructor, pero antes de registrar el clip ejecuta `meanwhile` (lo que haría otra pestaña). */
+  function quotingWith(meanwhile: () => Promise<unknown>): GenDeps {
+    registerRequestBuilder("clip", async (...args) => {
+      const built = await buildClipRequest(...args);
+      await meanwhile();
+      registerRequestBuilder("clip", buildClipRequest);
+      return built;
+    });
+    return deps;
   }
   const clipRows = async () => (await getPool().query("select count(*)::int as n from generations where kind = 'clip'")).rows[0].n;
 
@@ -640,6 +634,7 @@ const reply = () => ({ text: JSON.stringify(REPLY), usage: { inputTokens: 40_000
 
 describe("coste por vídeo", () => {
   beforeEach(async () => {
+  registerRequestBuilder("clip", buildClipRequest);
     await seedRules();
   });
 
@@ -898,10 +893,10 @@ describe("rutas del clip", () => {
     process.env.PRINCIPAL_HIGGSFIELD_FAKE = "1";
     const quote = await presupuestoRoute(new Request("http://localhost/x", { method: "POST" }), params(v.id));
     expect(quote.status).toBe(200);
-    expect(await quote.json()).toMatchObject({ credits: 18, enough: true, round: 1 });
+    expect(await quote.json()).toMatchObject({ credits: 0, enough: true, round: 1 });
 
-    expect((await generarRoute(post({}), params(v.id))).status).toBe(400);
-    const generated = await generarRoute(post({ expectedCredits: 18 }), params(v.id));
+    // La orden del dueño elimina la confirmación de precio: basta un cuerpo vacío.
+    const generated = await generarRoute(post({}), params(v.id));
     expect(generated.status).toBe(202);
     const { generationId } = await generated.json();
     const { rows } = await getPool().query("select kind, status, request from generations where id = $1", [generationId]);

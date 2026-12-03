@@ -1,10 +1,11 @@
+import { batchPaused } from "@/server/videos/batch-pause";
 import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { getActiveUser, type AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
 import { getProductFor } from "@/server/products";
 import { getVideoFor, requireVideoOwner } from "@/server/videos/videos";
-import { rejectRound, requestGeneration, SYSTEM_REJECT_PREFIX, type GenDeps } from "@/server/videos/generations";
+import { NO_CREDITS, rejectRound, requestGeneration, SYSTEM_REJECT_PREFIX, type GenDeps } from "@/server/videos/generations";
 import { ALREADY_RUNNING, queueEdit } from "@/server/videos/edits";
 import { MAX_UPSCALE_ATTEMPTS } from "@/server/videos/lote";
 import { getBatchFor } from "@/server/videos/batches";
@@ -58,7 +59,7 @@ export async function redoFromCard(user: AuthUser, batchId: number | null, video
 /** Peticiones persistidas: Pinterest → imagen → revisión normal; clip → Topaz → montaje. */
 export async function advanceOwnerRedo(videoId: number, deps: GenDeps = {}) {
   const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
-  if (!video?.ownerRedo) return;
+  if (!video?.ownerRedo || video.autoStop === NO_CREDITS || await batchPaused(video.id, true)) return;
   const user = await getActiveUser(video.createdBy);
   if (!user || user.role !== "dueno") return;
   const pending = video.ownerRedo;
@@ -66,7 +67,7 @@ export async function advanceOwnerRedo(videoId: number, deps: GenDeps = {}) {
   const generation = rows.find((g) => g.id > pending.afterId && g.kind === pending.kind);
   try {
     if (!generation) {
-      await requestGeneration(user, videoId, pending.kind, { expectedCredits: Number.MAX_SAFE_INTEGER, ownerOverride: true }, deps);
+      await requestGeneration(user, videoId, pending.kind, { ownerOverride: true }, deps);
       return;
     }
     if (["failed", "not_sent"].includes(generation.status)) {
@@ -87,7 +88,7 @@ export async function advanceOwnerRedo(videoId: number, deps: GenDeps = {}) {
       if (upscale?.recheckUntil && upscale.recheckUntil > new Date()) return;
       const old = rows.filter((g) => g.kind === "upscale").at(-1);
       if (old && !old.rejectReason) await rejectRound(user, videoId, "upscale", `${SYSTEM_REJECT_PREFIX}clip rehecho por el dueño`);
-      await requestGeneration(user, videoId, "upscale", { expectedCredits: Number.MAX_SAFE_INTEGER, ownerOverride: true }, deps);
+      await requestGeneration(user, videoId, "upscale", { ownerOverride: true }, deps);
       return;
     }
     if (upscale.status !== "done" && failed < MAX_UPSCALE_ATTEMPTS) return;

@@ -3,6 +3,7 @@ import {
   createHiggsfieldPort,
   DIAGNOSTIC_TOOLS,
   readBalance,
+  readCreditsSpent,
   readHistory,
   readJobs,
   readQuote,
@@ -651,5 +652,19 @@ describe("generaciones en el adaptador", () => {
     // Sin prompt en la entrada: `null` (no sirve para descartar nada).
     expect(readHistory({ items: [{ id: "y", params: {} }] }, "image")!.items[0]).toMatchObject({ prompt: null, model: "", createdAt: null });
     expect(readHistory({ nada: 1 }, "video")).toBeNull();
+  });
+});
+
+
+describe("gasto real después de generar", () => {
+  it("lee cargos reales y no inventa un importe si falta", () => {
+    expect(readCreditsSpent({ credits_spent: 7 })).toBe(7);
+    expect(readCreditsSpent({ cost: { credits_exact: "3.2" } })).toBe(4);
+    expect(readCreditsSpent({ job_id: "j" })).toBeUndefined();
+    expect(readCreditsSpent({ credits_spent: -1 })).toBeUndefined();
+  });
+  it("conserva el cargo al consultar trabajos e historial", () => {
+    expect(readJobs({ jobs: [{ job_id: "j", status: "completed", result_url: "https://cdn.test/clip.mp4", credits_spent: 9 }] }, ["j"])?.[0].creditsSpent).toBe(9);
+    expect(readHistory({ items: [{ id: "j", type: "image", credits_spent: 2 }], next_cursor: null }, "image")?.items[0].creditsSpent).toBe(2);
   });
 });
