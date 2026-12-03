@@ -141,3 +141,16 @@ it("dos respuestas expresas no pueden reservar el mismo avatar ni en modo relaja
   const queries = mock.execute.mock.calls.map(([query]) => new PgDialect().sqlToQuery(query).sql);
   expect(queries.some((q) => q.startsWith("update video_analyses"))).toBe(false);
 });
+
+it("la respuesta del dueño manda aunque la persona vaya después en el reparto (lote 39, vídeo 215)", async () => {
+  const { MissingPersonAvatarError } = await import("@/server/videos/avatar-assignment");
+  const mayor = { ...people[0], id: "nina_mayor", approxAge: 9 };
+  const pequena = { ...people[0], id: "nina_pequena", approxAge: 3 };
+  mock.library.mockResolvedValue([portrait(1), { ...portrait(62), group: "nina", ageYears: 6 }]);
+  mock.execute.mockResolvedValue({ rows: [{ answers: [{ key: "persona:nina_pequena", answer: "bib:62" }], ids: [], used_at: new Date() }] });
+  mock.find.mockRejectedValue(new Error("Sin otra niña real"));
+  const error = await assignPeople(context, [mayor, pequena], null, ["DE"]).catch((e) => e);
+  // Se pregunta por la niña mayor, nunca otra vez por la pequeña, que ya tiene su respuesta.
+  expect(error).toBeInstanceOf(MissingPersonAvatarError);
+  expect((error as InstanceType<typeof MissingPersonAvatarError>).person.id).toBe("nina_mayor");
+});
