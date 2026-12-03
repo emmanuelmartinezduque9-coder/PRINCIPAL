@@ -952,6 +952,8 @@ def render(segs, cues, zooms, z, au, plan, work, out, dur, t_prod):
         info['mode'] = 'cancion'
     run([FFMPEG, '-v', 'error', '-y', *inputs, '-filter_complex', ';'.join(graph), '-map', '[vout]', *aargs,
          *vargs, '-t', f'{dur:.6f}', '-movflags', '+faststart', out])
+    info['dialogue_required'] = au.get('dialogue_required') or []
+    info['preserve_spoken_clips'] = bool(au.get('preserve_spoken_clips'))
     return info
 
 
@@ -1069,6 +1071,9 @@ def main():
         for ci, vs in chk['_vetos'].items():          # arreglo automático: vetar la zona y volver a montar
             vetos.setdefault(ci, []).extend(vs)
         intentos += 1
+
+    if not chk or not chk['ok']:
+        sys.exit('La autocomprobación del montaje falló: ' + '; '.join((chk or {}).get('avisos') or ['sin informe']))
 
     # ---- comprobaciones y registro
     pr = probe(out)

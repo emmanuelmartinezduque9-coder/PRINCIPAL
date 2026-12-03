@@ -5,7 +5,9 @@ import type { AuthUser } from "@/server/auth";
 import { SEEDANCE } from "@/lib/clip-models";
 import { buildClipRequest, NO_SOURCE_TEXT } from "@/server/videos/clip";
 
-const fixture = vi.hoisted(() => ({ refs: {} as ManifestRefs, upload: vi.fn(async (_user: unknown, file: { filename: string }) => file.filename) }));
+const fixture = vi.hoisted(() => ({ knowledge: undefined as unknown, result: {} as Record<string, unknown>, refs: {} as ManifestRefs, upload: vi.fn(async (_user: unknown, file: { filename: string }) => file.filename) }));
+vi.mock("@/server/videos/functional-dependency", () => ({ ensureVideoFunctionalKnowledge: async () => ({ ready: true, missing: [], revision: "fixture", knowledge: fixture.knowledge }) }));
+vi.mock("@/lib/object-store", () => ({ getObjectStore: () => ({ download: async (_key: string, target: string) => { await (await import("node:fs/promises")).writeFile(target, Buffer.from("verified-frame")); } }) }));
 vi.mock("@/db/client", async (original) => {
   const actual = await original<typeof import("@/db/client")>();
   return { ...actual, getDb: () => ({ select: () => {
@@ -15,7 +17,7 @@ vi.mock("@/db/client", async (original) => {
     return q;
   } }) };
 });
-vi.mock("@/server/videos/videos", async (original) => ({ ...await original<typeof import("@/server/videos/videos")>(), referenceOutdated: () => false, latestDoneAnalysis: async () => ({ staleReason: null, result: {} }), manifestRefsFor: async () => fixture.refs }));
+vi.mock("@/server/videos/videos", async (original) => ({ ...await original<typeof import("@/server/videos/videos")>(), referenceOutdated: () => false, latestDoneAnalysis: async () => ({ staleReason: null, result: fixture.result }), manifestRefsFor: async () => fixture.refs }));
 vi.mock("@/server/videos/tramos", async (original) => ({ ...await original<typeof import("@/server/videos/tramos")>(), tramosOf: async () => null }));
 vi.mock("@/server/videos/referencias", () => ({ listReferences: async () => [] }));
 vi.mock("@/server/videos/pinterest", async (original) => ({ ...await original<typeof import("@/server/videos/pinterest")>(), ownerCorrections: async () => [], christmasTvSeen: async () => false }));
@@ -49,4 +51,37 @@ it("construye la petición Seedance del 171 sin PROMPT_ERROR, con los adjuntos y
     { role: "video_references", value: "reference-video" }, { role: "start_image", value: "approved-frame" },
     { role: "image_references", value: "avatar-55.jpg" }, { role: "image_references", value: "avatar-58.jpg" }, { role: "image_references", value: "foto-50.jpg" },
   ]);
+});
+
+
+it("7–8: el diálogo alemán llega al payload Seedance y se bloquea Motion Transfer antes de subir medios", async () => {
+  fixture.refs = { photos: [], variant: null, avatar: null };
+  fixture.result = { cardPlan: { version: 1, bodySource: "reference", orders: [], segments: [{ id: "talk", function: "encuentro", startS: 0, endS: 5, part: "whole", requirementIds: [], requirements: [], references: [], evidence: [], dependencies: [], visibleResult: "policías preguntan", verification: "voz alemana", prompt: "Police ask a cyclist", effectiveModel: SEEDANCE, audio: { dialogue: [{speaker:"policías",silent:false,language:"de",text:"Was haben Sie an Ihrem Fahrrad?"}], ambience:"street", music:"edit" } }] } };
+  const video = { id: 200, createdBy: 1, productId: 1, kind: "replicar", referenceStatus: "ready", referenceMediaId: "reference-video", segmentDurationMs: 5000, clipModel: SEEDANCE, frameUse: "start_image", clipResolution: "480p", approvedFrameResultId: 123, avatarMode: "nadie", environmentPhotoId: null, variantId: null, videoPrompt: "@Video1 gives the camera movement and action. @Image1 is the approved opening." } as unknown as Video;
+  const payload = await buildClipRequest({ id: 1 } as AuthUser, video, {});
+  expect("generateAudio" in payload.request && payload.request.generateAudio).toBe(true);
+  expect(payload.request.prompt).toContain("Was haben Sie an Ihrem Fahrrad?");
+  const plan = fixture.result.cardPlan as {segments: Array<{effectiveModel:string}>};
+  plan.segments[0].effectiveModel = "hf_mult_motion_control";
+  fixture.upload.mockClear();
+  await expect(buildClipRequest({ id: 1 } as AuthUser, {...video,clipModel:"hf_mult_motion_control"}, {})).rejects.toThrow("no genera voz");
+  expect(fixture.upload).not.toHaveBeenCalled();
+});
+
+
+it("14,19: la evidencia funcional llega al proveedor y sus índices siguen el manifiesto final al añadir fotos", async () => {
+  const shot = {source:"https://example.com/installation",sourceHash:"a".repeat(64),start:0,end:2,variant:null,components:["pieza"],installationPoint:"válvula",orientation:"hacia la válvula",hands:"enrosca",initialState:"separada",finalState:"instalada",control:"mando",result:"instalada",uncertainties:[],claims:[{affirmation:"instala",capability:"installation",source:"https://example.com/installation",status:"observada"}]};
+  fixture.knowledge = {version:2,userId:1,productId:1,variantId:null,functional:[shot],videos:[{url:shot.source,analysis:{functionalShots:[shot]},frames:[["competencia/owner-1/1/source/frame.jpg"]]}]};
+  fixture.result = {};
+  fixture.refs = {photos:[],variant:null,avatar:null};
+  const video = { id: 201, createdBy: 1, productId: 1, kind: "replicar", referenceStatus: "ready", referenceMediaId: "reference-video", segmentDurationMs: 5000, clipModel: SEEDANCE, frameUse: "start_image", clipResolution: "480p", approvedFrameResultId: 123, avatarMode: "nadie", environmentPhotoId: null, variantId: null, videoPrompt: "@Video1 gives the camera movement and action. @Image1 is the approved opening." } as unknown as Video;
+  const first = await buildClipRequest({id:1} as AuthUser,video,{});
+  expect(first.request.prompt).toContain("@Image2: verified physical evidence");
+  expect(first.request.medias.at(-1)).toEqual({role:"image_references",value:`functional-${shot.sourceHash}.jpg`});
+  fixture.refs.photos = [{id:57,role:"articulo",mime:"image/jpeg",size:1}];
+  video.videoPrompt += " @Image2 is the exact product.";
+  const changed = await buildClipRequest({id:1} as AuthUser,video,{});
+  expect(changed.request.prompt).toContain("@Image3: verified physical evidence");
+  expect(changed.request.medias.slice(-2)).toEqual([{role:"image_references",value:"foto-57.jpg"},{role:"image_references",value:`functional-${shot.sourceHash}.jpg`}]);
+  fixture.knowledge = undefined;
 });

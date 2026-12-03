@@ -2,8 +2,9 @@ import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import type { AuthUser } from "@/server/auth";
 import { getProductFor, type ProductTx } from "@/server/products";
-import { firstProductVariant, listVariants } from "@/server/variants";
-import { latestDoneAnalysis, manifestRefsFor, type Video } from "@/server/videos/videos";
+import { assignVariantPackaging, firstProductVariant, listVariants } from "@/server/variants";
+import { listProductPhotos } from "@/server/photos";
+import type { Video } from "@/server/videos/videos";
 
 /** Cambiar las referencias invalida los prompts numerados anteriores, también al subir una foto. */
 export async function packagingPhotosChanged(productId: number, variantId: number | null, photoId: number, db: ProductTx | ReturnType<typeof getDb> = getDb()) {
@@ -36,6 +37,7 @@ export function sceneShowsPackaging(result: unknown): boolean {
 }
 
 export async function videoMissingPackaging(user: AuthUser, video: Video, result?: unknown) {
+  const { latestDoneAnalysis, manifestRefsFor } = await import("@/server/videos/videos");
   if ((await getProductFor(user, video.productId)).kind === "cancion") return null;
   const analysis = result === undefined ? (await latestDoneAnalysis(video))?.result : result;
   if (!sceneShowsPackaging(analysis)) return null;
@@ -43,5 +45,12 @@ export async function videoMissingPackaging(user: AuthUser, video: Video, result
   if (!refs.variant || refs.variant.packagingPhotoId !== null) return null;
   const variants = await listVariants(user, video.productId);
   const variant = variants.find((v) => v.id === refs.variantId);
+  // Orden del dueño (03/12/2026): «solamente tienes que usar las cajas de ensamble que ya existen». Si el
+  // producto ya tiene una caja real, la variante sin caja propia usa esa caja: ni pregunta ni caja generada.
+  const existing = (await listProductPhotos(user, video.productId)).find((photo) => photo.role === "embalaje");
+  if (existing && variant) {
+    await getDb().transaction((tx) => assignVariantPackaging(video.productId, variant.id, existing.id, tx));
+    return null;
+  }
   return { variantId: variant?.id ?? null, name: variant?.name ?? "del producto", text: `Falta la caja de la variante ${variant?.name ?? "del producto"}: ¿la genero o subes una foto?` };
 }

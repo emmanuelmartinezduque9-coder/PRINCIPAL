@@ -542,6 +542,13 @@
       "breakpoints": true
     },
     {
+      "idx": 77,
+      "version": "7",
+      "when": 1796309217901,
+      "tag": "0077_clip_model_explicit",
+        "breakpoints": true
+      },
+      {
       "idx": 79,
       "version": "7",
       "when": 1796310000000,

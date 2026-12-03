@@ -1,4 +1,5 @@
 import { productPhysicsPrompt, physicalFactsFor, checkProductPhysicsPrompt, type PhysicalAnalysis } from "@/server/videos/product-physics";
+import { modelForPart, segmentAudioProblem, segmentPrompt } from "@/server/videos/segment-plan";
 import { adaptationCheckOptions } from "@/server/videos/adaptation-validation";
 import { cardPlanOf, phaseOrders } from "@/server/videos/card-plan";
 import fs from "node:fs/promises";
@@ -23,7 +24,7 @@ import { HttpError } from "@/server/http";
 import { readAvatarImage } from "@/server/avatars";
 import { readProductPhoto } from "@/server/photos";
 import { christmasTvSeen, correctionsPrompt, OWNER_CORRECTION_PREFIX, ownerCorrections, readPinterestImage, readyPinterestRefs, requirePinterestRefs, ownerEnvironmentParagraph } from "@/server/videos/pinterest";
-import { resolveClipModel, SEEDANCE, sourceProblem, wanDurationSeconds, type ClipModel, replicaLimitMs } from "@/lib/clip-models";
+import { resolveVideoClipModel, SEEDANCE, sourceProblem, wanDurationSeconds, type ClipModel, replicaLimitMs } from "@/lib/clip-models";
 import { getProductFor } from "@/server/products";
 import { listReferences } from "@/server/videos/referencias";
 import { fileSlug } from "@/server/videos/filename";
@@ -199,7 +200,13 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   if (!analysis) throw new HttpError(409, NO_ANALYSIS);
   if (analysis.staleReason === "reference") throw new HttpError(409, REFERENCE_CHANGED);
   if (analysis.staleReason === "brief") throw new HttpError(409, BRIEF_CHANGED);
-  if (video.adaptedFrom && (analysis.result as import("@/server/videos/analysis").Analysis | null)?.mecanica?.movimientoCompatible === false && ["hf_mult_motion_control", "auto"].includes(video.clipModel)) throw new HttpError(409, "Los movimientos del origen no sirven al producto de destino. Elige el modelo para reconstruir la demostración.");
+  if (video.adaptedFrom && (analysis.result as import("@/server/videos/analysis").Analysis | null)?.mecanica?.movimientoCompatible === false && ["hf_mult_motion_control", "auto"].includes(video.clipModel ?? "")) throw new HttpError(409, "Los movimientos del origen no sirven al producto de destino. Elige el modelo para reconstruir la demostración.");
+  const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(video);
+  if (!functional.ready) throw new HttpError(409, `Esperando evidencia funcional: ${functional.missing.join(", ")}`, "FUNCTIONAL_EVIDENCE_PENDING");
+  const segments = cardPlanOf(analysis.result)?.segments ?? [];
+  if (video.kind === "adaptacion_concepto" && !segments.length) throw new HttpError(409, "Repite el desglose: falta el contrato de segmentos y audio de esta adaptación.", PROMPT_ERROR);
+  const audioProblem = segmentAudioProblem(segments);
+  if (audioProblem) throw new HttpError(409, audioProblem, "SEGMENT_AUDIO_CONFLICT");
   const snapshot = videoSnapshot(video, CLIP_SNAPSHOT);
   const asked = (analysis.result as { replicarHastaS?: number | null } | null)?.replicarHastaS;
   if (asked != null && (!Number.isFinite(asked) || asked <= 0 || asked * 1000 > video.segmentDurationMs!)) throw new HttpError(409, "Repite el desglose: límite de réplica inválido.");
@@ -212,7 +219,7 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   const approvedJobId = await approvedFrameJobId(video);
   if (!approvedJobId) throw new HttpError(409, NO_FRAME);
 
-  const model = resolveClipModel(video.clipModel, video.segmentDurationMs);
+  const model = modelForPart(segments, "opening", resolveVideoClipModel(video));
   const problem = model === SEEDANCE ? null : sourceProblem(model, video.segmentDurationMs!);
   if (problem) throw new HttpError(409, problem);
   const refs = await manifestRefsFor(user, video);
@@ -281,6 +288,17 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
       paragraphs.push(`${genjutsuImageTag(index)} shows the exact selected product working: whenever the product works in the source, its effect is exactly the one in ${genjutsuImageTag(index)} (same shape, colours and light), replacing the original effect completely; never physical objects, floating graphics or pasted flat artwork. Do not copy the animal, person or background of ${genjutsuImageTag(index)}.`);
     }
   }
+  // Se anexan al manifiesto final: los índices anteriores no se desplazan.
+  if (functional.knowledge) {
+    const evidence = (await import("@/server/videos/estilo-competencia")).functionalEvidenceFrames(functional.knowledge);
+    for (const frame of evidence) {
+      const index = manifest.filter(item => item.tag.startsWith("@Image") || item.tag.startsWith("image")).length + 1;
+      if (index > MAX_IMAGE_REFS[model]) break;
+      const tag = model === SEEDANCE ? `@Image${index}` : genjutsuImageTag(index);
+      manifest.push({ index, tag, source: { kind: "functional_frame", objectKey: frame.key, sourceHash: frame.sourceHash }, role: "funcionamiento" });
+      paragraphs.push(`${tag}: verified physical evidence, ${frame.start}–${frame.end}s. Use ONLY product geometry, installation contact/orientation and control/result; never copy the competitor identity, background or text. Preserve the selected product variant in every shot.`);
+    }
+  }
   const [lastClip] = await getDb().select({ reason: schema.generations.rejectReason }).from(schema.generations)
     .where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.kind, "clip")))
     .orderBy(desc(schema.generations.id)).limit(1);
@@ -301,7 +319,7 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
     blockedBefore: await lastWasBlocked(video.id, "clip"),
     seen: await christmasTvSeen(video.id),
   });
-  const ownerOrders = `${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}${phaseOrders(cardPlanOf(analysis.result), "clip")}`;
+  const ownerOrders = `${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}${phaseOrders(cardPlanOf(analysis.result), "clip", limit == null ? undefined : "opening")}`;
   const language = model === SEEDANCE || video.adaptedFrom ? await getProductFor(user, video.productId).then((p) => p.language, () => "") : "";
   const sound = model === SEEDANCE ? `\n\n${seedanceSound(language)}` : "";
   const countdown = video.adaptedFrom ? await (await import("@/server/videos/adaptation-context")).adaptationCountdownRule(video, "clip", language) : "";
@@ -309,7 +327,8 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   const physicalProduct = await getProductFor(user, video.productId);
   const physicalFacts = physicalFactsFor(physicalProduct, physicalAnalysis);
   const physics = physicalProduct.kind === "cancion" ? "" : productPhysicsPrompt(physicalFacts, "clip", physicalAnalysis?.installationShots);
-  const generated = `${countdown ? countdown + "\n\n" : ""}${limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}${physics}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}${sound}`;
+  const openingSegments = segmentPrompt(segments, "opening");
+  const generated = `${countdown ? countdown + "\n\n" : ""}${limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${openingSegments ? `\n${openingSegments}` : ""}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}${physics}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}${sound}`;
   // Seedance bloqueado por el filtro de Higgsfield con el vídeo de referencia adjunto (vídeo 34, lote 21, 30/11/2026:
   // los 4 intentos con @Video1 bloqueados, los que no lo llevaban pasaron): el reintento va SIN el vídeo de
   // referencia; los [Planos] ya describen cada toma, sus tiempos, la cámara y la acción.
@@ -355,6 +374,18 @@ export function withoutVideoReference(prompt: string): string {
 /** La entrada de una referencia del manifiesto del clip, subiendo la foto si hace falta (una vez por archivo). */
 async function mediaRef(user: AuthUser, video: Video, item: ManifestItem, model: ClipModel, approvedJobId: string, deps: GenDeps): Promise<HfMediaRef> {
   const { source } = item;
+  if (source.kind === "functional_frame") {
+    const prefix = `competencia/owner-${video.createdBy}/${video.productId}/`;
+    if (!source.objectKey.startsWith(prefix) || source.objectKey.includes("..")) throw new HttpError(403, "Evidencia funcional de otro propietario o producto");
+    const store = getObjectStore();
+    if (!store) throw new HttpError(409, "Falta el almacén de evidencia funcional");
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "functional-ref-"));
+    try {
+      const target = path.join(dir, "frame.jpg");
+      await store.download(source.objectKey, target);
+      return { role: "image_references", value: await ensureMedia(video.createdBy, { bytes: await fs.readFile(target), filename: `functional-${source.sourceHash}.jpg`, contentType: "image/jpeg", type: "image" }, deps) };
+    } finally { await fs.rm(dir, { recursive: true, force: true }); }
+  }
   if (source.kind === "reference_video") return { role: "video_references", value: video.referenceMediaId! };
   if (source.kind === "environment_frame") return { role: "image_references", value: source.jobId };
   if (source.kind === "approved_frame") {
@@ -468,7 +499,7 @@ registerRequestBuilder("upscale", buildUpscaleRequest);
 export async function estimateClipCredits(user: AuthUser, video: Video, deps: GenDeps = {}): Promise<number> {
   requireVideoOwner(user, video);
   if (video.referenceStatus !== "ready" || !video.referenceMediaId || !video.segmentDurationMs) throw new HttpError(409, NO_REFERENCE);
-  const model = resolveClipModel(video.clipModel, video.segmentDurationMs);
+  const model = resolveVideoClipModel(video);
   const problem = model === SEEDANCE ? null : sourceProblem(model, video.segmentDurationMs);
   if (problem) throw new HttpError(409, problem);
   const medias: HfMediaRef[] = [{ role: "video_references", value: video.referenceMediaId }];
