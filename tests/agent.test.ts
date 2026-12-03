@@ -37,6 +37,7 @@ import {
 } from "@/server/agent";
 import { login, resetLoginAttempts, type AuthUser } from "@/server/auth";
 import { saveCredential } from "@/server/credentials";
+import { executionMacOwner } from "@/server/mac-access";
 import { setPersonDisabled } from "@/server/people";
 import { addProductPhoto } from "@/server/photos";
 import { seedRules } from "@/server/rules";
@@ -212,6 +213,7 @@ beforeEach(async () => {
   cookie.authorization = undefined;
   dueno = await makeUser("dueno");
   ana = await makeUser("colaborador");
+  await getDb().update(schema.invites).set({ invitedBy: dueno.id }).where(eq(schema.invites.email, ana.email));
   v = await createVideo(dueno, (await makeProduct(dueno)).id);
   deAna = await createVideo(ana, (await makeProduct(ana)).id);
   await connect(dueno);
@@ -354,12 +356,50 @@ describe("conectado", () => {
     expect(lastSeenAt!.getTime()).toBeGreaterThanOrEqual(antes);
   });
 
-  it("el Mac es de quien creó su ficha: para los demás no hay Mac conectado", async () => {
-    await mac();
+  it("el Mac del dueño trae el enlace de la colaboradora sin darle acceso a sus productos", async () => {
+    const { agentId } = await mac();
     expect((await agentStatus(dueno, T0)).online).toBe(true);
-    expect(await agentStatus(ana, T0)).toEqual({ online: false, lastSeenAt: null });
-    await expect(requestLinkDownload(ana, deAna.id, REEL, T0)).rejects.toMatchObject({ status: 409, message: MAC_OFFLINE });
-    expect(await tasks()).toEqual([]);
+    expect(await agentStatus(ana, T0)).toEqual({ online: true, lastSeenAt: T0 });
+    const { taskId } = await requestLinkDownload(ana, deAna.id, REEL, T0);
+    expect(await claimTask(agentId, T0)).toMatchObject({ taskId, kind: "referencia", url: REEL });
+    expect(await taskOf(taskId)).toMatchObject({ createdBy: ana.id, agentId });
+    await expect(getVideoFor(ana, v.id)).rejects.toMatchObject({ status: 404 });
+    await as(ana);
+    const { products } = await (await productsRoute(new Request("http://localhost/api/productos"))).json() as { products: Array<{ id: number }> };
+    expect(products.map((product) => product.id)).toContain(deAna.productId);
+    expect(products.map((product) => product.id)).not.toContain(v.productId);
+  });
+
+  it("otro dueño no recoge el enlace de una colaboradora de esta organización", async () => {
+    const { agentId } = await mac();
+    const otroDueno = await makeUser("dueno");
+    const otroMac = await mac(otroDueno);
+    const { taskId } = await requestLinkDownload(ana, deAna.id, REEL, T0);
+    expect(await claimTask(otroMac.agentId, T0)).toBeNull();
+    expect(await claimTask(agentId, T0)).toMatchObject({ taskId });
+  });
+
+  it("el Mac no recoge tareas pendientes de una colaboradora desactivada", async () => {
+    const { agentId } = await mac();
+    const { taskId } = await requestLinkDownload(ana, deAna.id, REEL, T0);
+    await setPersonDisabled(dueno, ana.id, true);
+    expect(await executionMacOwner(ana.id)).toBeNull();
+    expect(await claimTask(agentId, T0)).toBeNull();
+    expect(await taskOf(taskId)).toMatchObject({ status: "queued", agentId: null });
+  });
+
+  it("un Mac propio tiene preferencia sobre el compartido y al revocarlo usa el del dueño", async () => {
+    const { agentId } = await mac();
+    // Simula una ficha propia ya provisionada, sin ampliar quién administra fichas.
+    const propio = await mac();
+    await getDb().update(schema.agents).set({ createdBy: ana.id }).where(eq(schema.agents.id, propio.agentId));
+    expect(await requireAgent(new Request("http://localhost/api/agente/latido", { headers: bearer(propio.token) }), T0)).toEqual({ agentId: propio.agentId });
+    expect(await executionMacOwner(ana.id)).toBe(ana.id);
+    const { taskId } = await requestLinkDownload(ana, deAna.id, REEL, T0);
+    expect(await claimTask(agentId, T0)).toBeNull();
+    expect(await claimTask(propio.agentId, T0)).toMatchObject({ taskId });
+    await getDb().update(schema.agents).set({ revokedAt: T0 }).where(eq(schema.agents.id, propio.agentId));
+    expect(await executionMacOwner(ana.id)).toBe(dueno.id);
   });
 
   it("lo que el Mac dice de sí mismo se guarda recortado", async () => {
@@ -1527,9 +1567,9 @@ describe("rutas", () => {
     expect(typeof mine.lastSeenAt).toBe("string");
     expect(JSON.stringify(mine)).not.toContain(token);
 
-    // El Mac del dueño no es el de Ana: ella sigue sin poder pegar enlaces.
+    // La colaboradora ve disponibilidad, sin fichas ni detalles del Mac compartido.
     await as(ana);
-    expect(await (await statusRoute()).json()).toEqual({ online: false });
+    expect(await (await statusRoute()).json()).toEqual({ online: true });
     expect((await revokeRoute(json("DELETE", { agentId }))).status).toBe(403);
 
     await as(dueno);

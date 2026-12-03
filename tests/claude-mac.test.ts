@@ -119,6 +119,7 @@ beforeEach(async () => {
   await truncateAll();
   dueno = await makeUser("dueno");
   ana = await makeUser("colaborador");
+  await getDb().update(schema.invites).set({ invitedBy: dueno.id }).where(eq(schema.invites.email, ana.email));
   ({ agentId, token } = await createAgentToken(dueno, "Mac de prueba"));
   await beat();
 });
@@ -128,8 +129,8 @@ describe("por dónde va una llamada", () => {
     expect(await macRoute(dueno.id)).toEqual({ mode: "mac_primero", usable: true });
   });
 
-  it("una colaboradora siempre va a la API", async () => {
-    expect(await macRoute(ana.id)).toBeNull();
+  it("una colaboradora usa el Mac del dueño conectado", async () => {
+    expect(await macRoute(ana.id)).toEqual({ mode: "mac_primero", usable: true });
   });
 
   it("sin Claude Code con sesión en el Mac (agente antiguo): apagado", async () => {
@@ -233,12 +234,17 @@ describe("llamada hecha en el Mac", () => {
     await pending;
   });
 
-  it("las llamadas de una colaboradora no van al Mac", async () => {
-    const api = fakeMessages([{ text: '{"angulo":"API"}' }]);
-    const result = await createGateway({ client: api.client, mac: fastBridge }).call(req(ana));
-    expect(result.data).toEqual({ angulo: "API" });
-    expect(api.calls).toHaveLength(1);
-    expect(await getDb().select().from(schema.agentTasks)).toHaveLength(0);
+  it("la colaboradora llama por el Mac del dueño y el gasto a 0 $ queda a su nombre", async () => {
+    const api = fakeMessages([]);
+    const gateway = createGateway({ client: api.client, mac: fastBridge });
+    const [result, task] = await Promise.all([gateway.call(req(ana)), macAnswers(() => goodAnswer)]);
+    expect(result.data).toEqual({ angulo: "Ahorra tiempo" });
+    expect(result.costMicros).toBe(0);
+    expect(api.calls).toHaveLength(0);
+    const [stored] = await getDb().select().from(schema.agentTasks).where(eq(schema.agentTasks.id, task.taskId));
+    expect(stored).toMatchObject({ createdBy: ana.id, agentId, status: "done" });
+    const [entry] = await getDb().select().from(schema.spendEntries);
+    expect(entry).toMatchObject({ userId: ana.id, costMicros: 0, detail: { via: "mac", macTaskId: task.taskId } });
   });
 });
 

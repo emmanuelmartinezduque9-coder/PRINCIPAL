@@ -14,8 +14,8 @@ export interface MacStatus {
 export const MAC_KEY = ["ajustes", "agente"];
 
 /**
- * El Mac de quien mira, para pegar enlaces. `own`: esta persona puede tener un Mac (hoy, solo el
- * dueño): a los demás no se les enseña nada de enlaces. `online`: su Mac está conectado ahora.
+ * Mac disponible para pegar enlaces: propio o compartido por la organización.
+ * El dueño conserva el campo también desconectado para mostrar su estado.
  */
 export function useMac(options: { every?: number } = {}) {
   const query = useQuery({
@@ -24,7 +24,9 @@ export function useMac(options: { every?: number } = {}) {
     refetchInterval: options.every ?? 30_000,
     staleTime: 5_000,
   });
-  return { query, data: query.data, own: query.data?.agents !== undefined, online: query.data?.online === true };
+  const own = query.data?.agents !== undefined;
+  const online = query.data?.online === true;
+  return { query, data: query.data, own, online, available: own || online };
 }
 
 /** Pide al Mac que traiga `url` como referencia del vídeo (también para reintentar un enlace que falló). */

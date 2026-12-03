@@ -2036,7 +2036,7 @@ export const socialAccounts = pgTable("social_accounts", {
   createdAt: instant("created_at").notNull().defaultNow(),
 }, (t) => [
   unique("social_accounts_network_handle").on(t.network, t.handle),
-  check("social_accounts_network", sql`${t.network} in ('instagram','tiktok','facebook')`),
+  check("social_accounts_network", sql`${t.network} in ('instagram','tiktok','facebook','youtube')`),
   check("social_accounts_kind", sql`${t.kind} in ('propia','competidor')`),
   check("social_accounts_count_last", sql`${t.countLast} is null or ${t.countLast} > 0`),
   check("social_accounts_handle", sql`char_length(${t.handle}) between 1 and 100`),
@@ -2066,7 +2066,7 @@ export const socialPosts = pgTable("social_posts", {
   unique("social_posts_network_shortcode").on(t.network, t.shortcode),
   index("social_posts_account_date").on(t.accountId, t.publishedAt),
   index("social_posts_product").on(t.productId),
-  check("social_posts_network", sql`${t.network} in ('instagram','tiktok','facebook')`),
+  check("social_posts_network", sql`${t.network} in ('instagram','tiktok','facebook','youtube')`),
   check("social_posts_source", sql`${t.source} in ('perfil','importado','movil')`),
   check("social_posts_dna_source", sql`${t.dnaSource} is null or ${t.dnaSource} in ('principal','estimado','importado')`),
 ]);

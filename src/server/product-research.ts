@@ -23,7 +23,7 @@ import { loadRules } from "@/server/rules";
  * 3. **Ranking** (Claude sin búsqueda): ordena por lo que dicen las cifras. Cada prueba tiene que
  *    citar una dirección que esté en los datos; una propuesta sin pruebas comprobadas se descarta.
  *    Si no queda ninguna, se vuelve a empezar con otros candidatos (sola, hasta `MAX_ROUNDS`), sin
- *    enseñar conjeturas. Si el Mac no responde, se espera («Esperando a tu Mac…»).
+ *    enseñar conjeturas. Si el Mac no responde, se espera («Esperando a el Mac…»).
  */
 
 export const RESEARCH_JOB = "producto.investigar";
@@ -42,7 +42,7 @@ export const MAX_ROUNDS = 3;
 export const ROUND_RETRY_MS = 10 * 60_000;
 /** Lo que se espera al Mac antes de volver a pedirle los datos (si la tarea falló). */
 const DATA_RETRY_MS = 5 * 60_000;
-export const WAITING_FOR_MAC = "Esperando a tu Mac para buscar los datos…";
+export const WAITING_FOR_MAC = "Esperando a el Mac para buscar los datos…";
 const MAX_QUERIES = 10;
 
 const KIND_TEXT: Record<ResearchKind, string> = {
@@ -225,7 +225,7 @@ export async function runResearch(researchId: number, deps: ResearchDeps = {}): 
         if (!(await requestMarketData(row.id, spec, now))) return void (await set(row.id, { status: "esperando_datos", error: WAITING_FOR_MAC }, now));
       }
       const online = await (deps.macOnline ?? (() => macOnline(now)))();
-      return void (await set(row.id, { status: "esperando_datos", error: online ? "Tu Mac está midiendo Amazon, los anuncios de Meta y los vídeos…" : WAITING_FOR_MAC }, now));
+      return void (await set(row.id, { status: "esperando_datos", error: online ? "El Mac está midiendo Amazon, los anuncios de Meta y los vídeos…" : WAITING_FOR_MAC }, now));
     }
 
     // 3. Ranking con las cifras.

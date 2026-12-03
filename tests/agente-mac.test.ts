@@ -33,7 +33,7 @@ import {
   ytDlpAudioArgs,
 } from "../agente-mac/lib.mjs";
 import { amazonUrl, boughtLastMonth, metaTotal, youtubeFrom } from "../agente-mac/datos.mjs";
-import { canonicalReel, CHROME, BRAVE, headlessBrowser, instagramCookies, parseCount, profileOf, tiktokProfileFrom } from "../agente-mac/perfil.mjs";
+import { canonicalReel, CHROME, BRAVE, headlessBrowser, instagramCookies, parseCount, profileOf, tiktokProfileFrom, youtubeProfileArgs, youtubeProfileFrom } from "../agente-mac/perfil.mjs";
 import { SONG_LINK_HOSTS as SERVER_SONG_HOSTS, songLinkOf } from "@/lib/links";
 import { LINK_HOSTS as SERVER_HOSTS, linkOf } from "@/server/agent";
 
@@ -698,6 +698,16 @@ describe("perfiles de cuentas (1.5.0)", () => {
     expect(leftovers()).toEqual([]);
   });
 
+  it("el alta rápida pide solo cabecera y cuadrícula; la lectura normal conserva el enriquecimiento", async () => {
+    for (const quick of [true, false]) {
+      let enrich: boolean | undefined;
+      const read = async (usuario: string, options: { enrich: boolean }) => { enrich = options.enrich; return { ok: true, perfil: { ...DATA, usuario } }; };
+      const deps = { ...depsWith(fakeFetch(claimed({ ...PERFIL, quick })), fakeSpawn()), readInstagramProfile: read };
+      expect(await runOnce(config(), deps)).toBe("done");
+      expect(enrich).toBe(!quick);
+    }
+  });
+
   it("si Instagram enseña un aviso, lo comunica con su código y no sube nada", async () => {
     const read = async () => ({ ok: false, codigo: "aviso", error: "Instagram enseña un aviso" });
     const deps = { ...depsWith(fakeFetch(claimed(PERFIL)), fakeSpawn()), readInstagramProfile: read };
@@ -712,6 +722,21 @@ describe("perfiles de cuentas (1.5.0)", () => {
     expect(headlessBrowser(() => true)).toBe(CHROME);
     expect(headlessBrowser((b) => b === BRAVE)).toBe(BRAVE);
     expect(headlessBrowser(() => false)).toBeNull();
+  });
+
+  it("lee canales de YouTube en la tarea de perfil, con lista acotada y sin descargar vídeos", () => {
+    for (const url of ["https://www.youtube.com/@tienda", "https://www.youtube.com/channel/UC123/shorts", "https://www.youtube.com/c/tienda/videos", "https://www.youtube.com/user/tienda"]) {
+      expect(profileOf(url)?.red).toBe("youtube");
+      const args = youtubeProfileArgs(url, []);
+      expect(args).toContain("--flat-playlist");
+      expect(args).toContain("youtube:tab,youtube");
+      expect(args).toContain("1-30");
+      expect(args.at(-1)).toMatch(/\/(videos|shorts)$/);
+    }
+    for (const url of ["https://www.youtube.com/watch?v=abc", "https://www.youtube.com/shorts/abc", "https://youtu.be/abc", "https://www.youtube.com/redirect?q=x"]) expect(profileOf(url)).toBeNull();
+    expect(youtubeProfileFrom({ channel: "Tienda", entries: [{ url: "https://www.youtube.com/watch?v=abc", title: "Producto", view_count: 1200, thumbnails: [{ url: "https://i.ytimg.com/a.jpg" }] }] }, "tienda")).toMatchObject({
+      red: "youtube", usuario: "tienda", cabecera: "Tienda", reels: [{ url: "https://www.youtube.com/watch?v=abc", vistas: 1200, texto: "Producto", miniatura: "https://i.ytimg.com/a.jpg" }],
+    });
   });
 
   it("entiende enlaces de perfil, cookies y vistas abreviadas", () => {

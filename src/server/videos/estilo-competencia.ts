@@ -32,6 +32,7 @@ export function cacheFresh(row: { fingerprint: string; updatedAt: Date } | undef
 const hash = (x: unknown) => createHash("sha256").update(JSON.stringify(x)).digest("hex");
 export async function competitorCandidates(productId: number): Promise<Candidate[]> {
   const db = getDb();
+  const [product] = await db.select({ createdBy: schema.products.createdBy }).from(schema.products).where(eq(schema.products.id, productId));
   const accounts = await db.select().from(schema.socialAccounts).where(and(eq(schema.socialAccounts.productId, productId), eq(schema.socialAccounts.kind, "competidor")));
   if (!accounts.length) return [];
   const posts = await db.select().from(schema.socialPosts).where(and(inArray(schema.socialPosts.accountId, accounts.map(a=>a.id)), eq(schema.socialPosts.excluded,false)));
@@ -41,12 +42,12 @@ export async function competitorCandidates(productId: number): Promise<Candidate
   const candidates: Candidate[] = posts.filter(p=>latest.get(p.id) != null).map(p=>({ url:p.url, views:latest.get(p.id)! }));
   for (const a of accounts) {
     if (posts.some(p=>p.accountId === a.id && latest.get(p.id) != null)) continue;
-    if (a.network !== "instagram" && a.network !== "tiktok") continue;
+    if (a.network !== "instagram" && a.network !== "tiktok" && a.network !== "youtube") continue;
     const handle = a.handle.replace(/^@/, "");
-    const profile = await ensureLinkProfile(a.network === "instagram" ? `https://www.instagram.com/${handle}/` : `https://www.tiktok.com/@${handle}`);
+    const profile = await ensureLinkProfile(a.network === "instagram" ? `https://www.instagram.com/${handle}/` : a.network === "youtube" ? `https://www.youtube.com/${handle.includes("/") ? handle : "@" + handle}` : `https://www.tiktok.com/@${handle}`);
     const data = profileDataOf(profile.data);
     if (data) candidates.push(...topReels(data,5).map(r=>({url:r.url,views:r.vistas})));
-    else await requestProfileFromMac(profile);
+    else await requestProfileFromMac(profile, new Date(), product?.createdBy ?? undefined);
   }
   return selectTopFive(candidates);
 }
@@ -70,7 +71,7 @@ export async function refreshCompetitorStyle(ctx:JobContext, fingerprint:string,
   const prompt = await fs.readFile(path.join(process.cwd(),"scripts/estilo-competencia/PROMPT_ANALISIS.md"),"utf8");
   // Se piden las 5 descargas a la vez y se espera a que estén (antes se pedía una, fallaba el trabajo y solo avanzaba un
   // vídeo por intento: 01/12/2026, @wheelray_).
-  await requestAllDownloads(candidates.map((c) => c.url));
+  await requestAllDownloads(candidates.map((c) => c.url), ctx.userId);
   const videos:Observed[] = [];
   for (const c of candidates) {
     const key = `post:${productId}:${hash(c.url)}`;
@@ -123,14 +124,14 @@ export async function refreshCompetitorStyle(ctx:JobContext, fingerprint:string,
   await save(`product:${productId}`,productId,fingerprint,{synthesis,videos} satisfies Style);
 }
 /** Pide a la vez todas las descargas que falten (nube o, si no se puede, el Mac). */
-async function requestAllDownloads(urls: string[]) {
+async function requestAllDownloads(urls: string[], requesterId: number) {
   for (const url of urls) {
     try {
       let media = await ensureLinkMedia(url);
       if (!media || media.status === "ready") continue;
       await fetchInCloud(media);
       media = await ensureLinkMedia(url);
-      if (media && media.status !== "ready") await requestFromMac(media);
+      if (media && media.status !== "ready") await requestFromMac(media, new Date(), requesterId);
     } catch (e) { console.warn(`[estilo competencia] No se pudo pedir ${url}:`, e instanceof Error ? e.message : String(e)); }
   }
 }
