@@ -1,3 +1,4 @@
+import { requiredDialogue, type RequiredDialogue } from "@/server/videos/dialogue-contract";
 import { replicaLimitMs } from "@/lib/clip-models";
 import { allowsLibraryBody, type CardPlan } from "@/server/videos/card-plan";
 import { requireBatchRunning, ownerRedoPending } from "@/server/videos/batch-pause";
@@ -90,6 +91,9 @@ export interface EditSpec {
   }>;
   /** «Desde cero»: lo dicho en cada toma (`parts[].speech`) va hablado sobre la canción elegida; nada se dobla. */
   musicOnly?: boolean;
+  /** Voz obligatoria por segmento; música siempre por debajo. */
+  dialogueRequired?: RequiredDialogue[];
+  preserveClipAudio?: boolean;
   /** Con «Solo gancho», lo que dura de verdad el gancho (el clip generado puede ser más largo). */
   hookMs: number | null;
   /** El gancho entra entero de 0 a `hookMs` (el tramo replicado de un vídeo con tomas generadas). */
@@ -285,7 +289,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   await requireAdaptedEditTexts(video.id, [texts.main, texts.cta]);
   return {
     version: 2,
-    ...(cardPlan ? { cardPlan } : {}),
+    ...(cardPlan ? { cardPlan, dialogueRequired: requiredDialogue(cardPlan), preserveClipAudio: requiredDialogue(cardPlan).length > 0 } : {}),
     videoId: video.id,
     title: video.title,
     kind: video.kind,
@@ -797,10 +801,9 @@ export async function saveEdit(
 /** Sin informe positivo no hay una versión terminada, aunque el render haya producido un MP4. */
 export function requireSuccessfulEditCheck(value: unknown): void {
   const check = cleanSelfCheck(value);
-  // Solo invalidan el montaje la falta de informe o un render que no cuadra con su línea de tiempo (mismos
-  // avisos que AVISOS_BLOQUEANTES de montador/montar_auto.py). Los avisos creativos se enseñan y no paran el lote.
+  // La revisión negativa nunca es «hecho», aunque el MP4 exista. No se regenera a espaldas del dueño.
   const blocking = check?.avisos.filter((a) => EDIT_CHECK_BLOCKING.some((prefix) => a.startsWith(prefix))) ?? [];
-  if (!check || (!check.ok && (blocking.length > 0 || check.avisos.length === 0))) throw new HttpError(409, `El montaje no ha superado la autocomprobación; no se puede dar por hecho.${blocking.length ? ` ${blocking.join("; ")}` : ""}`);
+  if (!check || !check.ok) throw new HttpError(409, `El montaje no ha superado la autocomprobación; no se puede dar por hecho.${blocking.length ? ` ${blocking.join("; ")}` : ""}`);
 }
 export const EDIT_CHECK_BLOCKING = ["El montador no hizo la autocomprobación", "Fotogramas: esperados", "La duración del render no coincide", "Un rótulo cae fuera"];
 

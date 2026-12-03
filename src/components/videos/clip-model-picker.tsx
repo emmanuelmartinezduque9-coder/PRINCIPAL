@@ -60,7 +60,10 @@ export function ClipModelSelect({
       <SelectContent position="popper" align="start">
         {allowNone ? <SelectItem value={NO_GROUP_CHOICE}>Modelo: sin elegir</SelectItem> : null}
         {CLIP_MODEL_OPTIONS.map((choice) => (
-          <SelectItem key={choice} value={choice}>
+          <SelectItem key={choice} value={choice}
+            onPointerUp={() => { if (choice === shown) onChange(choice); }}
+            onKeyDown={(event) => { if (choice === shown && (event.key === "Enter" || event.key === " ")) onChange(choice); }}
+          >
             {compact && !allowNone ? CLIP_MODEL_LABEL[choice] : allowNone ? `Modelo: ${CLIP_MODEL_LABEL[choice]}` : CLIP_MODEL_LABEL[choice]}
           </SelectItem>
         ))}

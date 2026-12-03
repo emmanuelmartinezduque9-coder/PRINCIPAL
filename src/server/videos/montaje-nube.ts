@@ -1,3 +1,4 @@
+import { requiredDialogue, requireDialogueVerification } from "@/server/videos/dialogue-contract";
 import { answersText } from "@/server/videos/brief";
 import { bodyRangeFromPlan, phaseOrders, sameCardPlan } from "@/server/videos/card-plan";
 import { currentCardPlan } from "@/server/videos/card-plan-current";
@@ -6,7 +7,7 @@ import { PLAN_CHANGED_REASON, recoverCardCompliance } from "@/server/videos/card
 import { bodyTrimFromNote } from "@/server/videos/body-note-trims";
 import { productNotesOf } from "@/server/videos/videos";
 import { batchPaused, ownerRedoPending } from "@/server/videos/batch-pause";
-import { createWriteStream } from "node:fs";
+import { createReadStream, createWriteStream } from "node:fs";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -267,12 +268,18 @@ export function shiftToCut(trim: { fromS: number; toS: number }, plannedStartS: 
  * Un clip a `target`. En «Desde cero» (`parts`), el de cada toma y su empalme por orden, cortando lo que Seedance
  * generó de más (cada toma dura lo que su plano en la referencia).
  */
-async function fetchClip(clip: EditSpec["clips"][number], target: string, store: ObjectStore | null, deps: MontajeDeps): Promise<void> {
-  if (!clip.parts || clip.parts.length < 2) return fetchOne(clip.parts?.[0] ?? clip, target, store, deps);
+async function fetchClip(clip: EditSpec["clips"][number], target: string, store: ObjectStore | null, deps: MontajeDeps, videoId: number): Promise<void> {
+  if (!clip.parts || clip.parts.length < 2) {
+    const source = clip.parts?.[0] ?? clip;
+    await fetchOne(source, target, store, deps);
+    await restoreUpscaledAudio(videoId, { ...clip, ...source, parts: undefined }, target, store, deps);
+    return;
+  }
   const files: Array<{ path: string; durationMs: number }> = [];
   for (const [i, part] of clip.parts.entries()) {
     const file = `${target.replace(/\.mp4$/, "")}-toma-${i}.mp4`;
     await fetchOne(part, file, store, deps);
+    await restoreUpscaledAudio(videoId, { ...clip, ...part, parts: undefined }, file, store, deps);
     files.push({ path: file, durationMs: part.durationMs });
   }
   await spliceClips(files, target);
@@ -288,6 +295,55 @@ async function fetchOne(clip: { jobId: string | null; url: string }, target: str
   }
   const { body } = await openClipStream(clip.url, { fetch: deps.fetch });
   await pipeline(Readable.fromWeb(body as import("node:stream/web").ReadableStream), createWriteStream(target));
+}
+
+/** La imagen es de Topaz y el audio del clip generado original; jamás la pista muda del upscale. */
+export function topazAudioRemuxArgs(upscale: string, original: string, output: string): string[] {
+  return ["-nostdin", "-v", "error", "-y", "-i", upscale, "-i", original, "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "copy", "-shortest", output];
+}
+
+/** Descarga pública del clip: también reconstituye el audio de Topaz antes de servirlo. El acceso al vídeo ya está comprobado. */
+export async function openUpscaledDownload(videoId: number, clip: {jobId: string | null; url: string}): Promise<{body: ReadableStream<Uint8Array>; length: number} | null> {
+  if (!clip.jobId) return null;
+  const [row] = await getDb().select({ request: schema.generations.request }).from(schema.generationResults)
+    .innerJoin(schema.generations, eq(schema.generations.id, schema.generationResults.generationId))
+    .where(and(eq(schema.generations.videoId, videoId), eq(schema.generationResults.jobId, clip.jobId)));
+  if ((row?.request as {model?: string} | null)?.model !== "topaz_video") return null;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "clip-download-audio-"));
+  try {
+    const file = path.join(dir, "clip.mp4");
+    await fetchClip({ ...clip, role: "clip" }, file, getObjectStore(), {}, videoId);
+    const {size} = await fs.stat(file);
+    const stream = createReadStream(file);
+    stream.once("close", () => { void fs.rm(dir, {recursive: true, force: true}); });
+    return {body: Readable.toWeb(stream) as ReadableStream<Uint8Array>, length: size};
+  } catch (error) {
+    await fs.rm(dir, {recursive: true, force: true});
+    throw error;
+  }
+}
+
+/** Topaz entrega imagen mejorada; la pista autoritativa sigue siendo la del clip original de ESTE vídeo. */
+async function restoreUpscaledAudio(videoId: number, clip: EditSpec["clips"][number], target: string, store: ObjectStore | null, deps: MontajeDeps): Promise<void> {
+  if (!clip.jobId || clip.parts?.length) return;
+  const [row] = await getDb().select({ request: schema.generations.request })
+    .from(schema.generationResults).innerJoin(schema.generations, eq(schema.generations.id, schema.generationResults.generationId))
+    .where(and(eq(schema.generations.videoId, videoId), eq(schema.generationResults.jobId, clip.jobId)));
+  const request = row?.request as { model?: string; medias?: Array<{ role: string; value: string }> } | null;
+  const sourceJob = request?.model === "topaz_video" ? request.medias?.find((m) => m.role === "video_references")?.value : null;
+  if (!sourceJob) return;
+  const [source] = await getDb().select({ jobId: schema.generationResults.jobId, url: schema.generationResults.url })
+    .from(schema.generationResults).innerJoin(schema.generations, eq(schema.generations.id, schema.generationResults.generationId))
+    .where(and(eq(schema.generations.videoId, videoId), eq(schema.generationResults.jobId, sourceJob)));
+  if (!source) throw new Error("No se puede recuperar la pista original anterior a Topaz en este vídeo.");
+  const original = `${target}.original.mp4`;
+  await fetchOne({ jobId: source.jobId, url: source.url ?? "" }, original, store, deps);
+  const audio = `${target}.original.m4a`;
+  if (!(await extractAudio(original, audio))) return;
+  const restored = `${target}.restored.mp4`;
+  const ran = await runProgram("ffmpeg", topazAudioRemuxArgs(target, original, restored), { timeoutMs: 120_000 });
+  if (ran.code !== 0) throw new Error("No se pudo conservar la voz original después de Topaz.");
+  await fs.rename(restored, target);
 }
 
 type LinkOutcome = { file: string | null; breakdown: string | null; defer: boolean };
@@ -509,7 +565,7 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
     for (const [i, clip] of spec.clips.entries()) {
       const target = path.join(dir, `clip-${i}.mp4`);
       try {
-        await fetchClip(clip, target, store, deps);
+        await fetchClip(clip, target, store, deps, spec.videoId);
       } catch (error) {
         await finishFailed(run, montajeFailure("no se pudo descargar un clip"), messageOf(error), nowOf(deps), notes);
         return "failed";
@@ -941,10 +997,11 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     // 3a. El sonido de los clips de Seedance en sus tramos (orden de Emmanuel, 30/11/2026: «necesitan el puto audio»):
     // sin canción lo sustituye; con canción va debajo (`audio-propio.ts`). Después se comprueba que esos tramos suenan.
     let ownAudio: OwnAudioResult | null = null;
+    const dialogue = spec.dialogueRequired ?? requiredDialogue(spec.cardPlan);
     const ownPlan = ownAudioPlan(
       spec.clips.map((c, i) => ({ role: c.role, jobId: c.jobId, path: clips[i]?.path ?? "" })),
       await seedanceJobIds(spec.videoId, spec.clips.map((c) => c.jobId ?? "")),
-      { song: song !== null, referenceAudio: referenceAudio !== null, kind: spec.kind },
+      { song: song !== null, referenceAudio: referenceAudio !== null, kind: spec.kind, dialogueRequired: dialogue.length > 0 },
     );
     if (ownPlan) {
       const withOwn = path.join(work, "salida-audio-propio.mp4");
@@ -955,6 +1012,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         env: safeEnv(numbaCacheOf(dir)),
       });
       ownAudio = await fs.readFile(result, "utf8").then((t) => JSON.parse(t) as OwnAudioResult, () => ({ ok: false, error: "audio_propio.py no respondió" }));
+      if (!ownAudio.ok && dialogue.length) throw new Error(`No se pudo conservar la voz obligatoria: ${ownAudio.error ?? "fallo de audio propio"}`);
       if (!ownAudio.ok) notes.push(`No se pudo poner el sonido de los clips de Seedance (${(ownAudio.error ?? "").slice(0, 160)}): queda el audio de antes`);
       else if (ownAudio.problemas?.length) {
         await finishFailed(run, montajeFailure(`el sonido de los clips de Seedance no quedó bien (${ownAudio.problemas.join("; ").slice(0, 200)})`), `audio propio: ${ownAudio.problemas.join("; ")}`, nowOf(deps), notes);
@@ -1156,6 +1214,21 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       }
     }
 
+    // Se escucha el MP4 FINAL, también cuando lleva canción: una pista con música no prueba diálogo.
+    if (dialogue.length) {
+      const contract = path.join(work, "dialogue-required.json");
+      const checked = path.join(work, "dialogue-verified.json");
+      await fs.writeFile(contract, JSON.stringify(dialogue));
+      await runProgram(...pinned(python, ["-B", path.join(montadorDir, "audio_propio.py"), output,
+        path.join(work, "revision", "salida - plan-aplicado.json"), output, "--clips", ...clips.map((c) => c.path),
+        "--modo", "sustituir", "--destino", spec.product.language, "--verificar-dialogo", contract, "--resultado", checked]), {
+        cwd: montadorDir, timeoutMs: DOBLAR_TIMEOUT_MS, env: safeEnv(numbaCacheOf(dir)),
+      });
+      const verdict = await fs.readFile(checked, "utf8").then((v) => JSON.parse(v) as unknown, () => null);
+      requireDialogueVerification(verdict);
+      notes.push("Diálogo obligatorio comprobado en el MP4 final: voz audible e idioma por segmento (Whisper).");
+    }
+
     if (await refreshSelectedSong(run, spec, nowOf(deps))) return "deferred";
 
     const finalCardRefresh = await refreshCardPlan(run, spec, nowOf(deps), deps.gateway);
@@ -1175,12 +1248,11 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           await defer(run, CLAUDE_RETRY_MS, nowOf(deps));
           return "deferred";
         }
-        // La comprobación solo informa (orden de Emmanuel, 29/11/2026): si no se puede hacer, se monta igual.
-        notes.push(`Plan tarjeta: no se pudo comprobar (${messageOf(error).slice(0, 120)}).`);
-        checked = { orders: [] } as unknown as CardCheck;
+        throw new Error(`No se pudo revisar el montaje contra la tarjeta: ${messageOf(error).slice(0, 200)}`);
       }
       await getDb().update(runs).set({ notes: [...notes, ...checked.orders.map((order) => `Plan tarjeta #${order.id}: ${order.fulfilled ? "cumplida" : "incumplida"}: ${order.evidence}`)] }).where(eq(runs.id, run.id));
-      // Solo informa: nunca rechaza imagen/clip, nunca rehace el desglose ni para el vídeo con una pregunta. Rechazaba
+      if (checked.orders.length !== spec.cardPlan.orders.length || checked.orders.some((order) => !order.fulfilled)) throw new Error("La revisión del montaje no cumple todas las órdenes de la tarjeta; no se puede dar por hecho.");
+      // No se regeneran clips automáticamente. Rechazaba
       // montajes buenos por diferencias de milésimas y, al «reparar», dejaba los vídeos parados (lote 17, 29/11/2026).
       // Lo incumplido queda en las notas del montaje para que el dueño lo vea y decida.
     }

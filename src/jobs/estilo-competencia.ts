@@ -4,12 +4,12 @@ import { jobKey } from "@/jobs/steps";
 import { defineJob, defineSchedule } from "@/jobs/registry";
 import { enqueueJob } from "@/jobs/boss";
 import type { JobContext } from "@/jobs/steps";
-import { queueMissingCompetitorStyles, refreshCompetitorStyle } from "@/server/videos/estilo-competencia";
+import { queueMissingCompetitorStyles, refreshCompetitorStyle, type FunctionalScope } from "@/server/videos/estilo-competencia";
 const NAME = "video.estilo-competencia";
-type Data = { fingerprint:string; candidates:{url:string;views:number|null}[] };
-defineJob<Data>(NAME, async (data,ctx)=>{ await refreshCompetitorStyle(ctx,data.fingerprint,data.candidates); }, "Analizar estilo de competencia");
-export async function queueCompetitorStyle(ctx:JobContext,fingerprint:string,candidates:Data["candidates"]) {
-  const data = {fingerprint,candidates};
+type Data = { fingerprint:string; candidates:{url:string;views:number|null}[]; scope?: FunctionalScope };
+defineJob<Data>(NAME, async (data,ctx)=>{ await refreshCompetitorStyle(ctx,data.fingerprint,data.candidates, undefined, data.scope); }, "Analizar estilo de competencia");
+export async function queueCompetitorStyle(ctx:JobContext,fingerprint:string,candidates:Data["candidates"], scope: FunctionalScope = {}) {
+  const data = {fingerprint,candidates,scope};
   const key = jobKey(NAME,ctx.userId,ctx.productId,data);
   await getDb().transaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${key}))`);

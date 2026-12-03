@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
 import { analyzeCompetitor, cacheFresh, selectTopFive, STYLE_TTL, stylePrompt } from "@/server/videos/estilo-competencia";
 import type { LlmGateway } from "@/llm/gateway";
@@ -29,4 +30,59 @@ describe("estilo de competencia",()=>{
     expect(call.mock.calls[0][0]).toMatchObject({tier:"medium",content:frames});
     expect(call.mock.calls[0][0].instructions).toContain("Solo evidencia visible");
   });
+});
+
+describe("conocimiento funcional separado del estilo", () => {
+  const source = "https://example.com/installed";
+  const shot = {
+    source, sourceHash: "a".repeat(64), start: 0, end: 2, variant: null,
+    components: ["pieza", "válvula"], installationPoint: "válvula junto a la llanta", orientation: "rosca hacia la válvula",
+    hands: "mano enrosca", initialState: "pieza separada", finalState: "pieza fijada en válvula", control: "mando",
+    result: "LED encendido", uncertainties: [],
+    claims: [{ affirmation: "instalación visible", capability: "installation" as const, source, status: "observada" as const }],
+  };
+  it("un plano de la pieza no satisface instalación ni lo hace un estado desconocido", async () => {
+    const { functionalCoverage } = await import("@/server/videos/estilo-competencia");
+    expect(functionalCoverage([shot], ["installation"])).toEqual(["installation"]);
+    expect(functionalCoverage([{ ...shot, initialState: "pieza visible", finalState: "pieza visible" }], ["installation"])).toEqual([]);
+    expect(functionalCoverage([{ ...shot, installationPoint: "desconocido" }], ["installation"])).toEqual([]);
+    expect(functionalCoverage([{ ...shot, claims: [{ ...shot.claims[0], status: "inferida" }] }], ["installation"])).toEqual([]);
+  });
+  it("ni timeout de estilo ni solicitud convierten desconocido en evidencia funcional", async () => {
+    const { functionalCoverage, requiredFunctionalCapabilities, STYLE_MAX_WAIT_MS } = await import("@/server/videos/estilo-competencia");
+    expect(STYLE_MAX_WAIT_MS).toBeGreaterThan(0);
+    expect(functionalCoverage([], ["installation", "activation", "demonstration"])).toEqual([]);
+    expect(functionalCoverage([{ ...shot, claims: [{ ...shot.claims[0], status: "solicitada" }] }], ["installation"])).toEqual([]);
+    expect(requiredFunctionalCapabilities("desembalaje, poniéndoselo en la bicicleta, pulsa el mando y tres demostraciones")).toEqual(["installation", "activation", "demonstration"]);
+  });
+  it("propietario, variante, versión y correcciones invalidan una caché antigua", async () => {
+    const { competitorCacheKey, knowledgeMatches, FUNCTIONAL_ANALYSIS_VERSION } = await import("@/server/videos/estilo-competencia");
+    const a = { ...ctx, userId: 10, productId: 20 };
+    const scope = { variantId: 30, corrections: "válvula, no buje" };
+    const digest = createHash("sha256").update(JSON.stringify(scope.corrections)).digest("hex");
+    const knowledge = { version: FUNCTIONAL_ANALYSIS_VERSION, userId: 10, productId: 20, variantId: 30, correctionsHash: digest, functional: [shot] };
+    expect(knowledgeMatches(knowledge, a, scope)).toBe(true);
+    expect(knowledgeMatches(knowledge, { ...a, userId: 11 }, scope)).toBe(false);
+    expect(knowledgeMatches(knowledge, a, { ...scope, variantId: 31 })).toBe(false);
+    expect(knowledgeMatches(knowledge, a, { ...scope, corrections: "otra corrección" })).toBe(false);
+    expect(knowledgeMatches({ ...knowledge, version: 1 }, a, scope)).toBe(false);
+    expect(competitorCacheKey(a, scope)).not.toBe(competitorCacheKey({ ...a, userId: 11 }, scope));
+  });
+  it("rehace solo planes pendientes cuando llega evidencia; reanudar conserva trabajos aceptados", async () => {
+    const { functionalPlanNeedsRefresh, functionalCoverage } = await import("@/server/videos/estilo-competencia");
+    expect(functionalPlanNeedsRefresh(undefined, "con-evidencia", false)).toBe(true);
+    expect(functionalPlanNeedsRefresh("sin-evidencia", "con-evidencia", false)).toBe(true);
+    expect(functionalPlanNeedsRefresh("con-evidencia", "con-evidencia", false)).toBe(false);
+    expect(functionalPlanNeedsRefresh("sin-evidencia", "con-evidencia", true)).toBe(false);
+    expect(functionalCoverage([{ ...shot, variant: "amarilla" }], ["installation"], "roja")).toEqual([]);
+  });
+});
+
+it("las referencias funcionales conservan fuente/hash y rechazan activos de otro usuario", async () => {
+  const { functionalEvidenceFrames, FUNCTIONAL_ANALYSIS_VERSION, observedSchema } = await import("@/server/videos/estilo-competencia");
+  const shot = { source: "https://example.com/source", sourceHash: "b".repeat(64), start: 0, end: 2, variant: "amarilla", components: ["pieza"], installationPoint: "válvula", orientation: "rosca hacia dentro", hands: "enroscando", initialState: "separada", finalState: "instalada", control: "mando", result: "encendido", uncertainties: [], claims: [{ affirmation: "enrosca", capability: "installation" as const, source: "https://example.com/source", status: "observada" as const }] };
+  const analysis = observedSchema.parse({ puntos: "observado", tomas: [{ papel: "instalación", sitio: "calle", luz: "natural", momento: "día", distancia: "cerca", angulo: "lado", movimiento: "mano", accion: "enrosca", productoVisible: "pieza", montajeUsoFisico: "válvula", inicio: 0, duracion: 2 }], functionalShots: [shot] });
+  const knowledge = { version: FUNCTIONAL_ANALYSIS_VERSION, userId: 3, productId: 4, variantId: 5, correctionsHash: "x", synthesis: { verdadFisica: "válvula", recetas: [] }, functional: [shot], consultedScope: { urls: [shot.source], selection: "parcial" }, videos: [{ url: shot.source, analysis, frames: [["competencia/owner-3/4/hash/frame.jpg"]] }] };
+  expect(functionalEvidenceFrames(knowledge)).toEqual([{ key: "competencia/owner-3/4/hash/frame.jpg", source: shot.source, sourceHash: shot.sourceHash, start: 0, end: 2 }]);
+  expect(() => functionalEvidenceFrames({ ...knowledge, userId: 9 })).toThrow("fuera del propietario");
 });

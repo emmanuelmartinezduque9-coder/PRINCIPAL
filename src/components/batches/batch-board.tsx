@@ -199,7 +199,7 @@ function KindChip({ row }: { row: BatchRowJson }) {
  */
 function RowModel({ row, onDone }: { row: BatchRowJson; onDone: () => void }) {
   const [saving, setSaving] = useState(false);
-  const title = clipModelHint(row.clipModel, row.clipModelResolved);
+  const title = clipModelHint(row.clipModel ?? row.clipModelResolved, row.clipModelResolved);
   async function save(clipModel: ClipModelChoice | null) {
     if (!clipModel) return;
     setSaving(true);
@@ -215,13 +215,13 @@ function RowModel({ row, onDone }: { row: BatchRowJson; onDone: () => void }) {
   if (!row.mine) {
     return (
       <span title={title} className="inline-flex h-5 shrink-0 items-center rounded-md bg-muted px-1.5 text-[11px] font-medium text-muted-foreground">
-        {CLIP_MODEL_LABEL[row.clipModel as ClipModelChoice] ?? row.clipModel}
+        {CLIP_MODEL_LABEL[row.clipModel as ClipModelChoice] ?? row.clipModelResolved}
       </span>
     );
   }
   return (
     <span title={title} className="inline-flex max-w-full min-w-0">
-      <ClipModelSelect compact label={`Modelo del vídeo de ${row.title}`} value={row.clipModel} disabled={saving} onChange={(next) => void save(next)} />
+      <ClipModelSelect compact label={`Modelo del vídeo de ${row.title}`} value={row.clipModel ?? row.clipModelResolved} disabled={saving} onChange={(next) => void save(next)} />
     </span>
   );
 }

@@ -430,6 +430,9 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
     else:
         audio = dict(mode='silencio')
         avisos.append(SIN_AUDIO)
+    # El contrato viaja hasta el render y su informe; audio_propio añade la voz con la canción debajo.
+    audio['dialogue_required'] = spec.get('dialogueRequired') or []
+    audio['preserve_spoken_clips'] = bool(audio['dialogue_required'])
     texts = spec.get('texts') or {}
     main_ref, cta_ref = textos_gancho(edicion, spec) if not copia else (None, None)
     ritmo = dict((pistas or {}).get('ritmo') or {})
@@ -555,7 +558,7 @@ def montar(spec, work, fuente=None):
     copia = plan.get('tipo') == 'replica' and not any(c.get('auto') for c in plan['clips'])
     check = resumen(work, copia)
     bloqueantes = [a for a in check['avisos'] if a.startswith(AVISOS_BLOQUEANTES)]
-    if not check['ok'] and (bloqueantes or not check['avisos']):
+    if not check['ok']:
         raise Fallo("La autocomprobación del montaje falta o no es válida: " + "; ".join(bloqueantes or ['informe negativo sin motivo']))
     return dict(ok=True, salida=SALIDA, duracion_s=round(dur, 3), autocomprobacion=check, avisos=avisos,
                 pistas_referencia=pistas)
