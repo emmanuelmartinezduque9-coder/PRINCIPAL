@@ -1,3 +1,4 @@
+import { createVariant } from "@/server/variants";
 import { spawnSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -158,12 +159,12 @@ async function batchWith(n: number, options: { avatar?: boolean; automatic?: boo
 }
 
 /** Ejecuta con Claude simulado los desgloses en cola (lo que haría `video.desglose`), con estas respuestas por vídeo. */
-async function runQueuedAnalyses(replyFor: (videoId: number) => Analysis = () => REPLY): Promise<FakeCall[]> {
+async function runQueuedAnalyses(replyFor: (videoId: number) => Analysis = () => REPLY, checkVariant = false): Promise<FakeCall[]> {
   const { rows } = await getPool().query("select id, video_id as \"videoId\" from video_analyses where status = 'queued' order by id");
   const all: FakeCall[] = [];
   for (const row of rows as Array<{ id: number; videoId: number }>) {
     // Con texto en la tarjeta (p. ej. una respuesta del sistema), la llamada del plan va antes y se responde sola.
-    const { client, calls } = fakeMessagesWithPlan([{ text: JSON.stringify(replyFor(row.videoId)), usage: { inputTokens: 1000, outputTokens: 500 } }]);
+    const { client, calls } = fakeMessagesWithPlan([{ text: JSON.stringify(replyFor(row.videoId)), usage: { inputTokens: 1000, outputTokens: 500 } }, ...(checkVariant ? [{ text: JSON.stringify({ matches: true, problem: null }) }] : [])]);
     await runAnalysis(row.id, { gateway: createGateway({ client }) });
     all.push(...calls);
   }
@@ -984,4 +985,23 @@ it("Pinterest de tienda agotado espera aparte: las otras dos imágenes se genera
   } finally {
     instantPinterest(() => jpeg);
   }
+});
+
+
+it.each([false, true])("una caja ausente pregunta una vez y deja seguir el lote (variante explícita: %s)", async (explicit) => {
+  const article = (await import("@/server/photos")).listProductPhotos;
+  const photos = await article(ana, producto.id);
+  const variant = await createVariant(ana, producto.id, { name: "Blanco", articlePhotoIds: [photos.find((p) => p.role === "articulo")!.id] });
+  const { batchId, videos } = await batchWith(2, { automatic: true });
+  if (explicit) await getPool().query("update videos set variant_id = $2 where id = $1", [videos[0].id, variant.id]);
+  await sendBatch(ana, batchId);
+  await runQueuedAnalyses((id) => id === videos[0].id ? { ...REPLY, shots: [{ startS: 0, endS: 6, seen: "Mujer con cajas Curlier", action: "Abre la caja", onScreenText: "" }] } : REPLY, true);
+  await advanceBatch(batchId, deps);
+  const questions = await batchQuestions(ana, batchId);
+  expect(questions.filter((q) => q.key === "sys:embalaje")).toEqual([expect.objectContaining({ videoId: videos[0].id, text: `Falta la caja de la variante ${variant.name}: ¿la genero o subes una foto?` })]);
+  await expect(requestGeneration(ana, videos[0].id, "frame", { expectedCredits: 4 }, deps)).rejects.toMatchObject({ status: 409 });
+  await advanceBatch(batchId, deps);
+  expect((await generations()).filter((g) => g.videoId === videos[0].id)).toHaveLength(0);
+  expect((await generations()).filter((g) => g.videoId === videos[1].id && g.kind === "frame")).toHaveLength(1);
+  expect((await batchQuestions(ana, batchId)).filter((q) => q.key === "sys:embalaje")).toHaveLength(1);
 });

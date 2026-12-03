@@ -3,7 +3,7 @@ import { getDb, schema } from "@/db/client";
 import type { AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
 import { listProductPhotos, photoIdsBySha256, type PhotoInfo } from "@/server/photos";
-import { getProductFor } from "@/server/products";
+import { getProductFor, type ProductTx } from "@/server/products";
 
 /**
  * Variantes de un producto («rosa», «azul turquesa»…): qué fotos de artículo, en orden, y qué foto
@@ -150,6 +150,10 @@ export async function updateVariant(user: AuthUser, productId: number, variantId
       .where(and(eq(variants.id, current.id), eq(variants.productId, productId)))
       .returning(COLUMNS);
     if (!row) throw new HttpError(404, NOT_FOUND);
+    if (changes.packagingPhotoId != null && changes.packagingPhotoId !== current.packagingPhotoId) {
+      const { packagingPhotosChanged } = await import("@/server/videos/packaging");
+      await packagingPhotosChanged(productId, variantId, changes.packagingPhotoId);
+    }
     return present(row, photos);
   } catch (error) {
     if (changes.name !== undefined && isNameTaken(error)) throw new HttpError(409, NAME_TAKEN(changes.name));
@@ -222,4 +226,16 @@ export async function importVariants(owner: AuthUser, productId: number, body: u
 export async function variantName(variantId: number): Promise<string | null> {
   const [row] = await getDb().select({ name: schema.productVariants.name }).from(schema.productVariants).where(eq(schema.productVariants.id, variantId));
   return row?.name ?? null;
+}
+
+/** Acceso interno dentro de la transacción de aprobación de embalaje. */
+export async function firstProductVariant(productId: number, db: ProductTx | ReturnType<typeof getDb> = getDb()) {
+  const [first] = await db.select({ id: variants.id }).from(variants)
+    .where(eq(variants.productId, productId)).orderBy(asc(variants.id)).limit(1);
+  return first ?? null;
+}
+
+export async function assignVariantPackaging(productId: number, variantId: number, photoId: number, tx: ProductTx) {
+  await tx.update(variants).set({ packagingPhotoId: photoId })
+    .where(and(eq(variants.id, variantId), eq(variants.productId, productId)));
 }

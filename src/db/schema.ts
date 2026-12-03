@@ -1821,6 +1821,7 @@ export const productBrandAssets = pgTable(
     variantId: bigint("variant_id", { mode: "number" }),
     /** `pendiente`, `enviado`, `hecho` o `fallido`. */
     status: text("status").notNull().default("pendiente"),
+    packagingReview: jsonb("packaging_review").$type<{ userId: number; correction: string; approved: boolean }>(),
     jobId: text("job_id"),
     credits: integer("credits"),
     photoId: bigint("photo_id", { mode: "number" }).references((): AnyPgColumn => productPhotos.id, { onDelete: "set null" }),

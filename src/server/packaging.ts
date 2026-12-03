@@ -1,0 +1,83 @@
+import { and, eq, sql } from "drizzle-orm";
+import { getDb, schema } from "@/db/client";
+import type { AuthUser } from "@/server/auth";
+import { HttpError } from "@/server/http";
+import { listProductPhotos } from "@/server/photos";
+import { getProductFor, listProductsFor, type Product } from "@/server/products";
+import { getVariantFor, listVariants, assignVariantPackaging } from "@/server/variants";
+import { packagingPhotosChanged } from "@/server/videos/packaging";
+export { packagingPhotosChanged, sceneShowsPackaging, videoMissingPackaging } from "@/server/videos/packaging";
+
+const assets = schema.productBrandAssets;
+
+export async function missingPackaging(user: AuthUser) {
+  const missing: Array<{ productId: number; productName: string; variantId: number | null; variantName: string | null }> = [];
+  for (const product of await listProductsFor(user)) {
+    if (product.kind === "cancion") continue;
+    const variants = await listVariants(user, product.id);
+    for (const variant of variants) {
+      if (variant.packagingPhotoId === null) missing.push({ productId: product.id, productName: product.name, variantId: variant.id, variantName: variant.name });
+    }
+    if (!(await listProductPhotos(user, product.id)).some((p) => p.role === "embalaje")) {
+      missing.push({ productId: product.id, productName: product.name, variantId: null, variantName: null });
+    }
+  }
+  return missing;
+}
+
+/** Imagen 1 = artículo; imagen 2 = marca. Las vistas extra van después del diseño opcional. */
+export async function packagingRequest(user: AuthUser, product: Product, variantId: number | null, correction = "") {
+  const photos = await listProductPhotos(user, product.id);
+  const variant = variantId === null ? null : await getVariantFor(user, product.id, variantId);
+  const articles = variant ? variant.articlePhotoIds : photos.filter((p) => p.role === "articulo").map((p) => p.id);
+  if (!articles.length) throw new HttpError(409, "Falta la foto del artículo de esta variante.");
+  const brand = photos.find((p) => p.role === "marca") ?? photos.find((p) => p.role === "logo_web");
+  if (!brand) throw new HttpError(409, "Falta la foto de marca o logo web del producto.");
+  const design = photos.find((p) => p.role === "embalaje" && p.id !== variant?.packagingPhotoId);
+  const language = ({ de: "German", it: "Italian", en: "English" } as Record<string, string>)[product.language];
+  if (!language) throw new HttpError(409, "Idioma del producto no disponible.");
+  const refs = [articles[0], brand.id, ...(design ? [design.id] : []), ...articles.slice(1)];
+  const prompt = `Create ONE realistic closed retail carton for ${product.name}, standing in three-quarter view on pure white with a soft contact shadow. Image 1 defines the EXACT article${variant ? `, variant «${variant.name}»` : ""}: preserve its geometry, pieces, proportions, materials and exact colours in the product illustration printed directly into the package design. Image 2 defines the exact brand emblem, lettering and brand palette. Use that emblem prominently near the top and a coherent premium layout with integrated product artwork; no rectangular photo pasted onto a blank box. ${design ? "Image 3 is ONLY a reference for this brand's package DESIGN and layout, NEVER for article or box colour. Do not recolour or copy another variant's box: construct an original carton for the exact article in image 1. " : ""}${articles.length > 1 ? `Images ${design ? "4" : "3"} onwards are additional views of the SAME article, not packaging. ` : ""}All printed words must be in ${language}, the product's target market language, except the exact brand name. Use only the brand name and a simple generic article descriptor based on what is visible in image 1. Do not invent specifications, temperature, battery life, voltage, dimensions, warranty, certifications, origin or medical claims. Plausible slim rectangular proportions fitting the article, clean folded carton edges and consistent perspective. No product outside the box, people, props or extra package. Square image.${correction ? ` Owner's correction (keep every constraint above): ${correction}` : ""}`;
+  return { refs, prompt };
+}
+
+/** Un intento explícito, una imagen. Lo recoge la tarea existente producto.recursos. */
+export async function generateVariantPackaging(user: AuthUser, productId: number, variantId: number | null, correction = "") {
+  const product = await getProductFor(user, productId);
+  if (product.kind === "cancion") throw new HttpError(400, "Una canción no tiene embalaje.");
+  if (typeof correction !== "string" || correction.length > 2000) throw new HttpError(400, "Corrección no válida (máximo 2000 caracteres).");
+  await packagingRequest(user, product, variantId, correction);
+  return getDb().transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(${product.id})`);
+    const [current] = await tx.select().from(assets).where(and(eq(assets.productId, product.id), eq(assets.kind, "caja"), sql`coalesce(${assets.variantId}, 0) = ${variantId ?? 0}`)).for("update");
+    if (current?.error?.startsWith("Envío incierto:")) throw new HttpError(409, current.error);
+    if (current?.packagingReview && ["pendiente", "enviado"].includes(current.status)) return current;
+    if (current?.packagingReview && current.status === "hecho" && current.photoId !== null && !current.packagingReview.approved && !correction.trim()) throw new HttpError(409, "Aprueba la caja o indica qué corrijo.");
+    const values = { status: "pendiente", jobId: null, photoId: null, error: null, packagingReview: { userId: user.id, correction: correction.trim(), approved: false }, updatedAt: new Date() };
+    const [row] = current
+      ? await tx.update(assets).set(values).where(eq(assets.id, current.id)).returning()
+      : await tx.insert(assets).values({ productId, variantId, kind: "caja", ...values }).returning();
+    return row;
+  });
+}
+
+export async function packagingOf(user: AuthUser, productId: number) {
+  await getProductFor(user, productId);
+  return getDb().select().from(assets).where(and(eq(assets.productId, productId), eq(assets.kind, "caja")));
+}
+
+export async function approveVariantPackaging(user: AuthUser, productId: number, variantId: number | null, attemptId: number, photoId: number) {
+  await getProductFor(user, productId);
+  if (variantId !== null) await getVariantFor(user, productId, variantId);
+  return getDb().transaction(async (tx) => {
+    const [row] = await tx.select().from(assets).where(and(eq(assets.id, attemptId), eq(assets.productId, productId), sql`coalesce(${assets.variantId}, 0) = ${variantId ?? 0}`)).for("update");
+    if (!row || row.kind !== "caja" || row.status !== "hecho" || !row.photoId || row.photoId !== photoId || !row.packagingReview) throw new HttpError(409, "No hay una caja para aprobar.");
+    const [photo] = await tx.update(schema.productPhotos).set({ role: "embalaje" }).where(and(eq(schema.productPhotos.id, row.photoId), eq(schema.productPhotos.productId, productId))).returning({ id: schema.productPhotos.id });
+    if (!photo) throw new HttpError(409, "La foto ya no existe.");
+    if (variantId !== null) await assignVariantPackaging(productId, variantId, photo.id, tx);
+    await packagingPhotosChanged(productId, variantId, photo.id, tx);
+    await tx.update(assets).set({ packagingReview: { ...row.packagingReview, approved: true }, updatedAt: new Date() }).where(eq(assets.id, row.id));
+    return photo;
+  });
+}
+

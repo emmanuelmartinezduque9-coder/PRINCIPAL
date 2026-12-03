@@ -122,7 +122,7 @@ function QuestionItem({ batchId, question, row }: { batchId: number; question: B
           <div className="flex flex-wrap items-center gap-2">
             {question.href ? (
               <Link href={question.href} className={cn(buttonVariants({ variant: "ghost" }), "h-8 gap-1 px-2.5")}>
-                Abrir
+                {question.key === "sys:embalaje" ? "Subir foto / revisar caja" : "Abrir"}
                 <ArrowUpRight className="size-3.5" aria-hidden />
               </Link>
             ) : null}
