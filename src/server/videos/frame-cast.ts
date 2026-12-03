@@ -1,3 +1,5 @@
+import { HttpError } from "@/server/http";
+import { PERSON_AVATAR_PENDING } from "@/server/videos/avatar-assignment";
 import { z } from "zod";
 import { getGateway } from "@/llm/gateway";
 import { imagePart, textPart } from "@/llm/content";
@@ -21,6 +23,8 @@ export async function ensureAutomaticCast(user: AuthUser, video: Video): Promise
   const done = await latestDoneAnalysis(video);
   if (!done || done.staleReason) return;
   const result = done.result as Analysis & { castVersion?: number };
+  const pending = result.questions?.find((q) => q.id.startsWith("persona:"));
+  if (pending) throw new HttpError(409, pending.text, PERSON_AVATAR_PENDING);
   if (result.castVersion === 5 && result.people?.every((p) => p.hardRequirements !== undefined && result.autoAvatars?.some((a) => a.personId === p.id)) && result.autoAvatars?.length === result.people.length && new Set(result.autoAvatars.map((a) => a.avatarId)).size === result.people.length) return;
   const context = { videoId: video.id, analysisId: done.id, productId: video.productId, userId: user.id, batchId: video.batchId };
   const brief = briefOf(await withProductNotes(video));
@@ -65,7 +69,13 @@ export async function ensureAutomaticCast(user: AuthUser, video: Video): Promise
   people = await personRequirements(people, [brief.note, brief.answers, brief.adaptation, brief.productNotes], context);
   const product = await getProductFor(user, video.productId);
   const { extras, autoAvatarId } = await analysisExtras({ ...result, people }, brief, product, [], context);
-  if (!extras.autoAvatars || people.some((p) => !extras.autoAvatars!.some((a) => a.personId === p.id))) throw new Error("Falta un avatar real distinto para cada persona. No se genera copiando la referencia.");
+  const missing = extras.questions?.find((q) => q.id.startsWith("persona:"));
+  if (missing) {
+    const questions = [...(result.questions ?? []).filter((q) => !extras.questions!.some((next) => next.id === q.id)), ...extras.questions!];
+    await getDb().update(schema.videoAnalyses).set({ autoAvatarId: null, result: sql`${schema.videoAnalyses.result} || ${JSON.stringify({ ...extras, questions, people })}::jsonb`, updatedAt: new Date() }).where(eq(schema.videoAnalyses.id, done.id));
+    throw new HttpError(409, missing.text, PERSON_AVATAR_PENDING);
+  }
+  if (!extras.autoAvatars || new Set(extras.autoAvatars.map((a) => a.avatarId)).size !== people.length || people.some((p) => !extras.autoAvatars!.some((a) => a.personId === p.id))) throw new Error("Falta un avatar real distinto para cada persona. No se genera copiando la referencia.");
   await getDb().update(schema.videoAnalyses).set({ autoAvatarId, result: sql`${schema.videoAnalyses.result} || ${JSON.stringify({ ...extras, people, castVersion: 5 })}::jsonb`, updatedAt: new Date() }).where(eq(schema.videoAnalyses.id, done.id));
 }
 

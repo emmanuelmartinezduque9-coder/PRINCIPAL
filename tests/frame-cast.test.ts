@@ -95,3 +95,15 @@ it("sin cambio de la tarjeta, las caras omitidas conservan la edad y el sexo que
     { id: "hijo", gender: "hombre", approxAge: 7, notes: "niño a la derecha", opening: true, appearances: [{ startS: 0, endS: 5 }] },
   ]);
 });
+
+it("guarda la pregunta de foto real y bloquea nuevas búsquedas hasta responder", async () => {
+  const question = { id: "persona:hijo", text: "Falta una foto real para el hijo" };
+  mock.extras.mockResolvedValue({ autoAvatarId: null, extras: { autoAvatars: [], questions: [question] } });
+  await expect(ensureAutomaticCast(user, video)).rejects.toMatchObject({ status: 409, code: "person_avatar_pending" });
+  expect(mock.set).toHaveBeenCalledWith(expect.objectContaining({ autoAvatarId: null, result: expect.anything() }));
+  mock.done.mockResolvedValue({ id: 3, staleReason: null, result: { people, questions: [question] } });
+  mock.call.mockClear(); mock.extras.mockClear();
+  await expect(ensureAutomaticCast(user, video)).rejects.toMatchObject({ code: "person_avatar_pending" });
+  expect(mock.call).not.toHaveBeenCalled();
+  expect(mock.extras).not.toHaveBeenCalled();
+});
