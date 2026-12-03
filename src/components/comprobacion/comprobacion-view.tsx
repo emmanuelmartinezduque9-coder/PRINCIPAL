@@ -274,7 +274,6 @@ function Produced({ check: c }: { check: Check }) {
 interface PlanBudget {
   replicated: { fromS: number; toS: number; planes: number; model: string; whole: boolean } | null;
   generated: Array<{ index: number; model: string; durationS: number; description: string }>;
-  credits: { replicated: number; generated: number[]; total: number };
 }
 
 /** El plan de producción previsto (antes de gastar), si esta versión lo tiene; si no, se dice. */
@@ -289,15 +288,14 @@ function Planned({ videoId }: { videoId: number }) {
         <ul className="mt-1 flex flex-col gap-0.5 text-muted-foreground">
           {plan.data.replicated ? (
             <li>
-              Réplica {sec(plan.data.replicated.fromS)}–{sec(plan.data.replicated.toS)} ({plan.data.replicated.planes} planos{plan.data.replicated.whole ? ", la referencia entera" : ""}) con {plan.data.replicated.model} · {plan.data.credits.replicated} créditos
+              Réplica {sec(plan.data.replicated.fromS)}–{sec(plan.data.replicated.toS)} ({plan.data.replicated.planes} planos{plan.data.replicated.whole ? ", la referencia entera" : ""}) con {plan.data.replicated.model}
             </li>
           ) : null}
-          {plan.data.generated.map((g, i) => (
+          {plan.data.generated.map((g) => (
             <li key={g.index}>
-              Toma {g.index}: {g.model} · {sec(g.durationS)} · {plan.data!.credits.generated[i] ?? "—"} créditos · {g.description}
+              Toma {g.index}: {g.model} · {sec(g.durationS)} · {g.description}
             </li>
           ))}
-          <li className="font-medium text-foreground">Presupuesto: {plan.data.credits.total} créditos</li>
         </ul>
       ) : null}
     </div>

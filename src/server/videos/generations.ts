@@ -33,10 +33,10 @@ import { getVideoFor, latestDoneAnalysis, requireVideoOwner, type Video } from "
  * Generaciones en Higgsfield: el núcleo del dinero. No sabe nada de imágenes ni de clips: cada
  * tipo registra cómo construir su petición (`registerRequestBuilder`, Tareas 9 y 10).
  *
- * 1. `requestGeneration`: presupuesto y saldo frescos, y la intención (`intent`) confirmada en la
+ * 1. `requestGeneration`: guarda la intención (`intent`) en la
  *    base de datos, con la petición exacta, antes de llamar a nada que gaste. Encola `video.enviar`.
  * 2. `submitGeneration` (el trabajo): se hace con la fila (`intent` → `submitting`) en una sola
- *    sentencia y, si la consigue, comprueba acceso, saldo y precio y envía UNA vez, todo dentro de
+ *    sentencia y, si la consigue, comprueba acceso y envía UNA vez, sin cotizar, todo dentro de
  *    un plazo más corto que el que usa el seguimiento para dar un envío por perdido. No usa
  *    `runStep`: `runStep` repite un paso interrumpido, y aquí repetir es cobrar dos veces.
  * 3. `pollGeneration`: pregunta (barato) por los trabajos, como mucho cada 8 s; cuando todos han
@@ -164,7 +164,6 @@ const CHECKING = "Estamos comprobando con Higgsfield si la petición anterior ll
 const MAX_REACHED = `Has llegado al máximo de ${MAX_REGENERATIONS} regeneraciones.`;
 const REJECT_FIRST = "Antes de regenerar, rechaza el resultado anterior y di por qué.";
 const BAD_REASON = `Escribe por qué lo rechazas (máximo ${MAX_REASON.toLocaleString("es-ES")} caracteres).`;
-const BAD_EXPECTED = "Confirma el precio antes de generar.";
 export const VIDEO_CHANGED = "El vídeo ha cambiado mientras se preparaba el envío. Vuelve a intentarlo.";
 const NOTHING_TO_REJECT = "No hay ningún resultado que rechazar.";
 const RESULT_NOT_FOUND = "Resultado no encontrado.";
@@ -184,9 +183,9 @@ export const JOB_FAILED = "Higgsfield no ha podido generar el resultado.";
 export const JOB_NOT_FOUND = "Higgsfield no encuentra este trabajo. Lo seguiremos mirando unas horas; también puedes verlo en tu cuenta de Higgsfield.";
 export const TIMED_OUT = "Higgsfield no ha terminado este trabajo en cuatro horas; se sigue mirando por si llega.";
 
-const notEnough = (need: number, have: number) => `No tienes créditos suficientes en Higgsfield: hacen falta ${need} y tienes ${have}.`;
-const priceChanged = (credits: number) => `El precio ha cambiado: ahora son ${credits} créditos. Revísalo y confirma de nuevo.`;
-const rejectedBy = (reason: string) => `Higgsfield no ha aceptado la petición: ${reason}`;
+export const NO_CREDITS = "No tienes créditos suficientes en Higgsfield. ¿Puedes recargar y pulsar «Seguir»?";
+export const isCreditRejection = (reason: string) => /insufficient (credits|balance)|not enough credits|no tienes créditos suficientes|saldo insuficiente|sin (saldo|créditos)|request failed \(402\)/i.test(reason);
+const rejectedBy = (reason: string) => isCreditRejection(reason) ? NO_CREDITS : `Higgsfield no ha aceptado la petición: ${reason}`;
 
 // ───────────────────────── Constructores de peticiones ─────────────────────────
 
@@ -267,23 +266,6 @@ export function asHttp(error: unknown): never {
   if (error instanceof HiggsfieldRejectedError) throw new HttpError(409, rejectedBy(error.reason));
   if (error instanceof HiggsfieldUnavailableError) throw new HttpError(503, error.message);
   throw error;
-}
-
-/**
- * Lo que se prevé que cuesta Topaz a 1080p (Higgsfield no lo presupuesta): unos 0,33 créditos por
- * segundo, a partir de sus movimientos (3 y 5 créditos por clip), con un mínimo de 2.
- */
-export function upscaleEstimate(seconds: number): number {
-  return Math.max(2, Math.ceil(seconds / 3));
-}
-
-function price(port: HiggsfieldPort, userId: number, kind: string, request: unknown, count: number): Promise<{ credits: number; quoteRef: string | null }> {
-  if (baseKindOf(kind) === "upscale") {
-    // Sin presupuesto del proveedor: la previsión (guardada en la petición al construirla).
-    const seconds = (request as { estimateSeconds?: number }).estimateSeconds ?? 15;
-    return Promise.resolve({ credits: upscaleEstimate(seconds), quoteRef: null });
-  }
-  return baseKindOf(kind) === "frame" ? port.quoteImages(userId, request as HfImageRequest, count) : port.quoteVideo(userId, request as HfVideoRequest);
 }
 
 /** ¿Quien creó el vídeo ya no puede seguirlo (cuenta desactivada o producto que ya no ve)? */
@@ -378,7 +360,7 @@ const isUniqueViolation = (error: unknown) =>
 
 // ───────────────────────── Pedir ─────────────────────────
 
-/** Presupuesto de la siguiente ronda, con el saldo de quien creó el vídeo. No gasta nada. */
+/** @deprecated Compatibilidad de clientes antiguos: validación local sin precios ni saldo. */
 export async function quoteGeneration(
   user: AuthUser,
   videoId: number,
@@ -393,25 +375,17 @@ export async function quoteGeneration(
   requireVideoOwner(user, video);
   const rows = await rowsOf(getDb(), video.id, kind);
   const round = nextRound(rows);
-  const { request, count } = await buildRequest(user, video, kind, deps);
-  const port = higgsfieldOf(deps);
-  const [{ credits }, { credits: balance }] = await Promise.all([
-    price(port, user.id, kind, request, count),
-    port.balance(user.id),
-  ]).catch(asHttp);
-  return { credits, balance, enough: balance >= credits, round, regenerationsLeft: Math.max(0, MAX_REGENERATIONS - countedRounds(rows)) };
+  // Compatibilidad de las rutas antiguas: valida instrucciones, sin cotizar ni consultar saldo.
+  await buildRequest(user, video, kind, deps);
+  return { credits: 0, balance: 0, enough: true, round, regenerationsLeft: Math.max(0, MAX_REGENERATIONS - countedRounds(rows)) };
 }
 
-/**
- * Apunta una generación (`intent`) con la petición exacta y la encola. Solo quien creó el vídeo,
- * con saldo para el presupuesto fresco y si el precio no ha subido desde el que vio
- * (`expectedCredits`). Dos peticiones a la vez crean una sola (cerrojo por vídeo e índices únicos).
- */
+/** Guarda y encola una única petición, sin presupuesto previo. Conserva los cerrojos y las rondas. */
 export async function requestGeneration(
   user: AuthUser,
   videoId: number,
   kind: GenerationKind,
-  input: { expectedCredits: number; ownerOverride?: boolean },
+  input: { expectedCredits?: unknown; ownerOverride?: boolean } = {},
   deps: GenDeps = {},
 ): Promise<{ generationId: number }> {
   const video = await getVideoFor(user, videoId);
@@ -422,18 +396,9 @@ export async function requestGeneration(
   requireVideoOwner(user, video);
   if (video.ownerRedo && !input.ownerOverride) throw new HttpError(409, BUSY);
   if (input.ownerOverride && user.role !== "dueno") throw new HttpError(403, "Solo el dueño puede rehacer a mano.");
-  if (!Number.isSafeInteger(input.expectedCredits) || input.expectedCredits < 0) throw new HttpError(400, BAD_EXPECTED);
   nextRound(await rowsOf(getDb(), video.id, kind), input.ownerOverride);
 
   const { request, count, snapshot } = await buildRequest(user, video, kind, deps, input.ownerOverride);
-  const port = higgsfieldOf(deps);
-  const [{ credits }, { credits: balance }] = await Promise.all([
-    price(port, user.id, kind, request, count),
-    port.balance(user.id),
-  ]).catch(asHttp);
-  if (credits > input.expectedCredits) throw new HttpError(409, priceChanged(credits));
-  if (balance < credits) throw new HttpError(409, notEnough(credits, balance));
-
   let generationId: number;
   try {
     generationId = await getDb().transaction(async (tx) => {
@@ -452,7 +417,7 @@ export async function requestGeneration(
       const round = nextRound(await rowsOf(tx, video.id, kind), input.ownerOverride);
       const [row] = await tx
         .insert(generations)
-        .values({ videoId: video.id, kind, round, ownerOverride: input.ownerOverride === true, status: "intent", userId: video.createdBy, request, count, quotedCredits: credits, intentAt: clock(deps) })
+        .values({ videoId: video.id, kind, round, ownerOverride: input.ownerOverride === true, status: "intent", userId: video.createdBy, request, count, quotedCredits: 0, intentAt: clock(deps) })
         .returning({ id: generations.id });
       return row.id;
     });
@@ -473,27 +438,23 @@ export async function requestGeneration(
 
 // ───────────────────────── Enviar (una vez) ─────────────────────────
 
-/** Por qué no se debe enviar (o `null` si se puede), y el `quote_ref` del presupuesto fresco. */
-async function preflight(row: Generation, port: HiggsfieldPort): Promise<{ blocked: string | null; quoteRef: string | null }> {
+/** Comprueba permisos y referencias, sin consultar precios ni saldo. */
+async function preflight(row: Generation): Promise<{ blocked: string | null }> {
   const [video] = await getDb()
     .select()
     .from(schema.videos)
     .where(eq(schema.videos.id, row.videoId));
   if (!video || video.createdBy !== row.userId || (await accessLost(row.userId, video.productId))) {
-    return { blocked: GENERATION_ACCESS_LOST, quoteRef: null };
+    return { blocked: GENERATION_ACCESS_LOST };
   }
   if (baseKindOf(row.kind) === "frame") {
     const actor = await getActiveUser(row.userId);
-    if (!actor) return { blocked: GENERATION_ACCESS_LOST, quoteRef: null };
+    if (!actor) return { blocked: GENERATION_ACCESS_LOST };
     const missing = await videoMissingPackaging(actor, video);
-    if (missing) return { blocked: missing.text, quoteRef: null };
-    if (video.ownerAnswers?.some((answer) => answer.key.startsWith("sys:caja-aprobada:")) && (await latestDoneAnalysis(video))?.staleReason) return { blocked: VIDEO_CHANGED, quoteRef: null };
+    if (missing) return { blocked: missing.text };
+    if (video.ownerAnswers?.some((answer) => answer.key.startsWith("sys:caja-aprobada:")) && (await latestDoneAnalysis(video))?.staleReason) return { blocked: VIDEO_CHANGED };
   }
-  const { credits: balance } = await port.balance(row.userId);
-  if (balance < row.quotedCredits) return { blocked: notEnough(row.quotedCredits, balance), quoteRef: null };
-  const fresh = await price(port, row.userId, row.kind, row.request, row.count);
-  if (fresh.credits > row.quotedCredits) return { blocked: priceChanged(fresh.credits), quoteRef: null };
-  return { blocked: null, quoteRef: fresh.quoteRef };
+  return { blocked: null };
 }
 
 /** Deja `not_sent` un envío que seguro que no llegó, esté aún en `submitting` o ya en `unknown`. */
@@ -529,7 +490,7 @@ async function recordSubmitted(row: Generation, sent: HfSubmitResult, deps: GenD
         status: "submitted",
         jobIds: free,
         submittedAt: clock(deps),
-        creditsSpent: Math.ceil((row.quotedCredits * free.length) / row.count),
+        creditsSpent: sent.creditsSpent ?? null,
         raw: trimRaw(sent.raw),
         error: null,
       };
@@ -555,7 +516,7 @@ async function recordSubmitted(row: Generation, sent: HfSubmitResult, deps: GenD
           const lease = current.finalizingAt === null ? {} : { finalizingAt: null };
           await tx
             .update(generations)
-            .set({ jobIds: merged, creditsSpent: Math.ceil((row.quotedCredits * merged.length) / row.count), ...recheck, ...lease })
+            .set({ jobIds: merged, creditsSpent: sent.creditsSpent ?? current.creditsSpent, ...recheck, ...lease })
             .where(eq(generations.id, row.id));
         }
         return "recorded" as const;
@@ -573,18 +534,39 @@ async function recordSubmitted(row: Generation, sent: HfSubmitResult, deps: GenD
 
 const laterOf = (a: Date | null, b: Date) => (a !== null && a.getTime() > b.getTime() ? a : b);
 
+/** El proveedor rechazó el envío por saldo: una única pregunta, sin volver a enviar. */
+async function stopForCredits(row: Generation): Promise<void> {
+  await getDb().transaction(async (tx) => {
+    const [video] = await tx.select().from(schema.videos).where(eq(schema.videos.id, row.videoId));
+    if (!video) return;
+    if (video.batchId === null) {
+      await tx.update(schema.videos).set({ autoStop: NO_CREDITS }).where(eq(schema.videos.id, video.id));
+      return;
+    }
+    const [batch] = await tx.select().from(schema.batches).where(eq(schema.batches.id, video.batchId)).for("update");
+    if (!batch || batch.status === "pausado") return;
+    await tx.update(schema.batches).set({ status: "pausado", pause: {
+      kind: "saldo", reason: NO_CREDITS, from: batch.status,
+      extraCredits: 0, videoId: video.id, kindOf: baseKindOf(row.kind) === "frame" ? "frame" : "clip", quoted: null,
+    } }).where(eq(schema.batches.id, batch.id));
+  });
+}
+
 /** Lo que pasó con la llamada que gasta, una vez se sabe (aunque llegue tarde). */
 async function settleSend(row: Generation, outcome: { value: HfSubmitResult } | { error: unknown }, deps: GenDeps): Promise<boolean> {
   const finishedAt = clock(deps);
   if ("value" in outcome) {
     const sent = outcome.value;
     if (sent.jobIds.length > 0) return recordSubmitted(row, sent, deps);
-    await settleNotSent(row.id, { error: rejectedBy(sent.rejected.join(" · ") || "sin motivo"), raw: trimRaw(sent.raw), finishedAt });
+    const reason = sent.rejected.join(" · ") || "sin motivo";
+    await settleNotSent(row.id, { error: rejectedBy(reason), raw: trimRaw(sent.raw), finishedAt });
+    if (isCreditRejection(reason)) await stopForCredits(row);
     return false;
   }
   const error = outcome.error;
   if (error instanceof HiggsfieldRejectedError) {
     await settleNotSent(row.id, { error: rejectedBy(error.reason), raw: trimRaw(error.raw), finishedAt });
+    if (isCreditRejection(error.reason)) await stopForCredits(row);
   } else if (error instanceof HiggsfieldAuthError || error instanceof HiggsfieldNotConnectedError || error instanceof HiggsfieldConnectError) {
     await settleNotSent(row.id, { error: error.message, finishedAt });
   } else {
@@ -607,7 +589,7 @@ async function settleSend(row: Generation, outcome: { value: HfSubmitResult } | 
  */
 export async function submitGeneration(generationId: number, deps: GenDeps = {}): Promise<void> {
   const [pending] = await getDb().select().from(generations).where(eq(generations.id, generationId));
-  if (!pending || (!pending.ownerOverride && await batchPaused(pending.videoId))) return;
+  if (!pending || (await batchPaused(pending.videoId, pending.ownerOverride))) return;
   // Los sufijos (`frame:N`…) solo se envían en «Desde cero»; en los demás son de antes del 25/11/2026.
   if (pending.kind.includes(":")) {
     const [owner] = await getDb().select({ kind: schema.videos.kind }).from(schema.videos).where(eq(schema.videos.id, pending.videoId));
@@ -631,13 +613,12 @@ export async function submitGeneration(generationId: number, deps: GenDeps = {})
 
   // Comprobaciones previas: cualquier fallo (o tardar demasiado) impide el envío.
   let blocked: string | null;
-  let quoteRef: string | null = null;
-  const checked = await within(preflight(row, port), deadline - Math.min(MIN_SEND_WINDOW_MS, deadlineMs / 3) - Date.now());
+  const checked = await within(preflight(row), deadline - Math.min(MIN_SEND_WINDOW_MS, deadlineMs / 3) - Date.now());
   if (checked === "timeout") blocked = SEND_TOO_SLOW;
   else if ("error" in checked) {
     if (!isHiggsfieldError(checked.error)) console.error(`[generaciones] Fallo al comprobar la generación ${row.id} antes de enviarla:`, checked.error);
     blocked = checked.error instanceof HiggsfieldRejectedError ? rejectedBy(checked.error.reason) : isHiggsfieldError(checked.error) ? checked.error.message : PREFLIGHT_FAILED;
-  } else ({ blocked, quoteRef } = checked.value);
+  } else ({ blocked } = checked.value);
   if (blocked) {
     await settleNotSent(row.id, { error: blocked, finishedAt: clock(deps) });
     return;
@@ -648,14 +629,14 @@ export async function submitGeneration(generationId: number, deps: GenDeps = {})
     await settleNotSent(row.id, { error: SEND_TOO_SLOW, finishedAt: clock(deps) });
     return;
   }
-  if (!row.ownerOverride && await batchPaused(row.videoId)) {
+  if (await batchPaused(row.videoId, row.ownerOverride)) {
     await moveFrom(row.id, "submitting", { status: "intent", submitStartedAt: null });
     return;
   }
   const sending =
     baseKindOf(row.kind) === "frame"
       ? port.submitImages(row.userId, row.request as HfImageRequest, row.count)
-      : port.submitVideo(row.userId, row.request as HfVideoRequest, { quoteRef });
+      : port.submitVideo(row.userId, row.request as HfVideoRequest);
   const outcome = await within(sending, deadline - Date.now());
   if (outcome === "timeout") {
     await retryWrite(() => moveFrom(row.id, "submitting", { status: "unknown", error: UNKNOWN_OUTCOME }));
@@ -897,6 +878,9 @@ export async function finalizeGeneration(generationId: number, deps: GenDeps = {
           ? { status: "failed", error: BLOCKED, recheckUntil: null, creditsSpent: 0 }
           : { status: "failed", error: jobs.some(isBlocked) ? BLOCKED : JOB_FAILED, recheckUntil: null };
 
+    if (jobs.every((job) => job.creditsSpent !== undefined) && !jobs.every(isBlocked)) {
+      outcome.creditsSpent = jobs.reduce((sum, job) => sum + job.creditsSpent!, 0);
+    }
     await getDb().transaction(async (tx) => {
       const [finished] = await tx
         .update(generations)
@@ -1042,7 +1026,7 @@ async function reconcileRow(row: Generation, deps: GenDeps, options: { force?: b
           jobIds: adopt.map((item) => item.jobId),
           submittedAt: now,
           lastPolledAt: null,
-          creditsSpent: Math.ceil((row.quotedCredits * adopt.length) / row.count),
+          creditsSpent: adopt.every((item) => item.creditsSpent !== undefined) ? adopt.reduce((sum, item) => sum + item.creditsSpent!, 0) : row.creditsSpent,
           error: null,
           candidates: null,
           raw: trimRaw({ adoptadosDelHistorial: adopt }),
@@ -1056,7 +1040,7 @@ async function reconcileRow(row: Generation, deps: GenDeps, options: { force?: b
 
   const stored = similar
     .filter((item) => !safe.includes(item))
-    .map((item) => ({ jobId: item.jobId, createdAt: item.createdAt?.toISOString() ?? null, model: item.model, thumbUrl: item.thumbUrl }));
+    .map((item) => ({ jobId: item.jobId, createdAt: item.createdAt?.toISOString() ?? null, model: item.model, thumbUrl: item.thumbUrl, creditsSpent: item.creditsSpent }));
   if (startedAt >= now.getTime() - RECONCILE_GIVE_UP_MS) {
     await moveFrom(row.id, "unknown", { candidates: stored.length > 0 ? stored : null });
     return "unknown";
@@ -1150,7 +1134,7 @@ export async function adoptCandidate(
         jobIds: [jobId],
         submittedAt: now,
         lastPolledAt: null,
-        creditsSpent: Math.ceil(current.quotedCredits / current.count),
+        creditsSpent: current.candidates?.find((candidate) => candidate.jobId === jobId)?.creditsSpent ?? current.creditsSpent,
         error: null,
         candidates: null,
         resolvedBy: user.id,

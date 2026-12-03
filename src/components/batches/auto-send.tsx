@@ -6,7 +6,6 @@ import Link from "next/link";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { creditsLabel } from "@/components/videos/labels";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { AutoViewJson, BatchRowJson } from "./labels";
@@ -139,7 +138,7 @@ export function PauseBanner({ batchId, auto, rows }: { batchId: number; auto: Au
   async function resume(kind: "continue" | "skip") {
     setBusy(kind);
     try {
-      const body = kind === "skip" ? { skip: true } : pause!.extraCredits > 0 ? { extraCredits: pause!.extraCredits } : {};
+      const body = kind === "skip" ? { skip: true } : {};
       await api(`/api/lotes/${batchId}/continuar`, { method: "POST", body: JSON.stringify(body) });
       await client.invalidateQueries({ queryKey: ["batch", batchId] });
     } catch (error) {
@@ -164,7 +163,7 @@ export function PauseBanner({ batchId, auto, rows }: { batchId: number; auto: Au
         ) : null}
         <Button className="h-9 gap-1.5 px-4" disabled={busy !== null} onClick={() => void resume("continue")}>
           {busy === "continue" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Play data-icon="inline-start" />}
-          Continuar{pause.extraCredits > 0 ? ` · +${creditsLabel(pause.extraCredits)}` : ""}
+          Continuar
         </Button>
       </div>
     </div>

@@ -21,7 +21,7 @@ import {
   rejectFrame,
   setImageModel, NO_PEOPLE_PICTURES_OWNER_ROOM } from "@/server/videos/frame";
 import { NO_FLOATING_LOGOS } from "@/server/videos/localization";
-import { finalizeGeneration, quoteGeneration, requestGeneration, submitGeneration, type GenDeps } from "@/server/videos/generations";
+import { finalizeGeneration, quoteGeneration, registerRequestBuilder, requestGeneration, submitGeneration, type GenDeps } from "@/server/videos/generations";
 import { createVideo, getVideoFor, updateVideoChoices, type Video } from "@/server/videos/videos";
 import { POST as aprobarRoute } from "@/app/api/videos/[videoId]/imagen/aprobar/route";
 import { POST as generarRoute } from "@/app/api/videos/[videoId]/imagen/generar/route";
@@ -85,6 +85,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+  registerRequestBuilder("frame", buildFrameRequest);
   await truncateAll();
   resetLoginAttempts();
   delete process.env.PRINCIPAL_AUTH;
@@ -291,13 +292,15 @@ describe("petición de la imagen inicial", () => {
       ...deps,
       higgsfield: {
         ...fake.port,
-        async quoteImages(userId, request, count) {
-          // No es una columna del vídeo: la instantánea no lo ve, pero el desglose deja de valer.
-          await pool.query("insert into batch_products (batch_id, product_id, notes) values ($1, $2, 'De noche')", [rows[0].id, producto.id]);
-          return fake.port.quoteImages(userId, request, count);
-        },
+
       },
     };
+    registerRequestBuilder("frame", async (...args) => {
+      const built = await buildFrameRequest(...args);
+      await pool.query("insert into batch_products (batch_id, product_id, notes) values ($1, $2, 'De noche')", [rows[0].id, producto.id]);
+      registerRequestBuilder("frame", buildFrameRequest);
+      return built;
+    });
     await expect(requestGeneration(ana, v.id, "frame", { expectedCredits: 4 }, racing)).rejects.toMatchObject({
       status: 409,
       message: "El vídeo ha cambiado mientras se preparaba el envío. Vuelve a intentarlo.",
@@ -305,7 +308,7 @@ describe("petición de la imagen inicial", () => {
     expect((await pool.query("select count(*)::int as n from generations")).rows[0].n).toBe(0);
   });
 
-  it("si el prompt o el avatar cambian mientras se presupuesta (otra pestaña), 409 y no se apunta nada", async () => {
+  it("si el prompt o el avatar cambian mientras se construye la petición (otra pestaña), 409 y no se apunta nada", async () => {
     const changes = [
       "update videos set image_prompt = image_prompt || ' More light.' where id = $1",
       "update videos set avatar_photo_id = null where id = $1",
@@ -316,15 +319,15 @@ describe("petición de la imagen inicial", () => {
         ...deps,
         higgsfield: {
           ...fake.port,
-          async quoteImages(userId, request, count) {
-            if (!done) {
-              done = true;
-              await getPool().query(change, [v.id]);
-            }
-            return fake.port.quoteImages(userId, request, count);
-          },
+
         },
       };
+      registerRequestBuilder("frame", async (...args) => {
+        const built = await buildFrameRequest(...args);
+        if (!done) { done = true; await getPool().query(change, [v.id]); }
+        registerRequestBuilder("frame", buildFrameRequest);
+        return built;
+      });
       await expect(requestGeneration(ana, v.id, "frame", { expectedCredits: 4 }, racing)).rejects.toMatchObject({
         status: 409,
         message: "El vídeo ha cambiado mientras se preparaba el envío. Vuelve a intentarlo.",
@@ -531,10 +534,9 @@ describe("rutas de la imagen", () => {
     const quote = await presupuestoRoute(post({}), params(v.id));
     expect(quote.status).toBe(200);
     const priced = await quote.json();
-    expect(priced).toMatchObject({ credits: 4, enough: true, round: 1 });
+    expect(priced).toMatchObject({ credits: 0, enough: true, round: 1 });
 
-    expect((await generarRoute(post({ expectedCredits: "4" }), params(v.id))).status).toBe(400);
-    const sent = await generarRoute(post({ expectedCredits: priced.credits }), params(v.id));
+    const sent = await generarRoute(post({}), params(v.id));
     expect(sent.status).toBe(202);
     const { generationId } = await sent.json();
     const localDeps = { higgsfield: local, fetch: deps.fetch };
