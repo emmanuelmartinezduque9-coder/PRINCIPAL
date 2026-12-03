@@ -22,19 +22,27 @@ export async function ensureAutomaticCast(user: AuthUser, video: Video): Promise
   if (video.avatarMode !== "automatico") return;
   const done = await latestDoneAnalysis(video);
   if (!done || done.staleReason) return;
-  const result = done.result as Analysis & { castVersion?: number };
+  const result = done.result as Analysis & { castVersion?: number; personAvatarRetryAt?: number };
   // Una pregunta de persona ya respondida por el dueño no vuelve a parar el vídeo: se repara el reparto con su respuesta.
+  const hasPersonQuestion = result.questions?.some((q) => q.id.startsWith("persona:"));
   const answered = new Set((video.ownerAnswers ?? []).map((a) => a.key));
   const pending = result.questions?.find((q) => q.id.startsWith("persona:") && !answered.has(q.id));
-  if (pending) throw new HttpError(409, pending.text, PERSON_AVATAR_PENDING);
-  if (result.castVersion === 5 && result.people?.every((p) => p.hardRequirements !== undefined && result.autoAvatars?.some((a) => a.personId === p.id)) && result.autoAvatars?.length === result.people.length && new Set(result.autoAvatars.map((a) => a.avatarId)).size === result.people.length) return;
+  if (pending) {
+    // Claim in PostgreSQL so concurrent frame workers share the ten-minute cooldown.
+    const claimed = await getDb().execute(sql`update video_analyses
+      set result = result || jsonb_build_object('personAvatarRetryAt', ${Date.now()}::bigint)
+      where id = ${done.id} and coalesce((result->>'personAvatarRetryAt')::bigint, 0) <= ${Date.now() - 600_000}
+      returning id`);
+    if (!claimed.rows.length) throw new HttpError(409, pending.text, PERSON_AVATAR_PENDING);
+  }
+  if (!hasPersonQuestion && result.castVersion === 5 && result.people?.every((p) => p.hardRequirements !== undefined && result.autoAvatars?.some((a) => a.personId === p.id)) && result.autoAvatars?.length === result.people.length && new Set(result.autoAvatars.map((a) => a.avatarId)).size === result.people.length) return;
   const context = { videoId: video.id, analysisId: done.id, productId: video.productId, userId: user.id, batchId: video.batchId };
   const brief = briefOf(await withProductNotes(video));
   // A complete, already selected cast with no owner requirements needs no new vision call.
   // Keep repairing legacy multi-person analyses that only saved the principal autoAvatar.
   const hasNotes = [brief.note, brief.adaptation, brief.answers, brief.productNotes].some((text) => text?.trim());
   const hasRequirements = result.people?.some((person) => person.hardRequirements?.length);
-  if (!hasNotes && !hasRequirements) {
+  if (!hasPersonQuestion && !hasNotes && !hasRequirements) {
     const people = result.people;
     const assignments = result.autoAvatars;
     let ids: number[] = [];
@@ -49,36 +57,39 @@ export async function ensureAutomaticCast(user: AuthUser, video: Video): Promise
   let people = result.people;
   if (!people?.length && result.personaRef?.present) people = [{ ...result.personaRef, id: "principal", opening: true, appearances: [{ startS: 0, endS: (video.segmentDurationMs ?? 1000) / 1000 }] }];
   // A cached people list can itself omit secondary opening faces. Inventory the actual source.
-  const image = await readVideoFrame(user, video.id, 0);
-  // v3 (vídeo 191, lote 32): gender/approxAge son los de la persona que SALE, con las indicaciones aplicadas. La v2
-  // devolvía la edad y el sexo de la referencia (10 niños) aunque la tarjeta pidiera mujeres de 35-45 años.
-  const opening = await runStep({ jobName: "video.desglose", userId: user.id, productId: video.productId }, `opening-cast-v3:${done.id}`, async () => {
-    const answer = await getGateway().call({
-      tier: "medium", stepKey: `opening-cast-v3:${done.id}`, userId: user.id, productId: video.productId, rules: [], maxTokens: 8000,
-      instructions: "Enumera CADA persona visible con cara reconocible en este primer fotograma, incluidas secundarias, para sustituir cada identidad por una foto real distinta. Conserva los ids de las personas del reparto existente si coinciden; añade ids únicos para las omitidas. notes describe posición, papel y acción para distinguir personas; no pidas conservar la identidad. No omitas niños ni personas sentadas detrás. No inventes personas ni infieras etnia o religión. gender y approxAge son los de la persona que SALDRÁ en el vídeo: aplica las indicaciones del dueño (notes de la entrada) que cambian quién sale, con su alcance exacto (p. ej. «cambia los niños por mujeres adultas de 35-45 años» → mujer y una edad entre 35 y 45 para cada niño, también los que añades); el reparto existente ya las tiene aplicadas. Si las indicaciones no cambian a esa persona, pon lo que se ve.",
-      content: [textPart(JSON.stringify({ people: people ?? [], notes: [brief.note, brief.adaptation, brief.answers, brief.productNotes] })), imagePart(await makeThumbnail(image.data, "image", 1024), "image/jpeg")],
-      schema: z.object({ people: z.array(z.object({ id: z.string(), gender: z.enum(["mujer", "hombre"]), approxAge: z.number().int().min(0).max(120), notes: z.string() })) }),
+  if (!hasPersonQuestion || !people?.length) {
+    const image = await readVideoFrame(user, video.id, 0);
+    // v3 (vídeo 191, lote 32): gender/approxAge son los de la persona que SALE, con las indicaciones aplicadas. La v2
+    // devolvía la edad y el sexo de la referencia (10 niños) aunque la tarjeta pidiera mujeres de 35-45 años.
+    const opening = await runStep({ jobName: "video.desglose", userId: user.id, productId: video.productId }, `opening-cast-v3:${done.id}`, async () => {
+      const answer = await getGateway().call({
+        tier: "medium", stepKey: `opening-cast-v3:${done.id}`, userId: user.id, productId: video.productId, rules: [], maxTokens: 8000,
+        instructions: "Enumera CADA persona visible con cara reconocible en este primer fotograma, incluidas secundarias, para sustituir cada identidad por una foto real distinta. Conserva los ids de las personas del reparto existente si coinciden; añade ids únicos para las omitidas. notes describe posición, papel y acción para distinguir personas; no pidas conservar la identidad. No omitas niños ni personas sentadas detrás. No inventes personas ni infieras etnia o religión. gender y approxAge son los de la persona que SALDRÁ en el vídeo: aplica las indicaciones del dueño (notes de la entrada) que cambian quién sale, con su alcance exacto (p. ej. «cambia los niños por mujeres adultas de 35-45 años» → mujer y una edad entre 35 y 45 para cada niño, también los que añades); el reparto existente ya las tiene aplicadas. Si las indicaciones no cambian a esa persona, pon lo que se ve.",
+        content: [textPart(JSON.stringify({ people: people ?? [], notes: [brief.note, brief.adaptation, brief.answers, brief.productNotes] })), imagePart(await makeThumbnail(image.data, "image", 1024), "image/jpeg")],
+        schema: z.object({ people: z.array(z.object({ id: z.string(), gender: z.enum(["mujer", "hombre"]), approxAge: z.number().int().min(0).max(120), notes: z.string() })) }),
+      });
+      return answer.data!;
     });
-    return answer.data!;
-  });
-  if (new Set(opening.people.map((p) => p.id)).size !== opening.people.length) throw new Error("El inventario de apertura contiene ids duplicados.");
-  const known = people ?? [];
-  people = mergeOpeningCast(known, opening.people, (video.segmentDurationMs ?? 1000) / 1000);
-  if (!people.length) return;
-  // Reparto anterior a la versión 3: la ropa y el papel se guardaban como requisitos del avatar (vídeos 7 y 9 del
-  // lote 15 se quedaban sin avatar); se vuelven a extraer separados.
-  if (result.castVersion !== 5) people = people.map(({ hardRequirements: _h, wardrobe: _w, ...person }) => person);
-  people = await personRequirements(people, [brief.note, brief.answers, brief.adaptation, brief.productNotes], context);
+    if (new Set(opening.people.map((p) => p.id)).size !== opening.people.length) throw new Error("El inventario de apertura contiene ids duplicados.");
+    const known = people ?? [];
+    people = mergeOpeningCast(known, opening.people, (video.segmentDurationMs ?? 1000) / 1000);
+    if (!people.length) return;
+    // Reparto anterior a la versión 3: la ropa y el papel se guardaban como requisitos del avatar (vídeos 7 y 9 del
+    // lote 15 se quedaban sin avatar); se vuelven a extraer separados.
+    if (result.castVersion !== 5) people = people.map(({ hardRequirements: _h, wardrobe: _w, ...person }) => person);
+    people = await personRequirements(people, [brief.note, brief.answers, brief.adaptation, brief.productNotes], context);
+  }
+  if (!people?.length) throw new Error("Falta el reparto para buscar fotos reales.");
   const product = await getProductFor(user, video.productId);
-  const { extras, autoAvatarId } = await analysisExtras({ ...result, people }, brief, product, [], context);
+  const { extras, autoAvatarId } = await analysisExtras({ ...result, people, questions: result.questions?.filter((q) => !q.id.startsWith("persona:")) }, brief, product, [], context);
   const missing = extras.questions?.find((q) => q.id.startsWith("persona:"));
   if (missing) {
-    const questions = [...(result.questions ?? []).filter((q) => !extras.questions!.some((next) => next.id === q.id)), ...extras.questions!];
-    await getDb().update(schema.videoAnalyses).set({ autoAvatarId: null, result: sql`${schema.videoAnalyses.result} || ${JSON.stringify({ ...extras, questions, people })}::jsonb`, updatedAt: new Date() }).where(eq(schema.videoAnalyses.id, done.id));
+    const questions = [...(result.questions ?? []).filter((q) => !q.id.startsWith("persona:") && !extras.questions!.some((next) => next.id === q.id)), ...extras.questions!];
+    await getDb().update(schema.videoAnalyses).set({ autoAvatarId: null, result: sql`${schema.videoAnalyses.result} || ${JSON.stringify({ ...extras, questions, people, personAvatarRetryAt: Date.now() })}::jsonb`, updatedAt: new Date() }).where(eq(schema.videoAnalyses.id, done.id));
     throw new HttpError(409, missing.text, PERSON_AVATAR_PENDING);
   }
   if (!extras.autoAvatars || new Set(extras.autoAvatars.map((a) => a.avatarId)).size !== people.length || people.some((p) => !extras.autoAvatars!.some((a) => a.personId === p.id))) throw new Error("Falta un avatar real distinto para cada persona. No se genera copiando la referencia.");
-  await getDb().update(schema.videoAnalyses).set({ autoAvatarId, result: sql`${schema.videoAnalyses.result} || ${JSON.stringify({ ...extras, people, castVersion: 5 })}::jsonb`, updatedAt: new Date() }).where(eq(schema.videoAnalyses.id, done.id));
+  await getDb().update(schema.videoAnalyses).set({ autoAvatarId, result: sql`${schema.videoAnalyses.result} || ${JSON.stringify({ ...extras, questions: extras.questions ?? result.questions?.filter((q) => !q.id.startsWith("persona:")) ?? [], people, castVersion: 5 })}::jsonb`, updatedAt: new Date() }).where(eq(schema.videoAnalyses.id, done.id));
 }
 
 type InventoryPerson = { id: string; gender: "mujer" | "hombre"; approxAge: number; notes: string };
