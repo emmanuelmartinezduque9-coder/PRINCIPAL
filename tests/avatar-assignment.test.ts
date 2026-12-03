@@ -37,7 +37,7 @@ describe("reserva y ampliación de biblioteca con fotos reales", () => {
   it("sin retrato real válido no inventa cara ni guarda una asignación incompleta", async () => {
     mock.find.mockRejectedValue(new Error("Ningún retrato real encaja"));
     await expect(assignPeople(context, people, target, ["DE"])).rejects.toThrow("No hay ningún avatar de b en la biblioteca ni en Pinterest");
-    expect(mock.find).toHaveBeenCalledTimes(1);
+    expect(mock.find).toHaveBeenCalledTimes(4);
     const queries = mock.execute.mock.calls.map(([query]) => new PgDialect().sqlToQuery(query).sql);
     expect(queries.some((q) => q.startsWith("update video_analyses"))).toBe(false);
   });
@@ -79,7 +79,7 @@ describe("reserva y ampliación de biblioteca con fotos reales", () => {
   it("una foto duplicada de Pinterest no permite repetir persona dentro del vídeo", async () => {
     mock.find.mockResolvedValue(portrait(1));
     await expect(assignPeople(context, people, target, ["DE"])).rejects.toThrow("No hay ningún avatar de b en la biblioteca ni en Pinterest");
-    expect(mock.find).toHaveBeenCalledTimes(1);
+    expect(mock.find).toHaveBeenCalledTimes(4);
     const queries = mock.execute.mock.calls.map(([query]) => new PgDialect().sqlToQuery(query).sql);
     expect(queries.some((q) => q.startsWith("update video_analyses"))).toBe(false);
   });
@@ -93,7 +93,7 @@ describe("reserva y ampliación de biblioteca con fotos reales", () => {
     const assigned = await assignPeople(context, people, target, ["DE"]);
     expect(assigned).toEqual([{ personId: "a", avatarId: 3 }, { personId: "b", avatarId: 2 }]);
     expect(new Set(assigned.map((a) => a.avatarId)).size).toBe(people.length);
-    expect(mock.find).toHaveBeenCalledTimes(1);
+    expect(mock.find).toHaveBeenCalledTimes(8);
     const queries = mock.execute.mock.calls.map(([query]) => new PgDialect().sqlToQuery(query).sql);
     expect(queries.filter((q) => q.startsWith("update video_analyses"))).toHaveLength(1);
   });
@@ -126,18 +126,18 @@ it("hija sin niñas ni Pinterest produce el error tipado; la elección expresa s
   const daughter = { ...people[0], id: "hija", approxAge: 8 };
   mock.find.mockRejectedValue(new Error("Sin resultado"));
   await expect(assignPeople(context, [daughter], null, ["DE"])).rejects.toBeInstanceOf(MissingPersonAvatarError);
-  expect(mock.find).toHaveBeenCalledTimes(1);
+  expect(mock.find).toHaveBeenCalledTimes(4);
   mock.library.mockResolvedValue([portrait(1), { ...portrait(9), group: "nina", ageYears: 8 }]);
   mock.execute.mockResolvedValue({ rows: [{ answers: [{ key: "persona:hija", answer: "bib:9" }], ids: [], used_at: new Date() }] });
   expect(await assignPeople(context, [daughter], null, ["DE"])).toEqual([{ personId: "hija", avatarId: 9 }]);
-  expect(mock.find).toHaveBeenCalledTimes(1);
+  expect(mock.find).toHaveBeenCalledTimes(4);
 });
 
 it("dos respuestas expresas no pueden reservar el mismo avatar ni en modo relajado", async () => {
   mock.execute.mockResolvedValue({ rows: [{ answers: people.map((p) => ({ key: `persona:${p.id}`, answer: "bib:1" })), ids: [], used_at: new Date() }] });
   mock.find.mockRejectedValue(new Error("Sin otra foto real"));
   await expect(assignPeople(context, people, target, ["DE"])).rejects.toThrow("No hay ningún avatar de b");
-  expect(mock.find).toHaveBeenCalledTimes(1);
+  expect(mock.find).toHaveBeenCalledTimes(4);
   const queries = mock.execute.mock.calls.map(([query]) => new PgDialect().sqlToQuery(query).sql);
   expect(queries.some((q) => q.startsWith("update video_analyses"))).toBe(false);
 });
@@ -153,4 +153,20 @@ it("la respuesta del dueño manda aunque la persona vaya después en el reparto 
   // Se pregunta por la niña mayor, nunca otra vez por la pequeña, que ya tiene su respuesta.
   expect(error).toBeInstanceOf(MissingPersonAvatarError);
   expect((error as InstanceType<typeof MissingPersonAvatarError>).person.id).toBe("nina_mayor");
+});
+
+
+it("nivel 0 sin foto y nivel 1 con foto: completa el reparto sin preguntar", async () => {
+  mock.find.mockRejectedValueOnce(new Error("n=0"));
+  const assigned = await assignPeople(context, people, target, ["DE"]);
+  expect(assigned).toEqual([{ personId: "a", avatarId: 1 }, { personId: "b", avatarId: 2 }]);
+  expect(mock.find.mock.calls.map(([input]) => input.relaxationLevel)).toEqual([0, 1]);
+});
+
+it("último recurso: mismo grupo aunque la edad y el país difieran y esté usado en otro vídeo", async () => {
+  mock.library.mockResolvedValue([{ ...portrait(1), ageYears: 70, tags: ["italiano"] }]);
+  mock.execute.mockResolvedValue({ rows: [{ product_id: 3, batch_id: 5, used_at: new Date(), ids: [1] }] });
+  mock.find.mockRejectedValue(new Error("n=0"));
+  expect(await assignPeople(context, [people[0]], target, ["DE"])).toEqual([{ personId: "a", avatarId: 1 }]);
+  expect(mock.find.mock.calls.map(([input]) => input.relaxationLevel)).toEqual([0, 1, 2, 3]);
 });

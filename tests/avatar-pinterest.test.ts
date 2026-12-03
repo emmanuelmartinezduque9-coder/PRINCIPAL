@@ -84,3 +84,26 @@ it("consultas de persona completadas con presupuesto largo se usan antes del res
   await findRealAvatar(input, { search, fetchImage: async () => photo, gateway: { call } as unknown as LlmGateway });
   expect(search.mock.calls[0][0]).toContain("young woman phone selfie");
 });
+
+
+it.each([1, 2, 3] as const)("nivel %i conserva requisitos duros sin estilo; búsquedas distintas", async (relaxationLevel) => {
+  const search = vi.fn().mockResolvedValue({ status: "ready", candidates: [candidate] });
+  const call = vi.fn().mockResolvedValue({ data: { n: 1, age: 9, description: "Foto real", requirementsMet: false } });
+  await expect(findRealAvatar({ ...input, relaxationLevel, target: { group: "nina", age: 9, source: "referencia", label: null, style: "ciclismo", hardRequirements: ["piel oscura"] } }, { search, fetchImage: async () => photo, gateway: { call } as unknown as LlmGateway })).rejects.toThrow("Ningún retrato real");
+  expect(search.mock.calls.every(([q]) => q.includes("piel oscura") && !q.includes("ciclismo"))).toBe(true);
+  expect(JSON.stringify(call.mock.calls[0][0].content)).not.toContain("ciclismo");
+  if (relaxationLevel >= 2) expect(JSON.stringify(call.mock.calls[0][0].content)).not.toContain("German");
+  expect(mock.store).not.toHaveBeenCalled();
+});
+
+it("nivel 3 acepta una foto horizontal recortable y comprueba ±4 para niñas", async () => {
+  const search = vi.fn().mockResolvedValue({ status: "ready", candidates: [{ ...candidate, width: 1800, height: 1200 }] });
+  const call = vi.fn().mockResolvedValue({ data: { n: 1, age: 13, description: "Foto real" } });
+  const child = { ...input, relaxationLevel: 3 as const, target: { ...input.target, group: "nina" as const, age: 9 } };
+  await findRealAvatar(child, { search, fetchImage: async () => photo, gateway: { call } as unknown as LlmGateway });
+  expect(mock.store).toHaveBeenCalled();
+  mock.store.mockClear();
+  call.mockResolvedValue({ data: { n: 1, age: 14, description: "Demasiado mayor" } });
+  await expect(findRealAvatar(child, { search, fetchImage: async () => photo, gateway: { call } as unknown as LlmGateway })).rejects.toThrow("Ningún retrato real");
+  expect(mock.store).not.toHaveBeenCalled();
+});
