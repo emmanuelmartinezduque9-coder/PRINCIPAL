@@ -132,3 +132,12 @@ it("hija sin niñas ni Pinterest produce el error tipado; la elección expresa s
   expect(await assignPeople(context, [daughter], null, ["DE"])).toEqual([{ personId: "hija", avatarId: 9 }]);
   expect(mock.find).toHaveBeenCalledTimes(1);
 });
+
+it("dos respuestas expresas no pueden reservar el mismo avatar ni en modo relajado", async () => {
+  mock.execute.mockResolvedValue({ rows: [{ answers: people.map((p) => ({ key: `persona:${p.id}`, answer: "bib:1" })), ids: [], used_at: new Date() }] });
+  mock.find.mockRejectedValue(new Error("Sin otra foto real"));
+  await expect(assignPeople(context, people, target, ["DE"])).rejects.toThrow("No hay ningún avatar de b");
+  expect(mock.find).toHaveBeenCalledTimes(1);
+  const queries = mock.execute.mock.calls.map(([query]) => new PgDialect().sqlToQuery(query).sql);
+  expect(queries.some((q) => q.startsWith("update video_analyses"))).toBe(false);
+});

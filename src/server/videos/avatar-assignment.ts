@@ -7,6 +7,8 @@ import { findRealAvatar } from "@/server/videos/pinterest";
 
 export interface AssignmentContext { audienceStyle?: string; videoId: number; analysisId: number; productId: number; userId: number; batchId: number | null; fixedPrimaryId?: number | null; preserveOpening?: boolean }
 
+export const PERSON_AVATAR_PENDING = "person_avatar_pending";
+
 export class MissingPersonAvatarError extends Error {
   constructor(public readonly person: ReferencePerson, public readonly target: AvatarTarget) {
     super(`No hay ningún avatar de ${person.id} en la biblioteca ni en Pinterest.`);
@@ -36,12 +38,12 @@ export async function assignPeople(context: AssignmentContext, people: Reference
   type State = Awaited<ReturnType<typeof readState>>;
   function choose({ saved, answers, rows, usage }: State, library: ChoosableAvatar[], relaxed = false) {
     const required = people.filter((p) => !context.preserveOpening || !p.opening);
-    if (answers.filter((a) => a.key.startsWith("persona:")).every((a) => saved?.some((p) => `persona:${p.personId}` === a.key && a.answer === `bib:${p.avatarId}`)) && saved?.length === required.length && new Set(saved.map((a) => a.avatarId)).size === saved.length && required.every((p) => saved.some((a) => a.personId === p.id && library.some((v) => v.id === a.avatarId && meetsAvatarRequirements(v, p.hardRequirements ?? []))))) return { assignments: saved };
+    if (answers.filter((a) => a.key.startsWith("persona:")).every((a) => saved?.some((p) => `persona:${p.personId}` === a.key && a.answer === `bib:${p.avatarId}`)) && saved?.length === required.length && new Set(saved.map((a) => a.avatarId)).size === saved.length && new Set(saved.map((a) => a.personId)).size === saved.length && required.every((p) => saved.some((a) => a.personId === p.id && library.some((v) => v.id === a.avatarId && meetsAvatarRequirements(v, p.hardRequirements ?? []))))) return { assignments: saved };
     const assignments: AutoPersonAvatar[] = [];
     for (const [index, person] of people.entries()) {
       const answer = answers.find((a) => a.key === `persona:${person.id}`);
       const explicitId = answer?.answer.startsWith("bib:") ? Number(answer.answer.slice(4)) : null;
-      if (explicitId && library.some((a) => a.id === explicitId)) {
+      if (explicitId && !assignments.some((a) => a.avatarId === explicitId) && library.some((a) => a.id === explicitId)) {
         assignments.push({ personId: person.id, avatarId: explicitId });
         continue;
       }
@@ -62,7 +64,7 @@ export async function assignPeople(context: AssignmentContext, people: Reference
       // Sin Pinterest disponible (relaxed) solo se evita repetir dentro del mismo vídeo: mejor un avatar
       // poco usado de la biblioteca que parar el desglose y el lote.
       const excluded = relaxed ? assignments.map((a) => a.avatarId) : [...assignments.map((a) => a.avatarId), ...last, ...usage.filter((u) => context.batchId !== null && u.batchId === context.batchId).map((u) => u.avatarId)];
-      const chosen = pickAvatar(target, library, countries, { usage, productId: context.productId, batchId: context.batchId, exclude: excluded });
+      const chosen = pickAvatar(target, library.filter((a) => !assignments.some((assigned) => assigned.avatarId === a.id)), countries, { usage, productId: context.productId, batchId: context.batchId, exclude: excluded });
       if (!chosen) {
         return { missing: { person, target, excluded } };
       }

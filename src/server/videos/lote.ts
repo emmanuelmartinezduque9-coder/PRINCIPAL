@@ -1,3 +1,4 @@
+import { PERSON_AVATAR_PENDING } from "@/server/videos/avatar-assignment";
 import { preferredChoice } from "@/server/videos/aprendizaje/preferencias";
 import { captureVideoSignals } from "@/server/videos/aprendizaje/senales";
 import { and, asc, desc, eq, gte, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
@@ -1165,6 +1166,7 @@ const STALE_ANALYSIS_MESSAGES = [BRIEF_CHANGED, "Haz primero el desglose.", "La 
 
 /** Un error del núcleo al presupuestar o pedir: qué hacer con él. */
 export async function onRequestError(user: AuthUser, batch: Batch, row: Row, kind: GenerationKind, error: unknown): Promise<"skip"> {
+  if (error instanceof HttpError && error.code === PERSON_AVATAR_PENDING) return "skip";
   const message = error instanceof Error ? error.message : "";
   // El desglose no corresponde todavía al encargo (se acaba de guardar una indicación, p. ej. tras un bloqueo del
   // filtro, o cambió algo de la tarjeta) o aún no hay uno: es una espera, nunca un motivo para sacar el vídeo (vídeo
@@ -1302,6 +1304,8 @@ async function requestFor(user: AuthUser, batch: Batch, rows: Row[], row: Row, k
  */
 async function autoConfirmBatch(user: AuthUser, batch: Batch, rows: Row[], deps: GenDeps): Promise<void> {
   const quote = await quoteRows(user, rows, deps);
+  // La reparación acaba de guardar persona:*; la siguiente pasada excluye esa fila.
+  if (quote.rows.some((r) => r.errorCode === PERSON_AVATAR_PENDING)) return;
   // Aún se buscan las referencias de Pinterest de alguna imagen (regla fija): se espera a la siguiente pasada.
   if (quote.rows.some((r) => r.error !== null && isPinterestWait(r.error))) return;
   const failed = quote.rows.find((r) => r.error !== null);

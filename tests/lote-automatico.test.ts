@@ -904,3 +904,37 @@ describe("lote 20, vídeo 167: con la imagen aprobada, el clip lleva las persona
   });
 });
 
+
+it("lote 39: repara un reparto duplicado con persona visible, sin repetir Pinterest ni frenar las otras imágenes", async () => {
+  const pinterest = await import("@/server/videos/pinterest");
+  const avatars = await import("@/server/avatars");
+  const gateway = await import("@/llm/gateway");
+  const { batchId, videos: [waiting, other] } = await batchWith(2, { automatic: true });
+  await sendBatch(ana, batchId);
+  await runQueuedAnalyses();
+  const photo = await avatars.storeRealAvatar(ana.id, Buffer.concat([jpeg, Buffer.from("nina real")]), { name: "Niña real", group: "nina", ageYears: 9 });
+  const people = ["nina_pelirroja", "nina_pequena"].map((id, i) => ({ id, gender: "mujer" as const, approxAge: i ? 3 : 9, notes: "", opening: true, appearances: [{ startS: 0, endS: 6 }], hardRequirements: [], wardrobe: [] }));
+  await getPool().query("update videos set avatar_mode = 'automatico', avatar_photo_id = null where id = $1", [waiting.id]);
+  await getPool().query(`update video_analyses set avatar_mode = 'automatico', avatar_photo_id = null,
+    auto_avatar_id = $2, result = result || $3::jsonb where video_id = $1`,
+  [waiting.id, photo.avatar.id, JSON.stringify({ castVersion: 5, people, autoAvatars: people.map((p) => ({ personId: p.id, avatarId: photo.avatar.id })) })]);
+  const { client } = fakeMessages([{ text: JSON.stringify({ people }), usage: { inputTokens: 10, outputTokens: 10 } }]);
+  const llm = vi.spyOn(gateway, "getGateway").mockReturnValue(createGateway({ client }));
+  const find = vi.spyOn(pinterest, "findRealAvatar").mockRejectedValue(new Error("No hay otra niña real"));
+  try {
+    await advanceBatch(batchId, deps);
+    const questions = await batchQuestions(ana, batchId);
+    expect(questions).toContainEqual(expect.objectContaining({ videoId: waiting.id, kind: "persona", key: expect.stringContaining("persona:"), text: expect.stringContaining("Falta una foto real para") }));
+    expect(find).toHaveBeenCalledTimes(1);
+    await advanceBatch(batchId, deps);
+    await advanceBatch(batchId, deps);
+    expect(find).toHaveBeenCalledTimes(1);
+    expect((await generations()).some((g) => g.videoId === other.id)).toBe(true);
+    expect((await generations()).some((g) => g.videoId === waiting.id)).toBe(false);
+    expect((await getVideoFor(ana, waiting.id)).autoSkipped).toBe(false);
+    expect(await batchQuestions(ana, batchId)).toContainEqual(expect.objectContaining({ videoId: waiting.id, kind: "persona" }));
+  } finally {
+    llm.mockRestore();
+    find.mockRestore();
+  }
+});
