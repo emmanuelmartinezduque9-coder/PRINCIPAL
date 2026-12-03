@@ -22,6 +22,42 @@ function Thumb({ id, className }: { id: number; className?: string }) {
   return <img src={photoUrl(id)} alt="" className={cn("size-12 rounded-md bg-muted object-cover ring-1 ring-foreground/10", className)} />;
 }
 
+interface PackagingCandidate {
+  id: number; variantId: number | null; status: string; photoId: number | null; error: string | null;
+  packagingReview: { approved: boolean } | null;
+}
+
+function PackagingReview({ productId, variantId }: { productId: number; variantId: number | null }) {
+  const client = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  const [correcting, setCorrecting] = useState(false);
+  const [correction, setCorrection] = useState("");
+  const query = useQuery({ queryKey: ["packaging", productId], queryFn: () => api<{ packaging: PackagingCandidate[] }>(`/api/productos/${productId}/embalaje`), refetchInterval: 5000 });
+  const candidate = query.data?.packaging.find((p) => p.variantId === variantId);
+  const pending = candidate?.packagingReview && ["pendiente", "enviado"].includes(candidate.status);
+  const ready = candidate?.packagingReview && !candidate.packagingReview.approved && candidate.status === "hecho" && candidate.photoId;
+  async function act(action: "generar" | "aprobar") {
+    setBusy(true);
+    try {
+      await api(`/api/productos/${productId}/embalaje`, { method: "POST", body: JSON.stringify({ action, variantId, correction, attemptId: candidate?.id, photoId: candidate?.photoId }) });
+      await Promise.all(["packaging", "variants", "photos"].map((key) => client.invalidateQueries({ queryKey: [key, productId] })));
+      setCorrecting(false);
+      setCorrection("");
+    } catch (error) { toast.error(error instanceof Error ? error.message : "No se pudo guardar la caja."); }
+    finally { setBusy(false); }
+  }
+  return <div className="flex flex-wrap items-center gap-2">
+    {pending ? <span className="text-sm text-muted-foreground">Generando caja…</span> : ready ? <>
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      <a href={photoUrl(candidate!.photoId!)} target="_blank" rel="noreferrer"><img src={photoUrl(candidate!.photoId!)} alt="Propuesta de caja pendiente de aprobación" className="size-28 rounded object-contain" /></a>
+      <Button size="sm" disabled={busy} onClick={() => void act("aprobar")}>Aprobar</Button>
+      <Button size="sm" variant="outline" disabled={busy} onClick={() => setCorrecting(true)}>¿Qué corrijo?</Button>
+    </> : <Button size="sm" variant="outline" disabled={busy} onClick={() => void act("generar")}>Generar caja</Button>}
+    {candidate?.error ? <span role="alert" className="text-sm text-destructive">{candidate.error}</span> : null}
+    {correcting ? <><Input aria-label="Corrección de la caja" maxLength={2000} value={correction} onChange={(e) => setCorrection(e.target.value)} /><Button size="sm" disabled={busy || !correction.trim()} onClick={() => void act("generar")}>Corregir (1 imagen)</Button></> : null}
+  </div>;
+}
+
 /** Crear o cambiar una variante: nombre, fotos de artículo en el orden en que se pulsan (hasta 4) y una de embalaje. */
 function VariantDialog({
   productId,
@@ -195,7 +231,7 @@ export function VariantsPanel({ productId }: { productId: number }) {
                   <Package className="size-4 text-muted-foreground" aria-label="Embalaje" />
                   <Thumb id={variant.packagingPhotoId} />
                 </span>
-              ) : null}
+              ) : <PackagingReview productId={productId} variantId={variant.id} />}
               <span className="ml-auto flex gap-0.5">
                 <Button variant="ghost" size="icon" className="size-8" aria-label={`Editar ${variant.name}`} title="Editar" onClick={() => setEditing(variant)}>
                   <Pencil aria-hidden />
@@ -208,6 +244,7 @@ export function VariantsPanel({ productId }: { productId: number }) {
           ))}
         </ul>
       ) : null}
+      {list.length === 0 && !photoList.some((p) => p.role === "embalaje") ? <PackagingReview productId={productId} variantId={null} /> : null}
       {editing ? (
         <VariantDialog productId={productId} photos={photoList} variant={editing === "nueva" ? null : editing} onClose={() => setEditing(null)} />
       ) : null}

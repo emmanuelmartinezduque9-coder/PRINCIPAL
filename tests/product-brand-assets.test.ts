@@ -1,3 +1,4 @@
+import { generateVariantPackaging, approveVariantPackaging } from "@/server/packaging";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createFakeHiggsfield, SAMPLE_IMAGE_URL, type FakeHiggsfield } from "@/connectors/higgsfield/fake";
 import { eq } from "drizzle-orm";
@@ -50,21 +51,25 @@ describe("recursos de marca al crear un producto (logo, logo web y una caja por 
 
     finishAll();
     await advanceBrandAssets(product.id, deps());
+    await generateVariantPackaging(dueno, product.id, vNegro.id);
+    await generateVariantPackaging(dueno, product.id, vBlanco.id);
+    await advanceBrandAssets(product.id, deps());
     expect(submits()).toHaveLength(4);
     const [, logoWeb, ...cajas] = submits();
     expect(logoWeb).toMatchObject({ aspectRatio: "3:4" });
     expect(logoWeb.medias).toHaveLength(1);
     for (const caja of cajas) {
       expect(caja.medias).toHaveLength(2);
-      expect(caja.prompt).toContain("«Hoodie mit integrierter Gesichtsmaske»");
-      expect(caja.prompt).toContain("no ghost figures");
+      expect(caja.prompt).toContain("German");
+      expect(caja.prompt).toContain("No product outside the box");
     }
-    expect(cajas.map((c) => /version of the product/.test(c.prompt))).toEqual([true, true]);
+    expect(cajas.map((c) => /variant «/.test(c.prompt))).toEqual([true, true]);
 
     finishAll();
     await advanceBrandAssets(product.id, deps());
     const rows = await brandAssetsOf(product.id);
     expect(rows.every((r) => r.status === "hecho" && r.photoId)).toBe(true);
+    for (const row of rows.filter((r) => r.kind === "caja")) await approveVariantPackaging(dueno, product.id, row.variantId, row.id, row.photoId!);
     const roles = (await listProductPhotos(dueno, product.id)).map((p) => p.role).sort();
     expect(roles).toEqual(["articulo", "articulo", "embalaje", "embalaje", "logo_web", "marca"]);
     const variants = await listVariants(dueno, product.id);
