@@ -231,11 +231,11 @@ export function BriefPanel({ view }: { view: VideoViewJson }) {
         />
         {hookOnly ? <SavedHookSeconds value={video.hookSeconds} onSave={(hookSeconds) => save({ hookSeconds })} disabled={!mine} /> : null}
         <MusicPicker value={view.song} onChange={(song) => void saveSong(song)} readOnly={!view.songEditable} className="max-w-64 shrink-0" />
-        {fromScratch ? <span className="text-sm text-muted-foreground">Clips con Seedance 2.5</span> : <div className="shrink-0" title={clipModelHint(video.clipModel, view.clipModel)}>
+        {fromScratch ? <span className="text-sm text-muted-foreground">Clips con Seedance 2.5</span> : <div className="shrink-0" title={clipModelHint(video.clipModel ?? view.clipModel, view.clipModel)}>
           {mine ? (
-            <ClipModelSelect compact value={video.clipModel} onChange={(clipModel) => clipModel && void save({ clipModel })} />
+            <ClipModelSelect compact value={video.clipModel ?? view.clipModel} onChange={(clipModel) => clipModel && void save({ clipModel })} />
           ) : (
-            <span className="text-sm text-muted-foreground">{CLIP_MODEL_LABEL[video.clipModel as ClipModelChoice] ?? video.clipModel}</span>
+            <span className="text-sm text-muted-foreground">{CLIP_MODEL_LABEL[video.clipModel as ClipModelChoice] ?? view.clipModel}</span>
           )}
         </div>}
         {view.song ? null : <DubDialogueSwitch view={view} />}

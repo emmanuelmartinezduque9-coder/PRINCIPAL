@@ -4,7 +4,7 @@ import type { AuthUser } from "@/server/auth";
 import { getProductFor, type ProductTx } from "@/server/products";
 import { assignVariantPackaging, firstProductVariant, listVariants } from "@/server/variants";
 import { listProductPhotos } from "@/server/photos";
-import { latestDoneAnalysis, manifestRefsFor, type Video } from "@/server/videos/videos";
+import type { Video } from "@/server/videos/videos";
 
 /** Cambiar las referencias invalida los prompts numerados anteriores, también al subir una foto. */
 export async function packagingPhotosChanged(productId: number, variantId: number | null, photoId: number, db: ProductTx | ReturnType<typeof getDb> = getDb()) {
@@ -37,6 +37,7 @@ export function sceneShowsPackaging(result: unknown): boolean {
 }
 
 export async function videoMissingPackaging(user: AuthUser, video: Video, result?: unknown) {
+  const { latestDoneAnalysis, manifestRefsFor } = await import("@/server/videos/videos");
   if ((await getProductFor(user, video.productId)).kind === "cancion") return null;
   const analysis = result === undefined ? (await latestDoneAnalysis(video))?.result : result;
   if (!sceneShowsPackaging(analysis)) return null;

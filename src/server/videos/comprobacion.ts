@@ -65,7 +65,7 @@ async function load(videos: VideoRow[]): Promise<Loaded> {
 }
 
 export interface VideoCheck {
-  video: { id: number; title: string; productId: number; productName: string; batchId: number | null; kind: string; clipModel: string; editStatus: string | null; editReview: string | null; createdAt: Date };
+  video: { id: number; title: string; productId: number; productName: string; batchId: number | null; kind: string; clipModel: string | null; editStatus: string | null; editReview: string | null; createdAt: Date };
   /** Lo que escribió él, tal cual. */
   asked: { note: string | null; adaptation: string | null; answers: Array<{ question: string; answer: string }>; productNotes: string | null };
   /** Las órdenes en que se entendió (el plan de la tarjeta), cada una con su veredicto y su evidencia. */

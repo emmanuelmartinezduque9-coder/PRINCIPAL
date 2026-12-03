@@ -171,6 +171,9 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
   const brief = briefOf(await withProductNotes(video));
   if ((await missingForAnalysis(user, video, brief)) !== null) return;
 
+  const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(video);
+  if (!functional.ready) return;
+
   // 2. Desglose: sin uno que valga para esta referencia y estas indicaciones, se pide (una vez).
   const [latest] = await getDb()
     .select({ status: schema.videoAnalyses.status })

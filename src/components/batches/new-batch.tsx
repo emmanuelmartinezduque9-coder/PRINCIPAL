@@ -45,9 +45,9 @@ import {
 import { autoBatchName } from "./labels";
 import { ReferenceImagesButton, ReferenceImagesField } from "@/components/videos/reference-images";
 import type { ReferenceImage } from "@/lib/reference-images";
-import { ownClipModel, effectiveEditReference, effectiveRefs, newGroup, nextKey, type Group, type Row, type Source } from "./draft";
+import { ownClipModel, submittedClipModel, effectiveEditReference, effectiveRefs, newGroup, nextKey, type Group, type Row, type Source } from "./draft";
 import { ClipModelSelect } from "@/components/videos/clip-model-picker";
-import { CLIP_MODEL_HINT, DEFAULT_CLIP_MODEL_CHOICE, isClipModelChoice } from "@/lib/clip-models";
+import { CLIP_MODEL_HINT, DEFAULT_CLIP_MODEL_CHOICE } from "@/lib/clip-models";
 import { useNewBatchDraft } from "./draft-provider";
 import { checkLink, EditReferenceButton, EditReferenceField } from "./edit-reference";
 import { Indications } from "./indications";
@@ -494,7 +494,7 @@ function RowCard({
               />
             ) : null}
             {row.kind === "desde_cero" ? <span className="text-sm text-muted-foreground">Clips con Seedance 2.5</span> : <span title={CLIP_MODEL_HINT[ownClipModel(row)]}>
-              <ClipModelSelect compact label={`Modelo de ${name}`} value={ownClipModel(row)} onChange={(clipModel) => clipModel && onChange({ clipModel })} />
+              <ClipModelSelect compact label={`Modelo de ${name}`} value={ownClipModel(row)} onChange={(clipModel) => clipModel && onChange({ clipModel, clipModelExplicit: true })} />
             </span>}
             <span className="mx-1 h-5 w-px bg-border" aria-hidden />
             <ReferenceImagesButton count={row.refs?.length ?? 0} inherited={groupRefs.length} open={imagesOpen} onOpenChange={setImagesOpen} />
@@ -799,6 +799,7 @@ export function NewBatch() {
     editReference: "",
     song: null,
     clipModel: DEFAULT_CLIP_MODEL_CHOICE,
+    clipModelExplicit: false,
     refs: [],
     // La «Traducción» de todo el lote, si está marcada.
     dubDialogue: draft.dubDialogue === true,
@@ -841,7 +842,7 @@ export function NewBatch() {
   function addAdaptation(groupKey: string, choice: AdaptationChoice) {
     updateGroup(groupKey, (group) => {
       const row = newRow({ type: "adaptation", videoId: choice.videoId, title: choice.title, version: choice.version, productId: choice.productId, variantId: choice.variantId, account: choice.account, tramos: choice.tramos, snapshotSha256: choice.snapshotSha256, sourceSongId: choice.sourceSongId, mechanics: choice.mechanics }, group);
-      return { ...group, rows: [...group.rows, { ...row, kind: "adaptacion_concepto", clipModel: isClipModelChoice(choice.clipModel) && choice.clipModel !== "auto" ? choice.clipModel : row.clipModel }] };
+      return { ...group, rows: [...group.rows, { ...row, kind: "adaptacion_concepto", clipModel: row.clipModel }] };
     });
   }
 
@@ -936,7 +937,7 @@ export function NewBatch() {
                 note: row.note.trim() || null,
                 songId: row.song?.id ?? null,
                 // El modelo del vídeo: el de la tarjeta o, en «Automático», el de su grupo.
-                clipModel: ownClipModel(row),
+                clipModel: submittedClipModel(row),
                 // «Traducción»: el diálogo se dobla con ElevenLabs desde el primer montaje.
                 dubDialogue: row.dubDialogue === true,
                 // Las imágenes de referencia subidas a mano: las de la tarjeta o, si no tiene, las de su grupo.
