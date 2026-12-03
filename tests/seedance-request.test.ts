@@ -24,6 +24,8 @@ vi.mock("@/server/videos/mejoras/corrections", () => ({ learnedSuffix: async () 
 vi.mock("@/server/videos/aprendizaje/preferencias", () => ({ preferencesFor: async () => ({ text: "" }) }));
 vi.mock("@/server/higgsfield", () => ({ ensureMedia: fixture.upload }));
 vi.mock("@/server/avatars", () => ({ readAvatarImage: async () => ({ data: Buffer.from("fake"), mime: "image/jpeg" }) }));
+// La petición consulta la ficha del destino para fijar su escala real.
+vi.mock("@/server/products", () => ({ getProductFor: async () => ({ id: 1, kind: "fisico", physicalFacts: null }) }));
 vi.mock("@/server/photos", () => ({ readProductPhoto: async () => ({ data: Buffer.from("fake"), mime: "image/jpeg" }) }));
 
 it("construye la petición Seedance del 171 sin PROMPT_ERROR, con los adjuntos y papeles correctos", async () => {

@@ -1,3 +1,4 @@
+import { productPhysicsPrompt } from "@/server/videos/product-physics";
 import { spawnSync } from "node:child_process";
 import { NO_FLOATING_LOGOS } from "@/server/videos/localization";
 import fs from "node:fs";
@@ -381,7 +382,7 @@ describe("petición del clip", () => {
       mode: "omni_reference",
       // Regla fija (vídeo 111, 29/11/2026): las marcas localizadas solo como objetos físicos, nunca un logo flotante.
       // Orden de Emmanuel (30/11/2026): Seedance siempre con su audio y el sonido de la escena pedido en el prompt.
-      prompt: `${video.videoPrompt}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}\n\n${seedanceSound("de")}`,
+      prompt: `${video.videoPrompt}${productPhysicsPrompt(null, "clip")}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}\n\n${seedanceSound("de")}`,
       aspectRatio: "9:16",
       duration: 6,
       resolution: "480p",

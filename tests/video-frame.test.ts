@@ -1,3 +1,4 @@
+import { productPhysicsPrompt } from "@/server/videos/product-physics";
 import { spawnSync } from "node:child_process";
 import { ownerEnvironmentParagraph } from "@/server/videos/pinterest";
 import fs from "node:fs";
@@ -189,7 +190,7 @@ describe("petición de la imagen inicial", () => {
     expect(prompt).toContain("image 2 is only the identity of the person");
     expect(prompt).toContain("image 3 is the exact selected product of the chosen variant");
     expect(prompt).toContain(ownerEnvironmentParagraph("image 4"));
-    expect(prompt.endsWith(`${ownerEnvironmentParagraph("image 4")} ${NO_PEOPLE_PICTURES_OWNER_ROOM} ${NO_FLOATING_LOGOS}`)).toBe(true);
+    expect(prompt.endsWith(`${ownerEnvironmentParagraph("image 4")}${productPhysicsPrompt(null, "image")} ${NO_PEOPLE_PICTURES_OWNER_ROOM} ${NO_FLOATING_LOGOS}`)).toBe(true);
     expect(prompt).not.toContain("overrides any earlier");
     expect(DEFAULT_IMAGE_MODEL).toBe("nano_banana_2_1");
     expect(uploads().map(({ filename, contentType, type }) => ({ filename, contentType, type }))).toEqual([

@@ -21,7 +21,8 @@ import { startEdit, type EditSpec } from "@/server/videos/edits";
 import { processReference } from "@/server/videos/intake";
 import { claimRun, runEdit, type MontajeDeps } from "@/server/videos/montaje-nube";
 import { appendChunk, CHUNK_BYTES, finishUpload, startUpload } from "@/server/videos/upload";
-import { createVideo, getVideoFor, type Video } from "@/server/videos/videos";
+import { briefOf } from "@/server/videos/brief";
+import { createVideo, getVideoFor, withProductNotes, type Video } from "@/server/videos/videos";
 import { makeProduct, makeUser } from "./helpers/fixtures";
 import { truncateAll } from "./helpers/global-setup";
 import { makeSampleAudio } from "./helpers/sample-audio";
@@ -164,7 +165,7 @@ describe("editar como la referencia", () => {
     await store.putBuffer("referencias/x/ref.mp4", mp4, { contentType: "video/mp4" });
     const video = await videoWithClip({ referenceStorageKey: "referencias/x/ref.mp4" });
     const narrative = { conceptLogic: "Problema → solución: oscuridad y luego luz", shots: [{ startS: 0, endS: 1, seen: "rueda oscura", action: "mostrar problema", onScreenText: "Das Problem…" }, { startS: 1, endS: 3, seen: "caja del producto y rueda iluminada", action: "mostrar solución", onScreenText: "Das Problem…" }] };
-    await getDb().insert(schema.videoAnalyses).values({ videoId: video.id, version: 1, status: "done", result: narrative, createdBy: ana.id });
+    await getDb().insert(schema.videoAnalyses).values({ ...briefOf(await withProductNotes(video)), referenceMediaId: video.referenceMediaId, videoId: video.id, version: 1, status: "done", result: narrative, createdBy: ana.id });
     narrativeAnswer = {
       rotulos: [{ desde_s: 0, texto_original: "Das Problem…", texto_adaptado: "Das Problem…", traduccion_es: "El problema", es_cta: false, fase: "problem", motivo: "Problema inicial", franja_superior: .1, franja_inferior: .3 }],
       narrativa: { transitionS: 1, reason: "Primera caja/producto en el segundo 1", solutionText: "Jetzt leuchtet es ✨", solutionEs: "Ahora se ilumina" },
