@@ -540,6 +540,13 @@
       "when": 1796309217900,
       "tag": "0076_packaging_review",
       "breakpoints": true
+    },
+    {
+      "idx": 77,
+      "version": "7",
+      "when": 1796310000000,
+      "tag": "0077_product_physical_facts",
+      "breakpoints": true
     }
   ]
 }

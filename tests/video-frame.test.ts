@@ -158,6 +158,15 @@ const approvedOf = async () => (await getVideoFor(ana, v.id)).approvedFrameResul
 // ───────────────────────── La petición ─────────────────────────
 
 describe("petición de la imagen inicial", () => {
+  it("incluye centímetros reales y comparación en el prompt enviado a imagen", async () => {
+    const facts = { lengthCm: 2.5, widthCm: 1.2, heightCm: 1.2, comparisonObject: "the size of a valve cap", mountingPoint: "the valve stem next to the rim", source: "product sheet" };
+    await getPool().query("update products set physical_facts = $2 where id = $1", [producto.id, facts]);
+    const { request } = await buildFrameRequest(ana, v, deps);
+    expect(request.prompt).toContain("length 2.5 cm, width 1.2 cm, height 1.2 cm");
+    expect(request.prompt).toContain("the size of a valve cap");
+    expect(request.prompt).toContain("relative to the hand, fingers, wheel and retail box");
+  });
+
   it("la petición lleva el modelo por defecto, 2K vertical y las referencias en el orden del manifiesto", async () => {
     const { request, count } = await buildFrameRequest(ana, v, deps);
     // Regla fija del dueño: una imagen por vídeo salvo que pida más.

@@ -1,5 +1,6 @@
 "use client";
 
+import type { ProductPhysicalFacts } from "@/lib/product-physical-facts";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -13,6 +14,7 @@ export interface ProductValues {
   summary: string;
   language: string;
   countries: string[];
+  physicalFacts?: ProductPhysicalFacts | null;
 }
 
 /** Campos de un producto (nombre, qué hace, idioma y países), para crearlo y para editarlo. */
@@ -27,6 +29,8 @@ export function ProductFields({
 }) {
   const set = (patch: Partial<ProductValues>) => onChange({ ...values, ...patch });
 
+  const physical = values.physicalFacts ?? { lengthCm: null, widthCm: null, heightCm: null, comparisonObject: null, mountingPoint: null, source: null };
+  const setPhysical = (patch: Partial<ProductPhysicalFacts>) => set({ physicalFacts: { ...physical, ...patch } });
   return (
     <div className="flex flex-col gap-5">
       <div className="flex flex-col gap-2">
@@ -65,6 +69,27 @@ export function ProductFields({
           placeholder="Hace helado en 2 minutos sin hielo"
         />
       </div>
+
+      {values.kind === "fisico" ? (
+        <fieldset className="flex flex-col gap-3">
+          <legend className="mb-2 text-sm font-medium">Tamaño real e instalación</legend>
+          <p className="text-sm text-muted-foreground">Medidas del artículo en cm. Deja vacío lo que no se conozca.</p>
+          <div className="grid grid-cols-3 gap-3">
+            {([['lengthCm', 'Largo'], ['widthCm', 'Ancho'], ['heightCm', 'Alto']] as const).map(([key, label]) => (
+              <div key={key} className="flex flex-col gap-2">
+                <Label htmlFor={`physical-${key}`}>{label} (cm)</Label>
+                <Input id={`physical-${key}`} type="number" min="0.001" step="any" value={physical[key] ?? ""} onChange={(e) => setPhysical({ [key]: e.target.value === "" ? null : Number(e.target.value) })} />
+              </div>
+            ))}
+          </div>
+          {([['comparisonObject', 'Objeto de comparación'], ['mountingPoint', 'Punto real de montaje'], ['source', 'Fuente de los datos']] as const).map(([key, label]) => (
+            <div key={key} className="flex flex-col gap-2">
+              <Label htmlFor={`physical-${key}`}>{label}</Label>
+              <Input id={`physical-${key}`} maxLength={1000} value={physical[key] ?? ""} onChange={(e) => setPhysical({ [key]: e.target.value || null })} />
+            </div>
+          ))}
+        </fieldset>
+      ) : null}
 
       <div className="flex flex-col gap-2">
         <Label htmlFor="language">Idioma</Label>

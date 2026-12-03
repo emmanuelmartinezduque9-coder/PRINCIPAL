@@ -1,3 +1,4 @@
+import { productPhysicsPrompt, physicalFactsFor, checkProductPhysicsPrompt, type PhysicalAnalysis } from "@/server/videos/product-physics";
 import { adaptationCheckOptions } from "@/server/videos/adaptation-validation";
 import { cardPlanOf, phaseOrders } from "@/server/videos/card-plan";
 import fs from "node:fs/promises";
@@ -304,12 +305,18 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   const language = model === SEEDANCE || video.adaptedFrom ? await getProductFor(user, video.productId).then((p) => p.language, () => "") : "";
   const sound = model === SEEDANCE ? `\n\n${seedanceSound(language)}` : "";
   const countdown = video.adaptedFrom ? await (await import("@/server/videos/adaptation-context")).adaptationCountdownRule(video, "clip", language) : "";
-  const generated = `${countdown ? countdown + "\n\n" : ""}${limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}${sound}`;
+  const physicalAnalysis = analysis.result as PhysicalAnalysis | null;
+  const physicalProduct = await getProductFor(user, video.productId);
+  const physicalFacts = physicalFactsFor(physicalProduct, physicalAnalysis);
+  const physics = physicalProduct.kind === "cancion" ? "" : productPhysicsPrompt(physicalFacts, "clip", physicalAnalysis?.installationShots);
+  const generated = `${countdown ? countdown + "\n\n" : ""}${limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}${physics}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}${sound}`;
   // Seedance bloqueado por el filtro de Higgsfield con el vídeo de referencia adjunto (vídeo 34, lote 21, 30/11/2026:
   // los 4 intentos con @Video1 bloqueados, los que no lo llevaban pasaron): el reintento va SIN el vídeo de
   // referencia; los [Planos] ya describen cada toma, sus tiempos, la cámara y la acción.
   const withoutSourceVideo = model === SEEDANCE && limit == null && (await lastWasBlocked(video.id, "clip"));
   const prompt = withoutSourceVideo ? withoutVideoReference(`${generated}${ownerOrders}`) : `${generated}${ownerOrders}`;
+  const physicalErrors = checkProductPhysicsPrompt(prompt, physicalFacts, physicalAnalysis?.installationShots);
+  if (physicalErrors.length) throw new HttpError(400, physicalErrors.map(issue => issue.message).join(" "), PROMPT_ERROR);
   if (withoutSourceVideo) manifest.splice(0, manifest.length, ...manifest.filter((item) => item.source.kind !== "reference_video"));
   if (model === SEEDANCE) {
     const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");

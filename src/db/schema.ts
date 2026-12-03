@@ -1,3 +1,4 @@
+import type { ProductPhysicalFacts } from "@/lib/product-physical-facts";
 import { sql } from "drizzle-orm";
 import {
   bigint,
@@ -82,6 +83,7 @@ export const products = pgTable("products", {
   kind: text("kind").$type<"fisico" | "cancion">().notNull().default("fisico"),
   /** La frase de qué hace el producto. */
   summary: text("summary").notNull(),
+  physicalFacts: jsonb("physical_facts").$type<ProductPhysicalFacts>(),
   language: text("language").notNull().default("de"),
   countries: text("countries").array().notNull().default(sql`'{DE,AT,CH}'::text[]`),
   /** Sin clave ajena: el dueño en el propio ordenador (id 0) no tiene fila en `users`. */
@@ -1651,7 +1653,7 @@ export interface EditOverride {
   /** `clip`: la corrección con la que se volvió a generar el clip antes de este montaje (orden de Emmanuel, 30/11/2026). */
   pendiente: { texto: string; por: number; reportId: number | null; at: string; clip?: string } | null;
   /** `plano`: el plano del montaje en el que empieza (1 = el primero, −1 = el último), si se pidió por planos. */
-  rotulos: Array<{ desde_s: number; texto: string; cta: boolean; plano?: number | null }> | null;
+  rotulos: Array<{ desde_s: number; texto: string; cta: boolean; plano?: number | null; fase?: "problem" | "solution" | "other"; motivo?: string }> | null;
   /**
    * Los tiempos de `rotulos` son del VÍDEO MONTADO (el editor tenía el mapa de planos, vídeo 172): el montador los pone
    * tal cual, en su plano o su segundo, en cualquier tipo de montaje. Sin él, son de la referencia (como antes).

@@ -230,6 +230,21 @@ const GENJUTSU_PROMPT =
   "Replace the woman with the person in image [2]. The bottle is the exact product in image [3]. No text overlays, no captions.";
 
 describe("modelo del clip: las opciones de Codex", () => {
+  it("la réplica usa medidas y fijación del destino en cada toma aunque el original se monte en otro sitio", async () => {
+    await readyForClip();
+    await withModel("hf_mult_motion_control", "hf_mult_motion_control", GENJUTSU_PROMPT);
+    const facts = { lengthCm: 2.5, widthCm: 1.2, heightCm: 1.2, comparisonObject: "the size of a valve cap", mountingPoint: "the valve stem next to the rim", source: "product sheet" };
+    await getPool().query("update products set physical_facts = $2 where id = $1", [producto.id, facts]);
+    await getPool().query("update video_analyses set result = $2 where video_id = $1", [v.id, { installationShots: [{ startS: 2, endS: 4, referenceMountingPoint: "wheel hub" }] }]);
+    const { request } = await buildClipRequest(ana, await fresh(), deps);
+    expect(request.prompt).toContain("length 2.5 cm, width 1.2 cm, height 1.2 cm");
+    expect(request.prompt).toContain("the size of a valve cap");
+    expect(request.prompt).toContain("From 2s to 4s, install the target product at: the valve stem next to the rim");
+    expect(request.prompt).toContain("every appearance after every cut");
+    await getPool().query("update videos set video_prompt = video_prompt || ' Mount the product on the wheel hub.' where id = $1", [v.id]);
+    await expect(buildClipRequest(ana, await fresh(), deps)).rejects.toMatchObject({ code: "prompt", message: expect.stringContaining("conserva el montaje de la referencia") });
+  });
+
   it("por defecto Genjutsu Motion Transfer (regla fija); con un tramo de menos de 3 s, Seedance; sin elección (antes), Seedance", () => {
     expect(DEFAULT_CLIP_MODEL_CHOICE).toBe("hf_mult_motion_control");
     expect(resolveClipModel("hf_mult_motion_control", 2_500)).toBe("seedance_2_5");

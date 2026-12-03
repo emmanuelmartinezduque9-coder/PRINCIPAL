@@ -1,0 +1,25 @@
+import { describe, expect, it } from "vitest";
+import { checkProductPhysicsPrompt, physicalFactsFor, productPhysicsPrompt } from "@/server/videos/product-physics";
+
+const facts = { lengthCm: 2.5, widthCm: 1.2, heightCm: 1.2, comparisonObject: "the size of a valve cap", mountingPoint: "the valve stem next to the rim", source: "documented product sheet" };
+const installations = [{ startS: 3, endS: 5, referenceMountingPoint: "wheel hub" }];
+
+describe("física del producto de destino", () => {
+  it("rellena solo huecos con conocimiento funcional acreditado y conserva lo editado", () => {
+    expect(physicalFactsFor({ physicalFacts: { ...facts, lengthCm: 3, widthCm: null } }, { productPhysicalFacts: facts })).toMatchObject({ lengthCm: 3, widthCm: 1.2 });
+    expect(physicalFactsFor({}, { productPhysicalFacts: { ...facts, source: null } })).toBeNull();
+    expect(productPhysicsPrompt(null, "image")).toContain("tamaño desconocido");
+    expect(productPhysicsPrompt(null, "image")).not.toContain("2.5 cm");
+  });
+
+  it("no acepta copiar la fijación del original aunque haya una regla correcta al final", () => {
+    const correct = productPhysicsPrompt(facts, "clip", installations);
+    expect(checkProductPhysicsPrompt(correct, facts, installations)).toEqual([]);
+    expect(checkProductPhysicsPrompt("Mount the product at the wheel hub, never enlarge it." + correct, facts, installations)).toHaveLength(1);
+    expect(checkProductPhysicsPrompt("Never mount the product on the wheel hub." + correct, facts, installations)).toEqual([]);
+    expect(checkProductPhysicsPrompt("Install it at the valve stem, not the wheel hub." + correct, facts, installations)).toEqual([]);
+    expect(checkProductPhysicsPrompt("Mount the product at the wheel hub.", facts, installations)).toHaveLength(2);
+    const explicitExclusion = { ...facts, mountingPoint: "the valve stem next to the rim, never wheel hub" };
+    expect(checkProductPhysicsPrompt("Mount it on the wheel hub." + productPhysicsPrompt(explicitExclusion, "clip", installations), explicitExclusion, installations)).toHaveLength(1);
+  });
+});

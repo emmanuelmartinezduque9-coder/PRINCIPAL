@@ -87,6 +87,8 @@ export async function latestEditMap(videoId: number, store: ObjectStore | null, 
 }
 
 export interface OwnerCue {
+  fase?: "problem" | "solution" | "other";
+  motivo?: string;
   desde_s: number;
   texto: string;
   cta: boolean;

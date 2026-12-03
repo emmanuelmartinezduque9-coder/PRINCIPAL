@@ -20,6 +20,16 @@ describe("productos", () => {
     expect(COUNTRIES).toEqual(["DE", "AT", "CH", "IT", "US"]);
   });
 
+  it("guarda y permite corregir medidas, comparación y montaje sin perderlas al editar el nombre", async () => {
+    const physicalFacts = { lengthCm: 2.4, widthCm: 1.2, heightCm: null, comparisonObject: "tapón pequeño", mountingPoint: "válvula junto a la llanta; nunca buje", source: "ficha de la tienda" };
+    const p = await createProduct(dueno, { name: "Luz", summary: "Ilumina", physicalFacts });
+    expect(p.physicalFacts).toEqual(physicalFacts);
+    expect((await updateProduct(dueno, p.id, { name: "Luz nueva" })).physicalFacts).toEqual(physicalFacts);
+    expect((await updateProduct(dueno, p.id, { physicalFacts: { ...physicalFacts, lengthCm: 2.5 } })).physicalFacts?.lengthCm).toBe(2.5);
+    await expect(updateProduct(dueno, p.id, { physicalFacts: { lengthCm: -1 } })).rejects.toMatchObject({ status: 400 });
+    expect((await updateProduct(dueno, p.id, { physicalFacts: null })).physicalFacts).toBeNull();
+  });
+
   it("un producto nuevo nace en alemán para DE, AT y CH", async () => {
     const p = await createProduct(dueno, { name: "Eismaschine", summary: "Hace helado en 2 minutos" });
     expect(p.kind).toBe("fisico");

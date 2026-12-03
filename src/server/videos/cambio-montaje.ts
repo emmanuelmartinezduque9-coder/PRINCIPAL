@@ -143,7 +143,7 @@ export async function requestEditChange(user: AuthUser, videoId: number, instruc
 
 const answerSchema = z.object({
   rotulos: z
-    .array(z.object({ desde_s: z.number().min(0), texto: z.string().min(1).max(300), cta: z.boolean(), plano: z.number().int().nullable().optional() }))
+    .array(z.object({ desde_s: z.number().min(0), texto: z.string().min(1).max(300), cta: z.boolean(), fase: z.enum(["problem", "solution", "other"]).optional(), motivo: z.string().optional(), plano: z.number().int().nullable().optional() }))
     .max(12),
   texto_principal: z.string().min(1).max(MAX_EDIT_TEXT),
   cta: z.string().min(1).max(MAX_EDIT_TEXT),
@@ -180,6 +180,7 @@ type Answer = z.infer<typeof answerSchema>;
 
 export const EDIT_CHANGE_INSTRUCTIONS = `Eres el editor del montaje de un anuncio en vídeo (TikTok/Reels). Te paso la ficha del montaje actual y UN cambio que pide quien lo revisa. Aplica SOLO ese cambio y deja todo lo demás EXACTAMENTE igual: mismos textos carácter a carácter, mismos emojis, mismos saltos de línea (|), mismos tiempos y orden.
 
+- Conserva fase y motivo de cada rótulo: el problema termina al aparecer producto/caja/solución; ningún cambio de música o doblaje puede prolongarlo sobre la solución.
 - rotulos: los rótulos de la referencia, en orden, con desde_s (segundo desde el que se ven) y si son la llamada a la acción (cta). Cambia el texto, el orden, los tiempos, los emojis o quita/añade uno solo si el cambio lo pide. Si la ficha no trae rótulos de la referencia ni mapa del montaje, devuelve la lista vacía y el cambio va en texto_principal o cta.
 - Mapa del montaje (si te lo paso): la duración del vídeo montado y sus planos (n, desde_s, hasta_s), tal como se ven. Con él, TODOS los rótulos que devuelves van en segundos del VÍDEO MONTADO (no de la referencia) y cada uno puede llevar plano: el plano en el que empieza (1 = el primero; −1 = el último, −3 = el antepenúltimo). «En los últimos 3 clips» → plano −3; «en el clip 2» → plano 2; «al final» → plano −1. Pon plano siempre que el cambio hable de clips o planos; si habla de segundos, plano null y desde_s exacto. desde_s es SIEMPRE el inicio de ese plano en el mapa (nunca 0 si el plano no es el primero). Cada frase que pide es un rótulo propio y el CTA va siempre solo en el suyo: «añade X y luego el CTA» son DOS rótulos seguidos (X en el plano anterior al del CTA), nunca uno con las dos frases. Si la ficha no trae rótulos, constrúyelos: el principal (texto_principal) desde el 0 y el CTA donde toque, más los que pida el cambio. Los rótulos de la ficha que marco como «tiempos de la referencia» pásalos a segundos del vídeo montado (el principal sigue en el 0).
 - texto_principal y cta: los rótulos de siempre del montaje (se usan si no hay rótulos de la referencia). Cámbialos solo si el cambio los pide o si no hay rótulos de la referencia.
@@ -250,7 +251,7 @@ export async function applyEditChange(input: EditChangeInput): Promise<EditChang
     producto: input.product.name,
     ...(input.product.description ? { que_es: input.product.description } : {}),
     idioma: input.product.language,
-    rotulos: input.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, ...("plano" in c && c.plano != null ? { plano: c.plano } : {}) })),
+    rotulos: input.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, fase: c.phase, motivo: c.reason, ...("plano" in c && c.plano != null ? { plano: c.plano } : {}) })),
     ...(input.map ? { tiempos_de_los_rotulos: input.cuesInOutput ? "vídeo montado" : "tiempos de la referencia (pásalos al vídeo montado)" } : {}),
     texto_principal: input.texts.main,
     cta: input.texts.cta,
@@ -292,7 +293,7 @@ export async function applyEditChange(input: EditChangeInput): Promise<EditChang
   return {
     cues: [...data.rotulos]
       .sort((a, b) => a.desde_s - b.desde_s)
-      .map((row) => ({ startS: row.desde_s, source: "", text: row.texto.trim(), es: "", cta: row.cta, plano: (input.map || input.cuesInOutput) && row.plano ? row.plano : null })),
+      .map((row) => ({ startS: row.desde_s, source: "", text: row.texto.trim(), es: "", cta: row.cta, phase: row.fase ?? input.cues.find((c) => c.startS === row.desde_s)?.phase, reason: row.motivo ?? input.cues.find((c) => c.startS === row.desde_s)?.reason, plano: (input.map || input.cuesInOutput) && row.plano ? row.plano : null })),
     // Sin mapa esta vez, los rótulos que ya estaban en tiempos del vídeo montado siguen en ellos (con sus planos).
     cuesInOutput: (!!input.map || !!input.cuesInOutput) && data.rotulos.length > 0,
     texts: { main: data.texto_principal.trim(), cta: data.cta.trim() },
@@ -368,7 +369,7 @@ export async function saveEditChange(videoId: number, override: EditOverride, re
   const next: EditOverride = {
     // Lo demás que guarde el vídeo (hasta dónde va el gancho, las indicaciones de voz…) se conserva.
     ...override,
-    rotulos: keepCues || result.cuesInOutput ? result.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, ...(c.plano ? { plano: c.plano } : {}) })) : override.rotulos,
+    rotulos: keepCues || result.cuesInOutput ? result.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, fase: c.phase, motivo: c.reason, ...(c.plano ? { plano: c.plano } : {}) })) : override.rotulos,
     ...(keepCues || result.cuesInOutput ? { rotulosEnSalida: result.cuesInOutput } : {}),
     cambios: done ? [...override.cambios, { ...done, resumen: `${done.clip ? `Clip generado otra vez con la corrección «${done.clip}». ` : ""}${changeSummary(result)}` }].slice(-30) : override.cambios,
     pendiente: null,

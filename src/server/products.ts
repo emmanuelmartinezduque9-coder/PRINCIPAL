@@ -1,3 +1,4 @@
+import type { ProductPhysicalFacts } from "@/lib/product-physical-facts";
 import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { productScope, scopedProducts } from "@/server/access";
@@ -89,11 +90,31 @@ export function validateEmoji(value: unknown): string | null {
   return emoji;
 }
 
+/** Valida medidas reales sin convertir valores vacíos en centímetros inventados. */
+export function validatePhysicalFacts(value: unknown): ProductPhysicalFacts | null {
+  if (value === null) return null;
+  if (!value || typeof value !== "object" || Array.isArray(value)) throw new HttpError(400, "Datos físicos no válidos.");
+  const input = value as Record<string, unknown>;
+  const dimension = (key: string) => {
+    const n = input[key];
+    if (n == null) return null;
+    if (typeof n !== "number" || !Number.isFinite(n) || n <= 0 || n > 100000) throw new HttpError(400, "Las medidas deben ser números positivos en centímetros.");
+    return n;
+  };
+  const text = (key: string) => {
+    const t = input[key];
+    if (t == null) return null;
+    if (typeof t !== "string" || t.length > 1000) throw new HttpError(400, "Descripción física no válida (máximo 1000 caracteres).");
+    return t.trim() || null;
+  };
+  return { lengthCm: dimension("lengthCm"), widthCm: dimension("widthCm"), heightCm: dimension("heightCm"), comparisonObject: text("comparisonObject"), mountingPoint: text("mountingPoint"), source: text("source") };
+}
+
 /**
  * Las reglas de los datos de un producto (nombre, frase, idioma y países), con los valores por
  * defecto. Lanza 400 con un mensaje para la persona. La usan crear, cambiar y el importador.
  */
-export function validateProductInput(input: { name: string; summary: string; language?: string; countries?: string[]; kind?: string }) {
+export function validateProductInput(input: { name: string; summary: string; language?: string; countries?: string[]; kind?: string; physicalFacts?: unknown }) {
   const name = input.name.trim();
   const summary = input.summary.trim();
   if (!name) throw new HttpError(400, "Escribe el nombre del producto.");
@@ -111,13 +132,13 @@ export function validateProductInput(input: { name: string; summary: string; lan
   if (!countries.every((c) => (COUNTRIES as readonly string[]).includes(c))) {
     throw new HttpError(400, "País no disponible.");
   }
-  return { name, summary, language, countries, kind: kind as Product["kind"] };
+  return { name, summary, language, countries, kind: kind as Product["kind"], ...(input.physicalFacts === undefined ? {} : { physicalFacts: validatePhysicalFacts(input.physicalFacts) }) };
 }
 
 /** Crea un producto. Si lo crea un colaborador, queda asignado a él en la misma operación. */
 export async function createProduct(
   user: AuthUser,
-  input: { name: string; summary: string; language?: string; countries?: string[]; kind?: string },
+  input: { name: string; summary: string; language?: string; countries?: string[]; kind?: string; physicalFacts?: unknown },
   options: {
     /** Enlace del que sale (alta desde un enlace). */
     sourceUrl?: string;
@@ -150,7 +171,7 @@ export type ProductTx = Parameters<Parameters<ReturnType<typeof getDb>["transact
  */
 export async function setProductFacts(
   productId: number,
-  facts: { name?: string; summary?: string; niche?: string | null; audience?: string | null; angle?: string | null; emoji?: string | null; sourceUrl?: string },
+  facts: { name?: string; summary?: string; niche?: string | null; audience?: string | null; angle?: string | null; emoji?: string | null; sourceUrl?: string; physicalFacts?: unknown },
 ): Promise<void> {
   const clip = (value: string | null | undefined, max: number) => (value == null ? value : value.trim().slice(0, max) || null);
   const changes: Partial<typeof schema.products.$inferInsert> = {};
@@ -167,6 +188,7 @@ export async function setProductFacts(
     }
   }
   if (facts.sourceUrl) changes.sourceUrl = facts.sourceUrl;
+  if (facts.physicalFacts !== undefined) changes.physicalFacts = validatePhysicalFacts(facts.physicalFacts);
   if (Object.keys(changes).length === 0) return;
   await getDb().update(schema.products).set(changes).where(eq(schema.products.id, productId));
 }
@@ -178,6 +200,7 @@ export async function allProductNames(): Promise<string[]> {
 }
 
 export interface ProductChanges {
+  physicalFacts?: unknown;
   kind?: string;
   name?: string;
   summary?: string;
@@ -262,6 +285,7 @@ export async function updateProduct(user: AuthUser, productId: number, changes: 
     extra.archivedAt = changes.archived ? (current.archivedAt ?? new Date()) : null;
   }
   const values = validateProductInput({
+    physicalFacts: changes.physicalFacts,
     kind: changes.kind ?? current.kind,
     name: changes.name ?? current.name,
     summary: changes.summary ?? current.summary,

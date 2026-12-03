@@ -54,6 +54,8 @@ export interface ReferenceCue {
   /** Traducción española de revisión (no se imprime). */
   es: string;
   cta: boolean;
+  phase?: "problem" | "solution" | "other";
+  reason?: string;
 }
 
 export interface ReferenceEdit {
@@ -63,6 +65,36 @@ export interface ReferenceEdit {
   cues: ReferenceCue[];
   /** Cambios de plano de la referencia (segundos). */
   cutsS: number[];
+  narrative?: NarrativeCaptionPlan;
+}
+
+export interface NarrativeContext {
+  conceptLogic: string;
+  shots: Array<{ startS: number; endS: number; seen: string; action: string; onScreenText: string }>;
+}
+
+export interface NarrativeCaptionPlan {
+  transitionS: number;
+  reason: string;
+  solutionText: string;
+  solutionEs: string;
+}
+
+/** El escritor clasifica el sentido; el montaje impone el límite sin inventar texto. */
+export function captionsByPhase(cues: ReferenceCue[], plan: NarrativeCaptionPlan | null, durationS: number): ReferenceCue[] {
+  if (!plan || !Number.isFinite(plan.transitionS) || plan.transitionS < 0 || plan.transitionS >= durationS) return cues;
+  const t = plan.transitionS;
+  const before = cues.filter((c) => c.startS < t);
+  const problem = before.some((c) => c.phase === "problem");
+  if (!problem && !cues.some((c) => c.startS === t && c.phase === "problem")) return cues;
+  let after = cues.filter((c) => c.startS >= t && c.phase !== "problem");
+  // Si la referencia ya cambia aquí a solución/CTA, se adapta el suyo.
+  if (!after.some((c) => c.startS === t && (c.phase === "solution" || c.cta))) {
+    if (!plan.solutionText.trim()) throw new Error("Falta el rótulo de solución escrito para el cambio de fase.");
+    after = after.filter((c) => c.startS !== t);
+    after.unshift({ startS: t, source: "", text: plan.solutionText, es: plan.solutionEs, cta: false, phase: "solution", reason: plan.reason });
+  }
+  return [...before, ...after].sort((a, b) => a.startS - b.startS);
 }
 
 const answerSchema = z.object({
@@ -74,11 +106,19 @@ const answerSchema = z.object({
         texto_adaptado: z.string().min(1).max(300),
         traduccion_es: z.string().max(400),
         es_cta: z.boolean(),
+        fase: z.enum(["problem", "solution", "other"]).default("other"),
+        motivo: z.string().default(""),
         franja_superior: z.number().min(0).max(1),
         franja_inferior: z.number().min(0).max(1),
       }),
     )
     .max(12),
+  narrativa: z.object({
+    transitionS: z.number().min(0),
+    reason: z.string().min(1),
+    solutionText: z.string().min(1).max(300),
+    solutionEs: z.string().max(400),
+  }).nullable().default(null),
   /** Marcas, personajes, películas, licencias y colaboraciones de terceros que se leen en los rótulos originales. */
   ajenos: z.array(z.string().min(1).max(80)).max(30).default([]),
   /** Lugares y países que nombran los rótulos originales (se cambian por el de nuestro anuncio, regla 6c). */
@@ -101,6 +141,7 @@ export const REFERENCE_EDIT_INSTRUCTIONS = `Eres el editor de anuncios en vídeo
 6c. Lugares: el anuncio pasa en {LUGAR}. Cualquier lugar o país que nombre la referencia (USA, Amerika, die Staaten, New York, Texas, London…) se cambia por {LUGAR} con la gramática correcta («in den USA» → «in {LUGAR}»), nunca se deja ni se traduce tal cual. Si la referencia no nombra ningún lugar, no añadas ninguno.
 8. ajenos: devuelve siempre la lista vacía (ya no se quita ninguna marca).
 9. lugares: la lista de lugares y países que nombran los rótulos originales, tal cual (vacía si no hay). No incluyas la tienda.
+10. FASES NARRATIVAS: recibe conceptLogic y planos del desglose junto a los fotogramas. Si es problema → solución o contraste, identifica la PRIMERA aparición del producto/solución (también caja o instalación) y devuelve narrativa.transitionS en segundos de referencia y reason con evidencia del plano. Clasifica cada rótulo con fase (problem/solution/other) y motivo. El problema NO puede seguir sobre el producto o resultado. Escribe en ESTE MISMO PASO narrativa.solutionText y solutionEs: una solución breve en el idioma del mercado, basada solo en la función demostrada y la ficha, sin promesas inventadas. Si la referencia ya cambia de texto ahí, adapta ese texto. Para otros conceptos narrativa=null. Nunca alteres la transcripción original para disimular el problema.
 Responde solo con el JSON pedido.`;
 
 const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -276,6 +317,7 @@ export interface ReferenceEditContext {
   /** Para la caché del almacén: de qué vídeo es. */
   videoId: number;
   gateway?: LlmGateway;
+  narrative?: NarrativeContext | null;
   /** Dónde pasa nuestro anuncio (`targetPlace`): los lugares de la referencia se cambian por este (regla 6c). */
   place?: string;
   /** La tienda donde pasa nuestro anuncio (la de la escena, según la localización del desglose): regla 5. */
@@ -303,9 +345,9 @@ export async function referenceEdit(ctx: ReferenceEditContext): Promise<Referenc
   // montar, para que sus rótulos no cambien: las correcciones valen para las lecturas nuevas y solo entonces se apuntan.
   const learned = await learnedFor("montaje", ctx.product.id || null);
   learned.text += (await preferencesFor("rotulos", { videoId: ctx.videoId, productId: ctx.product.id || null, record: false })).text;
-  const plainKey = cacheKey(ctx.videoId, sha, ctx.product.name, "", `${ctx.shop ?? ""}|${ctx.indications ?? ""}|${ctx.scene ?? ""}|${ctx.song ?? ""}|${ctx.product.description ?? ""}|v6e`);
+  const plainKey = cacheKey(ctx.videoId, sha, ctx.product.name, "", `${ctx.shop ?? ""}|${ctx.indications ?? ""}|${ctx.scene ?? ""}|${ctx.song ?? ""}|${ctx.product.description ?? ""}|${JSON.stringify(ctx.narrative ?? null)}|v7fases`);
   const plainSaved = learned.text !== "" && ctx.store !== null && (await ctx.store.head(plainKey).catch(() => null)) !== null;
-  const key = plainSaved ? plainKey : cacheKey(ctx.videoId, sha, ctx.product.name, learned.text, `${ctx.shop ?? ""}|${ctx.indications ?? ""}|${ctx.scene ?? ""}|${ctx.song ?? ""}|${ctx.product.description ?? ""}|v6e`);
+  const key = plainSaved ? plainKey : cacheKey(ctx.videoId, sha, ctx.product.name, learned.text, `${ctx.shop ?? ""}|${ctx.indications ?? ""}|${ctx.scene ?? ""}|${ctx.song ?? ""}|${ctx.product.description ?? ""}|${JSON.stringify(ctx.narrative ?? null)}|v7fases`);
   if (!plainSaved) {
     ctx.learned?.push(...learned.ids);
     await preferencesFor("rotulos", { videoId: ctx.videoId, productId: ctx.product.id || null });
@@ -329,6 +371,7 @@ export async function referenceEdit(ctx: ReferenceEditContext): Promise<Referenc
     instructions: REFERENCE_EDIT_INSTRUCTIONS.replaceAll("{PRODUCTO}", ctx.product.name).replaceAll("{LUGAR}", place).replaceAll("{TIENDA}", ctx.shop ?? "la misma tienda de la referencia si existe en Alemania (si no, su equivalente alemana)").replaceAll("{INDICACIONES}", ctx.indications?.trim() || "ninguna").replaceAll("{ESCENA}", ctx.scene?.trim() || "la de la referencia, localizada al país").replaceAll("{CANCION}", ctx.song?.trim() || "el audio original de la referencia").replaceAll("{DESCRIPCION}", ctx.product.description?.trim() || ctx.product.name) + learned.text,
     content: [
       textPart(`Nuestro producto: ${ctx.product.name}. Idioma del anuncio: ${ctx.product.language === "it" ? "italiano" : ctx.product.language === "en" ? "inglés americano" : "alemán"}. Nuestro anuncio pasa en: ${place}. La referencia dura ${durationS.toFixed(2)} s.`),
+      textPart(`Desglose narrativo: ${JSON.stringify(ctx.narrative ?? null)}. Ficha funcional del producto: ${ctx.product.description ?? ctx.product.name}`),
       ...shots.flatMap((s) => [textPart(`t = ${s.t.toFixed(2)} s`), imagePart(s.jpeg, "image/jpeg")]),
     ],
     maxTokens: 4_000,
@@ -340,9 +383,11 @@ export async function referenceEdit(ctx: ReferenceEditContext): Promise<Referenc
     let startS = i === 0 && row.desde_s <= 1 / SAMPLES_PER_SECOND ? 0 : Math.min(row.desde_s, durationS);
     if (i > 0 && startS > 0) startS = await refineSwitch(ctx.file, startS - 1 / SAMPLES_PER_SECOND, startS, row.franja_superior, row.franja_inferior);
     if (cues.length > 0 && startS <= cues[cues.length - 1].startS) continue;
-    cues.push({ startS, source: row.texto_original.trim(), text: localizeText(withLocalPlaces(row.texto_adaptado.trim(), answer.data?.lugares ?? [], place), marketOf(ctx.product)), es: row.traduccion_es.trim(), cta: row.es_cta });
+    cues.push({ startS, source: row.texto_original.trim(), text: localizeText(withLocalPlaces(row.texto_adaptado.trim(), answer.data?.lugares ?? [], place), marketOf(ctx.product)), es: row.traduccion_es.trim(), cta: row.es_cta, phase: row.fase, reason: row.motivo });
   }
-  const result: ReferenceEdit = { version: 1, durationS, cues, cutsS: await sceneCuts(ctx.file, durationS) };
+  const narrative = answer.data?.narrativa ?? null;
+  if (narrative) narrative.solutionText = localizeText(withLocalPlaces(narrative.solutionText, answer.data?.lugares ?? [], place), marketOf(ctx.product));
+  const result: ReferenceEdit = { version: 1, durationS, cues: captionsByPhase(cues, narrative, durationS), cutsS: await sceneCuts(ctx.file, durationS), ...(narrative ? { narrative } : {}) };
   if (ctx.store) {
     const out = path.join(ctx.dir, "edicion-referencia.json");
     await fs.writeFile(out, JSON.stringify(result));

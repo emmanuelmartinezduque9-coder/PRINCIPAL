@@ -27,6 +27,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       kind: input.kind === undefined ? undefined : text(input.kind),
       name: text(input.name),
       summary: text(input.summary),
+      physicalFacts: input.physicalFacts,
       language: text(input.language),
       countries:
         input.countries === undefined ? undefined : Array.isArray(input.countries) ? input.countries.map((c) => text(c) ?? "") : [],

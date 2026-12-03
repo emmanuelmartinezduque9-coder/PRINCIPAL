@@ -60,6 +60,7 @@ let store: LocalStore;
 let ana: AuthUser;
 const calls: Array<LlmCall<unknown>> = [];
 /** Lo que contesta Claude al «¿Qué quieres cambiar?» del montaje (`cambio-montaje.ts`). */
+let narrativeAnswer: Record<string, unknown> | null = null;
 let changeAnswer: Record<string, unknown> = {};
 /** Lo que contesta Claude a «¿esto se arregla montando o volviendo a generar el clip?»; `null`: no contesta (falla). */
 let clipAnswer: Record<string, unknown> | null = { regenerar_clip: false, correccion_clip: null };
@@ -74,7 +75,7 @@ const gateway: LlmGateway = {
     if (request.stepKey.includes(":cambio:")) {
       return { text: "", data: changeAnswer as T, model: "prueba", usage: { inputTokens: 0, outputTokens: 0 } as never, costMicros: 0, spendEntryId: 0, ruleVersions: {}, webSources: [] };
     }
-    const data = {
+    const data = narrativeAnswer ?? {
       rotulos: [
         { desde_s: 0, texto_original: "Frozen fans RUN to H&M ❄️🥺", texto_adaptado: "Eisfans, RENNT zu|EisWerk ❄️🍦", traduccion_es: "Fans del helado, corred", es_cta: false, franja_superior: 0.15, franja_inferior: 0.25 },
         { desde_s: 1.5, texto_original: "Comment “Frozen” for the link 😅", texto_adaptado: "Kommentiere „EisWerk“ für den Link 😅", traduccion_es: "Comenta", es_cta: true, franja_superior: 0.15, franja_inferior: 0.25 },
@@ -105,6 +106,7 @@ afterAll(async () => {
 beforeEach(async () => {
   await truncateAll();
   calls.length = 0;
+  narrativeAnswer = null;
   clipAnswer = { regenerar_clip: false, correccion_clip: null };
   store = new LocalStore(path.join(dir, `objetos-${Math.random().toString(36).slice(2)}`), Buffer.alloc(32, 7));
   setObjectStoreForTests(store);
@@ -158,6 +160,32 @@ describe("la referencia entera", () => {
 });
 
 describe("editar como la referencia", () => {
+  it("el mismo escritor recibe concepto/planos, escribe solución y conserva el plan al remontar desde caché", async () => {
+    await store.putBuffer("referencias/x/ref.mp4", mp4, { contentType: "video/mp4" });
+    const video = await videoWithClip({ referenceStorageKey: "referencias/x/ref.mp4" });
+    const narrative = { conceptLogic: "Problema → solución: oscuridad y luego luz", shots: [{ startS: 0, endS: 1, seen: "rueda oscura", action: "mostrar problema", onScreenText: "Das Problem…" }, { startS: 1, endS: 3, seen: "caja del producto y rueda iluminada", action: "mostrar solución", onScreenText: "Das Problem…" }] };
+    await getDb().insert(schema.videoAnalyses).values({ videoId: video.id, version: 1, status: "done", result: narrative, createdBy: ana.id });
+    narrativeAnswer = {
+      rotulos: [{ desde_s: 0, texto_original: "Das Problem…", texto_adaptado: "Das Problem…", traduccion_es: "El problema", es_cta: false, fase: "problem", motivo: "Problema inicial", franja_superior: .1, franja_inferior: .3 }],
+      narrativa: { transitionS: 1, reason: "Primera caja/producto en el segundo 1", solutionText: "Jetzt leuchtet es ✨", solutionEs: "Ahora se ilumina" },
+    };
+    const first = await mount(video.id);
+    expect(first.outcome).toBe("done");
+    expect(JSON.stringify(calls[0].content)).toContain(narrative.conceptLogic);
+    expect(JSON.stringify(calls[0].content)).toContain("caja del producto");
+    const read = (notes: string[]) => JSON.parse(notes.find((n) => n.startsWith("edicion:"))!.slice(8));
+    const plan = read(first.row.notes!);
+    expect(plan.rotulos).toEqual([
+      expect.objectContaining({ desde_s: 0, texto: "Das Problem…", fase: "problem" }),
+      expect.objectContaining({ desde_s: 1, texto: "Jetzt leuchtet es ✨", fase: "solution", motivo: "Primera caja/producto en el segundo 1" }),
+    ]);
+    expect(plan.narrativa.transitionS).toBe(1);
+    const second = await mount(video.id);
+    expect(second.outcome).toBe("done");
+    expect(read(second.row.notes!)).toEqual(plan);
+    expect(calls).toHaveLength(1);
+  });
+
   it("sin referencia de edición, el montaje lee la de la réplica (almacén), adapta sus rótulos y no vuelve a gastar", async () => {
     await store.putBuffer("referencias/x/ref.mp4", mp4, { contentType: "video/mp4" });
     const video = await videoWithClip({ referenceStorageKey: "referencias/x/ref.mp4" });

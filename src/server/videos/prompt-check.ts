@@ -40,7 +40,7 @@ export const PROMPT_ERROR = "prompt";
  * Por el texto de los mensajes de esta comprobación.
  */
 export function isPromptProblem(message: string): boolean {
-  return /Falta decir para qué sirve|no existe: este clip lleva|no existe: esta imagen lleva|se usa como|tiene dos papeles|Frase incompatible con las referencias|cita las imágenes como|Escribe las referencias exactamente|es una palabra vetada|Escribe el prompt en párrafos|No pongas direcciones|El prompt está vacío|Dos fotos distintas como todo el producto|no estaba en las referencias del desglose/.test(message);
+  return /Falta el punto de montaje real|conserva el montaje de la referencia|Falta decir para qué sirve|no existe: este clip lleva|no existe: esta imagen lleva|se usa como|tiene dos papeles|Frase incompatible con las referencias|cita las imágenes como|Escribe las referencias exactamente|es una palabra vetada|Escribe el prompt en párrafos|No pongas direcciones|El prompt está vacío|Dos fotos distintas como todo el producto|no estaba en las referencias del desglose/.test(message);
 }
 
 export interface PromptIssue {
