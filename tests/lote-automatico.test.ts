@@ -938,3 +938,50 @@ it("lote 39: repara un reparto duplicado con persona visible, sin repetir Pinter
     find.mockRestore();
   }
 });
+
+
+it("Pinterest de tienda agotado espera aparte: las otras dos imágenes se generan y se revisan", async () => {
+  const pinterest = await import("@/server/videos/pinterest");
+  const { batchId, videos: [waiting, ...others] } = await batchWith(3, { automatic: true });
+  await sendBatch(ana, batchId);
+  await runQueuedAnalyses();
+  await getPool().query(`update video_pinterest_refs set status = 'failed', attempts = $2,
+    scene = '{"namedPlace":"Sephora Madrid"}'::jsonb, refs = null,
+    error = 'No hay fotos reales de esta tienda', updated_at = now() where video_id = $1`,
+  [waiting.id, pinterest.MAX_PINTEREST_ATTEMPTS]);
+  const retry = vi.fn(async () => {
+    await getPool().query(`update video_pinterest_refs set status = 'failed', attempts = attempts + 1,
+      error = 'La tienda sigue sin referencias', updated_at = now() where video_id = $1`, [waiting.id]);
+  });
+  pinterest.setPinterestForTests(retry);
+  try {
+    await advanceBatch(batchId, deps);
+    await advanceBatch(batchId, deps);
+    expect(await statusOf(batchId)).toBe("imagenes");
+    expect((await generations()).map((g) => g.videoId).sort()).toEqual(others.map((v) => v.id).sort());
+    expect(retry).not.toHaveBeenCalled();
+    const batch = await getBatchFor(ana, batchId);
+    expect(Object.keys(batch.estimates ?? {}).sort()).toEqual(others.map((v) => String(v.id)).sort());
+    await cycle(batchId, 2);
+    expect(await statusOf(batchId)).toBe("revision_imagenes");
+    expect((await approveAllFrames(ana, batchId)).approved).toBe(2);
+    await advanceBatch(batchId, deps);
+    expect((await generations()).filter((g) => g.kind === "clip").map((g) => g.videoId).sort()).toEqual(others.map((v) => v.id).sort());
+    expect(retry).not.toHaveBeenCalled();
+    expect((await pinterest.pinterestView(waiting.id))?.error).toBe("No hay fotos reales de esta tienda");
+    await getPool().query("update video_pinterest_refs set updated_at = now() - interval '31 minutes' where video_id = $1", [waiting.id]);
+    await advanceBatch(batchId, deps);
+    await advanceBatch(batchId, deps);
+    expect(retry).toHaveBeenCalledTimes(1);
+    // Cuando por fin hay referencias, entra solo, incluso con las otras imágenes ya aprobadas.
+    instantPinterest(() => jpeg);
+    const { rows } = await getPool().query("select id from video_pinterest_refs where video_id = $1", [waiting.id]);
+    const sha256 = await pinterest.storePinterestImage(jpeg, { url: "https://i.pinimg.com/tienda.jpg", pinId: "tienda", width: null, height: null });
+    await pinterest.markPinterestReadyForTests(rows[0].id, [{ sha256, query: "Sephora Madrid", pinId: "tienda", sourceUrl: "https://i.pinimg.com/tienda.jpg", reason: "Tienda concreta" }]);
+    await advanceBatch(batchId, deps);
+    expect((await generations()).some((g) => g.videoId === waiting.id && g.kind === "frame")).toBe(true);
+    expect((await getBatchFor(ana, batchId)).estimates?.[String(waiting.id)]).toBeDefined();
+  } finally {
+    instantPinterest(() => jpeg);
+  }
+});

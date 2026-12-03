@@ -65,6 +65,7 @@ const STORED_SIDE = 2048;
 const THUMB_PARALLEL = 4;
 /** Intentos automáticos de una búsqueda que falló antes de pararse y decirlo. */
 export const MAX_PINTEREST_ATTEMPTS = 3;
+export const PINTEREST_RETRY_BACKOFF_MS = 30 * 60_000;
 /** Una búsqueda en marcha sin novedades desde hace esto se vuelve a lanzar. */
 const STALE_SEARCH_MS = 10 * 60_000;
 /** Una búsqueda pendiente sin trabajo en la cola desde hace esto se vuelve a encolar. */
@@ -243,18 +244,19 @@ async function enqueue(run: Pick<Run, "id" | "videoId">): Promise<void> {
 
 /**
  * Apunta (si no está) la búsqueda de Pinterest del vídeo para ese desglose y la encola. Con
- * `retry`, una búsqueda fallida vuelve a empezar (con intentos de nuevo). No hace nada si ya está
+ * `retry`, una búsqueda fallida vuelve a empezar tras el intervalo de espera.
+ * Agotados los intentos iniciales, solo se permite un intento por intervalo. No hace nada si ya está
  * lista o en marcha. Nunca lanza por la cola: el seguimiento la vuelve a encolar.
  */
 export async function ensurePinterestRun(videoId: number, analysisId: number, options: { retry?: boolean; tramo?: number } = {}): Promise<Run> {
   const tramo = options.tramo ?? 0;
   await getDb().insert(runs).values({ videoId, analysisId, tramo }).onConflictDoNothing();
   let run = (await runOf(videoId, analysisId, tramo))!;
-  if (run.status === "failed" && options.retry) {
+  if (run.status === "failed" && options.retry && Date.now() - run.updatedAt.getTime() >= PINTEREST_RETRY_BACKOFF_MS) {
     [run] = await getDb()
       .update(runs)
-      .set({ status: "pending", error: null, attempts: 0, scene: null, queries: null, refs: null, updatedAt: new Date() })
-      .where(and(eq(runs.id, run.id), eq(runs.status, "failed")))
+      .set({ status: "pending", error: run.error, attempts: run.attempts, scene: null, queries: null, refs: null, updatedAt: new Date() })
+      .where(and(eq(runs.id, run.id), eq(runs.status, "failed"), lt(runs.updatedAt, new Date(Date.now() - PINTEREST_RETRY_BACKOFF_MS))))
       .returning();
     run ??= (await runOf(videoId, analysisId, tramo))!;
   }
@@ -327,7 +329,7 @@ export async function readyPinterest(
  * Antes de pedir la imagen inicial (también al regenerar): sin entorno puesto a mano, tienen que
  * estar sus fotos de Pinterest. Si no están, se ponen en marcha y 409 (`PINTEREST_PENDING`: el
  * lote lo vuelve a intentar solo). Si fallaron todos los intentos, 409 con el motivo y se vuelve a
- * intentar desde cero (no se genera nunca sin ellas).
+ * intentar con espera entre intentos (no se genera nunca sin ellas).
  */
 export async function requirePinterestRefs(videoId: number, tramo = 0): Promise<void> {
   const analysisId = await latestDoneAnalysisId(videoId);
@@ -337,7 +339,7 @@ export async function requirePinterestRefs(videoId: number, tramo = 0): Promise<
   if (run.status === "pending" && run.error === NO_CREDIT) throw new HttpError(409, NO_CREDIT);
   if (run.status === "failed") {
     await ensurePinterestRun(videoId, analysisId, { retry: true, tramo });
-    throw new HttpError(409, `${PINTEREST_FAILED}: ${run.error ?? "Pinterest no respondió"}. Se vuelve a buscar.`);
+    throw new HttpError(409, `${PINTEREST_FAILED}: ${run.error ?? "Pinterest no respondió"}. Se reintenta automáticamente, como máximo una vez cada 30 minutos.`);
   }
   throw new HttpError(409, PINTEREST_PENDING);
 }

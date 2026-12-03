@@ -1299,34 +1299,30 @@ async function requestFor(user: AuthUser, batch: Batch, rows: Row[], row: Row, k
 
 /**
  * Con todo respondido y desglosado: autoriza el presupuesto solo y pasa a «Imágenes» (como
- * `confirmBatch`, sin botón). Si algo no se puede presupuestar o no hay saldo para todo, se para
- * con ese motivo (la única pregunta: «Continuar» o «Saltar este vídeo»).
+ * `confirmBatch`, sin botón). Cada fila pendiente espera aparte; las cotizadas siguen con su
+ * presupuesto. Los fallos de instrucciones se reparan o se excluyen por vídeo.
  */
 async function autoConfirmBatch(user: AuthUser, batch: Batch, rows: Row[], deps: GenDeps): Promise<void> {
   const quote = await quoteRows(user, rows, deps);
-  // La reparación acaba de guardar persona:*; la siguiente pasada excluye esa fila.
-  if (quote.rows.some((r) => r.errorCode === PERSON_AVATAR_PENDING)) return;
-  // Aún se buscan las referencias de Pinterest de alguna imagen (regla fija): se espera a la siguiente pasada.
-  if (quote.rows.some((r) => r.error !== null && isPinterestWait(r.error))) return;
-  const failed = quote.rows.find((r) => r.error !== null);
-  if (failed) {
+  for (const failed of quote.rows.filter((r) => r.error !== null)) {
+    if (failed.errorCode === PERSON_AVATAR_PENDING || isPinterestWait(failed.error!)) continue;
     const row = rows.find((r) => r.video.id === failed.videoId)!;
     const error = new HttpError(400, failed.error!, failed.errorCode);
     if (STALE_ANALYSIS_MESSAGES.includes(failed.error!) || isInternalCheckError(error)) {
       await onRequestError(user, batch, row, "frame", error);
-      return;
+    } else {
+      await skipVideo(row.video, failed.error!);
     }
-    // Si no tiene arreglo, ese vídeo queda fuera con su motivo y los demás siguen (sin pausa).
-    await skipVideo(row.video, failed.error!);
-    return kickBatch(batch);
   }
+  const ready = quote.rows.filter((r) => r.error === null);
+  if (!ready.length) return;
   if (quote.balance !== null && quote.balance < quote.total) {
     await pauseBatch(batch, {
       kind: "saldo",
       reason: `No tienes créditos suficientes en Higgsfield para el lote: hacen falta unos ${quote.total} y tienes ${quote.balance}.`,
     });
   }
-  const estimates = Object.fromEntries(quote.rows.map((r) => [String(r.videoId), { frame: r.frame!, clip: r.clip! }]));
+  const estimates = Object.fromEntries(ready.map((r) => [String(r.videoId), { frame: r.frame!, clip: r.clip! }]));
   // Se autoriza también el margen de las regeneraciones permitidas: rechazar una imagen la regenera
   // sin parar el lote (el gasto real lo siguen limitando las rondas y el saldo).
   const budgetCredits = quote.total * (1 + MAX_REGENERATIONS);
@@ -1463,7 +1459,7 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
   let batch = start;
   let rows = await rowsOf(user, batch);
   const frames = () => rows.map((row) => frameStage(row, batch));
-  if (batch.status === "imagenes" && frames().every((s) => s === "done" || s === "approved")) {
+  if (batch.status === "imagenes" && (frames().some((s) => s === "done") || frames().every((s) => s === "approved"))) {
     batch = (await moveBatch(batch, "revision_imagenes")) ?? batch;
   }
   if (batch.status === "revision_imagenes" && frames().every((s) => s === "approved")) {
@@ -1551,17 +1547,22 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
     }
   }
 
-  // Las filas que esperaban una persona se presupuestan al resolverla, con los mismos topes y saldo.
+  // Cada fila pendiente se incorpora con su presupuesto cuando se resuelve su espera.
   if (batch.autoConfirm) {
-    const added = rows.filter((row) => (row.video.ownerAnswers ?? []).some((a) => a.key.startsWith("persona:")) && !waitingAnalysis.has(row.video.id) && !batch.estimates?.[String(row.video.id)] && row.frames.length === 0);
+    const added = rows.filter((row) => !waitingAnalysis.has(row.video.id) && !batch.estimates?.[String(row.video.id)] && row.frames.length === 0);
     if (added.length) {
       const quote = await quoteRows(user, added, deps);
-      if (quote.rows.every((r) => r.error === null)) {
-        const estimates = { ...batch.estimates, ...Object.fromEntries(quote.rows.map((r) => [String(r.videoId), { frame: r.frame!, clip: r.clip! }])) };
+      for (const failed of quote.rows.filter((r) => r.error !== null)) {
+        waitingAnalysis.add(failed.videoId);
+        if (failed.errorCode === PERSON_AVATAR_PENDING || isPinterestWait(failed.error!)) continue;
+        const row = added.find((r) => r.video.id === failed.videoId)!;
+        await onRequestError(user, batch, row, "frame", new HttpError(400, failed.error!, failed.errorCode));
+      }
+      const ready = quote.rows.filter((r) => r.error === null);
+      if (ready.length) {
+        const estimates = { ...batch.estimates, ...Object.fromEntries(ready.map((r) => [String(r.videoId), { frame: r.frame!, clip: r.clip! }])) };
         const updated = await moveBatch(batch, batch.status as BatchStatus, { estimates, budgetCredits: (batch.budgetCredits ?? 0) + quote.total * (1 + MAX_REGENERATIONS) });
         if (updated) batch = updated;
-      } else {
-        for (const row of added) waitingAnalysis.add(row.video.id);
       }
     }
   }
