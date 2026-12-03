@@ -208,17 +208,22 @@ function markOwner(items: ManifestItem[], refs: ManifestRefs): ManifestItem[] {
  * realismo (la segunda del banco).
  */
 function codexOrder(video: Video, refs: ManifestRefs, bank: string[]): ManifestItem[] {
-  const product = refs.productHidden
-    ? []
-    : [
-        ...(refs.variant ? ofVariant(refs.photos, refs.variant.articlePhotoIds, "articulo", MAX_ARTICLE_REFS) : firstOf(refs.photos, "articulo", MAX_ARTICLE_REFS)),
-        ...firstOf(refs.photos, "funcionamiento", MAX_WORKING_REFS),
-        ...(refs.packagingHidden
-          ? []
-          : refs.variant
-            ? ofVariant(refs.photos, refs.variant.packagingPhotoId === null ? [] : [refs.variant.packagingPhotoId], "embalaje", MAX_PACKAGING_REFS)
-            : firstOf(refs.photos, "embalaje", MAX_PACKAGING_REFS)),
-      ];
+  // La caja va aparte del artículo: una toma con cajas cerradas (sin el artículo a la vista) lleva igualmente la
+  // caja real (PlusterMaler, vídeo 4 del lote 39, 03/12/2026: el artículo oculto quitaba también la caja y salían
+  // cajas inventadas).
+  const product = [
+    ...(refs.productHidden
+      ? []
+      : [
+          ...(refs.variant ? ofVariant(refs.photos, refs.variant.articlePhotoIds, "articulo", MAX_ARTICLE_REFS) : firstOf(refs.photos, "articulo", MAX_ARTICLE_REFS)),
+          ...firstOf(refs.photos, "funcionamiento", MAX_WORKING_REFS),
+        ]),
+    ...(refs.packagingHidden
+      ? []
+      : refs.variant
+        ? ofVariant(refs.photos, refs.variant.packagingPhotoId === null ? [] : [refs.variant.packagingPhotoId], "embalaje", MAX_PACKAGING_REFS)
+        : firstOf(refs.photos, "embalaje", MAX_PACKAGING_REFS)),
+  ];
   const pin = (sha256: string): Ref => ({ source: { kind: "pinterest", sha256 }, role: "pinterest" });
   const extras = (refs.manualExtras ?? []).map((ref): Ref => ({ source: { kind: "manual", sha256: ref.sha256, refRole: ref.role }, role: "referencia" }));
   const ordered: Ref[] = [...product, pin(bank[0]), ...avatarRefs(video, refs), ...extras, ...bank.slice(1).map(pin)];
