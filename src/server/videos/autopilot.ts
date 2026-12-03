@@ -8,7 +8,7 @@ import { briefOf } from "@/server/videos/brief";
 // Registra los constructores de la imagen (`frame`) y del clip en las generaciones.
 import "@/server/videos/frame";
 import "@/server/videos/clip";
-import { quoteGeneration, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
+import { NO_CREDITS, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
 import { PROMPT_ERROR } from "@/server/videos/prompt-check";
 import { kickBatchOfVideo, stageOf, type Stage } from "@/server/videos/lote";
 import { getVideoFor, latestDoneAnalysis, referenceOutdated, requireVideoOwner, withProductNotes, type Video } from "@/server/videos/videos";
@@ -26,9 +26,9 @@ import { getVideoFor, latestDoneAnalysis, referenceOutdated, requireVideoOwner, 
  * cuesta); se guarda en `videos.auto_stop` y en cuanto se responde (cambiando el vídeo o con
  * «Seguir») continúa sola.
  *
- * El dinero sigue pasando por el núcleo (`requestGeneration`: precio fresco, saldo, envío único y
+ * El dinero sigue pasando por el núcleo (`requestGeneration`: permisos, envío único y
  * el máximo de regeneraciones); el desglose, por el tope mensual de gasto (`spend.ts`). Los vídeos
- * de un lote los lleva el lote (`lote.ts`), con su presupuesto.
+ * de un lote los lleva el lote (`lote.ts`), sin presupuesto previo.
  */
 
 export const AUTO_JOB = "video.automatico";
@@ -100,23 +100,18 @@ function isWait(error: HttpError): boolean {
   if (error.status !== 409) return false;
   // «Buscando referencias de Pinterest…» / «No se encontraron referencias de Pinterest…»: se están
   // buscando (regla fija: la imagen nunca va sin ellas); en la siguiente pasada ya estarán.
-  return ["Ya hay", "Estamos comprobando", "El precio ha cambiado", "El vídeo ha cambiado", "Buscando referencias de Pinterest", "No se encontraron referencias de Pinterest", "Esperando al Mac del dueño"].some(
+  return ["Ya hay", "Estamos comprobando", "El vídeo ha cambiado", "Buscando referencias de Pinterest", "No se encontraron referencias de Pinterest", "Esperando al Mac del dueño"].some(
     (start) => error.message.startsWith(start),
   );
 }
 
 /**
- * Pide la siguiente ronda de `kind` con el precio fresco. Sin saldo, o con algo que solo el dueño
+ * Pide directamente la siguiente ronda de `kind`. Con algo que solo el dueño
  * puede arreglar (400, Higgsfield sin conectar…), se para con ese motivo; sin enviar nada.
  */
 async function requestAuto(user: AuthUser, video: Video, kind: GenerationKind, deps: GenDeps): Promise<void> {
   try {
-    const quote = await quoteGeneration(user, video.id, kind, deps);
-    if (quote.balance < quote.credits) {
-      await stop(video.id, `No tienes créditos suficientes en Higgsfield: hacen falta ${quote.credits} y tienes ${quote.balance}. Recarga y pulsa «Seguir».`);
-      return;
-    }
-    await requestGeneration(user, video.id, kind, { expectedCredits: quote.credits }, deps);
+    await requestGeneration(user, video.id, kind, {}, deps);
   } catch (error) {
     if (!(error instanceof HttpError)) throw error;
     if (isWait(error)) return;
@@ -198,6 +193,9 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
   // Un frame, un clip con la fuente entera y un Topaz.
   const places = await placesOf(video);
   const busy = places.some((p) => p.frames.concat(p.clips, p.upscales).some((g) => ["intent", "submitting", "submitted", "unknown"].includes(g.status)));
+
+  const creditFailure = places.flatMap((p) => p.frames.concat(p.clips, p.upscales)).find((g) => g.status === "not_sent" && g.error?.startsWith("No tienes créditos suficientes"));
+  if (creditFailure) return stop(video.id, creditFailure.error!);
 
   // 3. Imagen inicial única (salvo compatibilidad): se pide sola y espera la aprobación visual.
   // Una sola imagen por vídeo: la del primer sitio o toma.
@@ -309,6 +307,8 @@ export async function resumeVideo(user: AuthUser, videoId: number, deps: GenDeps
   const video = await getVideoFor(user, videoId);
   requireVideoOwner(user, video);
   if (video.batchId !== null) return kickBatchOfVideo(video.id);
+  await getDb().update(schema.generations).set({ error: null })
+    .where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.status, "not_sent"), eq(schema.generations.error, NO_CREDITS)));
   await getDb().update(schema.videos).set({ autoStop: null, autoSince: video.autoSince ?? new Date() }).where(eq(schema.videos.id, video.id));
   const found = await autoVideo(video.id);
   if (!found) return;

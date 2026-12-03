@@ -20,7 +20,7 @@ import { runAnalysis, type Analysis } from "@/server/videos/analysis";
 import { advanceVideo, armOnOpen, autoStatusOf, resumeVideo } from "@/server/videos/autopilot";
 import { addVideoToBatch, createBatch, getBatchFor } from "@/server/videos/batches";
 import { approveFrame, rejectFrame } from "@/server/videos/frame";
-import { finalizeGeneration, rejectRound, quoteGeneration, requestGeneration, submitGeneration, type GenDeps } from "@/server/videos/generations";
+import { finalizeGeneration, NO_CREDITS, rejectRound, quoteGeneration, requestGeneration, submitGeneration, type GenDeps } from "@/server/videos/generations";
 import { advanceBatch, advanceRunningBatches, autoView, batchQuestions, sendBatch } from "@/server/videos/lote";
 import { advanceOwnerRedo, redoFromCard } from "@/server/videos/owner-redo";
 import { claimRun } from "@/server/videos/montaje-nube";
@@ -194,7 +194,7 @@ describe("vídeo suelto: va solo", () => {
     await advanceVideo(id, deps);
     const [frame] = await generations();
     expect(await generations()).toHaveLength(1);
-    expect(frame).toMatchObject({ videoId: id, kind: "frame", status: "intent", count: 1, quotedCredits: 2 });
+    expect(frame).toMatchObject({ videoId: id, kind: "frame", status: "intent", count: 1, quotedCredits: 0 });
     // Repetirlo no pide otra.
     await advanceVideo(id, deps);
     expect(await generations()).toHaveLength(1);
@@ -266,23 +266,17 @@ describe("vídeo suelto: va solo", () => {
     expect((await getVideoFor(ana, id)).editStatus).toBe("en_marcha");
   });
 
-  it("sin saldo se para con una sola pregunta y sigue al recargar", async () => {
+  it("sin saldo al enviar se para con una pregunta y sigue al recargar", async () => {
     const id = await soloVideo();
-    await advanceVideo(id, deps);
-    await runQueuedAnalyses();
-    fake.state.credits = 1;
-    await advanceVideo(id, deps);
-    expect(await generations()).toEqual([]);
-    const stopped = await autoStatusOf(ana, await getVideoFor(ana, id));
-    expect(stopped).toMatchObject({ state: "question", retry: true });
-    expect(stopped.state === "question" && stopped.text).toContain("hacen falta 2 y tienes 1");
-    // Parado: el seguimiento no insiste.
-    await advanceVideo(id, deps);
-    expect(await generations()).toEqual([]);
-
-    fake.state.credits = 1000;
-    await resumeVideo(ana, id, deps);
-    expect((await generations()).map((g) => [g.kind, g.status])).toEqual([["frame", "intent"]]);
+    await advanceVideo(id, deps); await runQueuedAnalyses();
+    fake.state.credits = 0;
+    await advanceVideo(id, deps); await sendAndFinish();
+    expect(await autoStatusOf(ana, await getVideoFor(ana, id))).toMatchObject({ state: "question", text: NO_CREDITS, retry: true });
+    await advanceVideo(id, deps); await sendAndFinish();
+    expect(fake.calls.filter((c) => c.method === "submitImages")).toHaveLength(1);
+    expect(fake.calls.some((c) => /quote|balance/.test(c.method))).toBe(false);
+    fake.state.credits = 1000; await resumeVideo(ana, id, deps); await sendAndFinish();
+    expect((await generations()).map((g) => g.status)).toEqual(["not_sent", "done"]);
   });
 
   it("más de una imagen solo si la tarjeta lo pide", async () => {
@@ -291,7 +285,7 @@ describe("vídeo suelto: va solo", () => {
     await advanceVideo(id, deps);
     await runQueuedAnalyses();
     await advanceVideo(id, deps);
-    expect((await generations()).map((g) => [g.count, g.quotedCredits])).toEqual([[2, 4]]);
+    expect((await generations()).map((g) => [g.count, g.quotedCredits])).toEqual([[2, 0]]);
     await expect(updateVideoChoices(ana, id, { frameCount: 9 })).rejects.toMatchObject({ status: 400 });
   });
 
@@ -331,7 +325,9 @@ describe("flujo automático del lote", () => {
     // 2 imágenes (1 por vídeo, 2 créditos) + 2 clips de Genjutsu Motion Transfer (el simulado cuenta 10 s: 30).
     // Con el margen de las 2 regeneraciones permitidas (rechazar no para el lote).
     // Imagen, clip y su subida a 1080p con Topaz (2 de previsión), con el margen del lote.
-    expect(batch.budgetCredits).toBe(2 * (2 + 30 + 2) * 3);
+    expect(batch.budgetCredits).toBeNull();
+    expect(batch.estimates).toBeNull();
+    expect(fake.calls.some((c) => /quote|balance/.test(c.method))).toBe(false);
     expect((await autoView(ana, batch)).readyToConfirm).toBe(false);
     await advanceBatch(batchId, deps);
     expect((await generations()).map((g) => [g.videoId, g.kind, g.count])).toEqual([
@@ -383,16 +379,17 @@ describe("flujo automático del lote", () => {
     expect(await queued()).toBe(1);
   });
 
-  it("sin saldo para todo el lote se para con ese único motivo", async () => {
+  it("no reserva saldo para todo el lote antes de pedir la imagen", async () => {
     const { batchId } = await automaticBatch(1);
-    await sendBatch(ana, batchId);
-    await runQueuedAnalyses();
+    await sendBatch(ana, batchId); await runQueuedAnalyses();
     fake.state.credits = 5;
-    await advanceBatch(batchId, deps);
-    const batch = await getBatchFor(ana, batchId);
-    expect(batch).toMatchObject({ status: "pausado", pause: { kind: "saldo", from: "preguntas" } });
-    expect(await generations()).toEqual([]);
+    await advanceBatch(batchId, deps); await advanceBatch(batchId, deps); await sendAndFinish();
+    expect(await getBatchFor(ana, batchId)).toMatchObject({ status: "imagenes", pause: null, budgetCredits: null });
+    expect((await generations()).map((g) => [g.kind, g.status])).toEqual([["frame", "done"]]);
+    expect(fake.calls.some((c) => /quote|balance/.test(c.method))).toBe(false);
   });
+
+
 });
 
 // ───────────────────────── Sitios de la referencia (24/11/2026) ─────────────────────────
@@ -469,6 +466,7 @@ describe("sitios de la referencia: un frame, un clip y un Topaz por vídeo", () 
       await sendAndFinish();
     }
     expect(await kinds()).toEqual([["frame", "done"], ["clip", "done"], ["upscale", "done"]]);
+    expect(fake.calls.some((c) => /quote|balance/.test(c.method))).toBe(false);
     const { rows: runs } = await getPool().query("select spec from edit_runs where video_id = $1", [id]);
     expect(runs).toHaveLength(1);
     expect(runs[0].spec.clips).toHaveLength(1);
@@ -681,10 +679,11 @@ describe("sitios de la referencia: un frame, un clip y un Topaz por vídeo", () 
     }
     expect(await kinds()).toEqual([["frame", "done"]]);
     const estimates = (await getBatchFor(ana, batch.id)).estimates as Record<string, { frame: number }> | null;
-    expect(estimates?.[String(video.id)]?.frame).toBe(2);
+    expect(estimates).toBeNull();
     await approveFrame(ana, video.id, await firstCandidate(video.id));
     for (let i = 0; i < 5; i++) { await advanceBatch(batch.id, deps); await sendAndFinish(); }
     expect(await kinds()).toEqual([["frame", "done"], ["clip", "done"], ["upscale", "done"]]);
+    expect(fake.calls.some((c) => /quote|balance/.test(c.method))).toBe(false);
     const { rows: edits } = await getPool().query("select spec from edit_runs where video_id = $1", [video.id]);
     expect(edits).toHaveLength(1);
     expect(edits[0].spec.clips[0].parts).toBeUndefined();

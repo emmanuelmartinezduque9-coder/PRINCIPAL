@@ -7,7 +7,6 @@ import {
   getHiggsfield,
   HiggsfieldAuthError,
   HiggsfieldConnectError,
-  HiggsfieldNotConnectedError,
   HiggsfieldRejectedError,
   HiggsfieldUnavailableError,
   HiggsfieldUnknownOutcomeError,
@@ -41,12 +40,12 @@ import {
   JOB_NOT_FOUND,
   NEVER_ARRIVED,
   pollGeneration,
+  NO_CREDITS,
   quoteGeneration,
   readResultThumb,
   registerRequestBuilder,
   rejectRound,
   requestGeneration,
-  SEND_TOO_SLOW,
   submitGeneration,
   sweepGenerations,
   TIMED_OUT,
@@ -96,13 +95,7 @@ let luis: AuthUser;
 let producto: Product;
 let v: Video;
 
-beforeAll(() => {
-  dir = fs.mkdtempSync(path.join(os.tmpdir(), "prueba-generaciones-"));
-  const file = path.join(dir, "resultado.jpg");
-  const made = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=720x1280", "-frames:v", "1", file]);
-  if (made.status !== 0) throw new Error(made.stderr.toString());
-  jpeg = fs.readFileSync(file);
-
+function resetRequestBuilders() {
   registerRequestBuilder("frame", async () => ({
     request: { model: frameModel, prompt: SAME_PROMPT, aspectRatio: "9:16", resolution: "2k", medias: [{ role: "image_references", value: MEDIA }] },
     count: frameCount,
@@ -123,6 +116,16 @@ beforeAll(() => {
     },
     count: 1,
   }));
+}
+
+beforeAll(() => {
+  dir = fs.mkdtempSync(path.join(os.tmpdir(), "prueba-generaciones-"));
+  const file = path.join(dir, "resultado.jpg");
+  const made = spawnSync("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "color=c=blue:s=720x1280", "-frames:v", "1", file]);
+  if (made.status !== 0) throw new Error(made.stderr.toString());
+  jpeg = fs.readFileSync(file);
+
+  resetRequestBuilders();
 });
 
 afterAll(async () => {
@@ -132,6 +135,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+  resetRequestBuilders();
   await truncateAll();
   resetLoginAttempts();
   delete process.env.PRINCIPAL_AUTH;
@@ -203,7 +207,7 @@ async function setUnknown(id: number): Promise<void> {
 
 /** Una entrada del historial como la real: con fecha, modelo, entradas y resolución. */
 function hist(jobId: string, prompt: string | null, over: Partial<HfHistoryItem> = {}): HfHistoryItem {
-  return { jobId, type: "image", model: frameModel, prompt, createdAt: new Date(), media: [{ id: MEDIA, url: null }], resolution: "2k", thumbUrl: null, completed: false, resultUrl: null, ...over };
+  return { jobId, creditsSpent: 2, type: "image", model: frameModel, prompt, createdAt: new Date(), media: [{ id: MEDIA, url: null }], resolution: "2k", thumbUrl: null, completed: false, resultUrl: null, ...over };
 }
 
 /** Pide y envía una imagen inicial (4 créditos). */
@@ -250,40 +254,48 @@ function withBeforeSubmit(before: () => Promise<void>, port: HiggsfieldPort = fa
 // ───────────────────────── Pedir ─────────────────────────
 
 describe("pedir una generación", () => {
-  it("sin Higgsfield conectado o con la conexión caducada, el 409 lleva el código «higgsfield_connect»", async () => {
-    fake.failNext("balance", new HiggsfieldNotConnectedError());
-    await expect(quoteGeneration(ana, v.id, "frame", deps)).rejects.toMatchObject({ status: 409, code: "higgsfield_connect" });
-    fake.failNext("balance", new HiggsfieldAuthError());
-    await expect(requestGeneration(ana, v.id, "frame", { expectedCredits: 4 }, deps)).rejects.toMatchObject({ status: 409, code: "higgsfield_connect" });
-    fake.state.credits = 1;
-    await expect(quoteGeneration(ana, v.id, "frame", deps)).resolves.toMatchObject({ enough: false });
+  it("la conexión se comprueba al enviar, sin consulta previa de saldo", async () => {
+    const { generationId } = await requestGeneration(ana, v.id, "frame", {}, deps);
+    fake.failNext("submitImages", new HiggsfieldAuthError());
+    await submitGeneration(generationId, deps);
+    expect(await rowOf(generationId)).toMatchObject({ status: "not_sent", error: expect.stringContaining("caducado") });
+    expect(fake.calls.some((c) => /quote|balance/.test(c.method))).toBe(false);
   });
 
-  it("el presupuesto dice créditos, saldo y si alcanza", async () => {
-    expect(await quoteGeneration(ana, v.id, "frame", deps)).toEqual({ credits: 4, balance: 1000, enough: true, round: 1, regenerationsLeft: 2 });
-    expect(await quoteGeneration(ana, v.id, "clip", deps)).toMatchObject({ credits: 30, enough: true, round: 1 });
-    fake.state.credits = 3;
-    expect(await quoteGeneration(ana, v.id, "frame", deps)).toMatchObject({ credits: 4, balance: 3, enough: false });
-    expect(submits()).toHaveLength(0);
+  it("la ruta antigua valida sin cotizar ni consultar saldo", async () => {
+    expect(await quoteGeneration(ana, v.id, "frame", deps)).toMatchObject({ credits: 0, round: 1 });
+    expect(fake.calls.some((c) => /quote|balance/.test(c.method))).toBe(false);
   });
 
-  it("sin créditos suficientes no se crea ni se envía nada, y lo dice con cifras", async () => {
-    fake.state.credits = 3;
-    await expect(requestGeneration(ana, v.id, "frame", { expectedCredits: 4 }, deps)).rejects.toMatchObject({
-      status: 409,
-      message: "No tienes créditos suficientes en Higgsfield: hacen falta 4 y tienes 3.",
-    });
-    expect(await countGenerations()).toBe(0);
-    expect(submits()).toHaveLength(0);
+  it("sin saldo se intenta enviar y queda no enviado con una pregunta", async () => {
+    fake.state.credits = 0;
+    const { generationId } = await requestGeneration(ana, v.id, "frame", {}, deps);
+    await submitGeneration(generationId, deps);
+    await submitGeneration(generationId, deps);
+    expect(await rowOf(generationId)).toMatchObject({ status: "not_sent", error: NO_CREDITS, creditsSpent: null });
+    expect(submits()).toHaveLength(1);
+    expect(fake.calls.some((c) => /quote|balance/.test(c.method))).toBe(false);
   });
 
-  it("si el precio ha subido desde que la persona lo vio, no se envía", async () => {
-    frameCount = 3; // ahora son 6 créditos
-    await expect(requestGeneration(ana, v.id, "frame", { expectedCredits: 4 }, deps)).rejects.toMatchObject({
-      status: 409,
-      message: "El precio ha cambiado: ahora son 6 créditos. Revísalo y confirma de nuevo.",
-    });
-    expect(await countGenerations()).toBe(0);
+  it("ignora expectedCredits antiguo y registra solo el cargo real tras enviar", async () => {
+    frameCount = 3;
+    const { generationId } = await requestGeneration(ana, v.id, "frame", { expectedCredits: 0 }, deps);
+    expect(await rowOf(generationId)).toMatchObject({ quotedCredits: 0, creditsSpent: null });
+    await submitGeneration(generationId, deps);
+    expect(await rowOf(generationId)).toMatchObject({ status: "submitted", creditsSpent: 6 });
+    expect(fake.calls.some((c) => /quote|balance/.test(c.method))).toBe(false);
+  });
+
+  it("sin cargo comunicado no convierte una cotización histórica en gasto real", async () => {
+    const { generationId } = await requestGeneration(ana, v.id, "frame", {}, deps);
+    await getPool().query("update generations set quoted_credits = 99 where id = $1", [generationId]);
+    const withoutCost: HiggsfieldPort = { ...fake.port, submitImages: async (...args) => {
+      const sent = await fake.port.submitImages(...args);
+      return { jobIds: sent.jobIds, rejected: sent.rejected };
+    } };
+    await submitGeneration(generationId, { ...deps, higgsfield: withoutCost });
+    expect(await rowOf(generationId)).toMatchObject({ status: "submitted", creditsSpent: null });
+    expect(fake.calls.some((c) => /quote|balance/.test(c.method))).toBe(false);
   });
 
   it("doble clic: dos peticiones a la vez crean una sola generación", async () => {
@@ -310,7 +322,7 @@ describe("pedir una generación", () => {
 
   it("la intención está guardada antes de llamar a Higgsfield", async () => {
     const { generationId } = await requestGeneration(ana, v.id, "frame", { expectedCredits: 4 }, deps);
-    expect(await rowOf(generationId)).toMatchObject({ status: "intent", round: 1, quotedCredits: 4 });
+    expect(await rowOf(generationId)).toMatchObject({ status: "intent", round: 1, quotedCredits: 0 });
     let seen: Row | null = null;
     const watching = withBeforeSubmit(async () => {
       seen = await rowOf(generationId);
@@ -320,13 +332,12 @@ describe("pedir una generación", () => {
     expect(await rowOf(generationId)).toMatchObject({ status: "submitted", jobIds: ["job-1", "job-2"], creditsSpent: 4 });
   });
 
-  it("el clip se envía con el `quote_ref` del presupuesto fresco: exactamente lo presupuestado", async () => {
-    const { generationId } = await requestGeneration(ana, v.id, "clip", { expectedCredits: 30 }, deps);
+  it("el clip se envía directamente sin quote_ref y registra el cargo real", async () => {
+    const { generationId } = await requestGeneration(ana, v.id, "clip", {}, deps);
     await submitGeneration(generationId, deps);
-    const quoted = fake.calls.filter((c) => c.method === "quoteVideo");
-    expect(quoted).toHaveLength(2); // al pedir y justo antes de enviar
+    expect(fake.calls.filter((c) => /quote|balance/.test(c.method))).toHaveLength(0);
     expect(submits()).toHaveLength(1);
-    expect(submits()[0].args).toMatchObject({ quoteRef: "quote:fake-2" });
+    expect(submits()[0].args).toMatchObject({ quoteRef: null });
     expect(await rowOf(generationId)).toMatchObject({ status: "submitted", creditsSpent: 30 });
   });
 
@@ -336,21 +347,19 @@ describe("pedir una generación", () => {
     const [result] = (await videoView(ana, v.id)).frame.current!.results;
     await approveResult(ana, v.id, "frame", result.id);
 
-    const otherTab: HiggsfieldPort = {
-      ...fake.port,
-      quoteVideo: async (...args: Parameters<HiggsfieldPort["quoteVideo"]>) => {
-        await rejectRound(ana, v.id, "frame", "Al final no"); // desaprueba la imagen en la que se apoyaba el clip
-        return fake.port.quoteVideo(...args);
-      },
-    };
+    registerRequestBuilder("clip", async (_user, video) => {
+      await rejectRound(ana, v.id, "frame", "Al final no");
+      return { request: { model: "seedance_2_5", mode: "omni_reference", aspectRatio: "9:16", generateAudio: false, bitrateMode: "high", prompt: "Clip", medias: [], resolution: "480p", duration: 10 }, count: 1,
+        snapshot: { approvedFrameResultId: video.approvedFrameResultId } };
+    });
+    const otherTab = fake.port;
     await expect(requestGeneration(ana, v.id, "clip", { expectedCredits: 30 }, { ...deps, higgsfield: otherTab })).rejects.toMatchObject({
       status: 409,
       message: "El vídeo ha cambiado mientras se preparaba el envío. Vuelve a intentarlo.",
     });
     const { rows } = await getPool().query("select count(*)::int as n from generations where kind = 'clip'");
     expect(rows[0].n).toBe(0);
-    // Sin cambios entretanto, el clip se apunta.
-    await expect(requestGeneration(ana, v.id, "clip", { expectedCredits: 30 }, deps)).resolves.toMatchObject({ generationId: expect.any(Number) });
+
   });
 
   it("solo quien creó el vídeo genera: el dueño recibe 403 y quien no tiene el producto, 404", async () => {
@@ -367,26 +376,15 @@ describe("pedir una generación", () => {
     expect(await countGenerations()).toBe(0);
   });
 
-  it("sin conexión con Higgsfield, o si rechaza el presupuesto, lo dice y no se apunta nada", async () => {
-    fake.failNext("balance", new HiggsfieldAuthError());
-    await expect(requestGeneration(ana, v.id, "frame", { expectedCredits: 4 }, deps)).rejects.toMatchObject({
-      status: 409,
-      message: "Tu conexión con Higgsfield ha caducado. Vuelve a conectarla en Ajustes.",
-    });
+  it("una cotización caída no impide enviar", async () => {
     fake.failNext("quoteImages", new HiggsfieldUnavailableError());
-    await expect(quoteGeneration(ana, v.id, "frame", deps)).rejects.toMatchObject({ status: 503 });
-    fake.failNext("quoteImages", new HiggsfieldRejectedError("cost params failed validation"));
-    await expect(quoteGeneration(ana, v.id, "frame", deps)).rejects.toMatchObject({
-      status: 409,
-      message: "Higgsfield no ha aceptado la petición: cost params failed validation",
-    });
-    expect(await countGenerations()).toBe(0);
+    fake.failNext("balance", new HiggsfieldAuthError());
+    const { generationId } = await requestGeneration(ana, v.id, "frame", {}, deps);
+    await submitGeneration(generationId, deps);
+    expect(await statusOf(generationId)).toBe("submitted");
+    expect(fake.calls.some((c) => /quote|balance/.test(c.method))).toBe(false);
   });
-});
 
-// ───────────────────────── Enviar una sola vez ─────────────────────────
-
-describe("envío único", () => {
   it("dos trabajos para la misma generación envían una sola vez", async () => {
     const { generationId: id } = await requestGeneration(ana, v.id, "frame", { expectedCredits: 4 }, deps);
     await Promise.all([submitGeneration(id, deps), submitGeneration(id, deps)]);
@@ -430,10 +428,11 @@ describe("envío único", () => {
     }, slowChecks);
     const started = Date.now();
     await submitGeneration(id, { ...deps, higgsfield: port });
-    expect(stampedAt!.getTime()).toBeGreaterThanOrEqual(started + 140);
+    expect(stampedAt!.getTime()).toBeGreaterThanOrEqual(started);
+    expect(fake.calls.some((c) => c.method === "balance")).toBe(false);
   });
 
-  it("si las comprobaciones previas tardan demasiado, no se envía", async () => {
+  it("un saldo lento no retrasa ni bloquea el envío", async () => {
     const { generationId: id } = await requestGeneration(ana, v.id, "frame", { expectedCredits: 4 }, deps);
     const slow: HiggsfieldPort = {
       ...fake.port,
@@ -443,8 +442,8 @@ describe("envío único", () => {
       },
     };
     await submitGeneration(id, { ...deps, higgsfield: slow, submitDeadlineMs: 300 });
-    expect(await rowOf(id)).toMatchObject({ status: "not_sent", error: SEND_TOO_SLOW });
-    expect(submits()).toHaveLength(0);
+    expect(await rowOf(id)).toMatchObject({ status: "submitted" });
+    expect(submits()).toHaveLength(1);
   });
 
   it("un envío que no responde a tiempo queda «desconocido»; si la respuesta llega después, se anota", async () => {
@@ -464,7 +463,7 @@ describe("envío único", () => {
     ...fake.port,
     submitImages: async () => {
       await wait(500);
-      return { jobIds, rejected: [], raw: { jobs: jobIds } };
+      return { jobIds, rejected: [], creditsSpent: jobIds.length * 2, raw: { jobs: jobIds } };
     },
   });
   const waitFor = async (check: () => Promise<boolean>) => {
@@ -611,7 +610,8 @@ describe("envío único", () => {
     );
     const { generationId: id } = await requestGeneration(ana, v.id, "frame", { expectedCredits: 4 }, deps);
     await submitGeneration(id, { ...deps, higgsfield: lateReply(["j1", "j2"]) });
-    expect(await rowOf(id)).toMatchObject({ status: "submitted", jobIds: ["j1"], creditsSpent: 2 });
+    // El cargo comunicado corresponde al envío completo; no se estima por trabajos adoptados.
+    expect(await rowOf(id)).toMatchObject({ status: "submitted", jobIds: ["j1"], creditsSpent: 4 });
   });
 
   it("caída a mitad del envío: al volver no se reenvía; se adopta lo que aparece en el historial", async () => {
@@ -803,12 +803,12 @@ describe("envío único", () => {
     expect(await rowOf(id)).toMatchObject({ status: "not_sent", error: new HiggsfieldConnectError().message });
   });
 
-  it("permiso caducado al enviar: no se llama a generar y queda «no enviado» con el aviso de reconectar", async () => {
+  it("permiso caducado al enviar: queda «no enviado» con el aviso de reconectar", async () => {
     const { generationId: id } = await requestGeneration(ana, v.id, "frame", { expectedCredits: 4 }, deps);
-    fake.failNext("balance", new HiggsfieldAuthError());
+    fake.failNext("submitImages", new HiggsfieldAuthError());
     await submitGeneration(id, deps);
     expect(await rowOf(id)).toMatchObject({ status: "not_sent", error: "Tu conexión con Higgsfield ha caducado. Vuelve a conectarla en Ajustes." });
-    expect(submits()).toHaveLength(0);
+    expect(submits()).toHaveLength(1);
   });
 
   it("permiso que caduca en el propio envío: «no enviado», nunca «desconocido»", async () => {
@@ -818,20 +818,20 @@ describe("envío único", () => {
     expect(await statusOf(id)).toBe("not_sent");
   });
 
-  it("el saldo bajó entre pedir y enviar: no se envía", async () => {
-    const { generationId: id } = await requestGeneration(ana, v.id, "frame", { expectedCredits: 4 }, deps);
+  it("si el saldo baja, el proveedor rechaza al enviar", async () => {
+    const { generationId: id } = await requestGeneration(ana, v.id, "frame", {}, deps);
     fake.state.credits = 1;
     await submitGeneration(id, deps);
-    expect(await rowOf(id)).toMatchObject({ status: "not_sent", error: "No tienes créditos suficientes en Higgsfield: hacen falta 4 y tienes 1." });
-    expect(submits()).toHaveLength(0);
+    expect(await rowOf(id)).toMatchObject({ status: "not_sent", error: NO_CREDITS });
+    expect(submits()).toHaveLength(1);
   });
 
-  it("el precio subió entre pedir y enviar: no se envía", async () => {
-    const { generationId: id } = await requestGeneration(ana, v.id, "frame", { expectedCredits: 4 }, deps);
-    const pricier = { ...fake.port, quoteImages: async () => ({ credits: 6, quoteRef: null }) };
-    await submitGeneration(id, { ...deps, higgsfield: pricier });
-    expect(await rowOf(id)).toMatchObject({ status: "not_sent", error: "El precio ha cambiado: ahora son 6 créditos. Revísalo y confirma de nuevo." });
-    expect(submits()).toHaveLength(0);
+  it("no consulta cambios de precio entre pedir y enviar", async () => {
+    const { generationId: id } = await requestGeneration(ana, v.id, "frame", {}, deps);
+    const quoteImages = vi.fn(async () => ({ credits: 6, quoteRef: null }));
+    await submitGeneration(id, { ...deps, higgsfield: { ...fake.port, quoteImages } });
+    expect(await statusOf(id)).toBe("submitted");
+    expect(quoteImages).not.toHaveBeenCalled();
   });
 
   it("persona desactivada o producto desasignado después de pedir: el trabajo no envía nada", async () => {
@@ -946,7 +946,7 @@ describe("seguimiento", () => {
     await finish(id);
     expect(await rowOf(id)).toMatchObject({ status: "done", error: null, creditsSpent: 4 });
     const view = await videoView(ana, v.id);
-    expect(view.frame).toMatchObject({ round: 1, regenerationsLeft: 2, approvedResultId: null, current: { id, status: "done", quotedCredits: 4 } });
+    expect(view.frame).toMatchObject({ round: 1, regenerationsLeft: 2, approvedResultId: null, current: { id, status: "done", quotedCredits: 0 } });
     expect(view.frame.current!.results).toEqual([
       { id: expect.any(Number), ok: true, url: `https://cdn.test/r${id}-0.png`, hasThumb: true },
       { id: expect.any(Number), ok: true, url: `https://cdn.test/r${id}-1.png`, hasThumb: true },
@@ -1447,10 +1447,14 @@ describe("rehacer a mano desde la tarjeta del dueño", () => {
   it("el dueño no usa el override sobre el vídeo de otra persona", async () => {
     await expect(requestGeneration(dueno, v.id, "frame", { expectedCredits: 4, ownerOverride: true }, deps)).rejects.toMatchObject({ status: 403 });
   });
-  it("el saldo real de Higgsfield sigue siendo obligatorio", async () => {
+  it("rehacer a mano tampoco calcula saldo ni precios antes de enviar", async () => {
     const batchId = await cardVideo("frame", true);
     fake.state.credits = 0;
-    await expect(redoFromCard(dueno, batchId, v.id, "frame", "Otra luz", deps)).rejects.toMatchObject({ status: 409 });
-    expect((await getPool().query("select id from generations where video_id = $1 and owner_override", [v.id])).rows).toHaveLength(0);
+    await redoFromCard(dueno, batchId, v.id, "frame", "Otra luz", deps);
+    const { rows } = await getPool().query("select id from generations where video_id = $1 and owner_override", [v.id]);
+    expect(rows).toHaveLength(1);
+    await submitGeneration(rows[0].id, deps);
+    expect(await rowOf(rows[0].id)).toMatchObject({ status: "not_sent", error: NO_CREDITS });
   });
+
 });

@@ -1,4 +1,9 @@
-# Lote: qué puede pararlo o preguntar (24/11/2026)
+# Lote: qué puede pararlo o preguntar (actualizado 03/12/2026)
+
+Orden expresa del dueño del 03/12: se elimina toda cotización y estimación previa para imágenes,
+clips y Topaz. No existe presupuesto previo del lote. Solo un rechazo real por falta de créditos
+al enviar produce una pausa de saldo con una pregunta. Se registra el gasto real después.
+Esta orden sustituye las referencias históricas a presupuestos y autorización de créditos.
 
 Regla fija de Emmanuel (como Codex): desde «Enviar lote» no se le molesta hasta que están **todas**
 las imágenes; se le enseñan juntas («Aprobar todas»); desde que aprueba, no se le molesta hasta que
@@ -18,9 +23,9 @@ Todo está en `src/server/videos/lote.ts`.
 | Desglose fallido | Se repite solo hasta 2 veces; si sigue fallando, ese vídeo queda fuera | `autoAnswer` |
 | Referencia que no se pudo preparar (enlace fallido, subida a medias, gancho cambiado) | Ese vídeo queda fuera | `autoAnswer` |
 | Prompt interno con errores | Se rehace el desglose de ese vídeo; si no tiene arreglo, queda fuera | `autoConfirmBatch`, `onRequestError` (`redoPrompt`) |
-| Un vídeo que no se puede presupuestar | Ese vídeo queda fuera; los demás siguen | `autoConfirmBatch` |
-| «Confirmar y generar» el presupuesto | Se autoriza solo (con margen para 2 regeneraciones) | `autoConfirmBatch` |
-| Precio más alto que lo previsto | Se acepta si cabe en lo autorizado | `requestFor` |
+| Cotizaciones previas | Eliminadas; no se piden | `autoConfirmBatch`, `requestGeneration` |
+| «Confirmar y generar» el presupuesto | Eliminado; pasa directamente a imágenes | `autoConfirmBatch` |
+| Precio más alto que lo previsto | No se calcula ni se compara | `requestFor` |
 | Imagen o clip que falla en Higgsfield | Se repite solo dentro de sus rondas; sin rondas, ese vídeo queda fuera | `advanceGenerations` (`retryable`, `skipFor`) |
 | Bloqueado por el filtro de Higgsfield | El clip se repite con el prompt reescrito (`sanitizeAfterBlock`); si sigue bloqueado, ese vídeo queda fuera | `advanceGenerations` |
 | Llegar al máximo de regeneraciones | Ese vídeo queda fuera | `skipFor` |
@@ -33,9 +38,8 @@ escribe en el registro (`[lotes] Vídeo N fuera del lote M: …`). El lote termi
 
 | Motivo | Cómo se ve | Dónde |
 | --- | --- | --- |
-| Sin saldo en Higgsfield (para el lote o para una generación) | Pausa «saldo» con las cifras; «Continuar» al recargar | `autoConfirmBatch`, `requestFor`, `onRequestError` |
+| Higgsfield rechaza el envío por falta de créditos | Una pausa «saldo»; «Continuar» al recargar, sin cálculos | `settleSend` |
 | Higgsfield sin conectar o caído (503) | Pausa «fallo» del lote entero | `onRequestError` |
-| El lote pasaría de lo autorizado (con el margen de 2 regeneraciones ya incluido) | Pausa «presupuesto» con los créditos de más | `requestFor` |
 | El producto no tiene foto del artículo | Pregunta «Falta una foto del artículo.» | `askRow` |
 | «Adaptación de concepto» sin decir qué adaptación | Pregunta «¿Qué adaptación quieres?» (en «Nuevo lote» no deja enviar sin ella) | `askRow` |
 | El desglose en pausa por el tope mensual de gasto de Claude | Pregunta con el motivo | `askRow` |
@@ -46,7 +50,7 @@ Un desglose que falla por la API de Claude (petición rechazada, sin saldo, sin 
 tope de gasto) no es culpa del vídeo: no cuenta para los 2 reintentos ni lo saca del lote (tiene su
 propio tope de 20 intentos). Los vídeos que ya salieron por eso vuelven solos al lote en el
 seguimiento de cada minuto (`reincludeClaudeSkips`): se rehace su desglose, se pide su imagen y se
-suma a la revisión; lo autorizado sube lo de un vídeo medio del lote con el margen de regeneraciones.
+suma a la revisión sin calcular ni ampliar ningún presupuesto.
 Un «Saltar» hecho a mano (sin motivo guardado) no se toca.
 
 ## El desglose nunca se pregunta (24/11/2026, lote 8)

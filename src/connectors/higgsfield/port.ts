@@ -108,6 +108,8 @@ export interface HfDubRequest {
 }
 
 export interface HfSubmitResult {
+  /** Coste real comunicado por Higgsfield; ausente si no lo comunica. */
+  creditsSpent?: number;
   /** Trabajos que Higgsfield aceptó (uno por candidata aceptada). */
   jobIds: string[];
   /** Motivos de las peticiones que Higgsfield no aceptó. */
@@ -117,6 +119,8 @@ export interface HfSubmitResult {
 }
 
 export interface HfJob {
+  /** Coste real comunicado por Higgsfield; ausente si no lo comunica. */
+  creditsSpent?: number;
   jobId: string;
   /** `done` solo con al menos una dirección de resultado; un terminado sin dirección sigue `pending`. */
   status: "pending" | "done" | "failed";
@@ -127,6 +131,8 @@ export interface HfJob {
 }
 
 export interface HfHistoryItem {
+  /** Coste real comunicado por Higgsfield; ausente si no lo comunica. */
+  creditsSpent?: number;
   /** Es el mismo `job_id` que devuelve el envío (comprobado: `jobs_wait` acepta estos ids). */
   jobId: string;
   type: "image" | "video";
