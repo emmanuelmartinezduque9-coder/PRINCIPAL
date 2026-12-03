@@ -1,3 +1,4 @@
+import { executionMacOwner, macRequesters } from "@/server/mac-access";
 import { URL_TASK, claimUrlDownload, finishUrlDownload, type ClaimedUrlDownload } from "@/server/url-download";
 import { claimPhoneTask, appendPhoneChunk, finishPhoneTask, failPhoneTask, type ClaimedPhoneTask } from "@/server/phone-agent";
 import { appendMarketChunk, claimMarketTask, failMarketTask, finishMarketTask, MARKET_TASK, type ClaimedMarketData, type MarketResult } from "@/server/market-data";
@@ -13,7 +14,7 @@ import {
 } from "@/server/pinterest-searches";
 import { CLAUDE_CODE_TASK, claimClaudeCodeTask, failClaudeCodeTask, finishClaudeCodeTask, type ClaimedClaudeCode, type ClaudeCodeResult } from "@/server/claude-mac";
 import crypto from "node:crypto";
-import { and, asc, eq, gte, inArray, isNull, lt, lte, max, ne, notExists, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lt, lte, max, ne, or, sql, type SQL } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { cancelLinkTasks, LINK_FAILED, TASK_TOO_OLD } from "@/server/agent-tasks";
 import { getActiveUser, type AuthUser } from "@/server/auth";
@@ -53,7 +54,7 @@ import { createVideo, getVideoFor, MAX_REFERENCE_BYTES, requireVideoOwner, type 
  *
  * - Entra con una ficha que se enseña una sola vez; aquí solo queda su huella SHA-256. La ficha
  *   solo abre las rutas `/api/agente/…`: no es una sesión de persona.
- * - El Mac es de quien creó su ficha (hoy, solo el dueño) y solo atiende sus enlaces: descarga con
+ * - El Mac es de quien creó su ficha y atiende también a sus colaboradores: descarga con
  *   la sesión de Instagram de ese Mac. Quien no tiene Mac sube el archivo.
  * - El enlace que un vídeo espera está apuntado en el vídeo (`linkTaskId`). Una referencia que ya
  *   estaba lista sigue lista hasta que el archivo del Mac llega entero, y también si el enlace falla.
@@ -216,7 +217,7 @@ export async function listAgents(owner: AuthUser, now: Date = new Date()): Promi
 
 /**
  * El Mac que hace la petición, por su ficha (`Authorization: Bearer …`). Sin ficha, con una
- * inventada o revocada, o si quien la creó ya no es un dueño activo: 401. La ficha se busca por
+ * inventada o revocada, o si quien la creó ya no es un usuario activo: 401. La ficha se busca por
  * su huella y la huella se compara en tiempo constante. Toda petición con una ficha válida cuenta
  * como señal de vida del Mac, no solo el latido.
  */
@@ -235,7 +236,7 @@ export async function requireAgent(request: Request, now: Date = new Date()): Pr
   const given = Buffer.from(tokenHash, "hex");
   if (stored.length !== given.length || !crypto.timingSafeEqual(stored, given)) throw invalid;
   const owner = await getActiveUser(agent.createdBy);
-  if (owner?.role !== "dueno") throw invalid;
+  if (!owner) throw invalid;
   await db.update(agents).set({ lastSeenAt: now }).where(eq(agents.id, agent.id));
   return { agentId: agent.id };
 }
@@ -276,12 +277,13 @@ export async function agentHeartbeat(
   return { claudeReady };
 }
 
-/** Si `user` tiene un Mac conectado: uno suyo, con ficha en vigor y una señal en los últimos 90 segundos. */
+/** Mac disponible para `user`: el suyo o el de su organización, con señal en los últimos 90 segundos. */
 export async function agentStatus(user: AuthUser, now: Date = new Date()): Promise<{ online: boolean; lastSeenAt: Date | null }> {
+  const ownerId = await executionMacOwner(user.id);
   const [row] = await getDb()
     .select({ lastSeenAt: max(agents.lastSeenAt) })
     .from(agents)
-    .where(and(eq(agents.createdBy, user.id), isNull(agents.revokedAt)));
+    .where(and(eq(agents.createdBy, ownerId ?? -1), isNull(agents.revokedAt)));
   const lastSeenAt = row?.lastSeenAt ?? null;
   return { online: isOnline(lastSeenAt, now), lastSeenAt };
 }
@@ -411,7 +413,7 @@ export type ClaimedTask =
   | ClaimedClaudeCode;
 
 /**
- * El Mac se lleva la tarea más antigua de la cola de su dueño, o `null` si no hay: las de varios
+ * El Mac se lleva la tarea más antigua de sus solicitantes, o `null` si no hay: las de varios
  * enlaces pegados a la vez salen una detrás de otra, en el orden en que se pegaron. Reservarla y
  * abrir su sesión de subida van en la misma transacción; con `for update skip locked`, dos Macs
  * que preguntan a la vez no se llevan la misma (el segundo prueba con la siguiente).
@@ -424,6 +426,8 @@ export async function claimTask(
   const db = getDb();
   const [agent] = await db.select({ createdBy: agents.createdBy }).from(agents).where(and(eq(agents.id, agentId), isNull(agents.revokedAt)));
   if (!agent) return null;
+  const requesters = await macRequesters(agent.createdBy);
+  if (!requesters.length) return null;
   // Las llamadas a Claude van por su propia cola (`solo: "claude_code"`, varias a la vez); nunca por la de los enlaces.
   if (options.solo === CLAUDE_CODE_TASK) return claimClaudeCodeTask(agent.createdBy, leaseValues(agentId, now), now);
   // Un Mac que no dice que sabe traer vídeos de enlaces para el montaje (anterior a 1.4.0) no se los lleva.
@@ -443,7 +447,7 @@ export async function claimTask(
   // Un reintento automático espera a su hora.
   const queued = and(
     eq(agentTasks.status, "queued"),
-    eq(agentTasks.createdBy, agent.createdBy),
+    inArray(agentTasks.createdBy, requesters),
     kinds,
     sql`(${agentTasks.kind} <> 'phone_publish' or exists (select 1 from publications p join phones m on m.id = p.phone_id where p.agent_task_id = ${agentTasks.id} and not m.paused))`,
     or(isNull(agentTasks.availableAt), lte(agentTasks.availableAt, now)),
@@ -751,15 +755,14 @@ export async function expireLeases(now: Date = new Date()): Promise<void> {
   const expired = and(eq(agentTasks.status, "leased"), lt(agentTasks.leaseExpiresAt, now));
   const phoneExpired = await db.select({ id: agentTasks.id }).from(agentTasks).where(and(expired, eq(agentTasks.kind, "phone_publish")));
   for (const task of phoneExpired) await failPhoneTask(task.id, expired, "Se perdió la conexión durante la publicación; comprueba la cuenta antes de repetir.", now);
-  const macSeen = db
-    .select({ one: sql`1` })
-    .from(agents)
-    .where(and(eq(agents.createdBy, agentTasks.createdBy), isNull(agents.revokedAt), gte(agents.lastSeenAt, waitLimit)));
+  const recentMacs = await db.select({ ownerId: agents.createdBy }).from(agents)
+    .where(and(isNull(agents.revokedAt), gte(agents.lastSeenAt, waitLimit)));
+  const liveRequesters = [...new Set((await Promise.all(recentMacs.map(({ ownerId }) => macRequesters(ownerId)))).flat())];
   const failures: Array<{ condition: SQL | undefined; reason: string }> = [
     { condition: and(eq(agentTasks.status, "leased"), lt(agentTasks.leasedAt, new Date(now.getTime() - MAX_LEASE_AGE_MS))), reason: TASK_TOO_OLD },
     { condition: and(eq(agentTasks.status, "queued"), lt(agentTasks.createdAt, new Date(now.getTime() - MAX_QUEUE_AGE_MS))), reason: TASK_TOO_OLD },
     { condition: and(expired, gte(agentTasks.attempts, MAX_TASK_ATTEMPTS)), reason: NO_HEARTBEAT },
-    { condition: and(eq(agentTasks.status, "queued"), lt(agentTasks.updatedAt, waitLimit), notExists(macSeen)), reason: UNCLAIMED },
+    { condition: and(eq(agentTasks.status, "queued"), lt(agentTasks.updatedAt, waitLimit), liveRequesters.length ? sql`${agentTasks.createdBy} not in (${sql.join(liveRequesters.map((id) => sql`${id}`), sql`, `)})` : sql`true`), reason: UNCLAIMED },
   ];
   for (const { condition, reason } of failures) {
     const tasks = await db.select({ id: agentTasks.id, videoId: agentTasks.videoId, kind: agentTasks.kind }).from(agentTasks).where(condition);

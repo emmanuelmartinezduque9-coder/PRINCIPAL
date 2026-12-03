@@ -158,7 +158,7 @@ describe("buscar nicho, ángulo o audiencia diferente (con cifras del Mac)", () 
     expect(calls[0].tools?.[0]).toMatchObject({ type: "web_search_20260209", max_uses: 15 });
     let [saved] = await listResearch(dueno, product.id);
     expect(saved.status).toBe("esperando_datos");
-    expect(saved.error).toContain("Tu Mac está midiendo");
+    expect(saved.error).toContain("El Mac está midiendo");
 
     // El Mac recibe las consultas: la del producto actual primero.
     const task = await macDelivers(DATA);
@@ -184,7 +184,7 @@ describe("buscar nicho, ángulo o audiencia diferente (con cifras del Mac)", () 
     expect(result.situacionActual.pruebas).toHaveLength(1);
   });
 
-  it("sin Mac espera («Esperando a tu Mac…») y no enseña nada", async () => {
+  it("sin Mac espera («Esperando a el Mac…») y no enseña nada", async () => {
     const product = await makeProduct(dueno);
     const row = await requestResearch(dueno, product.id, { kind: "angulo" });
     const { client } = fakeMessages([searched(json(CANDIDATES))]);

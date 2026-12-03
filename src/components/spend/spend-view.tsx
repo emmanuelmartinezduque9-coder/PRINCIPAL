@@ -122,7 +122,7 @@ function PausedNotice({ paused, capMicros, spentMicros }: { paused: PausedRow[];
             </span>
             <span className="truncate">{job.label}</span>
             <span className="text-xs text-muted-foreground md:text-right">
-              {job.reason === "global" ? "Tope global" : job.reason === "persona" ? "Tope de la persona" : job.reason === "saldo" ? "Sin saldo en la API de Claude" : "Esperando saldo"} · hace {formatDistanceToNowStrict(new Date(job.since), { locale: es })}
+              {job.reason === "global" ? "Tope global" : job.reason === "persona" ? "Tope de la persona" : job.reason === "saldo" ? "Esperando al Mac del dueño" : "Esperando al Mac del dueño"} · hace {formatDistanceToNowStrict(new Date(job.since), { locale: es })}
             </span>
           </li>
         ))}

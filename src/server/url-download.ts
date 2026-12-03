@@ -1,7 +1,7 @@
-import { and, desc, eq, type SQL } from "drizzle-orm";
+import { and, desc, eq, sql, type SQL } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { getDb, schema } from "@/db/client";
-import { macOnline } from "@/server/agent-tasks";
+import { executionMacOwner } from "@/server/mac-access";
 import { HttpError } from "@/server/http";
 
 export const URL_TASK = "url_download";
@@ -26,7 +26,12 @@ export async function downloadJsonFromMac(url: string, ownerId: number): Promise
     if (Date.now() - task.createdAt.getTime() < 10 * 60_000) throw new UrlDownloadPending();
     return null;
   }
-  if (task || !(await macOnline())) return null;
+  const macOwner = await executionMacOwner(ownerId);
+  if (task || macOwner === null) return null;
+  const [mac] = await getDb().select({ seen: schema.agents.lastSeenAt }).from(schema.agents)
+    .where(and(eq(schema.agents.createdBy, macOwner), sql`${schema.agents.revokedAt} is null`))
+    .orderBy(desc(schema.agents.lastSeenAt)).limit(1);
+  if (!mac?.seen || Date.now() - mac.seen.getTime() > 90_000) return null;
   await getDb().insert(tasks).values({ kind: URL_TASK, url, createdBy: ownerId });
   throw new UrlDownloadPending();
 }

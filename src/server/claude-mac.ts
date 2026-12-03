@@ -1,3 +1,4 @@
+import { executionMacOwner, macRequesters } from "@/server/mac-access";
 import type { z } from "zod";
 import { bindMacSchema } from "@/server/mac-comparisons";
 import { DEFAULT_MAC_ENGINES, MAC_STEPS, macStepOf, type MacEngines } from "@/llm/mac-engines";
@@ -6,7 +7,7 @@ import { and, asc, eq, gte, inArray, isNull, lt, sql, type SQL } from "drizzle-o
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { getDb, getSetting, schema, setSetting } from "@/db/client";
 import type { MacAnswer, MacBridge, MacJob, MacOutcome, MacRoute } from "@/llm/gateway";
-import { authRequired, getActiveUser, LOCAL_USER, type AuthUser } from "@/server/auth";
+import type { AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
 import { recentMacFallbacks, monthRange } from "@/server/spend";
 
@@ -19,10 +20,8 @@ import { recentMacFallbacks, monthRange } from "@/server/spend";
  * (`claude -p`, sin herramientas salvo la búsqueda en internet si la llamada la pide) y devuelve el
  * texto o el JSON. Para quien llama a la pasarela no cambia nada: el mismo contrato.
  *
- * - Quién: solo el dueño con un Mac suyo con ficha en vigor. Las demás personas siguen con la API.
- * - Modo (Ajustes → Mac): `mac_primero` (por defecto: Mac; si está apagado, sin plan o falla, la API
- *   dentro de los topes, y se apunta), `solo_mac` (si el Mac no puede, el paso queda en pausa y sigue
- *   solo cuando vuelve) o `api` (como antes).
+ * - Quién: cada persona usa su Mac o, si no tiene, el del dueño de su organización.
+ * - Modo fijo: `solo_mac`. Apagado o límite pausa; fallo o tamaño se reintenta por la cola.
  * - Coste: lo hecho en el Mac se apunta en el libro a 0 $ con `detail.via = "mac"` y lo que habría
  *   costado en la API (`apiEquivalentMicros`), para ver el ahorro.
  * - La tarea lleva el mensaje en `payload` mientras espera (fotos en base64; nunca secretos) y se vacía
@@ -30,8 +29,8 @@ import { recentMacFallbacks, monthRange } from "@/server/spend";
  */
 
 export const CLAUDE_CODE_TASK = "claude_code";
-export type MacMode = "mac_primero" | "solo_mac" | "api";
-export const MAC_MODES: readonly MacMode[] = ["mac_primero", "solo_mac", "api"];
+export type MacMode = "solo_mac";
+export const MAC_MODES: readonly MacMode[] = ["solo_mac"];
 export const MAC_MODE_SETTING = "claude.mac.mode";
 /** Hasta cuándo no se manda nada al Mac porque Claude Code dijo que se llegó al límite del plan. */
 export const MAC_LIMIT_SETTING = "claude.mac.limitUntil";
@@ -41,11 +40,11 @@ export const LIMIT_PAUSE_MS = 30 * 60_000;
 export const MAC_ONLINE_MS = 90_000;
 /** Cada cuánto mira la pasarela si el Mac ya contestó. */
 export const POLL_MS = 1_500;
-/** Lo más que espera la pasarela a una tarea (cola + respuesta); después, la API (o pausa con «solo Mac»). */
+/** Lo más que espera la pasarela a una tarea (cola + respuesta); después, error reintentable del paso. */
 export const MAX_WAIT_MS = 25 * 60_000;
 /** Si una tarea en cola no la recoge nadie en este tiempo aunque el Mac dé señales (agente antiguo), se deja. */
 export const UNCLAIMED_MS = 3 * 60_000;
-/** Lo más que pesa el mensaje que se manda al Mac (fotos incluidas); uno mayor va a la API. */
+/** Lo más que pesa el mensaje que se manda al Mac (fotos incluidas); uno mayor devuelve un error reintentable. */
 export const MAX_JOB_BYTES = 24 * 1024 * 1024;
 /** Lo más que pesa la respuesta del Mac. */
 export const MAX_ANSWER_CHARS = 2 * 1024 * 1024;
@@ -55,20 +54,23 @@ const TASK_LOST = "Esta tarea ya no es tuya.";
 const agentTasks = schema.agentTasks;
 const agents = schema.agents;
 const entries = schema.spendEntries;
-const isId = (value: number) => Number.isSafeInteger(value) && value > 0;
 const clip = (value: unknown, length: number) => (typeof value === "string" ? value.trim().slice(0, length) : "");
 const sleepMs = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 // ───────────────────────── Modo (Ajustes) ─────────────────────────
 
-export async function getMacMode(): Promise<MacMode> {
-  const value = await getSetting<string>(MAC_MODE_SETTING);
-  return MAC_MODES.includes(value as MacMode) ? (value as MacMode) : "mac_primero";
+/**
+ * Orden del dueño (03/12/2026): «quiero que quites esa mierda de la API… que todo trabaje localmente y
+ * solo se pueda localmente, tanto para mí como para las personas que usan mi aplicación». Siempre
+ * «solo Mac»: si el Mac no puede, el paso espera; nunca se va a la API de pago.
+ */
+export async function getMacMode(): Promise<"solo_mac"> {
+  return "solo_mac";
 }
 
 export async function setMacMode(owner: AuthUser, mode: unknown): Promise<MacMode> {
   if (owner.role !== "dueno") throw new HttpError(403, "Solo el dueño puede hacer esto.");
-  if (!MAC_MODES.includes(mode as MacMode)) throw new HttpError(400, "Modo no válido.");
+  if (mode !== "solo_mac") throw new HttpError(400, "Modo no válido.");
   await setSetting(MAC_MODE_SETTING, mode);
   return mode as MacMode;
 }
@@ -95,10 +97,11 @@ async function limitedUntil(now: Date): Promise<Date | null> {
 
 /** El último latido de un Mac (ficha en vigor) de `userId`, o `null` si no tiene ninguno. */
 async function lastSeenOf(userId: number): Promise<{ has: boolean; lastSeenAt: Date | null; claude: string | null; codex: string | null }> {
+  const ownerId = await executionMacOwner(userId);
   const rows = await getDb()
     .select({ lastSeenAt: agents.lastSeenAt, info: agents.info })
     .from(agents)
-    .where(and(eq(agents.createdBy, userId), isNull(agents.revokedAt)))
+    .where(and(eq(agents.createdBy, ownerId ?? -1), isNull(agents.revokedAt)))
     .orderBy(sql`${agents.lastSeenAt} desc nulls last`)
     .limit(1);
   return { has: rows.length > 0, lastSeenAt: rows[0]?.lastSeenAt ?? null, claude: rows[0]?.info?.claude ?? null, codex: rows[0]?.info?.codex ?? null };
@@ -106,23 +109,12 @@ async function lastSeenOf(userId: number): Promise<{ has: boolean; lastSeenAt: D
 
 const isOnline = (lastSeenAt: Date | null, now: Date) => lastSeenAt !== null && now.getTime() - lastSeenAt.getTime() <= MAC_ONLINE_MS;
 
-/** Si `userId` es el dueño (o el dueño local sin inicio de sesión). */
-async function isOwner(userId: number): Promise<boolean> {
-  if (userId === LOCAL_USER.id) return !authRequired();
-  if (!isId(userId)) return false;
-  return (await getActiveUser(userId))?.role === "dueno";
-}
-
-/**
- * Por dónde va una llamada de `userId`: `null` si va a la API como siempre (no es el dueño, no tiene
- * Mac o eligió «Solo API»). Si no, el modo y si el Mac se puede usar ahora (o por qué no).
- */
-export async function macRoute(userId: number, now: Date = new Date(), stepKey = ""): Promise<MacRoute | null> {
-  if (!(await isOwner(userId))) return null;
+/** Disponibilidad del Mac ejecutor; sin Mac registrado también se espera localmente. */
+export async function macRoute(userId: number, now: Date = new Date(), stepKey = ""): Promise<MacRoute> {
   const mac = await lastSeenOf(userId);
-  if (!mac.has) return null;
   const mode = await getMacMode();
-  if (mode === "api") return null;
+  // Sin Mac registrado tampoco hay API: el paso espera a que haya un Mac (orden del 03/12/2026).
+  if (!mac.has) return { mode, usable: false, reason: "apagado" };
   const engine = (await getMacEngines())[macStepOf(stepKey)];
   if (engine === "claude" && await limitedUntil(now)) return { mode, usable: false, reason: "limite" };
   // Codex/comparar admite cualquiera de los dos; Claude conserva su requisito de sesión.
@@ -206,13 +198,17 @@ export async function runOnMac(
 
 /** Si el Mac de `userId` ha recogido alguna llamada de Claude hace poco (está trabajando, no es que no sepa). */
 async function busyWithClaude(userId: number, now: Date): Promise<boolean> {
+  const ownerId = await executionMacOwner(userId);
+  if (ownerId === null) return false;
+  const requesters = await macRequesters(ownerId);
+  if (!requesters.length) return false;
   const [row] = await getDb()
     .select({ id: agentTasks.id })
     .from(agentTasks)
     .where(
       and(
         eq(agentTasks.kind, CLAUDE_CODE_TASK),
-        eq(agentTasks.createdBy, userId),
+        inArray(agentTasks.createdBy, requesters),
         gte(agentTasks.leasedAt, new Date(now.getTime() - UNCLAIMED_MS)),
       ),
     )
@@ -236,6 +232,8 @@ export interface ClaimedClaudeCode {
 
 /** El Mac de `createdBy` se lleva la llamada de Claude más antigua de su cola, o `null`. */
 export async function claimClaudeCodeTask(createdBy: number, lease: PgUpdateSetSource<typeof agentTasks>, now: Date): Promise<ClaimedClaudeCode | null> {
+  const requesters = await macRequesters(createdBy);
+  if (!requesters.length) return null;
   return getDb().transaction(async (tx) => {
     const [task] = await tx
       .select({ id: agentTasks.id, payload: agentTasks.payload, url: agentTasks.url })
@@ -244,7 +242,7 @@ export async function claimClaudeCodeTask(createdBy: number, lease: PgUpdateSetS
         and(
           eq(agentTasks.kind, CLAUDE_CODE_TASK),
           eq(agentTasks.status, "queued"),
-          eq(agentTasks.createdBy, createdBy),
+          inArray(agentTasks.createdBy, requesters),
           sql`(${agentTasks.availableAt} is null or ${agentTasks.availableAt} <= ${now})`,
         ),
       )

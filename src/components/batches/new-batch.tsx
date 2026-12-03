@@ -153,7 +153,7 @@ function RedropZone({ name, onFile, disabled }: { name: string; onFile: (file: F
  * enlaces (uno por línea; al pegar, con Intro o al salir del campo). Grande mientras el grupo está
  * vacío; después, una franja.
  */
-function SourceZone({
+export function SourceZone({
   onFiles,
   onLinks,
   big,
@@ -188,7 +188,7 @@ function SourceZone({
   const hint = !links
     ? null
     : offline
-      ? "El Mac no responde: enciéndelo para traer enlaces, o suelta el archivo del vídeo"
+      ? "El Mac no está conectado para traer enlaces. Puedes soltar el archivo del vídeo"
       : invalid > 0
         ? invalid === 1
           ? "No es un enlace de Instagram, TikTok, YouTube o Facebook"
@@ -230,7 +230,7 @@ function SourceZone({
         onBlur={() => {
           if (text.trim()) commit(text);
         }}
-        className="field-sizing-content max-h-32 min-h-5 w-full min-w-0 resize-none bg-transparent text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed"
+        className={cn("field-sizing-content max-h-32 min-h-5 w-full min-w-0 resize-none bg-transparent text-foreground outline-none placeholder:text-muted-foreground", pasteOff && "cursor-not-allowed")}
       />
     </div>
   ) : null;
@@ -734,7 +734,7 @@ function GroupHeader({
  * subidas en la cola (como mucho 2 a la vez) y lo envía: desde ahí va solo hasta «Revisar
  * imágenes». Los vídeos de enlace se crean ya con su enlace y los trae el Mac de quien los crea.
  *
- * Pegar enlaces solo lo ve quien puede tener un Mac (el dueño); sin su Mac conectado, desactivado.
+ * Pegar enlaces está disponible con un Mac propio o compartido conectado.
  */
 export function NewBatch() {
   const router = useRouter();
@@ -1046,7 +1046,7 @@ export function NewBatch() {
               <SourceZone
                 big={group.rows.length === 0}
                 disabled={busy || group.productId === null}
-                links={mac.own}
+                links={mac.available}
                 offline={!mac.online}
                 onFiles={(files) => addFiles(group.key, files)}
                 onLinks={(links) => addLinks(group.key, links)}

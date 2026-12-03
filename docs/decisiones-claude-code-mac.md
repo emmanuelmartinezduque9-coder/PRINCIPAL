@@ -1,3 +1,5 @@
+> Actualización (colaboradores-como-dueno): el Mac atiende también a los colaboradores de su organización, conservando su autoría y gasto. La descripción histórica de «solo dueño» queda sustituida por [el enrutado compartido](salida-colaboradores-como-dueno.md).
+
 # Claude del dueño con el Claude Code de su Mac (24/11/2026)
 
 Emmanuel se quedó sin créditos de la API de Claude y tiene un plan Max de 200 $. Sus lotes usan ahora
