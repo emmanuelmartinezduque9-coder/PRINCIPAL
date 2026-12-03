@@ -475,6 +475,9 @@ export function choiceQuestion(video: Video, key: string, question: { id: string
   return null;
 }
 
+/** Pregunta de persona sin respuesta del dueño (la respondida no detiene ni se vuelve a enseñar). */
+const openPersona = (video: Pick<Video, "ownerAnswers">, id: string) => id.startsWith("persona:") && !(video.ownerAnswers ?? []).some((a) => a.key === id);
+
 /** Las preguntas de Claude que siguen abiertas en un desglose hecho (ni por su clave ni por su texto respondidas). */
 export function openClaudeQuestions(video: Video, analysis: AnalysisRow, context: AskContext): BatchQuestion[] {
   const result = analysis.result as Analysis | null;
@@ -485,6 +488,9 @@ export function openClaudeQuestions(video: Video, analysis: AnalysisRow, context
   for (const question of result?.questions ?? []) {
     const key = `c${analysis.id}:${question.id}`;
     if (!question.id.startsWith("persona:") && (keys.has(key) || texts.has(question.text.trim()))) continue;
+    // Una persona ya respondida (clave `persona:<id>`) no se vuelve a preguntar: su respuesta manda en el reparto
+    // (lote 39, vídeo 215: la de la niña pequeña salía otra vez tras responderla dos veces).
+    if (question.id.startsWith("persona:") && keys.has(question.id)) continue;
     const choice = choiceQuestion(video, key, question, context);
     if (choice) {
       questions.push(choice);
@@ -651,7 +657,7 @@ const referenceMissing = (video: Video) => video.referenceStatus !== "ready" || 
 
 /** Filas con una de esas preguntas pendiente mientras los demás generan. */
 function personaRows(rows: Row[]): Row[] {
-  return rows.filter((row) => row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX) || referenceMissing(row.video) || (row.analyses.find((a) => a.status === "done")?.result as Analysis | null)?.questions?.some((q) => q.id.startsWith("persona:")));
+  return rows.filter((row) => row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX) || referenceMissing(row.video) || (row.analyses.find((a) => a.status === "done")?.result as Analysis | null)?.questions?.some((q) => openPersona(row.video, q.id)));
 }
 
 /** Las preguntas abiertas del lote; las personas siguen visibles durante la generación. */
@@ -1535,7 +1541,7 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
       waitingAnalysis.add(row.video.id);
       continue;
     }
-    if (done && (done.result as Analysis | null)?.questions?.some((q) => q.id.startsWith("persona:"))) {
+    if (done && (done.result as Analysis | null)?.questions?.some((q) => openPersona(row.video, q.id))) {
       waitingAnalysis.add(row.video.id);
       continue;
     }
