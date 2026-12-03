@@ -20,7 +20,7 @@ import { imagePart, textPart, type LlmContent } from "@/llm/content";
 import { getGateway, LlmCallError, LlmCapReachedError, LlmInvalidOutputError, LlmNotConfiguredError, LlmRefusalError, LlmTruncatedError, type LlmGateway } from "@/llm/gateway";
 import { linkOf } from "@/lib/links";
 import { getObjectStore, type ObjectStore } from "@/lib/object-store";
-import { macOnline } from "@/server/agent-tasks";
+import { agentStatus } from "@/server/agent";
 import { getActiveUser, type AuthUser } from "@/server/auth";
 import { ensureMedia } from "@/server/higgsfield";
 import { HttpError } from "@/server/http";
@@ -28,7 +28,7 @@ import { downloadLinkMedia, ensureLinkMedia, fetchInCloud, macTaskStatus, reques
 import { ensureLinkProfile, linkProfileById, resetLinkProfile, MAX_PROFILE_FAILURES, profileDataOf, profileTaskStatus, requestProfileFromMac, topReels, type ProfileData } from "@/server/link-profiles";
 import { extractFrames, imageMimeOf, makeThumbnail, probeVideo } from "@/server/media/ffmpeg";
 import { addProductPhoto, listProductPhotos, readProductPhoto } from "@/server/photos";
-import { requestBrandAssets } from "@/server/product-brand-assets";
+import { advanceBrandAssets, brandAssetsOf, requestBrandAssets } from "@/server/product-brand-assets";
 import { allProductNames, createProduct, getProductFor, setProductFacts, type Product } from "@/server/products";
 import { loadRules } from "@/server/rules";
 import { JobPausedError, runStep, StepFailedError } from "@/jobs/steps";
@@ -71,7 +71,7 @@ const SHOP_IMAGES = 3;
 /** Fotos subidas por la persona que ve Claude. */
 const UPLOADED_IMAGES = 3;
 /** Miniaturas de reels de la cuenta que ve Claude. */
-const THUMBS = 4;
+const THUMBS = 2;
 const MAX_SHOP_PAGE_BYTES = 3 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_RESULT_BYTES = 40 * 1024 * 1024;
@@ -118,6 +118,7 @@ export function classifyLink(value: unknown): { url: string; kind: IntakeKind } 
       if (host.startsWith("vm.") || host.startsWith("vt.") || parts.includes("video") || parts.includes("photo")) return { url: social, kind: "reel" };
       return parts[0]?.startsWith("@") ? { url: social, kind: "cuenta" } : null;
     }
+    if ((host === "youtube.com" || host.endsWith(".youtube.com")) && /^\/(?:@[^/]+|channel\/[^/]+|c\/[^/]+|user\/[^/]+)(?:\/(?:shorts|videos))?\/?$/.test(url.pathname)) return { url: social, kind: "cuenta" };
     return { url: social, kind: "reel" };
   }
   if (isIpLiteral(host) || host === "localhost" || !host.includes(".")) return null;
@@ -344,6 +345,12 @@ async function save(id: number, changes: Partial<typeof intakes.$inferInsert>, n
 export async function advanceIntake(intakeId: number, deps: IntakeDeps = {}): Promise<void> {
   let row = await lease(intakeId, nowOf(deps));
   if (!row) return;
+  const startedAt = Date.now();
+  let renewal: Promise<unknown> = Promise.resolve();
+  const heartbeat = setInterval(() => {
+    renewal = getDb().update(intakes).set({ leaseUntil: new Date(nowOf(deps).getTime() + LEASE_MS) }).where(eq(intakes.id, intakeId))
+      .catch((error: unknown) => console.error(`[altas] No se pudo renovar la reserva ${intakeId}:`, error));
+  }, 60_000);
   try {
     const owner = await getActiveUser(row.createdBy);
     if (!owner) {
@@ -351,13 +358,37 @@ export async function advanceIntake(intakeId: number, deps: IntakeDeps = {}): Pr
       return;
     }
     deps = { ...deps, ownerId: owner.id };
-    if (row.status === "trayendo") row = await stepFetch(row, deps);
+    if (row.status === "trayendo") {
+      const fetchAt = Date.now();
+      row = await stepFetch(row, deps);
+      console.info(`[altas] ${row.id} lectura/descarga ${Date.now() - fetchAt} ms; estado=${row.status}`);
+    }
     if (row.status === "analizando") row = await stepAnalyze(row, owner, deps);
-    if (row.status === "mockup" || row.mockupStatus === "enviado") row = await stepMockup(row, owner, deps);
+    if (row.status === "mockup" || row.mockupStatus === "enviado") {
+      const mockupAt = Date.now();
+      row = await stepMockup(row, owner, deps);
+      console.info(`[altas] ${row.id} mockup ${Date.now() - mockupAt} ms; estado=${row.mockupStatus}`);
+    }
+    if (row.result && (row.status === "mockup" || row.mockupStatus === "hecho")) {
+      await requestBrandAssets(row.productId, owner.id);
+      await advanceBrandAssets(row.productId, {
+        higgsfield: deps.higgsfield,
+        download: async (url) => (await fetchPublic(url, MAX_RESULT_BYTES, deps))?.bytes ?? null,
+      });
+      if (row.mockupStatus === "hecho") {
+        const logo = (await brandAssetsOf(row.productId)).find((asset) => asset.kind === "marca");
+        row = await save(row.id, logo?.status === "hecho" && logo.photoId
+          ? { status: "listo", message: null }
+          : { status: "mockup", message: logo?.error ? `Logo pendiente: ${logo.error}` : "Generando el logo de la marca…" }, nowOf(deps));
+      }
+    }
   } catch (error) {
     if (!(error instanceof UrlDownloadPending)) throw error;
-    await save(row.id, { message: "Esperando a tu Mac para traer las fotos de la tienda…" }, nowOf(deps));
+    await save(row.id, { message: "Esperando al Mac para traer las fotos de la tienda…" }, nowOf(deps));
   } finally {
+    clearInterval(heartbeat);
+    await renewal;
+    console.info(`[altas] ${intakeId} pasada ${Date.now() - startedAt} ms; estado=${row.status}; edad=${nowOf(deps).getTime() - row.createdAt.getTime()} ms`);
     await getDb().update(intakes).set({ leaseUntil: null }).where(eq(intakes.id, intakeId));
   }
 }
@@ -370,21 +401,25 @@ export async function intakeSweep(deps: IntakeDeps = {}): Promise<void> {
     .where(or(inArray(intakes.status, ["trayendo", "analizando", "mockup"]), eq(intakes.mockupStatus, "enviado")))
     .orderBy(intakes.id)
     .limit(20);
-  for (const { id } of rows) {
-    try {
-      await advanceIntake(id, deps);
-    } catch (error) {
-      console.error(`[altas] El alta ${id} no pudo avanzar:`, error instanceof Error ? error.message : error);
-    }
+  // Tres altas independientes pueden progresar a la vez: una llamada larga a Claude
+  // no deja a las otras diecinueve esperando su turno durante horas.
+  for (let i = 0; i < rows.length; i += 3) {
+    await Promise.allSettled(rows.slice(i, i + 3).map(async ({ id }) => {
+      try {
+        await advanceIntake(id, deps);
+      } catch (error) {
+        console.error(`[altas] El alta ${id} no pudo avanzar:`, error instanceof Error ? error.message : error);
+      }
+    }));
   }
 }
 
 // 1. Traer el vídeo ────────────────────────────────────────────
 
 /** Lo que ve la persona mientras el Mac no responde (Instagram solo se lee con el Mac). */
-export const WAITING_FOR_MAC = "Esperando a tu Mac para leer Instagram…";
+export const WAITING_FOR_MAC = "Esperando al Mac para leer la cuenta…";
 /** Cada cuánto se vuelve a pedir al Mac un perfil que no pudo leer. */
-export const PROFILE_RETRY_MS = 5 * 60_000;
+export const PROFILE_RETRY_MS = 30_000;
 /** Reels de una cuenta que se miran (los más vistos). */
 export const PROFILE_REELS = 2;
 
@@ -395,7 +430,10 @@ async function stepFetch(row: Intake, deps: IntakeDeps): Promise<Intake> {
   const store = deps.store === undefined ? getObjectStore() : deps.store;
   const goOn = (message: string) => save(row.id, { status: "analizando", message }, now);
   const say = (message: string) => (row.message === message ? row : save(row.id, { message }, now));
-  const online = () => (deps.macOnline ?? (() => macOnline(now)))();
+  const online = () => (deps.macOnline ?? (async () => {
+    const user = await getActiveUser(row.createdBy);
+    return user ? (await agentStatus(user, now)).online : false;
+  }))();
 
   // Una cuenta: primero su perfil, que lee el Mac.
   if (row.kind === "cuenta") {
@@ -404,29 +442,30 @@ async function stepFetch(row: Intake, deps: IntakeDeps): Promise<Intake> {
     if (profile.status === "failed") {
       if (profile.failures >= MAX_PROFILE_FAILURES) return goOn("No se pudo leer la cuenta; se analiza con lo que hay en internet.");
       if (now.getTime() - profile.updatedAt.getTime() < PROFILE_RETRY_MS) return say(profileProblem(profile.error));
-      if (!(await requestProfileFromMac(profile, now))) return say(WAITING_FOR_MAC);
+      if (!(await requestProfileFromMac(profile, now, row.createdBy, { quick: true }))) return say(WAITING_FOR_MAC);
       profile = (await linkProfileById(profile.id))!;
     }
     if (profile.status === "pending") {
       const task = await profileTaskStatus(profile);
-      if ((task === null || task === "done" || task === "failed") && !(await requestProfileFromMac(profile, now))) return say(WAITING_FOR_MAC);
-      return say((await online()) ? "Tu Mac está leyendo la cuenta…" : WAITING_FOR_MAC);
+      if ((task === null || task === "done" || task === "failed") && !(await requestProfileFromMac(profile, now, row.createdBy, { quick: true }))) return say(WAITING_FOR_MAC);
+      return say((await online()) ? "El Mac está leyendo la cuenta…" : WAITING_FOR_MAC);
     }
-    // Perfil listo: se traen sus reels más vistos (como cualquier reel).
+    // El perfil, sus miniaturas y la tienda bastan para el alta. Los reels completos y el
+    // análisis de competencia los atienden los trabajos existentes del cerebro y del estilo.
     const data = profileDataOf(profile.data);
+    if (data) {
+      const { profileIdentity, ingestProfile } = await import("@/server/videos/cerebro/ingesta");
+      const identity = profileIdentity(row.url);
+      if (identity) {
+        // El índice existente es global por cuenta: nunca reasignar la cuenta de otro producto.
+        await getDb().insert(schema.socialAccounts).values({ ...identity, kind: "competidor", productId: row.productId, country: row.country }).onConflictDoNothing();
+        const [account] = await getDb().select().from(schema.socialAccounts).where(and(eq(schema.socialAccounts.network, identity.network), eq(schema.socialAccounts.handle, identity.handle), eq(schema.socialAccounts.productId, row.productId)));
+        if (account) await ingestProfile(account.id, data, profile.updatedAt);
+      }
+    }
     const reels = data ? topReels(data, PROFILE_REELS).map((r) => r.url) : [];
     if (!row.reelUrls) row = await save(row.id, { reelUrls: reels }, now);
-    if (!store || reels.length === 0) return goOn("Mirando la cuenta y buscando el producto en internet…");
-    let pending = 0;
-    for (const url of row.reelUrls ?? []) {
-      const state = await fetchVideo(url, store, deps, now);
-      if (state === "pending") pending += 1;
-      if (state === "no_mac") return say(WAITING_FOR_MAC);
-    }
-    if (pending === 0) return goOn("Mirando los reels más vistos y buscando el producto…");
-    if (!(await online())) return say(WAITING_FOR_MAC);
-    if (now.getTime() - row.updatedAt.getTime() >= MAC_WAIT_MS) return goOn("Mirando la cuenta y buscando el producto…");
-    return say("Tu Mac está trayendo los reels más vistos de la cuenta…");
+    return goOn("Mirando la cuenta de referencia y preparando la marca…");
   }
 
   // Un reel suelto.
@@ -439,9 +478,9 @@ async function stepFetch(row: Intake, deps: IntakeDeps): Promise<Intake> {
   if (state === "failed") return goOn("No se pudo traer el vídeo; se analiza con lo que hay en internet.");
   if (state === "no_mac") return isInstagram(row.url) ? say(WAITING_FOR_MAC) : goOn("No se pudo traer el vídeo; se analiza con lo que hay en internet.");
   // Instagram solo lo trae el Mac: sin Mac, se espera (y se reintenta) sin rendirse.
-  if (!(await online())) return isInstagram(row.url) ? say(WAITING_FOR_MAC) : say("Esperando a tu Mac para traer el vídeo…");
+  if (!(await online())) return isInstagram(row.url) ? say(WAITING_FOR_MAC) : say("Esperando al Mac para traer el vídeo…");
   if (now.getTime() - row.createdAt.getTime() >= MAC_WAIT_MS) return goOn("El Mac no trajo el vídeo a tiempo: se analiza con lo que hay en internet.");
-  return say("Tu Mac está trayendo el vídeo…");
+  return say("El Mac está trayendo el vídeo…");
 }
 
 /** Trae un vídeo de enlace: la nube primero y, si no puede, el Mac. */
@@ -455,17 +494,17 @@ async function fetchVideo(url: string, store: ObjectStore, deps: IntakeDeps, now
   }
   if (media.status === "ready" || media.status === "failed") return media.status;
   const task = await macTaskStatus(media);
-  if ((task === null || task === "done" || task === "failed") && !(await requestFromMac(media, now))) return "no_mac";
+  if ((task === null || task === "done" || task === "failed") && !(await requestFromMac(media, now, deps.ownerId))) return "no_mac";
   return "pending";
 }
 
 /** Qué decir cuando el Mac no pudo leer el perfil (se reintenta solo). */
 function profileProblem(error: string | null): string {
-  if (error?.includes("[aviso]")) return "Instagram enseña un aviso en tu cuenta: ábrela en Brave en tu Mac y ciérralo. Se reintenta solo.";
-  if (error?.includes("[sin_sesion]")) return "Entra en Instagram con Brave en tu Mac (la sesión se cerró). Se reintenta solo.";
-  if (error?.includes("[sin_reels]")) return "Tu Mac no vio ningún reel en la cuenta. Se reintenta solo.";
-  if (error?.includes("[sin_brave]")) return "Hace falta Brave en tu Mac para leer Instagram. Se reintenta solo.";
-  return "Tu Mac no pudo leer la cuenta esta vez. Se reintenta solo.";
+  if (error?.includes("[aviso]")) return "Instagram muestra un aviso en la sesión del Mac. Hay que cerrarlo en ese navegador; se reintenta automáticamente.";
+  if (error?.includes("[sin_sesion]")) return "La sesión de Instagram del Mac se cerró. Hay que iniciarla de nuevo; se reintenta automáticamente.";
+  if (error?.includes("[sin_reels]")) return "El Mac no vio ningún reel en la cuenta. Se reintenta automáticamente.";
+  if (error?.includes("[sin_brave]")) return "Falta el navegador del agente para leer Instagram. Se reintenta automáticamente.";
+  return "El Mac no pudo leer la cuenta esta vez. Se reintenta automáticamente.";
 }
 
 // 2. Entender el producto ──────────────────────────────────────
@@ -547,7 +586,7 @@ async function gatherInputs(row: Intake, owner: AuthUser, deps: IntakeDeps): Pro
   }
   const store = deps.store === undefined ? getObjectStore() : deps.store;
   // Fotogramas: del reel pegado, o de los reels más vistos de la cuenta.
-  const videos = row.kind === "reel" ? [row.url] : (row.reelUrls ?? []);
+  const videos = row.kind === "reel" ? [row.url] : [];
   const perVideo = videos.length > 1 ? Math.ceil(FRAME_COUNT / 2) : FRAME_COUNT;
   for (const url of videos) {
     const media = await ensureLinkMedia(url);
@@ -584,7 +623,15 @@ async function gatherInputs(row: Intake, owner: AuthUser, deps: IntakeDeps): Pro
   }
   // La tienda: Shopify (`/products.json`) o la página con sus fotos.
   for (const link of shopLinks.slice(0, 2)) {
-    const shopify = await shopifyProducts(link, deps);
+    let shopify: ShopProduct[];
+    try {
+      shopify = await shopifyProducts(link, deps);
+    } catch (error) {
+      if (!(error instanceof UrlDownloadPending) || (!inputs.thumbs.length && !inputs.uploaded.length)) throw error;
+      // La tienda queda en la cola existente; una cuenta con evidencia visual no espera ese extra.
+      console.info(`[altas] ${row.id} tienda pendiente del Mac; se sigue con las fotos de la cuenta`);
+      continue;
+    }
     if (shopify.length > 0) {
       inputs.shop.products = shopify;
       for (const url of shopify[0].images) {
@@ -650,14 +697,14 @@ export async function shopifyProducts(link: string, deps: IntakeDeps): Promise<S
 function intakeInstructions(row: Intake, language: string, brands: string[]): string {
   const kindText: Record<IntakeKind, string> = {
     reel: "un reel o vídeo de una cuenta que vende el producto",
-    cuenta: "la cuenta (perfil) de Instagram o TikTok de quien vende el producto. Tienes lo que leyó el Mac del perfil (cabecera, enlaces, reels con sus vistas), las miniaturas y fotogramas de sus reels más vistos y, si la hay, su tienda; el producto es el protagonista de los reels más vistos. Completa con la búsqueda en internet (la tienda, AliExpress, Amazon) si hace falta",
+    cuenta: "la cuenta (perfil) de Instagram, TikTok o YouTube de quien vende el producto. Tienes lo que leyó el Mac del perfil (cabecera, enlaces, reels con sus vistas), las miniaturas y fotogramas de sus reels más vistos y, si la hay, su tienda; el producto es el protagonista de los reels más vistos. Completa con la búsqueda en internet (la tienda, AliExpress, Amazon) si hace falta",
     aliexpress: "un producto de AliExpress",
     web: "la página de una tienda que vende el producto",
   };
   return [
     "Eres el asistente que da de alta productos nuevos en PRINCIPAL, la web de Emmanuel para producir anuncios en vídeo de sus tiendas Shopify.",
     `El enlace es ${kindText[row.kind as IntakeKind]}. Mercado: ${COUNTRY_NAME[row.country] ?? row.country} (idioma ${LANGUAGE_NAME[language] ?? language}).`,
-    "Aplica las reglas «Alta de producto desde un enlace» y «Nombres de marca». Usa la búsqueda en internet para identificar el artículo concreto y comprobar datos; mira primero el propio enlace con web_fetch.",
+    "Aplica las reglas «Alta de producto desde un enlace» y «Nombres de marca». Identifica el artículo en la cuenta de referencia y sus fotos. No investigues competencia, saturación ni nuevos ángulos: eso sigue en segundo plano. Usa internet solo si falta información para identificarlo.",
     `Marcas que Emmanuel ya usa (no repitas sus raíces salvo que sea la misma familia): ${brands.join(", ") || "ninguna"}.`,
     "Extrae `physicalFacts` del artículo concreto (no de la caja): `lengthCm`, `widthCm`, `heightCm` en centímetros, `comparisonObject` (objeto cotidiano de escala), `mountingPoint` (punto real exacto de instalación y dónde NO va si se puede confundir) y `source` (URL o foto y evidencia). Busca las medidas en la ficha/tienda y fotos con cotas; convierte mm o pulgadas a cm. No deduzcas cifras de una foto sin cotas ni de otro producto parecido: devuelve null en cada medida desconocida. Usa fotos/funcionamiento para la comparación y montaje solo cuando sean claros; si no, null. Mantén el tamaño real frente a mano, rueda y caja, también en el mockup.",
     "En `fotosTienda` clasifica cada foto numerada de la tienda: `numero` y `role` (`articulo` si muestra el producto limpio, `embalaje` si muestra la caja, `otro` para anuncios, personas o imágenes ajenas). Elige como referencia la foto de artículo más limpia.",
@@ -679,7 +726,10 @@ async function stepAnalyze(row: Intake, owner: AuthUser, deps: IntakeDeps): Prom
   }
   const ctx = { jobName: INTAKE_JOB, userId: owner.id, productId: product.id };
   let answer: { data: IntakeAnswer; webSources: string[]; costMicros: number; inputs: { frames: number; shop: number; shopUrls: string[] } };
+  const gatheredAt = Date.now();
   const inputs = await gatherInputs(row, owner, deps);
+  console.info(`[altas] ${row.id} entradas ${Date.now() - gatheredAt} ms; perfil=${!!inputs.profile}, fotogramas=${inputs.frames.length}, miniaturas=${inputs.thumbs.length}, fotos=${inputs.shop.images.length}`);
+  const analysisAt = Date.now();
   try {
     answer = await runStep(ctx, `${INTAKE_JOB}:${row.id}:ficha`, async () => {
 
@@ -713,7 +763,7 @@ async function stepAnalyze(row: Intake, owner: AuthUser, deps: IntakeDeps): Prom
         content,
         maxTokens: 6_000,
         schema: intakeSchema,
-        web: { searches: 5, fetches: 3, country: row.country },
+        ...(inputs.profile && (inputs.thumbs.length || inputs.shop.images.length || inputs.uploaded.length) ? {} : { web: { searches: 2, fetches: 1, country: row.country } }),
       });
       return {
         data: result.data!,
@@ -729,6 +779,7 @@ async function stepAnalyze(row: Intake, owner: AuthUser, deps: IntakeDeps): Prom
     throw error;
   }
 
+  console.info(`[altas] ${row.id} ficha Claude ${Date.now() - analysisAt} ms`);
   const { data } = answer;
   const checked = new Set([...answer.webSources, row.url]);
   const result: IntakeResult = {
@@ -825,6 +876,8 @@ async function stepMockup(row: Intake, owner: AuthUser, deps: IntakeDeps): Promi
   const result = (row.result ?? null) as IntakeResult | null;
   const finish = (changes: Partial<typeof intakes.$inferInsert>) => save(row.id, { status: "listo", message: null, ...changes }, now);
 
+  if (row.mockupStatus === "hecho") return row;
+
   if (row.mockupStatus === "enviado" && row.mockupJobId) {
     let job;
     try {
@@ -840,7 +893,7 @@ async function stepMockup(row: Intake, owner: AuthUser, deps: IntakeDeps): Promi
       const photo = await addProductPhoto(owner, row.productId, jpeg, "articulo");
       // Con el artículo listo, los recursos de marca (logo, logo web y cajas) se generan solos.
       await requestBrandAssets(row.productId, owner.id);
-      return finish({ mockupStatus: "hecho", mockupPhotoId: photo.id, mockupNote: null });
+      return save(row.id, { status: "mockup", message: "Generando el logo de la marca…", mockupStatus: "hecho", mockupPhotoId: photo.id, mockupNote: null }, now);
     }
     if (job?.status === "failed") {
       // Bloqueado por el filtro de Higgsfield: un reintento solo, con el otro modelo y un prompt neutro.

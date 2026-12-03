@@ -56,7 +56,7 @@ describe("comprobación del sistema", () => {
     delete process.env.ANTHROPIC_API_KEY;
     try {
       const r = await runSystemCheck(ctx(dueno), { gateway: createGateway() });
-      expect(r).toMatchObject({ ok: false, error: "Falta la clave de Claude (ANTHROPIC_API_KEY)." });
+      expect(r).toMatchObject({ ok: false, error: "Esperando al Mac del dueño: se reanuda cuando vuelva a estar conectado." }); // solo Mac (orden del 03/12/2026): nunca la API
       expect(r.stages.reglas?.ok).toBe(true);
       expect(r.stages.pasarela).toMatchObject({ ok: false });
       expect(r.stages.libro).toBeNull();

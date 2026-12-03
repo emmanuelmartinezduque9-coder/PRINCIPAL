@@ -7,7 +7,7 @@ import { publishPhone } from "./telefonos.mjs";
 import os from "node:os";
 import path from "node:path";
 import { existsSync } from "node:fs";
-import { profileOf, readInstagramProfile, tiktokProfileArgs, tiktokProfileFrom } from "./perfil.mjs";
+import { profileOf, readInstagramProfile, tiktokProfileArgs, tiktokProfileFrom, youtubeProfileArgs, youtubeProfileFrom } from "./perfil.mjs";
 import { collectMarketData, youtubeFrom, youtubeSearchArgs } from "./datos.mjs";
 
 /**
@@ -422,7 +422,7 @@ const MAX_CAPTURE = 8 * 1024 * 1024;
  */
 async function readProfile(config, deps, task, file) {
   const who = profileOf(task.url);
-  if (!who) return { ok: false, error: "El enlace no es un perfil de Instagram ni de TikTok" };
+  if (!who) return { ok: false, error: "El enlace no es un perfil de Instagram, TikTok o YouTube" };
   let result;
   if (who.red === "instagram") {
     const read = deps.readInstagramProfile ?? readInstagramProfile;
@@ -434,18 +434,18 @@ async function readProfile(config, deps, task, file) {
         .catch(() => {});
     }, LEASE_BEAT_MS);
     try {
-      result = await read(who.usuario, { cookiesFile: config.instagramSession ?? INSTAGRAM_SESSION_FILE, sleep: deps.sleep, ytDlp: config.ytDlp ?? "yt-dlp" });
+      result = await read(who.usuario, { cookiesFile: config.instagramSession ?? INSTAGRAM_SESSION_FILE, sleep: deps.sleep, ytDlp: config.ytDlp ?? "yt-dlp", enrich: task.quick !== true });
     } finally { clearInterval(beat); }
     if (lost) return { lost: true };
   } else {
-    const ran = await runTool(config, deps, task, config.ytDlp ?? "yt-dlp", tiktokProfileArgs(task.url, cookieArgs()), {
+    const ran = await runTool(config, deps, task, config.ytDlp ?? "yt-dlp", (who.red === "youtube" ? youtubeProfileArgs : tiktokProfileArgs)(task.url, cookieArgs()), {
       timeoutMs: YT_DLP_TIMEOUT_MS,
       capture: true,
-      messages: { failed: (d) => `yt-dlp no pudo leer el perfil de TikTok${d ? `: ${d}` : ""}`, timedOut: "yt-dlp tardó demasiado con el perfil" },
+      messages: { failed: (d) => `yt-dlp no pudo leer el perfil de ${who.red === "youtube" ? "YouTube" : "TikTok"}${d ? `: ${d}` : ""}`, timedOut: "yt-dlp tardó demasiado con el perfil" },
     });
     if (!ran.ok) return ran;
     try {
-      result = { ok: true, perfil: tiktokProfileFrom(JSON.parse(ran.stdout), who.usuario) };
+      result = { ok: true, perfil: (who.red === "youtube" ? youtubeProfileFrom : tiktokProfileFrom)(JSON.parse(ran.stdout), who.usuario) };
     } catch {
       result = { ok: false, error: "yt-dlp no devolvió la lista del perfil" };
     }

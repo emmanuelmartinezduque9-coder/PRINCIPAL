@@ -1,3 +1,4 @@
+import { executionMacOwner } from "@/server/mac-access";
 import { and, eq, inArray, type SQL } from "drizzle-orm";
 import fs from "node:fs/promises";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
@@ -29,7 +30,7 @@ type Tx = Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0];
 
 /** Lo que trae el Mac de un perfil. */
 export interface ProfileData {
-  red: "instagram" | "tiktok";
+  red: "instagram" | "tiktok" | "youtube";
   usuario: string;
   cabecera: string;
   descripcion: string | null;
@@ -53,7 +54,7 @@ const https = (value: unknown): string | null => {
 export function profileDataOf(raw: unknown): ProfileData | null {
   if (!raw || typeof raw !== "object") return null;
   const r = raw as Record<string, unknown>;
-  if (r.red !== "instagram" && r.red !== "tiktok") return null;
+  if (r.red !== "instagram" && r.red !== "tiktok" && r.red !== "youtube") return null;
   if (!Array.isArray(r.reels)) return null;
   const reels = r.reels
     .map((x) => (x && typeof x === "object" ? (x as Record<string, unknown>) : null))
@@ -116,8 +117,8 @@ export async function profileTaskStatus(row: Row): Promise<string | null> {
  * Pide el perfil al Mac del dueño (una tarea viva por perfil). `false` si no hay Mac del dueño.
  * Un perfil fallido vuelve a `pending` para pedirse otra vez (hasta `MAX_PROFILE_FAILURES`).
  */
-export async function requestProfileFromMac(row: Row, now: Date = new Date()): Promise<boolean> {
-  const ownerId = await macOwnerId();
+export async function requestProfileFromMac(row: Row, now: Date = new Date(), requesterId?: number, options: { quick?: boolean } = {}): Promise<boolean> {
+  const ownerId = requesterId === undefined ? await macOwnerId() : await executionMacOwner(requesterId);
   if (ownerId === null) return false;
   await getDb().transaction(async (tx) => {
     const [active] = await tx
@@ -126,7 +127,7 @@ export async function requestProfileFromMac(row: Row, now: Date = new Date()): P
       .where(and(eq(agentTasks.kind, PROFILE_TASK), eq(agentTasks.url, row.url), inArray(agentTasks.status, ["queued", "leased"])));
     const taskId =
       active?.id ??
-      (await tx.insert(agentTasks).values({ kind: PROFILE_TASK, url: row.url, createdBy: ownerId, createdAt: now, updatedAt: now }).returning({ id: agentTasks.id }))[0].id;
+      (await tx.insert(agentTasks).values({ kind: PROFILE_TASK, url: row.url, createdBy: requesterId ?? ownerId, payload: options.quick ? { quick: true } : null, createdAt: now, updatedAt: now }).returning({ id: agentTasks.id }))[0].id;
     await tx.update(profiles).set({ agentTaskId: taskId, status: "pending", updatedAt: now }).where(eq(profiles.id, row.id));
   });
   return true;
@@ -144,6 +145,8 @@ const PROFILE_RULES: TaskFileRules = {
 export interface ClaimedProfileFetch {
   taskId: number;
   kind: "perfil";
+  /** Solo cabecera y cuadrícula; las métricas detalladas se completan en segundo plano. */
+  quick?: boolean;
   url: string;
   uploadId: string;
   chunkBytes: number;
@@ -154,14 +157,14 @@ export interface ClaimedProfileFetch {
 export async function claimProfileTask(taskId: number, queued: SQL | undefined, lease: PgUpdateSetSource<typeof agentTasks>): Promise<ClaimedProfileFetch | null> {
   const claimed = await getDb().transaction(async (tx: Tx) => {
     const [task] = await tx
-      .select({ id: agentTasks.id, url: agentTasks.url })
+      .select({ id: agentTasks.id, url: agentTasks.url, payload: agentTasks.payload })
       .from(agentTasks)
       .where(and(eq(agentTasks.id, taskId), eq(agentTasks.kind, PROFILE_TASK), queued))
       .for("update", { skipLocked: true });
     if (!task) return null;
     const { uploadId, previous } = await openSongUpload(tx, task.id);
     await tx.update(agentTasks).set(lease).where(eq(agentTasks.id, task.id));
-    const result: ClaimedProfileFetch = { taskId: task.id, kind: "perfil", url: task.url, uploadId, chunkBytes: CHUNK_BYTES, maxBytes: MAX_PROFILE_BYTES };
+    const result: ClaimedProfileFetch = { taskId: task.id, kind: "perfil", ...((task.payload as { quick?: boolean } | null)?.quick ? { quick: true } : {}), url: task.url, uploadId, chunkBytes: CHUNK_BYTES, maxBytes: MAX_PROFILE_BYTES };
     return { task: result, previous };
   });
   if (!claimed) return null;

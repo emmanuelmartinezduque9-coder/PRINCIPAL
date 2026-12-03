@@ -363,3 +363,10 @@ export async function productIdentity(productId: number): Promise<Pick<Product, 
     .from(schema.products).where(eq(schema.products.id, productId));
   return product;
 }
+
+/** Autor del producto para encaminar tareas internas al Mac, sin conceder visibilidad. */
+export async function productMacRequester(productId: number): Promise<{ createdBy: number } | undefined> {
+  const [product] = await getDb().select({ createdBy: schema.products.createdBy }).from(schema.products)
+    .where(eq(schema.products.id, productId));
+  return product;
+}

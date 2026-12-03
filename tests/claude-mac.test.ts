@@ -119,30 +119,43 @@ beforeEach(async () => {
   await truncateAll();
   dueno = await makeUser("dueno");
   ana = await makeUser("colaborador");
+  await getDb().update(schema.invites).set({ invitedBy: dueno.id }).where(eq(schema.invites.email, ana.email));
   ({ agentId, token } = await createAgentToken(dueno, "Mac de prueba"));
   await beat();
 });
 
 describe("por dónde va una llamada", () => {
   it("el dueño con Mac conectado y Claude Code con sesión: al Mac", async () => {
-    expect(await macRoute(dueno.id)).toEqual({ mode: "mac_primero", usable: true });
+    expect(await macRoute(dueno.id)).toEqual({ mode: "solo_mac", usable: true });
   });
 
-  it("una colaboradora siempre va a la API", async () => {
-    expect(await macRoute(ana.id)).toBeNull();
+  it("una colaboradora usa el Mac del dueño conectado", async () => {
+    expect(await macRoute(ana.id)).toEqual({ mode: "solo_mac", usable: true });
   });
 
   it("sin Claude Code con sesión en el Mac (agente antiguo): apagado", async () => {
     await beat(null);
-    expect(await macRoute(dueno.id)).toEqual({ mode: "mac_primero", usable: false, reason: "apagado" });
+    expect(await macRoute(dueno.id)).toEqual({ mode: "solo_mac", usable: false, reason: "apagado" });
   });
 
-  it("Mac sin señales: apagado; «Solo API»: a la API", async () => {
+  it("Mac sin señales: apagado; rechaza «Solo API»", async () => {
     await agentHeartbeat(agentId, { version: "1.8.0", ytDlp: null, claude: "2.1.330" }, new Date(Date.now() - 5 * 60_000));
     await getDb().update(schema.agents).set({ lastSeenAt: new Date(Date.now() - 5 * 60_000) }).where(eq(schema.agents.id, agentId));
     expect(await macRoute(dueno.id)).toMatchObject({ usable: false, reason: "apagado" });
-    await setMacMode(dueno, "api");
-    expect(await macRoute(dueno.id)).toBeNull();
+    await expect(setMacMode(dueno, "api")).rejects.toMatchObject({ status: 400 });
+    expect(await macRoute(dueno.id)).toMatchObject({ mode: "solo_mac", usable: false, reason: "apagado" });
+  });
+
+  it("sin Mac registrado, dueño y colaboradora esperan sin API", async () => {
+    await getDb().update(schema.agents).set({ revokedAt: new Date() }).where(eq(schema.agents.id, agentId));
+    const api = fakeMessages([]);
+    const gateway = createGateway({ client: api.client, mac: fastBridge });
+    for (const user of [dueno, ana]) {
+      expect(await macRoute(user.id)).toEqual({ mode: "solo_mac", usable: false, reason: "apagado" });
+      await expect(gateway.call(req(user))).rejects.toBeInstanceOf(LlmCapReachedError);
+    }
+    expect(api.calls).toHaveLength(0);
+    expect(await ledger()).toHaveLength(0);
   });
 
   it("el latido avisa (y reanuda los trabajos en pausa) solo cuando Claude Code pasa a tener sesión", async () => {
@@ -198,7 +211,7 @@ describe("llamada hecha en el Mac", () => {
     expect(JSON.stringify(stored.payload)).not.toContain("iVBORw0KGgo=");
 
     const summary = await macClaudeSummary(dueno);
-    expect(summary).toMatchObject({ mode: "mac_primero", macCalls: 1, savedMicros: 3_200, apiFallbacks: 0 });
+    expect(summary).toMatchObject({ mode: "solo_mac", macCalls: 1, savedMicros: 3_200, apiFallbacks: 0 });
   });
 
   it("con búsqueda en internet: el Mac busca y las fuentes llegan como `webSources`", async () => {
@@ -233,41 +246,46 @@ describe("llamada hecha en el Mac", () => {
     await pending;
   });
 
-  it("las llamadas de una colaboradora no van al Mac", async () => {
-    const api = fakeMessages([{ text: '{"angulo":"API"}' }]);
-    const result = await createGateway({ client: api.client, mac: fastBridge }).call(req(ana));
-    expect(result.data).toEqual({ angulo: "API" });
-    expect(api.calls).toHaveLength(1);
-    expect(await getDb().select().from(schema.agentTasks)).toHaveLength(0);
+  it("la colaboradora llama por el Mac del dueño y el gasto a 0 $ queda a su nombre", async () => {
+    const api = fakeMessages([]);
+    const gateway = createGateway({ client: api.client, mac: fastBridge });
+    const [result, task] = await Promise.all([gateway.call(req(ana)), macAnswers(() => goodAnswer)]);
+    expect(result.data).toEqual({ angulo: "Ahorra tiempo" });
+    expect(result.costMicros).toBe(0);
+    expect(api.calls).toHaveLength(0);
+    const [stored] = await getDb().select().from(schema.agentTasks).where(eq(schema.agentTasks.id, task.taskId));
+    expect(stored).toMatchObject({ createdBy: ana.id, agentId, status: "done" });
+    const [entry] = await getDb().select().from(schema.spendEntries);
+    expect(entry).toMatchObject({ userId: ana.id, costMicros: 0, detail: { via: "mac", macTaskId: task.taskId } });
   });
 });
 
 describe("cuando el Mac no puede", () => {
-  it("límite del plan: esta va por la API (apuntado) y las siguientes, directas a la API un rato", async () => {
-    const api = fakeMessages([{ text: '{"angulo":"API"}' }, { text: '{"angulo":"API 2"}' }]);
+  it("límite del plan: pausa esta llamada y las siguientes sin API", async () => {
+    const api = fakeMessages([]);
     const gateway = createGateway({ client: api.client, mac: fastBridge });
-    const [result] = await Promise.all([gateway.call(req(dueno)), macAnswers(() => ({ ok: false, error: "Claude AI usage limit reached", limite: true }))]);
-    expect(result.data).toEqual({ angulo: "API" });
-    expect(api.calls).toHaveLength(1);
+    await Promise.all([
+      expect(gateway.call(req(dueno))).rejects.toBeInstanceOf(LlmCapReachedError),
+      macAnswers(() => ({ ok: false, error: "Claude AI usage limit reached", limite: true })),
+    ]);
     expect(await getSetting(MAC_LIMIT_SETTING)).toBeTruthy();
-    expect((await ledger())[0].detail).toMatchObject({ macFallback: "limite" });
-
-    // La siguiente ni pasa por el Mac.
-    expect(await macRoute(dueno.id)).toMatchObject({ usable: false, reason: "limite" });
-    expect((await gateway.call(req(dueno))).data).toEqual({ angulo: "API 2" });
-    expect(await getDb().select().from(schema.agentTasks)).toHaveLength(1);
-    expect((await macClaudeSummary(dueno)).apiFallbacks).toBe(2);
+    await expect(gateway.call(req(dueno))).rejects.toBeInstanceOf(LlmCapReachedError);
+    expect(api.calls).toHaveLength(0);
+    expect(await ledger()).toHaveLength(0);
   });
 
-  it("un fallo del Mac: por la API, dentro del tope", async () => {
-    const api = fakeMessages([{ text: '{"angulo":"API"}' }]);
-    const gateway = createGateway({ client: api.client, mac: fastBridge });
-    const [result] = await Promise.all([gateway.call(req(dueno)), macAnswers(() => ({ ok: false, error: "Claude Code tardó más de 10 minutos" }))]);
-    expect(result.data).toEqual({ angulo: "API" });
-    expect((await ledger())[0].detail).toMatchObject({ macFallback: "fallo" });
+  it.each(["fallo", "grande"] as const)("%s del Mac: error reintentable sin API", async (reason) => {
+    const api = fakeMessages([]);
+    const gateway = createGateway({ client: api.client, mac: {
+      route: fastBridge.route,
+      run: async () => ({ ok: false, reason, detail: "No se pudo ejecutar" }),
+    } });
+    await expect(gateway.call(req(dueno))).rejects.toMatchObject({ name: "LlmCallError", charged: "no" });
+    expect(api.calls).toHaveLength(0);
+    expect(await ledger()).toHaveLength(0);
   });
 
-  it("el Mac se apaga con la llamada en cola: se retira y va por la API", async () => {
+  it("el Mac se apaga con la llamada en cola: se retira y pausa", async () => {
     const api = fakeMessages([{ text: '{"angulo":"API"}' }]);
     const gateway = createGateway({ client: api.client, mac: fastBridge });
     const pending = gateway.call(req(dueno));
@@ -277,18 +295,22 @@ describe("cuando el Mac no puede", () => {
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
     await getDb().update(schema.agents).set({ lastSeenAt: new Date(Date.now() - 5 * 60_000) }).where(eq(schema.agents.id, agentId));
-    expect((await pending).data).toEqual({ angulo: "API" });
+    await expect(pending).rejects.toBeInstanceOf(LlmCapReachedError);
+    expect(api.calls).toHaveLength(0);
     const [task] = await getDb().select().from(schema.agentTasks);
     expect(task).toMatchObject({ status: "failed", payload: null });
     // Un Mac que vuelve tarde ya no la puede entregar.
     expect((await claimAsMac()).status).toBe(204);
   });
 
-  it("«Solo Mac» con el Mac apagado: el paso queda en pausa (no gasta API)", async () => {
+  it("Mac apagado: colaboradora y dueño quedan en pausa sin llamar a la API", async () => {
     await setMacMode(dueno, "solo_mac");
     await beat(null);
     const api = fakeMessages([]);
-    await expect(createGateway({ client: api.client, mac: fastBridge }).call(req(dueno))).rejects.toBeInstanceOf(LlmCapReachedError);
+    const gateway = createGateway({ client: api.client, mac: fastBridge });
+    for (const user of [ana, dueno]) {
+      await expect(gateway.call(req(user))).rejects.toBeInstanceOf(LlmCapReachedError);
+    }
     expect(api.calls).toHaveLength(0);
     expect(await ledger()).toHaveLength(0);
   });
@@ -382,15 +404,14 @@ describe("motor por paso y comparación", () => {
     expect(await getDb().select().from(schema.agentTasks)).toHaveLength(2);
   });
 
-  it("si ambos motores incumplen Zod, sigue por la API sin volver a encolar", async () => {
+  it("si ambos motores incumplen Zod, error reintentable sin API", async () => {
     const { setMacEngines, getMacEngines } = await import("@/server/claude-mac");
     await setMacEngines(dueno, { ...await getMacEngines(), otros: "codex" });
     const api = fakeMessages([{ text: '{"angulo":"API"}' }]);
     const gateway = createGateway({ client: api.client, mac: fastBridge });
     const bad = () => ({ ok: true, resultado: { ...goodAnswer.resultado, structured: { angulo: 123 } } });
-    const [result] = await Promise.all([gateway.call(req(dueno)), (async () => { await macAnswers(bad); await macAnswers(bad); })()]);
-    expect(result.data).toEqual({ angulo: "API" });
-    expect(api.calls).toHaveLength(1);
+    await Promise.all([expect(gateway.call(req(dueno))).rejects.toMatchObject({ name: "LlmCallError" }), (async () => { await macAnswers(bad); await macAnswers(bad); })()]);
+    expect(api.calls).toHaveLength(0);
     expect(await getDb().select().from(schema.agentTasks)).toHaveLength(2);
   });
 });

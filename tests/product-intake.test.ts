@@ -147,6 +147,10 @@ describe("alta desde un enlace", () => {
     return { d, calls: fake.calls, fetched };
   }
 
+  function mockupSubmits() {
+    return hf.calls.filter((c) => c.method === "submitImages" && !(c.args as { request: { prompt: string } }).request.prompt.startsWith("Create an original illustrated") && !(c.args as { request: { prompt: string } }).request.prompt.startsWith("Adapt the exact"));
+  }
+
   it("rechaza un enlace o un país que no valen", async () => {
     await expect(createProductFromLink(dueno, { url: "ftp://x", country: "DE" })).rejects.toMatchObject({ status: 400 });
     await expect(createProductFromLink(dueno, { url: "https://de.aliexpress.com/item/1.html", country: "XX" })).rejects.toMatchObject({ status: 400 });
@@ -190,9 +194,14 @@ describe("alta desde un enlace", () => {
     hf.state.jobs[jobId] = { ...hf.state.jobs[jobId], status: "done", urls: ["https://cdn.higgsfield.ai/r.png"] };
     await advanceIntake(intake.id, d);
     view = await intakeViewFor(dueno, product.id);
+    expect(view).toMatchObject({ status: "mockup", mockupStatus: "hecho" });
+    const logo = (await brandAssetsOf(product.id)).find((a) => a.kind === "marca")!;
+    hf.state.jobs[logo.jobId!] = { ...hf.state.jobs[logo.jobId!], status: "done", urls: ["https://cdn.higgsfield.ai/logo.png"] };
+    await advanceIntake(intake.id, d);
+    view = await intakeViewFor(dueno, product.id);
     expect(view).toMatchObject({ status: "listo", mockupStatus: "hecho" });
     const photos = await listProductPhotos(dueno, product.id);
-    expect(photos.map((p) => p.role).sort()).toEqual(["articulo", "articulo"]);
+    expect(photos.map((p) => p.role).sort()).toEqual(["articulo", "articulo", "marca"]);
     expect(photos.some((p) => p.id === view?.mockupPhotoId && p.role === "articulo")).toBe(true);
     // Con el artículo listo quedan pedidos el logo, el logo web y la caja.
     expect((await brandAssetsOf(product.id)).map((r) => r.kind).sort()).toEqual(["caja", "logo_web", "marca"]);
@@ -205,23 +214,23 @@ describe("alta desde un enlace", () => {
     const first = Object.keys(hf.state.jobs)[0];
     hf.state.jobs[first] = { ...hf.state.jobs[first], status: "failed", failure: "ip_detected" };
     await advanceIntake(intake.id, d);
-    const submits = hf.calls.filter((c) => c.method === "submitImages").map((c) => c.args as { request: { model: string; prompt: string } });
+    const submits = mockupSubmits().map((c) => c.args as { request: { model: string; prompt: string } });
     expect(submits).toHaveLength(2);
     expect(submits[1].request.model).not.toBe(submits[0].request.model);
     expect(submits[1].request.prompt).toBe(MOCKUP_FALLBACK_PROMPT);
     expect((await intakeViewFor(dueno, product.id))?.mockupStatus).toBe("enviado");
     // Segundo bloqueo: el producto plegado con el estampado suave.
-    const second = Object.keys(hf.state.jobs)[1];
+    const second = Object.keys(hf.state.jobs)[2];
     hf.state.jobs[second] = { ...hf.state.jobs[second], status: "failed", failure: "ip_detected" };
     await advanceIntake(intake.id, d);
-    const third = hf.calls.filter((c) => c.method === "submitImages")[2].args as { request: { prompt: string } };
+    const third = mockupSubmits()[2].args as { request: { prompt: string } };
     expect(third.request.prompt).toBe(MOCKUP_BLOCKED_PROMPTS[1]);
     // Un tercer bloqueo ya no se reintenta: se dice y queda el botón.
-    const last = Object.keys(hf.state.jobs)[2];
+    const last = Object.keys(hf.state.jobs)[3];
     hf.state.jobs[last] = { ...hf.state.jobs[last], status: "failed", failure: "ip_detected" };
     await advanceIntake(intake.id, d);
     expect(await intakeViewFor(dueno, product.id)).toMatchObject({ status: "listo", mockupStatus: "fallido" });
-    expect(hf.calls.filter((c) => c.method === "submitImages")).toHaveLength(3);
+    expect(mockupSubmits()).toHaveLength(3);
   });
 
   it("el texto impreso en otro idioma se adapta solo al del país, también en los reintentos del mockup", async () => {
@@ -230,7 +239,7 @@ describe("alta desde un enlace", () => {
     const { d, calls } = deps([claudeReply({ ...ANSWER, textoImpreso: texto })]);
     await advanceIntake(intake.id, d);
     expect(JSON.stringify(calls[0].system)).toContain("adáptalo SIEMPRE, sin preguntar");
-    const prompts = () => hf.calls.filter((c) => c.method === "submitImages").map((c) => (c.args as { request: { prompt: string } }).request.prompt);
+    const prompts = () => mockupSubmits().map((c) => (c.args as { request: { prompt: string } }).request.prompt);
     expect(prompts()[0]).toContain('"Child of God / John 1:12" → "Kind Gottes / Johannes 1,12"');
     // Bloqueado por el filtro: el reintento neutro también lleva el texto en alemán.
     const first = Object.keys(hf.state.jobs)[0];
@@ -249,7 +258,7 @@ describe("alta desde un enlace", () => {
     expect(view?.status).toBe("fallido");
     // Corto y sin detalles técnicos ni «rellena a mano».
     expect(view?.message).toBe("No se ha podido identificar el producto. Pulsa «Volver a analizar» para intentarlo otra vez.");
-    expect(hf.calls.filter((c) => c.method === "submitImages")).toHaveLength(0);
+    expect(mockupSubmits()).toHaveLength(0);
   });
 
   it("un mockup más caro de lo normal espera el OK con el coste", async () => {
@@ -261,13 +270,13 @@ describe("alta desde un enlace", () => {
     let view = await intakeViewFor(dueno, product.id);
     expect(view).toMatchObject({ status: "listo", mockupStatus: "pendiente", mockupCredits: 40 });
     expect(view?.mockupNote).toContain("40 créditos");
-    expect(hf.calls.filter((c) => c.method === "submitImages")).toHaveLength(0);
+    expect(mockupSubmits()).toHaveLength(0);
 
     await requestMockup(dueno, product.id, 40);
     await advanceIntake(intake.id, d);
     view = await intakeViewFor(dueno, product.id);
     expect(view?.mockupStatus).toBe("enviado");
-    expect(hf.calls.filter((c) => c.method === "submitImages")).toHaveLength(1);
+    expect(mockupSubmits()).toHaveLength(1);
   });
 
   it("reel de Instagram: sin Mac espera sin rendirse («Esperando a tu Mac…»); si el Mac no puede, sigue sin el vídeo", async () => {
@@ -330,23 +339,24 @@ describe("alta desde un enlace", () => {
     expect(await intakeViewFor(dueno, product.id)).toMatchObject({ status: "mockup", mockupStatus: "enviado" });
   });
 
-  it("cuenta de Instagram: el Mac lee el perfil, se miran los reels más vistos y la tienda Shopify", async () => {
+  it("cuenta: queda lista con mockup y logo sin esperar reels ni análisis pesado", async () => {
     await getDb().insert(schema.agents).values({ name: "Mac", tokenHash: "h2", createdBy: dueno.id, lastSeenAt: new Date() });
     const { product, intake } = await createProductFromLink(dueno, { url: "https://www.instagram.com/frozenglow.us/", country: "DE" });
     expect(intake).toMatchObject({ kind: "cuenta", status: "trayendo" });
     const products = JSON.stringify({ products: [{ title: "Glow Eiswürfelform", product_type: "Küche", body_html: "<p>Leuchtende Eiswürfel</p>", handle: "glow", images: [{ src: "https://cdn.shopify.com/glow.png" }], variants: [{ price: "19.90" }] }] });
-    const { d, calls } = deps([claudeReply({ ...ANSWER, referencia: { tipo: "foto_tienda", numero: 1 } })], {
+    const { d, calls } = deps([{ text: JSON.stringify({ ...ANSWER, referencia: { tipo: "foto_tienda", numero: 1 } }) }], {
       macOnline: async () => true,
       fetchPublic: async (url) => (url.startsWith("https://tienda.example/products.json") ? { bytes: Buffer.from(products), type: "application/json" } : { bytes: PNG, type: "image/png" }),
     });
 
     // 1. Se pide el perfil al Mac.
     await advanceIntake(intake.id, d);
-    expect((await intakeViewFor(dueno, product.id))?.message).toBe("Tu Mac está leyendo la cuenta…");
+    expect((await intakeViewFor(dueno, product.id))?.message).toBe("El Mac está leyendo la cuenta…");
     const [task] = await getDb().select().from(schema.agentTasks).where(eq(schema.agentTasks.kind, "profile_fetch"));
     expect(task.url).toBe("https://www.instagram.com/frozenglow.us/");
+    expect(task.payload).toEqual({ quick: true });
 
-    // 2. El Mac lo entrega: dos reels; se piden los más vistos.
+    // 2. El Mac entrega la cuenta y dos miniaturas; los reels completos no bloquean.
     const data = {
       red: "instagram",
       usuario: "frozenglow.us",
@@ -362,11 +372,10 @@ describe("alta desde un enlace", () => {
     await advanceIntake(intake.id, d);
     const row = await latestIntake(product.id);
     expect(row?.reelUrls).toEqual(["https://www.instagram.com/reel/MUCHO/", "https://www.instagram.com/reel/POCO/"]);
-    expect(row?.message).toBe("Tu Mac está trayendo los reels más vistos de la cuenta…");
-
-    // 3. Los reels no se pudieron traer: se analiza con el perfil, las miniaturas y la tienda.
-    await getDb().update(schema.linkMedia).set({ status: "failed" });
-    await advanceIntake(intake.id, d);
+    expect(row?.status).toBe("mockup");
+    expect(await getDb().select().from(schema.linkMedia)).toHaveLength(0);
+    expect(await getDb().select().from(schema.competitorStyleCache)).toHaveLength(0);
+    expect(await getDb().select().from(schema.socialAccounts).where(eq(schema.socialAccounts.productId, product.id))).toMatchObject([{ kind: "competidor", handle: "frozenglow.us" }]);
     const sent = JSON.stringify(calls[0].messages);
     expect(sent).toContain("Frozen Glow · Leuchtende Eiswürfel");
     expect(sent).toContain("1200000 vistas");
@@ -374,6 +383,16 @@ describe("alta desde un enlace", () => {
     expect(sent).toContain("Glow Eiswürfelform");
     expect(sent).toContain("Foto de la tienda 1");
     expect((await intakeViewFor(dueno, product.id))?.mockupStatus).toBe("enviado");
+    for (const job of Object.values(hf.state.jobs)) {
+      hf.state.jobs[job.jobId] = { ...job, status: "done", urls: ["https://cdn.higgsfield.ai/basic.png"] };
+    }
+    await advanceIntake(intake.id, d);
+    expect((await intakeViewFor(dueno, product.id))?.status).toBe("listo");
+    expect(await getDb().select().from(schema.competitorStyleCache)).toHaveLength(0);
+    const assets = await brandAssetsOf(product.id);
+    expect(assets.find((a) => a.kind === "marca")?.status).toBe("hecho");
+    expect(assets.find((a) => a.kind === "logo_web")?.status).toBe("enviado");
+    expect(assets.find((a) => a.kind === "caja")?.status).toBe("pendiente");
   });
 
   it("si el Mac no puede leer el perfil por un aviso de Instagram, lo dice claro y lo reintenta solo", async () => {
@@ -385,7 +404,7 @@ describe("alta desde un enlace", () => {
     await getDb().update(schema.linkProfiles).set({ status: "failed", failures: 1, error: "[aviso] Instagram enseña un aviso", updatedAt: now });
     await getDb().update(schema.agentTasks).set({ status: "failed" });
     await advanceIntake(intake.id, d);
-    expect((await intakeViewFor(dueno, product.id))?.message).toContain("Instagram enseña un aviso en tu cuenta");
+    expect((await intakeViewFor(dueno, product.id))?.message).toContain("Instagram muestra un aviso en la sesión del Mac");
     now = new Date(now.getTime() + PROFILE_RETRY_MS + 1_000);
     await advanceIntake(intake.id, d);
     expect(await getDb().select().from(schema.agentTasks).where(eq(schema.agentTasks.status, "queued"))).toHaveLength(1);
