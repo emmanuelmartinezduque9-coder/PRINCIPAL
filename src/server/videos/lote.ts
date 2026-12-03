@@ -456,6 +456,20 @@ export function choiceQuestion(video: Video, key: string, question: { id: string
 /** Pregunta de persona sin respuesta del dueño (la respondida no detiene ni se vuelve a enseñar). */
 const openPersona = (video: Pick<Video, "ownerAnswers">, id: string) => id.startsWith("persona:") && !(video.ownerAnswers ?? []).some((a) => a.key === id);
 
+
+/** Las preguntas antiguas también se reintentan desde el seguimiento del lote, antes de saltar la fila. */
+async function retryPendingCast(user: AuthUser, video: Video, done: AnalysisRow): Promise<void> {
+  if (!(done.result as Analysis | null)?.questions?.some((q) => openPersona(video, q.id))) return;
+  try {
+    const { ensureAutomaticCast } = await import("@/server/videos/frame-cast");
+    await ensureAutomaticCast(user, video);
+    const [repaired] = await getDb().select().from(schema.videoAnalyses).where(eq(schema.videoAnalyses.id, done.id));
+    if (repaired) Object.assign(done, repaired);
+  } catch (error) {
+    if (!(error instanceof HttpError && error.code === PERSON_AVATAR_PENDING)) throw error;
+  }
+}
+
 /** Las preguntas de Claude que siguen abiertas en un desglose hecho (ni por su clave ni por su texto respondidas). */
 export function openClaudeQuestions(video: Video, analysis: AnalysisRow, context: AskContext): BatchQuestion[] {
   const result = analysis.result as Analysis | null;
@@ -590,6 +604,7 @@ async function askRow(user: AuthUser, row: Row, photos: PhotoInfo[], linkFailed:
   const done = row.analyses.find((a) => a.status === "done");
   const notes = await withProductNotes(video);
   const doneStale = done ? staleness(done, notes).staleReason : "reference";
+  if (done && doneStale === null) await retryPendingCast(user, video, done);
   // Lo que Claude preguntó (aunque las respuestas ya dejen el desglose por repetir).
   if (done && doneStale !== "reference") {
     const open = openClaudeQuestions(video, done, context);
@@ -1379,6 +1394,7 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
       waitingAnalysis.add(row.video.id);
       continue;
     }
+    if (done) await retryPendingCast(user, row.video, done);
     if (done && (done.result as Analysis | null)?.questions?.some((q) => openPersona(row.video, q.id))) {
       waitingAnalysis.add(row.video.id);
       continue;

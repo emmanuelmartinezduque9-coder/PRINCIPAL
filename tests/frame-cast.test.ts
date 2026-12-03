@@ -1,8 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import type { AuthUser } from "@/server/auth";
 import type { Video } from "@/server/videos/videos";
-const mock = vi.hoisted(() => ({ done: vi.fn(), extras: vi.fn(), call: vi.fn(), set: vi.fn(), where: vi.fn(), choosable: vi.fn() }));
-vi.mock("@/db/client", async () => ({ schema: await import("@/db/schema"), getDb: () => ({ update: () => ({ set: mock.set }) }) }));
+const mock = vi.hoisted(() => ({ done: vi.fn(), extras: vi.fn(), call: vi.fn(), set: vi.fn(), where: vi.fn(), choosable: vi.fn(), execute: vi.fn() }));
+vi.mock("@/db/client", async () => ({ schema: await import("@/db/schema"), getDb: () => ({ execute: mock.execute, update: () => ({ set: mock.set }) }) }));
 vi.mock("@/jobs/steps", () => ({ runStep: async (_ctx: unknown, _key: string, fn: () => unknown) => fn() }));
 vi.mock("@/llm/gateway", () => ({ getGateway: () => ({ call: mock.call }) }));
 vi.mock("@/server/media/ffmpeg", () => ({ makeThumbnail: async (b: Buffer) => b }));
@@ -16,6 +16,7 @@ const video = { id: 115, productId: 1, avatarMode: "automatico", batchId: null, 
 const people = ["madre", "hijo"].map((id) => ({ id, gender: "mujer" as const, approxAge: 35, notes: id, opening: true, appearances: [{ startS: 0, endS: 5 }] }));
 beforeEach(() => {
   vi.resetAllMocks();
+  mock.execute.mockResolvedValue({ rows: [] });
   mock.choosable.mockResolvedValue(true);
   mock.done.mockResolvedValue({ id: 3, staleReason: null, autoAvatarId: 21, result: { people, autoAvatar: { avatarId: 21 } } });
   mock.call.mockResolvedValue({ data: { people } });
@@ -96,7 +97,7 @@ it("sin cambio de la tarjeta, las caras omitidas conservan la edad y el sexo que
   ]);
 });
 
-it("guarda la pregunta de foto real y bloquea nuevas búsquedas hasta responder", async () => {
+it("guarda la pregunta de foto real y respeta el plazo de diez minutos", async () => {
   const question = { id: "persona:hijo", text: "Falta una foto real para el hijo" };
   mock.extras.mockResolvedValue({ autoAvatarId: null, extras: { autoAvatars: [], questions: [question] } });
   await expect(ensureAutomaticCast(user, video)).rejects.toMatchObject({ status: 409, code: "person_avatar_pending" });
@@ -106,4 +107,26 @@ it("guarda la pregunta de foto real y bloquea nuevas búsquedas hasta responder"
   await expect(ensureAutomaticCast(user, video)).rejects.toMatchObject({ code: "person_avatar_pending" });
   expect(mock.call).not.toHaveBeenCalled();
   expect(mock.extras).not.toHaveBeenCalled();
+});
+
+
+it("pregunta abierta: al encontrar ahora una cara guarda el reparto y elimina persona:*", async () => {
+  const question = { id: "persona:hijo", text: "Falta foto real" };
+  mock.done.mockResolvedValue({ id: 3, staleReason: null, result: { castVersion: 5, people, questions: [question, { id: "otra", text: "Otra" }] } });
+  mock.execute.mockResolvedValue({ rows: [{ id: 3 }] });
+  await ensureAutomaticCast(user, video);
+  expect(mock.extras.mock.calls[0][0].questions).toEqual([{ id: "otra", text: "Otra" }]);
+  const { PgDialect } = await import("drizzle-orm/pg-core");
+  const update = new PgDialect().sqlToQuery(mock.set.mock.calls[0][0].result);
+  const payload = JSON.parse(update.params.find((p) => typeof p === "string" && p.includes('"castVersion"')) as string);
+  expect(payload.questions).toEqual([{ id: "otra", text: "Otra" }]);
+  expect(payload.autoAvatars).toHaveLength(2);
+  expect(mock.call).not.toHaveBeenCalled();
+});
+
+it("la respuesta del dueño evita el plazo de reintento", async () => {
+  mock.done.mockResolvedValue({ id: 3, staleReason: null, result: { people, questions: [{ id: "persona:hijo", text: "Falta foto" }] } });
+  await ensureAutomaticCast(user, { ...video, ownerAnswers: [{ key: "persona:hijo", answer: "bib:33" }] } as Video);
+  expect(mock.execute).not.toHaveBeenCalled();
+  expect(mock.extras).toHaveBeenCalled();
 });

@@ -762,7 +762,7 @@ describe("rechazos del dueño: ninguna ronda a sus espaldas", () => {
   });
 });
 
-it("hija sin foto: done con una pregunta, otros vídeos avanzan; elegir foto rehace y fija su persona", async () => {
+it.each([false, true])("hija sin foto: Pinterest relajado resuelve; solo pregunta si todo falla (agotado: %s) y la elección del dueño manda", async (exhausted) => {
   const pinterest = await import("@/server/videos/pinterest");
   const avatars = await import("@/server/avatars");
   const find = vi.spyOn(pinterest, "findRealAvatar").mockRejectedValue(new Error("Sin retrato de niña"));
@@ -774,6 +774,12 @@ it("hija sin foto: done con una pregunta, otros vídeos avanzan; elegir foto reh
       { id: "padre", gender: "hombre" as const, approxAge: 38, notes: "", opening: true, appearances: [{ startS: 0, endS: 6 }], hardRequirements: [], wardrobe: [] },
       { id: "hija", gender: "mujer" as const, approxAge: 8, notes: "", opening: false, appearances: [{ startS: 2, endS: 6 }], hardRequirements: [], wardrobe: [] },
     ];
+    if (!exhausted) {
+      find.mockImplementation(async ({ relaxationLevel }) => {
+        if (relaxationLevel === 0) throw new Error("Sin retrato con los criterios iniciales");
+        return (await avatars.storeRealAvatar(ana.id, Buffer.concat([jpeg, Buffer.from("hija Pinterest relajado")]), { name: "Hija Pinterest", group: "nina", ageYears: 8 })).avatar;
+      });
+    }
     const reply = { ...REPLY, people };
     await sendBatch(ana, batchId);
     await runQueuedAnalyses((id) => id === waiting.id ? reply : REPLY);
@@ -781,6 +787,22 @@ it("hija sin foto: done con una pregunta, otros vídeos avanzan; elegir foto reh
     expect(first).toHaveLength(1);
     expect(first[0].status).toBe("done");
     expect(first[0].error).toBeNull();
+    if (!exhausted) {
+      expect(first[0].result.questions ?? []).toEqual([]);
+      expect(first[0].result.autoAvatars).toEqual(expect.arrayContaining([expect.objectContaining({ personId: "hija" })]));
+      expect(new Set(first[0].result.autoAvatars.map((a: { avatarId: number }) => a.avatarId)).size).toBe(first[0].result.autoAvatars.length);
+      expect(find.mock.calls.map(([input]) => input.relaxationLevel)).toEqual([0, 1]);
+      for (let i = 0; i < 3; i++) await advanceBatch(batchId, deps);
+      expect(await batchQuestions(ana, batchId)).toEqual([]);
+      for (const video of videos) {
+        expect((await generations()).some((g) => g.videoId === video.id)).toBe(true);
+        expect((await getVideoFor(ana, video.id)).autoSkipped).toBe(false);
+      }
+      expect(find).toHaveBeenCalledTimes(2);
+      return;
+    }
+    // Sin otra niña en la biblioteca: agota cada nivel una vez y solo entonces pregunta.
+    expect(find.mock.calls.map(([input]) => input.relaxationLevel)).toEqual([0, 1, 2, 3]);
     expect(first[0].result.questions).toEqual([{ id: "persona:hija", text: "Falta una foto real para la hija (niña de ~8 años) del Vídeo 38: elige un avatar de la biblioteca o sube una foto." }]);
     await advanceBatch(batchId, deps);
     await advanceBatch(batchId, deps);
@@ -803,7 +825,7 @@ it("hija sin foto: done con una pregunta, otros vídeos avanzan; elegir foto reh
     expect(last.status).toBe("done");
     expect(last.result.autoAvatars).toContainEqual({ personId: "hija", avatarId: photo.avatar.id });
     expect(last.result.questions ?? []).toEqual([]);
-    expect(find).toHaveBeenCalledTimes(1);
+    expect(find).toHaveBeenCalledTimes(4);
   } finally {
     find.mockRestore();
   }
@@ -908,7 +930,7 @@ describe("lote 20, vídeo 167: con la imagen aprobada, el clip lleva las persona
 });
 
 
-it("lote 39: repara un reparto duplicado con persona visible, sin repetir Pinterest ni frenar las otras imágenes", async () => {
+it("lote 39: agota Pinterest y repara el reparto con biblioteca del mismo grupo, respeta al dueño y deja avanzar las imágenes", async () => {
   const pinterest = await import("@/server/videos/pinterest");
   const avatars = await import("@/server/avatars");
   const gateway = await import("@/llm/gateway");
@@ -916,6 +938,10 @@ it("lote 39: repara un reparto duplicado con persona visible, sin repetir Pinter
   await sendBatch(ana, batchId);
   await runQueuedAnalyses();
   const photo = await avatars.storeRealAvatar(ana.id, Buffer.concat([jpeg, Buffer.from("nina real")]), { name: "Niña real", group: "nina", ageYears: 9 });
+  // El último recurso puede tener otra edad y estar usado en otro vídeo del mismo lote.
+  const fallback = await avatars.storeRealAvatar(ana.id, Buffer.concat([jpeg, Buffer.from("otra nina real biblioteca")]), { name: "Otra niña real", group: "nina", ageYears: 12 });
+  await getPool().query("update video_analyses set auto_avatar_id = $2 where video_id = $1", [other.id, fallback.avatar.id]);
+  await getPool().query("update videos set owner_answers = $2::jsonb where id = $1", [waiting.id, JSON.stringify([{ key: "persona:nina_pequena", question: "Elige su foto", answer: `bib:${photo.avatar.id}` }])]);
   const people = ["nina_pelirroja", "nina_pequena"].map((id, i) => ({ id, gender: "mujer" as const, approxAge: i ? 3 : 9, notes: "", opening: true, appearances: [{ startS: 0, endS: 6 }], hardRequirements: [], wardrobe: [] }));
   await getPool().query("update videos set avatar_mode = 'automatico', avatar_photo_id = null where id = $1", [waiting.id]);
   await getPool().query(`update video_analyses set avatar_mode = 'automatico', avatar_photo_id = null,
@@ -926,16 +952,23 @@ it("lote 39: repara un reparto duplicado con persona visible, sin repetir Pinter
   const find = vi.spyOn(pinterest, "findRealAvatar").mockRejectedValue(new Error("No hay otra niña real"));
   try {
     await advanceBatch(batchId, deps);
-    const questions = await batchQuestions(ana, batchId);
-    expect(questions).toContainEqual(expect.objectContaining({ videoId: waiting.id, kind: "persona", key: expect.stringContaining("persona:"), text: expect.stringContaining("Falta una foto real para") }));
-    expect(find).toHaveBeenCalledTimes(1);
+    expect(await batchQuestions(ana, batchId)).toEqual([]);
+    expect(find.mock.calls.map(([input]) => input.relaxationLevel)).toEqual([0, 1, 2, 3]);
+    const repaired = (await getPool().query("select result from video_analyses where video_id = $1 order by version desc limit 1", [waiting.id])).rows[0].result;
+    expect(repaired.autoAvatars).toEqual(expect.arrayContaining([
+      { personId: "nina_pelirroja", avatarId: fallback.avatar.id },
+      { personId: "nina_pequena", avatarId: photo.avatar.id },
+    ]));
+    expect(repaired.autoAvatars).toHaveLength(2);
+    expect(new Set(repaired.autoAvatars.map((a: { avatarId: number }) => a.avatarId)).size).toBe(2);
     await advanceBatch(batchId, deps);
     await advanceBatch(batchId, deps);
-    expect(find).toHaveBeenCalledTimes(1);
-    expect((await generations()).some((g) => g.videoId === other.id)).toBe(true);
-    expect((await generations()).some((g) => g.videoId === waiting.id)).toBe(false);
-    expect((await getVideoFor(ana, waiting.id)).autoSkipped).toBe(false);
-    expect(await batchQuestions(ana, batchId)).toContainEqual(expect.objectContaining({ videoId: waiting.id, kind: "persona" }));
+    expect(find).toHaveBeenCalledTimes(4);
+    for (const video of [waiting, other]) {
+      expect((await generations()).some((g) => g.videoId === video.id)).toBe(true);
+      expect((await getVideoFor(ana, video.id)).autoSkipped).toBe(false);
+    }
+    expect(await batchQuestions(ana, batchId)).toEqual([]);
   } finally {
     llm.mockRestore();
     find.mockRestore();
