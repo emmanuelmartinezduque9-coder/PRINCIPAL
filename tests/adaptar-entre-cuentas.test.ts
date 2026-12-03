@@ -1,12 +1,12 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
-import { eq } from "drizzle-orm";
+import { and, eq, ne } from "drizzle-orm";
 import { getDb, getPool, schema } from "@/db/client";
 import { stopWorker } from "@/jobs/boss";
 import { addProductPhoto } from "@/server/photos";
 import { createVariant } from "@/server/variants";
 import { createVideo, getVideoFor, type Video } from "@/server/videos/videos";
 import { addVideoToBatch, createBatch } from "@/server/videos/batches";
-import { adaptationSource, adaptationSha256, createAdaptationVideo, getAdaptationSnapshot, operacionDeAdaptacion, resolveAdaptationProductPhotos } from "@/server/videos/adaptacion-cuentas";
+import { adaptationSource, adaptationSha256, createAdaptationVideo, getAdaptationSnapshot, listAdaptationVideos, operacionDeAdaptacion, resolveAdaptationProductPhotos } from "@/server/videos/adaptacion-cuentas";
 import { makeProduct, makeUser } from "./helpers/fixtures";
 import { truncateAll } from "./helpers/global-setup";
 import { createFakeHiggsfield } from "./helpers/fake-higgsfield";
@@ -58,6 +58,47 @@ describe("adaptar entre cuentas: procedencia aprobada sin gasto", () => {
     expect(source.tramos.map((t) => t.prompt).join(" ")).not.toContain("ALTERNATIVA");
     expect(f.fake.calls).toEqual([]);
     expect(f.llm.calls).toEqual([]);
+  });
+
+  it("un vídeo de lote sin aprobación usa los clips del último montaje terminado", async () => {
+    const f = await fixture();
+    const video = await approvedSource(f.user, f.origin.id, "lote", true);
+    const original = await adaptationSource(f.user, video.id);
+    const db = getDb();
+    await db.update(schema.videos).set({ approvedClipResultId: null, tramoApprovals: {}, editStatus: "hecho" }).where(eq(schema.videos.id, video.id));
+    const spec = { clips: original.tramos.slice(0, 2).map((t, index) => ({ role: index === 0 ? "hook" : "body", jobId: t.clip.jobId })) };
+    await db.insert(schema.editRuns).values({ videoId: video.id, requestedBy: f.user.id, status: "done", spec });
+    await db.insert(schema.editRuns).values({ videoId: video.id, requestedBy: f.user.id, status: "failed", spec: { clips: [] } });
+    const source = await adaptationSource(f.user, video.id);
+    expect(source.tramos.map((t) => t.resultId)).toEqual(original.tramos.slice(0, 2).map((t) => t.resultId));
+    expect(source.tramos[0].prompt).not.toContain("ALTERNATIVA");
+    expect((await listAdaptationVideos(f.user)).map((v) => v.id)).toContain(video.id);
+  });
+
+  it("un resultado aprobado de Topaz remonta al prompt, modelo y parámetros originales", async () => {
+    const f = await fixture();
+    const video = await approvedSource(f.user, f.origin.id, "Topaz");
+    const original = (await adaptationSource(f.user, video.id)).tramos[0];
+    const db = getDb();
+    const [gen] = await db.insert(schema.generations).values({ videoId: video.id, userId: f.user.id, kind: "upscale", round: 1, status: "done", request: { model: "topaz", medias: [{ value: original.clip.jobId }] }, count: 1, quotedCredits: 0 }).returning();
+    const [result] = await db.insert(schema.generationResults).values({ generationId: gen.id, index: 0, jobId: "topaz-job", ok: true }).returning();
+    await db.update(schema.videos).set({ approvedClipResultId: result.id }).where(eq(schema.videos.id, video.id));
+    const source = await adaptationSource(f.user, video.id);
+    expect(source.tramos[0]).toMatchObject({ prompt: original.prompt, model: original.model, params: original.params, clip: original.clip, topaz: { id: result.id } });
+  });
+
+  it("nunca usa un clip rechazado, ni aprobado ni presente en el montaje", async () => {
+    const f = await fixture();
+    const video = await approvedSource(f.user, f.origin.id, "rechazado");
+    const db = getDb();
+    const original = (await adaptationSource(f.user, video.id)).tramos[0];
+    await db.update(schema.generations).set({ rejectReason: "No usar" }).where(and(eq(schema.generations.videoId, video.id), ne(schema.generations.kind, "frame")));
+    await db.insert(schema.editRuns).values({ videoId: video.id, requestedBy: f.user.id, status: "done", spec: { clips: [{ role: "clip", jobId: original.clip.jobId }] } });
+    await db.update(schema.videos).set({ editStatus: "hecho" }).where(eq(schema.videos.id, video.id));
+    await expect(adaptationSource(f.user, video.id)).rejects.toMatchObject({ status: 409 });
+    expect(await listAdaptationVideos(f.user)).toEqual([]);
+    await db.update(schema.generations).set({ rejectReason: null }).where(eq(schema.generations.id, original.generationId));
+    expect((await adaptationSource(f.user, video.id)).tramos[0].resultId).toBe(original.resultId);
   });
 
   it("2: dos orígenes con el mismo gancho conservan sus escenas y prompts exactos", async () => {
