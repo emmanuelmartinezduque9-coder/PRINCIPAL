@@ -1,3 +1,4 @@
+import { videoMissingPackaging } from "@/server/packaging";
 import { batchPaused, requireBatchRunning } from "@/server/videos/batch-pause";
 import { captureVideoSignals } from "@/server/videos/aprendizaje/senales";
 import { and, asc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
@@ -385,6 +386,10 @@ export async function quoteGeneration(
   deps: GenDeps = {},
 ): Promise<{ credits: number; balance: number; enough: boolean; round: number; regenerationsLeft: number }> {
   const video = await getVideoFor(user, videoId);
+  if (baseKindOf(kind) === "frame") {
+    const missing = await videoMissingPackaging(user, video);
+    if (missing) throw new HttpError(409, missing.text);
+  }
   requireVideoOwner(user, video);
   const rows = await rowsOf(getDb(), video.id, kind);
   const round = nextRound(rows);
@@ -410,6 +415,10 @@ export async function requestGeneration(
   deps: GenDeps = {},
 ): Promise<{ generationId: number }> {
   const video = await getVideoFor(user, videoId);
+  if (baseKindOf(kind) === "frame") {
+    const missing = await videoMissingPackaging(user, video);
+    if (missing) throw new HttpError(409, missing.text);
+  }
   requireVideoOwner(user, video);
   if (video.ownerRedo && !input.ownerOverride) throw new HttpError(409, BUSY);
   if (input.ownerOverride && user.role !== "dueno") throw new HttpError(403, "Solo el dueño puede rehacer a mano.");
@@ -467,11 +476,18 @@ export async function requestGeneration(
 /** Por qué no se debe enviar (o `null` si se puede), y el `quote_ref` del presupuesto fresco. */
 async function preflight(row: Generation, port: HiggsfieldPort): Promise<{ blocked: string | null; quoteRef: string | null }> {
   const [video] = await getDb()
-    .select({ productId: schema.videos.productId, createdBy: schema.videos.createdBy })
+    .select()
     .from(schema.videos)
     .where(eq(schema.videos.id, row.videoId));
   if (!video || video.createdBy !== row.userId || (await accessLost(row.userId, video.productId))) {
     return { blocked: GENERATION_ACCESS_LOST, quoteRef: null };
+  }
+  if (baseKindOf(row.kind) === "frame") {
+    const actor = await getActiveUser(row.userId);
+    if (!actor) return { blocked: GENERATION_ACCESS_LOST, quoteRef: null };
+    const missing = await videoMissingPackaging(actor, video);
+    if (missing) return { blocked: missing.text, quoteRef: null };
+    if (video.ownerAnswers?.some((answer) => answer.key.startsWith("sys:caja-aprobada:")) && (await latestDoneAnalysis(video))?.staleReason) return { blocked: VIDEO_CHANGED, quoteRef: null };
   }
   const { credits: balance } = await port.balance(row.userId);
   if (balance < row.quotedCredits) return { blocked: notEnough(row.quotedCredits, balance), quoteRef: null };

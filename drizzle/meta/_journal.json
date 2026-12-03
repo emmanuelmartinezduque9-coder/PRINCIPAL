@@ -533,6 +533,13 @@
       "when": 1796299200000,
       "tag": "0075_adaptacion_entre_cuentas",
       "breakpoints": true
+    },
+    {
+      "idx": 76,
+      "version": "7",
+      "when": 1796309217900,
+      "tag": "0076_packaging_review",
+      "breakpoints": true
     }
   ]
 }

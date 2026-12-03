@@ -5,7 +5,7 @@ import { getDb, schema } from "@/db/client";
 import { getActiveUser, type AuthUser } from "@/server/auth";
 import { ensureMedia } from "@/server/higgsfield";
 import { makeThumbnail } from "@/server/media/ffmpeg";
-import { addProductPhoto, listProductPhotos, readProductPhoto, type PhotoRole } from "@/server/photos";
+import { addProductPhoto, readProductPhoto, type PhotoRole } from "@/server/photos";
 import { getProductFor, productOwnerId, type Product } from "@/server/products";
 import { listVariants, updateVariant } from "@/server/variants";
 import { getImageModel } from "@/server/videos/frame";
@@ -16,11 +16,11 @@ import { getImageModel } from "@/server/videos/frame";
  *
  * - **marca**: el logo de la cuenta, un emblema circular ilustrado con el nombre y nada más.
  * - **logo_web**: el mismo logo en vertical (símbolo arriba, nombre debajo) para cuando se cree la web.
- * - **caja**: una caja diseñada por variante (o una para el producto sin variantes), en 3/4 sobre gris,
+ * - **caja**: una caja por variante, sobre blanco, solicitada y aprobada explícitamente,
  *   con el emblema, una ilustración del producto de esa variante y el texto en el idioma del país.
  *   Queda como «Embalaje» del producto y de su variante: la usan las imágenes y clips de unboxing.
  *
- * Todo en el Higgsfield de quien creó el producto, sin preguntar (orden de Emmanuel). La marca va
+ * Marca y logo se generan automáticamente; las cajas pasan por packaging.ts. La marca va
  * primero; el logo vertical y las cajas la usan como referencia. Lo avanza la tarea `producto.recursos`.
  */
 
@@ -140,20 +140,29 @@ export async function advanceBrandAssets(productId: number, deps: BrandDeps = {}
   const product = await getProductFor(owner, productId);
   const brief = await (deps.brief ?? briefFromIntake)(productId);
 
-  for (const row of rows.filter((r) => r.status === "enviado")) await poll(row, owner, product, hf, deps);
+  for (const row of rows.filter((r) => r.status === "enviado")) {
+    const actor = row.packagingReview ? await getActiveUser(row.packagingReview.userId) : owner;
+    if (actor) {
+      const current = row.kind === "caja" && !row.packagingReview
+        ? { ...row, packagingReview: { userId: actor.id, correction: "", approved: false } } : row;
+      if (current.packagingReview && !row.packagingReview) await save(row.id, { packagingReview: current.packagingReview });
+      await poll(current, actor, product, hf, deps);
+    }
+  }
 
   const fresh = await brandAssetsOf(productId);
   const marca = fresh.find((r) => r.kind === "marca");
   for (const row of fresh.filter((r) => r.status === "pendiente")) {
-    if (row.kind !== "marca" && marca?.status !== "hecho") continue;
-    await submit(row, owner, product, brief, marca?.photoId ?? null, hf);
+    if (row.kind === "caja" && !row.packagingReview) continue; // La caja requiere petición y aprobación explícitas.
+    if (row.kind !== "marca" && row.kind !== "caja" && marca?.status !== "hecho") continue;
+    const actor = row.packagingReview ? await getActiveUser(row.packagingReview.userId) : owner;
+    if (actor) await submit(row, actor, product, brief, marca?.photoId ?? null, hf);
   }
 }
 
 async function submit(row: Row, owner: AuthUser, product: Product, brief: BrandBrief, marcaPhotoId: number | null, hf: HiggsfieldPort): Promise<void> {
   const refs: number[] = [];
   let prompt: string;
-  let variantName: string | null = null;
   if (row.kind === "marca") {
     prompt = marcaPrompt(product, brief);
   } else if (row.kind === "logo_web") {
@@ -161,11 +170,10 @@ async function submit(row: Row, owner: AuthUser, product: Product, brief: BrandB
     refs.push(marcaPhotoId);
     prompt = logoWebPrompt(product);
   } else {
-    const article = await articlePhotoFor(owner, product.id, row.variantId);
-    if (!article || !marcaPhotoId) return;
-    if (row.variantId !== null) variantName = (await listVariants(owner, product.id)).find((v) => v.id === row.variantId)?.name ?? null;
-    refs.push(article, marcaPhotoId);
-    prompt = cajaPrompt(product, brief, variantName);
+    const { packagingRequest } = await import("@/server/packaging");
+    const packaging = await packagingRequest(owner, product, row.variantId, row.packagingReview?.correction);
+    refs.push(...packaging.refs);
+    prompt = packaging.prompt;
   }
   try {
     const medias: HfImageRequest["medias"] = [];
@@ -174,7 +182,7 @@ async function submit(row: Row, owner: AuthUser, product: Product, brief: BrandB
       medias.push({ role: "image_references", value: await ensureMedia(owner.id, { bytes: photo.data, filename: `marca-${photoId}.jpg`, contentType: photo.mime, type: "image" }, { higgsfield: hf }) });
     }
     const request: HfImageRequest = {
-      model: await getImageModel(),
+      model: row.kind === "caja" ? "nano_banana_pro" : await getImageModel(),
       prompt,
       // El logo web va en vertical (3:4); la marca y la caja, cuadradas (como en Codex).
       aspectRatio: row.kind === "logo_web" ? "3:4" : "1:1",
@@ -183,7 +191,11 @@ async function submit(row: Row, owner: AuthUser, product: Product, brief: BrandB
     };
     const quote = await hf.quoteImages(owner.id, request, 1);
     if (quote.credits > BRAND_NORMAL_CREDITS) return void (await save(row.id, { status: "fallido", credits: quote.credits, error: `Costaría ${quote.credits} créditos, más de lo normal: no se envía solo.` }));
-    await save(row.id, { status: "enviado", credits: quote.credits, attempts: row.attempts + 1 });
+    const balance = await hf.balance(owner.id);
+    if (balance.credits < quote.credits) return void (await save(row.id, { status: "fallido", error: "No hay saldo suficiente en Higgsfield." }));
+    const [claimed] = await getDb().update(assets).set({ status: "enviado", credits: quote.credits, attempts: row.attempts + 1, updatedAt: new Date() })
+      .where(and(eq(assets.id, row.id), eq(assets.status, "pendiente"), eq(assets.attempts, row.attempts))).returning({ id: assets.id });
+    if (!claimed) return;
     const sent = await hf.submitImages(owner.id, request, 1);
     if (!sent.jobIds[0]) return void (await save(row.id, { status: "fallido", error: `Higgsfield no lo aceptó${sent.rejected[0] ? `: ${sent.rejected[0]}` : ""}.` }));
     await save(row.id, { jobId: sent.jobIds[0], error: null });
@@ -192,6 +204,7 @@ async function submit(row: Row, owner: AuthUser, product: Product, brief: BrandB
     const message = error instanceof Error ? error.message.slice(0, 300) : "Error al enviar.";
     // Un corte pasajero (subida o Higgsfield que no responde) se repite en la siguiente pasada; si el envío
     // pudo llegar (resultado incierto), no: se marca fallido para no pagar dos veces.
+    if (row.packagingReview) return void (await save(row.id, { status: "fallido", error: error instanceof HiggsfieldUnknownOutcomeError ? `Envío incierto: ${message}. Revisa Higgsfield antes de repetir.` : message }));
     const tries = row.attempts + 1;
     if (!(error instanceof HiggsfieldUnknownOutcomeError) && tries < MAX_SUBMIT_TRIES) return void (await save(row.id, { status: "pendiente", attempts: tries, error: `${message} Se reintenta.` }));
     await save(row.id, { status: "fallido", attempts: tries, error: message });
@@ -206,32 +219,32 @@ export const STUCK_SUBMIT_MS = 10 * 60_000;
 
 async function poll(row: Row, owner: AuthUser, product: Product, hf: HiggsfieldPort, deps: BrandDeps): Promise<void> {
   if (!row.jobId) {
-    if (Date.now() - row.updatedAt.getTime() >= STUCK_SUBMIT_MS) await save(row.id, { status: "pendiente", error: "El envío se cortó; se repite." });
+    if (Date.now() - row.updatedAt.getTime() >= STUCK_SUBMIT_MS) await save(row.id, row.packagingReview ? { status: "fallido", error: "Envío incierto: revisa Higgsfield antes de pedir otro intento." } : { status: "pendiente", error: "El envío se cortó; se repite." });
     return;
   }
   const [job] = await hf.jobs(owner.id, [row.jobId], 0);
   if (job?.status === "failed") {
-    return void (await save(row.id, row.attempts < MAX_ATTEMPTS ? { status: "pendiente", jobId: null, error: "Higgsfield no pudo; se repite una vez." } : { status: "fallido", error: "Higgsfield no pudo generarlo." }));
+    return void (await save(row.id, !row.packagingReview && row.attempts < MAX_ATTEMPTS ? { status: "pendiente", jobId: null, error: "Higgsfield no pudo; se repite una vez." } : { status: "fallido", error: "Higgsfield no pudo generarlo." }));
   }
   if (job?.status !== "done" || !job.urls[0]) return;
   const bytes = await (deps.download ?? download)(job.urls[0]);
   if (!bytes) return;
   const jpeg = await makeThumbnail(bytes, "image", 2048);
-  const role: PhotoRole = row.kind === "caja" ? "embalaje" : row.kind === "logo_web" ? "logo_web" : "marca";
-  const photo = await addProductPhoto(owner, product.id, jpeg, role);
-  await save(row.id, { status: "hecho", photoId: photo.id, error: null });
-  // La caja de una variante queda como su embalaje (la usan las imágenes de unboxing).
-  if (row.kind === "caja" && row.variantId !== null) await updateVariant(owner, product.id, row.variantId, { packagingPhotoId: photo.id });
-}
-
-/** La foto del artículo de la variante (o la primera «Artículo» del producto). */
-async function articlePhotoFor(owner: AuthUser, productId: number, variantId: number | null): Promise<number | null> {
-  if (variantId !== null) {
-    const variant = (await listVariants(owner, productId)).find((v) => v.id === variantId);
-    if (variant?.articlePhotoIds[0]) return variant.articlePhotoIds[0];
+  const role: PhotoRole = row.kind === "caja" ? (row.packagingReview ? "otro" : "embalaje") : row.kind === "logo_web" ? "logo_web" : "marca";
+  // Dos barridos que consultaron el mismo trabajo no deben guardar dos candidatas.
+  const [claimed] = await getDb().update(assets).set({ status: "hecho", updatedAt: new Date() })
+    .where(and(eq(assets.id, row.id), eq(assets.status, "enviado"))).returning({ id: assets.id });
+  if (!claimed) return;
+  let photo;
+  try {
+    photo = await addProductPhoto(owner, product.id, jpeg, role);
+    await save(row.id, { status: "hecho", photoId: photo.id, error: null });
+  } catch (error) {
+    await save(row.id, { status: "fallido", error: "No se pudo guardar la candidata. Revisa el límite de fotos del producto." });
+    throw error;
   }
-  const photos = await listProductPhotos(owner, productId);
-  return photos.find((p) => p.role === "articulo")?.id ?? null;
+  // La caja de una variante queda como su embalaje (la usan las imágenes de unboxing).
+  if (row.kind === "caja" && !row.packagingReview && row.variantId !== null) await updateVariant(owner, product.id, row.variantId, { packagingPhotoId: photo.id });
 }
 
 /**
