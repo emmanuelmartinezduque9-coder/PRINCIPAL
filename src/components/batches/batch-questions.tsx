@@ -284,7 +284,10 @@ export function BatchQuestions({ batchId }: { batchId: number }) {
   const list = questions.data?.questions ?? [];
   const waiting = auto.total - auto.steps.preguntas - new Set(list.map((q) => q.videoId)).size;
 
-  if (auto.status !== "preguntas") {
+  // Con el lote ya generando aún puede quedar una pregunta obligatoria de un vídeo (falta la foto de una
+  // persona, la caja de una variante…): se enseña; solo sin ninguna se da por respondido (lotes 35, 38 y 39:
+  // el aviso decía «responde» y esta página enseñaba «Preguntas respondidas» sin la pregunta).
+  if (auto.status !== "preguntas" && list.length === 0) {
     return (
       <div className="flex flex-col gap-6">
         <PageHeader back={back} title="Preguntas del lote" />
