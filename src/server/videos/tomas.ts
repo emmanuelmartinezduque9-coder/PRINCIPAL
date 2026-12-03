@@ -244,7 +244,7 @@ export function coverageGaps(coverage: CardCoverage[] | null | undefined, shotCo
 
 /** El plan de producción de un desglose (función pura: sin base de datos ni gasto). */
 export function productionPlanOf(
-  video: { kind: string; clipModel: string; segmentDurationMs: number | null; cutsMs: number[] | null },
+  video: { kind: string; clipModel: string | null; segmentDurationMs: number | null; cutsMs: number[] | null },
   result: Record<string, unknown> | null | undefined,
   resolvedModel: string,
 ): ProductionPlan {

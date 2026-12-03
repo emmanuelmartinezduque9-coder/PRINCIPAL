@@ -430,6 +430,10 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
     else:
         audio = dict(mode='silencio')
         avisos.append(SIN_AUDIO)
+    # El contrato viaja hasta el render y su informe; audio_propio añade la voz con la canción debajo.
+    if spec.get('dialogueRequired'):
+        audio['dialogue_required'] = spec['dialogueRequired']
+        audio['preserve_spoken_clips'] = True
     texts = spec.get('texts') or {}
     main_ref, cta_ref = textos_gancho(edicion, spec) if not copia else (None, None)
     ritmo = dict((pistas or {}).get('ritmo') or {})

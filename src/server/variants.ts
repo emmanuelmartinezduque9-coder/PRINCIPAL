@@ -239,3 +239,9 @@ export async function assignVariantPackaging(productId: number, variantId: numbe
   await tx.update(variants).set({ packagingPhotoId: photoId })
     .where(and(eq(variants.id, variantId), eq(variants.productId, productId)));
 }
+
+/** Lectura interna del conocimiento, tras comprobar el acceso al producto. */
+export async function variantForKnowledge(productId: number, variantId: number) {
+  const [row] = await getDb().select().from(variants).where(and(eq(variants.productId, productId), eq(variants.id, variantId)));
+  return row;
+}

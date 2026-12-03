@@ -13,6 +13,12 @@ export async function GET(_request: Request, { params }: { params: Promise<{ vid
   return handle(async (user) => {
     const { videoId } = await params;
     const { url, jobId, filename } = await clipDownload(user!, parseId(videoId));
+    const upscaled = await (await import("@/server/videos/montaje-nube")).openUpscaledDownload(parseId(videoId), {url, jobId});
+    if (upscaled) return new Response(upscaled.body, { headers: {
+      "Content-Type": "video/mp4", "Content-Length": String(upscaled.length),
+      "Content-Disposition": `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+      "Cache-Control": "private, no-store", "X-Content-Type-Options": "nosniff",
+    } });
     // Ya copiado al almacén propio: se descarga directamente de ahí (más rápido y sin pasar por Higgsfield).
     const stored = jobId ? await mediaDownloadUrl(jobId, filename) : null;
     if (stored) return new Response(null, { status: 302, headers: { Location: stored, "Cache-Control": "private, no-store" } });

@@ -20,6 +20,8 @@ velocidad y su sitio en la salida):
 """
 import argparse
 import json
+import re
+import unicodedata
 import subprocess
 import sys
 from pathlib import Path
@@ -98,7 +100,13 @@ def poner(video, plan, salida, clips, modo, destino):
         rampa = np.ones(b - a, np.float32)
         rampa[:f] = np.linspace(0, 1, f)
         rampa[-f:] = np.linspace(1, 0, f)
-        if modo == 'sustituir':
+        if modo == 'voz_arriba':
+            # La voz conserva su nivel; la canción queda 12 dB por debajo de ella.
+            cancion_db = db(base[a:b])
+            g_db = min(0.0, t['clip_db'] - 12.0 - cancion_db)
+            nuevo[a:b] = base[a:b] * (10 ** (g_db / 20)) + propio * rampa[:, None]
+            t.update(cancion_db=round(cancion_db, 1), ganancia_db=0.0, cancion_ganancia_db=round(g_db, 1))
+        elif modo == 'sustituir':
             nuevo[a:b] = base[a:b] * (1 - rampa[:, None]) + propio * rampa[:, None]
             t['ganancia_db'] = 0.0
         else:
@@ -132,18 +140,55 @@ def poner(video, plan, salida, clips, modo, destino):
     return dict(ok=True, cambiado=True, tramos=tramos, problemas=problemas, salida=str(salida))
 
 
+def verificar_dialogo(video, requisitos):
+    """Pista y voz real por ventana, idioma por frase; música o una pista vacía no satisfacen diálogo."""
+    if not doblar.tiene_audio(video):
+        return dict(ok=True, bien=False, problemas=['El MP4 final no tiene pista de audio'])
+    w = doblar.whisper()
+    if w is None:
+        return dict(ok=False, bien=False, problemas=['Falta Whisper para verificar el diálogo obligatorio'])
+    x = doblar.leer(video)
+    problemas, comprobadas = [], []
+    for r in requisitos:
+        a = max(0, int(float(r.get('startS') or 0) * RATE))
+        b = min(len(x), int(float(r.get('endS') or len(x) / RATE) * RATE))
+        ventana = x[a:b]
+        if not len(ventana) or db(ventana) < UMBRAL_SILENCIO_DB:
+            problemas.append(f"{r.get('speaker')}: pista vacía o silenciosa en el diálogo")
+            continue
+        oidas = [f for f in doblar.frases(w, ventana) if f['no_habla'] <= doblar.MAX_NO_HABLA and f.get('texto', '').strip()]
+        correctas = [f for f in oidas if f.get('idioma') == r.get('language') and f.get('prob', 0) >= 0.5]
+        if correctas and r.get('text'):
+            def palabras(texto):
+                return re.findall(r'[^\W\d_]+', ''.join(c for c in unicodedata.normalize('NFKD', texto.lower()) if not unicodedata.combining(c)))
+            esperadas = palabras(r['text'])
+            oido = palabras(' '.join(f['texto'] for f in correctas))
+            # Texto literal exigido: todas las palabras deben aparecer en orden, también el final de frase.
+            cursor = 0
+            for palabra in oido:
+                if cursor < len(esperadas) and palabra == esperadas[cursor]:
+                    cursor += 1
+            if esperadas and cursor < len(esperadas):
+                problemas.append(f"{r.get('speaker')}: diálogo literal ausente o truncado ({cursor}/{len(esperadas)} palabras)")
+        if not correctas:
+            problemas.append(f"{r.get('speaker')}: no hay voz comprobada en {r.get('language')}")
+        comprobadas.append(dict(requisito=r, frases=oidas))
+    return dict(ok=True, bien=not problemas, problemas=problemas, comprobadas=comprobadas)
+
+
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument('video', type=Path)
     p.add_argument('plan', type=Path)
     p.add_argument('salida', type=Path)
     p.add_argument('--clips', nargs='+', required=True)
-    p.add_argument('--modo', choices=('sustituir', 'debajo'), required=True)
+    p.add_argument('--modo', choices=('sustituir', 'debajo', 'voz_arriba'), required=True)
     p.add_argument('--destino', required=True)
     p.add_argument('--resultado', type=Path)
+    p.add_argument('--verificar-dialogo', type=Path, help='contrato de voz para comprobar el MP4 final sin mezclar')
     a = p.parse_args(argv)
     try:
-        r = poner(a.video, a.plan, a.salida, a.clips, a.modo, a.destino)
+        r = verificar_dialogo(a.video, json.loads(a.verificar_dialogo.read_text())) if a.verificar_dialogo else poner(a.video, a.plan, a.salida, a.clips, a.modo, a.destino)
     except (doblar.Fallo, subprocess.SubprocessError, OSError, KeyError, ValueError) as error:
         r = dict(ok=False, error=str(error))
     print(json.dumps(r, ensure_ascii=False))

@@ -1,3 +1,4 @@
+import { modelForPart } from "@/server/videos/segment-plan";
 import { adaptationMechanicsSchema, type AdaptationMechanics } from "@/server/videos/adaptation-rules";
 import { examplesFor } from "@/server/videos/aprendizaje/ejemplos";
 import { ensureCardPlan, phaseOrders, type CardPlan } from "@/server/videos/card-plan";
@@ -87,10 +88,13 @@ const MAX_TOKENS = 40_000;
 async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, callKey: string, user: AuthUser, video: Video, extra: LlmContent) {
   const product = await getProductFor(user, video.productId);
   const brief = briefOf(await withProductNotes(video));
-  const cardPlan = await ensureCardPlan(ctx, video, brief, deps.gateway);
+  const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(video);
+  if (!functional.ready) throw new HttpError(409, `Esperando evidencia funcional: ${functional.missing.join(", ")}`, "FUNCTIONAL_EVIDENCE_PENDING");
+  const cardPlan = await ensureCardPlan(ctx, { ...video, functionalRevision: functional.revision, functionalKnowledge: functional.knowledge }, brief, deps.gateway);
+  if (functional.revision !== "not-required") cardPlan.functionalRevision = functional.revision;
   const planContent = textPart(phaseOrders(cardPlan, "desglose") + "\nPlan completo: " + JSON.stringify(cardPlan));
   extra = [...(typeof extra === "string" ? [textPart(extra)] : extra), planContent];
-  if (brief.kind === "adaptacion_concepto" || brief.kind === "desde_cero") extra = [...extra, ...await (await import("@/server/videos/estilo-competencia")).competitorStyleContent(ctx)];
+  if (brief.kind === "adaptacion_concepto" || brief.kind === "desde_cero") extra = [...extra, ...await (await import("@/server/videos/estilo-competencia")).competitorStyleContent(ctx, { variantId: video.variantId, corrections: [brief.note, brief.adaptation, brief.answers, brief.productNotes].filter(Boolean).join("\n") })];
   const variants = product.kind === "cancion" ? [] : await listVariants(user, video.productId);
   const refs = await manifestRefsFor(user, video, { forAnalysis: true });
   if (brief.kind === "desde_cero") {
@@ -105,30 +109,38 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
     userId: ctx.userId,
     productId: ctx.productId,
     rules: await loadRules(analysisRuleSlugs(brief.kind, brief.clipModel)),
-    instructions: analysisInstructions(brief, hookTiming(video), variants.map((variant) => variant.name), marketOf(product)) + "\nOrden expresa de Emmanuel, 25/11/2026: si hay imagen de entorno elegida o subida a mano, su habitación ES el fondo. En imagePrompt enumera en inglés todos los objetos que ves, uno a uno y con su posición; conserva mobiliario, decoración y objetos reconocibles sin quitar, cambiar ni ordenar nada. Coloca dentro acción, manos y producto de image 1 y reencuadra solo lo necesario. Conserva pantallas con contenido neutro sin personajes ni marcas." + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text,
+    instructions: (brief.kind === "adaptacion_concepto" && (!video.clipModel || video.clipModel === "auto") ? "MODELO EFECTIVO: Seedance en TODO el vídeo. generatedBody=null y replicarHastaS=null: TODAS las escenas narrativas de la tarjeta van en videoPrompt del único clip, con tiempos consecutivos. " : "") + analysisInstructions(brief, hookTiming(video), variants.map((variant) => variant.name), marketOf(product)) + "\nOrden expresa de Emmanuel, 25/11/2026: si hay imagen de entorno elegida o subida a mano, su habitación ES el fondo. En imagePrompt enumera en inglés todos los objetos que ves, uno a uno y con su posición; conserva mobiliario, decoración y objetos reconocibles sin quitar, cambiar ni ordenar nada. Coloca dentro acción, manos y producto de image 1 y reencuadra solo lo necesario. Conserva pantallas con contenido neutro sin personajes ni marcas." + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text,
     content: Array.isArray(extra) && extra.length > 0 ? [...(content as Exclude<LlmContent, string>), ...(extra as Exclude<LlmContent, string>)] : content,
     maxTokens: MAX_TOKENS,
     schema: video.adaptedFrom ? analysisSchema.refine((r) => r.mecanica !== undefined, "La adaptación necesita mecanica y mapa por toma") : analysisSchema,
   });
   if (answer.data) {
+    // La adaptación por defecto es un único vídeo Seedance; las tomas siguen en el plan narrativo.
+    if (brief.kind === "adaptacion_concepto" && modelForPart(cardPlan.segments ?? [], "opening", brief.clipModel) === SEEDANCE && !video.bodyClipIds.length) {
+      answer.data.generatedBody = null;
+      delete answer.data.replicarHastaS;
+    }
+    if (video.bodyClipIds.length) answer.data.generatedBody = null;
     if (video.adaptedFrom) {
       const { validateAdaptationMechanics } = await import("@/server/videos/adaptation-rules");
       const errors = validateAdaptationMechanics(answer.data.mecanica, video.adaptedFrom.tramos.map((t) => t.kind), [brief.note, brief.adaptation, brief.answers, brief.productNotes].filter(Boolean).join("\n"));
       if (errors.length) throw new StepFailedError(errors.join(" "));
     }
-    answer.data = withCardPlan(normalizeReplicaLimit(answer.data, video, brief), cardPlan);
+    const normalized = normalizeReplicaLimit(answer.data, video, brief);
+    if (brief.kind === "adaptacion_concepto" && modelForPart(cardPlan.segments ?? [], "opening", brief.clipModel) === SEEDANCE && !video.bodyClipIds.length) delete normalized.replicarHastaS;
+    answer.data = withCardPlan(normalized, cardPlan);
   }
   return { ...answer, brief, exampleIds: examples.ids };
 }
 
 /** Se conservan las órdenes también en los prompts persistidos, incluidos los de cada toma. */
 function withCardPlan(result: Analysis, cardPlan: CardPlan): Analysis {
-  return { ...result, cardPlan,
+  return { ...result, cardPlan, ...(cardPlan.functionalRevision ? { functionalRevision: cardPlan.functionalRevision } : {}),
     imagePrompt: result.imagePrompt + phaseOrders(cardPlan, "imagen"),
-    videoPrompt: result.videoPrompt + phaseOrders(cardPlan, "clip"),
+    videoPrompt: result.videoPrompt + phaseOrders(cardPlan, "clip", result.generatedBody?.length ? "opening" : undefined),
     places: result.places?.map((place) => ({ ...place,
       imagePrompt: place.imagePrompt ? place.imagePrompt + phaseOrders(cardPlan, "imagen") : place.imagePrompt,
-      videoPrompt: place.videoPrompt ? place.videoPrompt + phaseOrders(cardPlan, "clip") : place.videoPrompt,
+      videoPrompt: place.videoPrompt ? place.videoPrompt + phaseOrders(cardPlan, "clip", result.generatedBody?.length ? "opening" : undefined) : place.videoPrompt,
     })) ?? result.places,
     // Las tomas del cuerpo generado de un «Solo gancho» (`tomas.ts`) son clips: llevan las órdenes del clip.
     // Las escenas del clip único de Seedance llevan las órdenes del clip una sola vez, al final del prompt de varias
@@ -308,6 +320,7 @@ export function normalizeReplicaLimit(result: Analysis, video: Pick<Video, "cuts
 export interface Analysis {
   mecanica?: AdaptationMechanics;
   cardPlan?: CardPlan;
+  functionalRevision?: string | null;
   /** Final del último plano solicitado, ajustado a los cortes reales de la referencia. */
   replicarHastaS?: number | null;
   conceptLogic: string;
@@ -985,6 +998,8 @@ async function insertAnalysis(
   options: { onlyNewReference?: boolean } = {},
 ): Promise<{ analysisId: number } | null> {
   await requireBatchRunning(video.id);
+  const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(video);
+  if (!functional.ready) throw new HttpError(409, `Esperando evidencia funcional: ${functional.missing.join(", ")}`, "FUNCTIONAL_EVIDENCE_PENDING");
   const analysisId = await getDb().transaction(async (tx) => {
     await tx.execute(analysisLock(video.id));
     const [active] = await tx
@@ -1270,6 +1285,11 @@ export async function runAnalysis(analysisId: number, deps: { gateway?: LlmGatew
     });
   } catch (error) {
     // Sin tapar el error del paso: es el que decide si la cola reanuda (pausa) o no repite (fallo definitivo).
+    if (error instanceof HttpError && ["SEGMENT_MODEL_CONFLICT", "SEGMENT_AUDIO_CONFLICT"].includes(error.code ?? "")) {
+      await getDb().update(schema.videos).set({ autoStop: `Plan de la tarjeta: ${error.message}`, updatedAt: new Date() }).where(eq(schema.videos.id, row.videoId));
+      await trySetStatus(analysisId, "failed", error.message);
+      throw new StepFailedError(error.message);
+    }
     if (error instanceof JobPausedError) await trySetStatus(analysisId, "paused", PAUSED);
     else if (error instanceof StepFailedError) await trySetStatus(analysisId, "failed", error.message);
     throw error;

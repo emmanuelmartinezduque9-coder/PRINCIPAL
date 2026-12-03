@@ -8,7 +8,7 @@ import { adaptationSource, adaptationProvenance, operacionDeAdaptacion, resolveA
 import { captureBatchSignals, captureVideoSignals } from "@/server/videos/aprendizaje/senales";
 import { pinterestView, type PinterestView } from "@/server/videos/pinterest";
 import { checkReferences, writeReferences } from "@/server/videos/referencias";
-import { resolveClipModel, type ClipModel } from "@/lib/clip-models";
+import { resolveVideoClipModel, type ClipModel } from "@/lib/clip-models";
 import { and, asc, count, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { createVideoFromLink } from "@/server/agent";
@@ -199,7 +199,17 @@ export async function setBatchProductClipModel(user: AuthUser, batchId: number, 
         .values({ batchId: batch.id, productId, clipModel: clean })
         .onConflictDoUpdate({ target: [table.batchId, table.productId], set: { clipModel: clean, updatedAt: new Date() } });
     }
-    // Ya no se hereda (orden de Emmanuel, 24/11/2026): cada vídeo elige su modelo.
+    // Elección expresa del grupo: solo tarjetas sin modelo propio y sin trabajo de clip aceptado.
+    // Nunca deducir "herencia" comparando valores iguales: una tarjeta pudo elegir ese modelo.
+    if (clean !== null) {
+      const videos = schema.videos;
+      const generations = schema.generations;
+      await tx.update(videos).set({ clipModel: clean, updatedAt: new Date() }).where(and(
+        eq(videos.batchId, batch.id), eq(videos.productId, productId), eq(videos.kind, "adaptacion_concepto"), isNull(videos.clipModel),
+        sql`not exists (select 1 from ${generations} where ${generations.videoId} = ${videos.id}
+          and ${generations.kind} like 'clip%' and ${generations.status} in ('intent', 'submitting', 'submitted', 'unknown', 'done'))`,
+      ));
+    }
     return clean;
   });
 }
@@ -376,8 +386,6 @@ export async function addVideoToBatch(
   const completeSnapshot = snapshot && input.adaptationTramos !== undefined ? await adaptationSource(user, input.adaptFrom as number) : snapshot;
   if (snapshot && input.adaptationSnapshotSha256 !== undefined && input.adaptationSnapshotSha256 !== completeSnapshot!.snapshotSha256) throw new HttpError(409, "El origen ha cambiado desde que lo elegiste. Vuelve a seleccionar su versión aprobada.");
   const selectedOnly = snapshot && completeSnapshot && snapshot.tramos.length !== completeSnapshot.tramos.length;
-  const selectedModel = snapshot ? resolveClipModel(typeof input.clipModel === "string" ? input.clipModel : snapshot.tramos[0]?.model ?? snapshot.sourceVideo.clipModel, snapshot.sourceVideo.segmentDurationMs) : null;
-  if (selectedOnly && selectedModel !== "seedance_2_5") throw new HttpError(409, "Para adaptar solo algunos tramos elige Seedance. Este modelo usa el vídeo fuente entero y aún no hay un recorte seguro de su referencia, audio y montaje; no se enviarán tomas que no has elegido.");
   const source = snapshot?.sourceVideo ?? (input.regenerateFrom === undefined || input.regenerateFrom === null ? null : await regenerationSource(user, input.productId, input.regenerateFrom));
   // Se resuelve antes de crear el destino: un creador distinto necesita su propia subida.
   const referenceMediaId = source ? await reusableReferenceMedia(user, source) : null;
@@ -385,7 +393,12 @@ export async function addVideoToBatch(
 
   const note = cleanNote(input.note);
   const editReferenceUrl = checkEditReferenceUrl(input.editReferenceUrl) ?? null;
-  const clipModel = input.clipModel === undefined || input.clipModel === null ? undefined : checkClipModel(input.clipModel);
+  const [groupModel] = await getDb().select({ clipModel: schema.batchProducts.clipModel }).from(schema.batchProducts)
+    .where(and(eq(schema.batchProducts.batchId, batch.id), eq(schema.batchProducts.productId, input.productId)));
+  const clipModel = input.clipModel === undefined || input.clipModel === null
+    ? (snapshot || input.kind === "adaptacion_concepto") && groupModel?.clipModel != null ? checkClipModel(groupModel.clipModel) : null
+    : checkClipModel(input.clipModel);
+  if (selectedOnly && snapshot && resolveVideoClipModel({ kind: "adaptacion_concepto", clipModel, segmentDurationMs: snapshot.sourceVideo.segmentDurationMs }) !== "seedance_2_5") throw new HttpError(409, "Para adaptar solo algunos tramos elige Seedance. Este modelo usa el vídeo fuente entero y aún no hay un recorte seguro de su referencia, audio y montaje; no se enviarán tomas que no has elegido.");
   const references = await checkReferences(input.references);
   if (input.dubDialogue !== undefined && input.dubDialogue !== null && typeof input.dubDialogue !== "boolean") throw new HttpError(400, "Elige si se traduce el diálogo.");
   const { kind, adaptation, hookSeconds } = checkKindInput(snapshot ? { ...input, kind: "adaptacion_concepto", adaptation: input.adaptation || input.note || "Adaptar la mecánica del vídeo de origen al producto, variante y mercado de destino." } : input);
@@ -430,7 +443,7 @@ export async function addVideoToBatch(
     ...(bodyClipIds === undefined ? {} : { bodyClipIds }),
     ...audioColumns(songId),
     editReferenceUrl,
-    ...(clipModel === undefined ? snapshot ? { clipModel: checkClipModel(snapshot.tramos[0]?.model ?? snapshot.sourceVideo.clipModel) } : {} : { clipModel }),
+    ...(clipModel !== null || kind === "adaptacion_concepto" ? { clipModel } : {}),
     ...(input.dubDialogue === true ? { dubDialogue: true } : {}),
   };
   let video = input.linkUrl == null ? await createVideo(user, input.productId, extras, snapshot && adaptedFrom ? async (tx, created) => {
@@ -563,7 +576,7 @@ export interface BatchRow {
   /** «Referencia de edición»: el enlace cuyo montaje se quiere imitar, o `null`. */
   editReferenceUrl: string | null;
   /** Cómo se genera la réplica: la elección (`auto` o un modelo) y el modelo con el que sale. */
-  clipModel: string;
+  clipModel: string | null;
   clipModelResolved: ClipModel;
   /** Fuera del envío automático del lote («Saltar»): se puede «Volver a incluir». */
   skipped: boolean;
@@ -744,7 +757,7 @@ export async function batchView(user: AuthUser, batchId: number): Promise<BatchV
         adaptation: video.adaptation,
         editReferenceUrl: video.editReferenceUrl,
         clipModel: video.clipModel,
-        clipModelResolved: resolveClipModel(video.clipModel, video.segmentDurationMs),
+        clipModelResolved: resolveVideoClipModel(video),
         skipped: video.autoSkipped,
         kind: video.kind as VideoKind,
         hookSeconds: video.hookSeconds,

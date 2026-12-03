@@ -129,3 +129,12 @@ export function sourceProblem(model: ClipModel, segmentDurationMs: number): stri
   const shown = (Math.round(seconds * 10) / 10).toString().replace(".", ",");
   return `${CLIP_MODEL_LABEL[model]} necesita una referencia de ${min} a ${max} s y este tramo dura ${shown} s. ¿Lo hago con otro modelo?`;
 }
+
+/** La ausencia de elección se conserva en DB; el tipo decide solo el valor implícito. */
+export function resolveVideoClipModel(video: { kind?: string; clipModel?: string | null; segmentDurationMs?: number | null }): ClipModel {
+  if (video.kind === "desde_cero" || video.clipModel === undefined) return SEEDANCE;
+  const choice = video.kind === "adaptacion_concepto" && (video.clipModel == null || video.clipModel === "auto")
+    ? SEEDANCE
+    : video.clipModel;
+  return resolveClipModel(choice, video.segmentDurationMs);
+}

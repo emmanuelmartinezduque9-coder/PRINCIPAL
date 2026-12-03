@@ -1,5 +1,5 @@
 import { captureVideoSignals } from "@/server/videos/aprendizaje/senales";
-import { isClipModelChoice, resolveClipModel, SEEDANCE, sourceProblem, type ClipModel, type ClipModelChoice } from "@/lib/clip-models";
+import { isClipModelChoice, resolveVideoClipModel, SEEDANCE, sourceProblem, type ClipModel, type ClipModelChoice } from "@/lib/clip-models";
 import { and, asc, count, desc, eq, sql, lte } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { linkStateOf, type LinkState } from "@/server/agent-tasks";
@@ -62,7 +62,7 @@ export function checkClipModel(value: unknown): ClipModelChoice {
 export function clipModelProblem(video: Pick<Video, "clipModel" | "segmentDurationMs"> & { kind?: string }): string | null {
   // «Desde cero» va siempre con Seedance 2.5, que admite cualquier duración.
   if (video.kind === "desde_cero") return null;
-  const model = resolveClipModel(video.clipModel, video.segmentDurationMs);
+  const model = resolveVideoClipModel(video);
   return model === SEEDANCE || video.segmentDurationMs === null ? null : sourceProblem(model, video.segmentDurationMs);
 }
 
@@ -134,7 +134,7 @@ export interface NewVideoExtras {
   bodyClipIds?: number[];
   bodyClipTrims?: Record<string, { fromS: number; toS: number }>;
   /** Cómo se genera la réplica (ya comprobado con `checkClipModel`); sin él, «Automático». */
-  clipModel?: ClipModelChoice;
+  clipModel?: ClipModelChoice | null;
   /** Ya comprobada (`checkSongChoice`), con su modo (`audioColumns`). */
   songId?: number | null;
   audioMode?: "cancion" | "original";
@@ -204,7 +204,7 @@ export async function insertVideo(
   const [{ n }] = await tx.select({ n: count() }).from(schema.videos).where(eq(schema.videos.productId, productId));
   const [video] = await tx
     .insert(schema.videos)
-    .values({ ...values, productId, createdBy: user.id, title: `Vídeo ${n + 1}` })
+    .values({ ...values, ...(values.kind === "adaptacion_concepto" && values.clipModel === undefined ? { clipModel: null } : {}), productId, createdBy: user.id, title: `Vídeo ${n + 1}` })
     .returning();
   return video;
 }
@@ -406,7 +406,7 @@ export async function updateVideoChoices(user: AuthUser, videoId: number, input:
     changes.clipResolution = input.clipResolution;
   }
   // El modelo del clip llega al desglose: el prompt del clip se escribe para él.
-  if (input.clipModel !== undefined) changes.clipModel = checkClipModel(input.clipModel);
+  if (input.clipModel !== undefined) changes.clipModel = input.clipModel === null ? null : checkClipModel(input.clipModel);
 
   if (input.title !== undefined) {
     const title = input.title.trim();
@@ -833,7 +833,7 @@ export async function videoView(user: AuthUser, videoId: number): Promise<VideoV
     song: (await songSummaries([video.songId])).get(video.songId ?? 0) ?? null,
     songEditable: canChooseSong(user, video),
     hook: hookTiming(video),
-    clipModel: resolveClipModel(video.clipModel, video.segmentDurationMs),
+    clipModel: resolveVideoClipModel(video),
     clipModelProblem: clipModelProblem(video),
     link: await linkStateOf(video.linkTaskId),
     analysis: latest

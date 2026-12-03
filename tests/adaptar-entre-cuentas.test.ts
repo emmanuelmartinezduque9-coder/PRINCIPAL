@@ -1,11 +1,12 @@
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 import { and, eq, ne } from "drizzle-orm";
 import { getDb, getPool, schema } from "@/db/client";
+import { resolveVideoClipModel } from "@/lib/clip-models";
 import { stopWorker } from "@/jobs/boss";
 import { addProductPhoto } from "@/server/photos";
 import { createVariant } from "@/server/variants";
 import { createVideo, getVideoFor, type Video } from "@/server/videos/videos";
-import { addVideoToBatch, createBatch } from "@/server/videos/batches";
+import { addVideoToBatch, createBatch, setBatchProductClipModel } from "@/server/videos/batches";
 import { adaptationSource, adaptationSha256, createAdaptationVideo, getAdaptationSnapshot, listAdaptationVideos, operacionDeAdaptacion, resolveAdaptationProductPhotos } from "@/server/videos/adaptacion-cuentas";
 import { makeProduct, makeUser } from "./helpers/fixtures";
 import { truncateAll } from "./helpers/global-setup";
@@ -141,6 +142,23 @@ describe("adaptar entre cuentas: procedencia aprobada sin gasto", () => {
     expect(f.llm.calls).toEqual([]);
   });
 
+  it("modelo expreso del grupo prevalece sobre el valor implícito; tarjeta propia prevalece sobre grupo", async () => {
+    const f = await fixture();
+    const video = await approvedSource(f.user, f.origin.id, "salón");
+    const before = await getVideoFor(f.user, video.id);
+    const batch = await createBatch(f.user, "Modelo expreso");
+    const automatic = await createAdaptationVideo(f.user, batch.id, { sourceVideoId: video.id, productId: f.target.id, avatarMode: "nadie", avatarPhotoId: null });
+    expect(automatic.clipModel).toBeNull();
+    await setBatchProductClipModel(f.user, batch.id, f.target.id, "wan3_0_prime");
+    expect((await getVideoFor(f.user, automatic.id)).clipModel).toBe("wan3_0_prime");
+    const own = await createAdaptationVideo(f.user, batch.id, { sourceVideoId: video.id, productId: f.target.id, avatarMode: "nadie", avatarPhotoId: null, clipModel: "seedance_2_5" });
+    expect(own.clipModel).toBe("seedance_2_5");
+    const inherited = await createAdaptationVideo(f.user, batch.id, { sourceVideoId: video.id, productId: f.target.id, avatarMode: "nadie", avatarPhotoId: null });
+    expect(inherited.clipModel).toBe("wan3_0_prime");
+    expect(await getVideoFor(f.user, video.id)).toEqual(before);
+    expect(f.fake.calls).toEqual([]);
+  });
+
   it("congela la selección y rechaza un origen aprobado que cambió desde el selector", async () => {
     const f = await fixture();
     const video = await approvedSource(f.user, f.origin.id, "salón", true);
@@ -150,6 +168,9 @@ describe("adaptar entre cuentas: procedencia aprobada sin gasto", () => {
     await expect(addVideoToBatch(f.user, batch.id, { adaptFrom: video.id, adaptationTramos: ["clip:1"], clipModel: "hf_mult_motion_control", productId: f.target.id, avatarMode: "nadie", avatarPhotoId: null })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Seedance") });
     const adapted = await addVideoToBatch(f.user, batch.id, { adaptFrom: video.id, adaptationTramos: ["clip:1"], adaptationSnapshotSha256: selected.snapshotSha256, productId: f.target.id, avatarMode: "nadie", avatarPhotoId: null });
     expect((await getAdaptationSnapshot(adapted.id))?.tramos.map((t) => t.kind)).toEqual(["clip:1"]);
+    expect(adapted.clipModel).toBeNull();
+    expect(resolveVideoClipModel(adapted)).toBe("seedance_2_5");
+    expect((await adaptationSource(f.user, video.id)).snapshotSha256).toBe(selected.snapshotSha256);
     await getDb().update(schema.videos).set({ note: "Nueva corrección" }).where(eq(schema.videos.id, video.id));
     await expect(addVideoToBatch(f.user, batch.id, { adaptFrom: video.id, adaptationSnapshotSha256: selected.snapshotSha256, productId: f.target.id, avatarMode: "nadie", avatarPhotoId: null })).rejects.toMatchObject({ status: 409 });
   });

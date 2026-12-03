@@ -1,4 +1,5 @@
 import Anthropic from "@anthropic-ai/sdk";
+import type { NarrativeSegment } from "@/server/videos/segment-plan";
 import type { Usage } from "@/llm/models";
 
 /**
@@ -112,9 +113,10 @@ export function fakeTimeoutError(): Error {
 export function planReply(
   orders: Array<{ text: string; phases: string[]; verification?: string }> = [{ text: "Respetar lo escrito en la tarjeta", phases: ["desglose"] }],
   bodySource: "library" | "generated" | "reference" = "reference",
+  segments?: NarrativeSegment[],
 ): FakeReply {
   return {
-    text: JSON.stringify({ version: 1, bodySource, orders: orders.map((order, i) => ({ id: i + 1, verification: "Se ve en el resultado", ...order })) }),
+    text: JSON.stringify({ version: 1, bodySource, ...(segments === undefined ? {} : { segments }), orders: orders.map((order, i) => ({ id: i + 1, verification: "Se ve en el resultado", ...order })) }),
     usage: { inputTokens: 500, outputTokens: 200 },
   };
 }
@@ -135,4 +137,15 @@ export function fakeMessagesWithPlan(script: FakeReply[], plan: FakeReply = plan
     return fakeMessages([plan]).client.create(params);
   };
   return { client: { create } as unknown as MessagesClient, calls: main.calls, planCalls };
+}
+
+/** Segmento explícito para fixtures de adaptación; no pretende analizar tarjetas reales. */
+export function adaptationPlanReply(requirement: string, bodySource: "library" | "generated" | "reference" = "reference"): FakeReply {
+  return planReply([{ text: requirement, phases: ["desglose"], verification: "Se conserva el requisito en el resultado" }], bodySource, [{
+    id: "fixture-1", function: "adaptación solicitada", startS: 0, endS: 6, part: "whole",
+    requirementIds: [1], requirements: [requirement], requestedModel: null,
+    references: ["articulo"], evidence: [], dependencies: [],
+    visibleResult: requirement, verification: "Se conserva el requisito en el resultado", prompt: requirement,
+    audio: { dialogue: [], ambience: "sonido natural", music: "la elegida para montaje" },
+  }]);
 }

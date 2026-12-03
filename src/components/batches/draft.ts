@@ -1,5 +1,5 @@
 import { ADAPTATION_OPERATIONS, type AdaptationOperation } from "@/lib/adaptation-summary";
-import { DEFAULT_CLIP_MODEL_CHOICE, isClipModelChoice, type ClipModelChoice } from "@/lib/clip-models";
+import { DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE, isClipModelChoice, type ClipModelChoice } from "@/lib/clip-models";
 import type { SongJson } from "@/components/songs/labels";
 import { DEFAULT_HOOK_SECONDS as DEFAULT_HOOK, MAX_HOOK_SECONDS, MIN_HOOK_SECONDS } from "@/components/videos/brief-labels";
 import type { VideoKind } from "@/server/videos/brief";
@@ -56,6 +56,8 @@ export interface Row {
   preserveSourceSong?: boolean;
   /** Cómo se genera la réplica; `auto`: la del grupo (o «Automático»). */
   clipModel: ClipModelChoice;
+  /** Solo true si se tocó el selector; el valor mostrado no es una elección. */
+  clipModelExplicit?: boolean;
   /** Imágenes de referencia subidas a mano (huella + papel); vacío: las del grupo. */
   refs?: ReferenceImage[];
   /** «Traducción» (29/11/2026): doblar el diálogo al idioma del producto desde el primer montaje. Apagada por defecto. */
@@ -217,6 +219,7 @@ function parseRow(value: unknown): Row | null {
     editReference: text(value.editReference).slice(0, 2000),
     song: parseSong(value.song),
     ...(value.preserveSourceSong === true ? { preserveSourceSong: true } : {}),
+    ...(typeof value.clipModelExplicit === "boolean" ? { clipModelExplicit: value.clipModelExplicit } : {}),
     // «auto» era «del grupo»: el grupo ya no elige, así que vuelve al de por defecto (Motion Transfer).
     clipModel: isClipModelChoice(value.clipModel) && value.clipModel !== "auto" ? value.clipModel : DEFAULT_CLIP_MODEL_CHOICE,
     ...(Array.isArray(value.refs) ? { refs: parseRefs(value.refs) } : {}),
@@ -251,8 +254,14 @@ export function effectiveEditReference(group: Pick<Group, "editReference">, row:
  * El modelo de una tarjeta: el suyo. Las que guardaban «auto» (heredar del grupo, hasta el
  * 24/11/2026) pasan al de por defecto, Motion Transfer: el grupo ya no elige modelo.
  */
-export function ownClipModel(row: Pick<Row, "clipModel">): ClipModelChoice {
+export function ownClipModel(row: Pick<Row, "clipModel"> & Partial<Pick<Row, "kind" | "clipModelExplicit">>): ClipModelChoice {
+  if (row.kind === "adaptacion_concepto" && !row.clipModelExplicit) return SEEDANCE;
   return row.clipModel === "auto" ? DEFAULT_CLIP_MODEL_CHOICE : row.clipModel;
+}
+
+/** Payload: null mantiene la ausencia de una elección expresa, incluso al cambiar el tipo. */
+export function submittedClipModel(row: Pick<Row, "clipModel" | "clipModelExplicit">): ClipModelChoice | null {
+  return row.clipModelExplicit ? row.clipModel : null;
 }
 
 /** Lee lo guardado por `serializeDraft`. Lo que no vale se descarta; sin nada útil, `null`. */
