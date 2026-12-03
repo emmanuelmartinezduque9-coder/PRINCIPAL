@@ -1,3 +1,4 @@
+import { generateVariantPackaging, packagingOf, videoMissingPackaging } from "@/server/packaging";
 import { PERSON_AVATAR_PENDING } from "@/server/videos/avatar-assignment";
 import { preferredChoice } from "@/server/videos/aprendizaje/preferencias";
 import { captureVideoSignals } from "@/server/videos/aprendizaje/senales";
@@ -598,8 +599,16 @@ async function askRow(user: AuthUser, row: Row, photos: PhotoInfo[], linkFailed:
   }
   if (questions.length > 0) return ask(questions);
 
+  const missingBox = await videoMissingPackaging(user, video, row.analyses.find((a) => a.status === "done")?.result ?? null);
+  if (missingBox) {
+    const candidate = (await packagingOf(user, video.productId)).find((p) => p.variantId === missingBox.variantId && p.packagingReview);
+    return ask([{ key: "sys:embalaje", kind: "articulo", text: candidate ? `Caja de la variante ${missingBox.name} solicitada. Revisa la propuesta en el producto o sube una foto.` : missingBox.text,
+      options: candidate ? [] : [{ value: "generar", label: "Generar caja" }], freeText: false, href: `/productos/${video.productId}` }]);
+  }
+
   const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(video);
   if (!functional.ready) return { state: "waitingDependency" };
+
   const [latest] = row.analyses;
   // El desglose nunca se pregunta (orden del dueño, 24/11/2026): en marcha o en pausa por el tope, se espera
   // (la pausa se reanuda sola).
@@ -651,21 +660,16 @@ async function askRows(user: AuthUser, rows: Row[]): Promise<Map<number, RowAsk>
  * Preguntas que esperan solo a él y no frenan a los demás vídeos del lote: una persona sin foto real, una referencia que no
  * llegó o ya no vale, o una comprobación interna que no se arregló sola. Se ven también con el lote en imágenes o clips.
  */
-const pendsOnOwner = (q: Pick<BatchQuestion, "kind" | "key">) => q.kind === "persona" || q.kind === "referencia" || q.key === "sys:comprobacion-interna";
+const pendsOnOwner = (q: Pick<BatchQuestion, "kind" | "key">) => q.key === "sys:embalaje" || q.kind === "persona" || q.kind === "referencia" || q.key === "sys:comprobacion-interna";
 
 const referenceMissing = (video: Video) => video.referenceStatus !== "ready" || referenceOutdated(video);
-
-/** Filas con una de esas preguntas pendiente mientras los demás generan. */
-function personaRows(rows: Row[]): Row[] {
-  return rows.filter((row) => row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX) || referenceMissing(row.video) || (row.analyses.find((a) => a.status === "done")?.result as Analysis | null)?.questions?.some((q) => openPersona(row.video, q.id)));
-}
 
 /** Las preguntas abiertas del lote; las personas siguen visibles durante la generación. */
 export async function batchQuestions(user: AuthUser, batchId: number): Promise<BatchQuestion[]> {
   const batch = await ownBatch(user, batchId);
   if (!["preguntas", "imagenes", "revision_imagenes", "clips"].includes(batch.status)) return [];
   const rows = await rowsOf(user, batch);
-  const asks = await askRows(user, batch.status === "preguntas" ? rows : personaRows(rows));
+  const asks = await askRows(user, rows);
   return [...asks.values()].flatMap((ask) => (ask.state === "questions" ? ask.questions.filter((q) => isOwnerQuestion(q) && (batch.status === "preguntas" || pendsOnOwner(q))) : []));
 }
 
@@ -707,6 +711,10 @@ export async function answerQuestion(user: AuthUser, batchId: number, input: { v
   if (value === SKIP) {
     if (!question.options.some((o) => o.value === SKIP)) throw new HttpError(400, BAD_ANSWER);
     await getDb().update(schema.videos).set({ autoSkipped: true, updatedAt: new Date() }).where(eq(schema.videos.id, video.id));
+  } else if (question.key === "sys:embalaje") {
+    if (value !== "generar" || !question.options.some((o) => o.value === value)) throw new HttpError(400, BAD_ANSWER);
+    const missing = await videoMissingPackaging(user, video);
+    if (missing) await generateVariantPackaging(user, video.productId, missing.variantId);
   } else if (question.kind === "cumplimiento") {
     if (/modelo|Motion Transfer|Genjutsu/i.test(question.text)) {
       const selected = /seedance/i.test(value) ? SEEDANCE : /wan/i.test(value) ? "wan3_0_prime" : /object swap/i.test(value) ? "hf_mult_replace_object" : /genjutsu|motion transfer/i.test(value) ? "hf_mult_motion_control" : null;
@@ -1233,6 +1241,7 @@ export async function onRequestError(user: AuthUser, batch: Batch, row: Row, kin
  */
 async function requestFor(user: AuthUser, batch: Batch, rows: Row[], row: Row, kind: GenerationKind, deps: GenDeps): Promise<boolean> {
   if (row.video.ownerRedo) return false;
+  if (baseKindOf(kind) === "frame" && await videoMissingPackaging(user, row.video)) return false;
   // La subida a 1080p de un clip anterior (el clip se rehízo) se descarta como corrección del sistema: si no, el
   // núcleo pide rechazarla antes de regenerar y el vídeo se queda sin subir ni montar (FalterPfote, lote 10).
   if (baseKindOf(kind) === "upscale") {
@@ -1321,6 +1330,7 @@ async function autoConfirmBatch(user: AuthUser, batch: Batch, rows: Row[], deps:
   for (const failed of quote.rows.filter((r) => r.error !== null)) {
     if (failed.errorCode === PERSON_AVATAR_PENDING || isPinterestWait(failed.error!)) continue;
     const row = rows.find((r) => r.video.id === failed.videoId)!;
+    if (await videoMissingPackaging(user, row.video)) continue;
     const error = new HttpError(400, failed.error!, failed.errorCode);
     if (STALE_ANALYSIS_MESSAGES.includes(failed.error!) || isInternalCheckError(error)) {
       await onRequestError(user, batch, row, "frame", error);
@@ -1426,6 +1436,13 @@ export async function autoAnswer(user: AuthUser, batch: Batch, rows: Row[], asks
       }
       if (value === null) continue;
       try {
+        // Una única variante ya es la referencia implícita del desglose. «Fotos de siempre»
+        // no cambia ese encargo: cerrar la pregunta no debe invalidarlo ni pedir otro desglose.
+        if (question.kind === "variante" && value === NO_VARIANT && row.video.variantId === null && values.length === 2) {
+          await saveAnswer(row.video.id, { key: question.key, question: question.text, answer: "Fotos de siempre", inBrief: false });
+          changed = true;
+          continue;
+        }
         await answerQuestion(user, batch.id, { videoId: row.video.id, key: question.key, value });
         changed = true;
       } catch (error) {
@@ -1444,11 +1461,11 @@ async function advanceQuestions(user: AuthUser, batch: Batch, rows: Row[], deps:
     asks = await askRows(user, rows);
   }
   const ready = rows.filter((row) => asks.get(row.video.id)?.state === "ready");
-  const onlyPersonaPending = rows.every((row) => {
+  const onlyOwnerPending = rows.every((row) => {
     const ask = asks.get(row.video.id);
     return ask?.state === "ready" || ask?.state === "waitingDependency" || (ask?.state === "questions" && ask.questions.every(pendsOnOwner));
   });
-  if (batch.autoConfirm && ready.length > 0 && onlyPersonaPending) {
+  if (batch.autoConfirm && ready.length > 0 && onlyOwnerPending) {
     return autoConfirmBatch(user, batch, ready, deps);
   }
   for (const row of rows) {
@@ -1537,7 +1554,7 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
     if (!functional.ready) { waitingAnalysis.add(row.video.id); continue; }
     const done = row.analyses.find((a) => a.status === "done");
     // También sin referencia lista (su pregunta espera a que la vuelva a subir): no se pide nada de ese vídeo.
-    if (row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX) || referenceMissing(row.video)) {
+    if (row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX) || referenceMissing(row.video) || await videoMissingPackaging(user, row.video, done?.result ?? null)) {
       waitingAnalysis.add(row.video.id);
       continue;
     }
@@ -1573,6 +1590,7 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
         waitingAnalysis.add(failed.videoId);
         if (failed.errorCode === PERSON_AVATAR_PENDING || isPinterestWait(failed.error!)) continue;
         const row = added.find((r) => r.video.id === failed.videoId)!;
+        if (await videoMissingPackaging(user, row.video)) continue;
         await onRequestError(user, batch, row, "frame", new HttpError(400, failed.error!, failed.errorCode));
       }
       const ready = quote.rows.filter((r) => r.error === null);
@@ -1851,7 +1869,7 @@ export async function autoView(user: AuthUser, batch: Batch): Promise<AutoView> 
   const creator = batch.createdBy === user.id ? user : await getActiveUser(batch.createdBy);
   const all = creator ? await rowsOf(creator, batch, { withSkipped: true }) : [];
   const rows = all.filter((row) => !row.video.autoSkipped);
-  const asks = creator ? await askRows(creator, batch.status === "preguntas" ? rows : personaRows(rows)) : new Map<number, RowAsk>();
+  const asks = creator ? await askRows(creator, rows) : new Map<number, RowAsk>();
   const asked = [...asks.values()];
   const countIf = (fn: (row: Row) => boolean) => rows.filter(fn).length;
   const started = !["borrador", "preguntas"].includes(batch.status);
