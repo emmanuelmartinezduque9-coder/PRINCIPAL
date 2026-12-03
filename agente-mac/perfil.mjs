@@ -36,6 +36,7 @@ export function profileOf(url) {
   } catch {
     return null;
   }
+  if (u.protocol !== "https:" || u.username || u.password || u.port) return null;
   const host = u.hostname.toLowerCase();
   const parts = u.pathname.split("/").filter(Boolean);
   if (host === "instagram.com" || host.endsWith(".instagram.com")) {
@@ -45,6 +46,14 @@ export function profileOf(url) {
   if (host === "tiktok.com" || host.endsWith(".tiktok.com")) {
     if (parts.length !== 1 || !parts[0].startsWith("@")) return null;
     return /^@[A-Za-z0-9._]{1,40}$/.test(parts[0]) ? { red: "tiktok", usuario: parts[0].slice(1) } : null;
+  }
+  if (host === "youtube.com" || host.endsWith(".youtube.com")) {
+    const handle = parts[0]?.startsWith("@") && parts[0].length > 1;
+    const channel = ["channel", "c", "user"].includes(parts[0]) && !!parts[1];
+    const count = handle ? 1 : channel ? 2 : 0;
+    if (count && (parts.length === count || parts.length === count + 1 && ["videos", "shorts"].includes(parts[count]))) {
+      return { red: "youtube", usuario: handle ? parts[0].slice(1) : parts.slice(0, 2).join("/") };
+    }
   }
   return null;
 }
@@ -163,7 +172,7 @@ export async function readInstagramProfile(usuario, options) {
   return anonymous.ok || !logged ? anonymous : logged;
 }
 
-async function readInstagramProfileOnce(usuario, { cookiesFile, cookies, brave = headlessBrowser(), sleep, ytDlp = "yt-dlp", readReel = reelMetadata }) {
+async function readInstagramProfileOnce(usuario, { cookiesFile, cookies, brave = headlessBrowser(), sleep, ytDlp = "yt-dlp", readReel = reelMetadata, enrich = true }) {
   if (!brave) return { ok: false, codigo: "sin_brave", error: "No está Chrome ni Brave en /Applications: hace falta uno para leer perfiles de Instagram." };
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "principal-perfil-"));
   const child = spawn(brave, ["--headless=new", `--user-data-dir=${dir}`, "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", `--user-agent=${UA}`, "--window-size=1280,2600", "--lang=de-DE", "about:blank"], { stdio: "ignore", detached: true });
@@ -205,7 +214,7 @@ async function readInstagramProfileOnce(usuario, { cookiesFile, cookies, brave =
       if (reels.length >= MAX_REELS) break;
     }
     // En serie: un fallo puntual no invalida la cuadrícula ni el resto de reels.
-    await enrichInstagramReels(reels, { cookiesFile, ytDlp, readReel, sleep });
+    if (enrich) await enrichInstagramReels(reels, { cookiesFile, ytDlp, readReel, sleep });
     return {
       ok: true,
       perfil: {
@@ -280,4 +289,26 @@ export async function enrichInstagramReels(reels, { cookiesFile, ytDlp = "yt-dlp
       if (typeof data.description === "string") reel.descripcion = data.description.slice(0, 10000);
     } catch { /* Se reintentará en la lectura siguiente. */ }
   }
+}
+
+
+/** Un único tab de YouTube, listado plano y acotado; nunca descarga los vídeos. */
+export function youtubeProfileArgs(url, cookies) {
+  const parsed = new URL(url);
+  if (profileOf(url)?.red !== "youtube") throw new Error("El enlace no es un canal de YouTube");
+  parsed.search = "";
+  parsed.hash = "";
+  const parts = parsed.pathname.split("/").filter(Boolean);
+  if (!["videos", "shorts"].includes(parts.at(-1))) parts.push("videos");
+  parsed.pathname = "/" + parts.join("/");
+  return ["--ignore-config", "--use-extractors", "youtube:tab,youtube", ...cookies, "--flat-playlist", "--playlist-items", `1-${MAX_REELS}`, "-J", "--", parsed.href];
+}
+
+/** Mismo contrato de perfil para el servidor y las miniaturas del alta. */
+export function youtubeProfileFrom(json, usuario) {
+  return {
+    ...tiktokProfileFrom(json, usuario),
+    red: "youtube",
+    cabecera: [json?.channel ?? json?.uploader ?? json?.title, json?.description].filter(Boolean).join(" — ").slice(0, 1500),
+  };
 }

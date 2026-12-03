@@ -3,7 +3,7 @@ import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { createGateway } from "@/llm/gateway";
 import { fillPendingDna } from "@/server/videos/cerebro/adn";
-import { ingestProfile, matchPublication } from "@/server/videos/cerebro/ingesta";
+import { ingestProfile, matchPublication, profileIdentity, shortcodeOf } from "@/server/videos/cerebro/ingesta";
 import { loadHistorical } from "@/server/videos/cerebro/importacion";
 import { profileDataOf, type ProfileData } from "@/server/link-profiles";
 import { makeProduct, makeUser } from "./helpers/fixtures";
@@ -24,6 +24,23 @@ async function fixture(handle = "eiswerrk", countLast: number | null = null) {
 }
 describe("cerebro de cuentas", () => {
   beforeEach(truncateAll);
+  it("ingiere perfiles y vídeos YouTube con las mismas cuentas y métricas", async () => {
+    const { product } = await fixture();
+    expect(profileIdentity("https://www.youtube.com/@Tienda/shorts")).toEqual({ network: "youtube", handle: "tienda" });
+    expect(profileIdentity("https://www.youtube.com/channel/UC123/videos")).toEqual({ network: "youtube", handle: "channel/UC123" });
+    expect(profileIdentity("https://www.youtube.com/watch?v=ABC123")).toBeNull();
+    expect(shortcodeOf("https://www.youtube.com/watch?v=ABC123")).toBe("ABC123");
+    expect(shortcodeOf("https://www.youtube.com/shorts/ABC123")).toBe("ABC123");
+    expect(shortcodeOf("https://youtu.be/ABC123")).toBe("ABC123");
+    const [account] = await getDb().insert(schema.socialAccounts).values({ network: "youtube", handle: "tienda", kind: "competidor", productId: product.id }).returning();
+    const data = profileDataOf({ red: "youtube", usuario: "tienda", reels: [{ url: "https://www.youtube.com/shorts/ABC123", vistas: 3000 }] })!;
+    await ingestProfile(account.id, data, now);
+    const [post] = await getDb().select().from(schema.socialPosts).where(eq(schema.socialPosts.accountId, account.id));
+    expect(post).toMatchObject({ network: "youtube", shortcode: "ABC123", productId: product.id });
+    const [metric] = await getDb().select().from(schema.socialMetrics).where(eq(schema.socialMetrics.postId, post.id));
+    expect(metric.views).toBe(3000);
+  });
+
   it("una lectura crea posts y métricas una sola vez; calcula edad real y conserva ceros", async () => {
     const { account } = await fixture();
     const data = profile();

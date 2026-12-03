@@ -102,7 +102,7 @@ export function FocusPanel({ product }: { product: ProductView }) {
             ))}
           </div>
           <p className="text-sm text-muted-foreground">
-            Propone candidatos y tu Mac los mide con cifras reales en el país del producto: Amazon (resultados, valoraciones, compras del último mes), anuncios activos en Meta, vídeos y vistas en YouTube y TikTok. Solo se enseña lo que tiene cifras. Tarda unos minutos y cuesta unos céntimos de Claude.
+            Propone candidatos y el Mac los mide con cifras reales en el país del producto: Amazon (resultados, valoraciones, compras del último mes), anuncios activos en Meta, vídeos y vistas en YouTube y TikTok. Solo se enseña lo que tiene cifras. Tarda unos minutos y cuesta unos céntimos de Claude.
           </p>
         </div>
       </Panel>
@@ -119,7 +119,7 @@ function ResearchCard({ row, onUse }: { row: ResearchRow; onUse: (field: "niche"
   const date = new Date(row.createdAt).toLocaleString("es-ES", { dateStyle: "short", timeStyle: "short" });
   const title = `${meta.label} diferente · ${date}`;
   if (row.status === "en_cola" || row.status === "buscando" || row.status === "esperando_datos") {
-    const text = row.error ?? (row.status === "esperando_datos" ? "Tu Mac está midiendo Amazon, los anuncios de Meta y los vídeos…" : "Buscando candidatos en internet…");
+    const text = row.error ?? (row.status === "esperando_datos" ? "El Mac está midiendo Amazon, los anuncios de Meta y los vídeos…" : "Buscando candidatos en internet…");
     return (
       <Panel title={title}>
         <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status">

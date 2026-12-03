@@ -188,7 +188,7 @@ function LinkField({ videoId, offline, onRequested }: { videoId: number; offline
       {offline ? (
         <p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground">
           <MonitorOff className="size-3.5 shrink-0" aria-hidden />
-          El Mac no responde (apagado o sin conexión): los enlaces los trae él. Enciéndelo o sube el archivo del vídeo.
+          El Mac no está conectado para traer enlaces. Puedes subir el archivo del vídeo.
         </p>
       ) : error ? (
         <p role="alert" className="flex items-center gap-1.5 text-xs text-destructive">
@@ -505,10 +505,10 @@ export function StepReference({
   const connected = !!status?.connected && !status.needsReconnect;
   const canUpload = mine && connected;
   const busy = upload.kind === "uploading" || video.referenceStatus === "processing";
-  // «Pegar enlace» solo para quien puede tener un Mac (el dueño), en sus propios vídeos.
+  // Un Mac propio o compartido trae enlaces en los vídeos de quien los solicita.
   const mac = useMac();
   const refresh = () => void client.invalidateQueries({ queryKey: ["video", video.id] });
-  const linkField = canUpload && mac.own ? <LinkField videoId={video.id} offline={!mac.online} onRequested={refresh} /> : null;
+  const linkField = canUpload && mac.available ? <LinkField videoId={video.id} offline={!mac.online} onRequested={refresh} /> : null;
   async function retryLink(url: string) {
     try {
       await requestLink(video.id, url);

@@ -190,7 +190,7 @@ describe("API de comprobación del sistema", () => {
       await runToIdle();
       const done = await (await route.GET()).json();
       expect(done.running).toBe(false);
-      expect(done.last).toMatchObject({ ok: false, error: "Falta la clave de Claude (ANTHROPIC_API_KEY)." });
+      expect(done.last).toMatchObject({ ok: false, error: "Esperando al Mac del dueño: se reanuda cuando vuelva a estar conectado." }); // solo Mac (orden del 03/12/2026): nunca la API
       expect(done.last.stages.cola.ok && done.last.stages.reglas.ok).toBe(true);
       expect(done.last.stages.pasarela.ok).toBe(false);
     } finally {
