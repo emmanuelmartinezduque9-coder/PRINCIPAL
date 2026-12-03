@@ -188,3 +188,14 @@ describe("validador de la imagen contra su manifiesto", () => {
     );
   });
 });
+
+describe("caja visible con el artículo oculto (PlusterMaler, vídeo 4 del lote 39)", () => {
+  it("se adjunta la caja real aunque el artículo no se vea", () => {
+    const manifest = imageManifest(video, { ...superRefs, productHidden: true, packagingHidden: false });
+    expect(manifest.map((m) => m.role)).toContain("embalaje");
+    expect(manifest.map((m) => m.role)).not.toContain("articulo");
+  });
+  it("con la caja oculta tampoco se adjunta", () => {
+    expect(imageManifest(video, superRefs).map((m) => m.role)).not.toContain("embalaje");
+  });
+});
