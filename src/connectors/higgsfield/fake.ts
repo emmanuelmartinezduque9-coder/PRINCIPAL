@@ -1,3 +1,4 @@
+import { HiggsfieldRejectedError } from "./port";
 import type { HfHistoryItem, HfImageRequest, HfJob, HfVideoRequest, HiggsfieldPort } from "./port";
 
 /**
@@ -105,6 +106,7 @@ export function createFakeHiggsfield(
     request.model === "topaz_video" ? 2 : ("duration" in request ? request.duration : 10) * VIDEO_CREDITS_PER_SECOND[request.resolution];
 
   function submit(type: "image" | "video", request: HfImageRequest | HfVideoRequest, count: number, unitCost: number) {
+    if (state.credits < unitCost * count) throw new HiggsfieldRejectedError("insufficient credits");
     const accepted = Math.min(count, state.maxAccepted ?? count);
     const jobIds: string[] = [];
     for (let i = 0; i < accepted; i++) {
@@ -112,9 +114,10 @@ export function createFakeHiggsfield(
       const jobId = `job-${jobCounter}`;
       jobIds.push(jobId);
       kinds.set(jobId, type);
-      state.jobs[jobId] = { jobId, status: "pending", failure: null, error: null, urls: [] };
+      state.jobs[jobId] = { jobId, status: "pending", failure: null, error: null, urls: [], creditsSpent: unitCost };
       state.history.unshift({
         jobId,
+        creditsSpent: unitCost,
         type,
         model: request.model,
         prompt: request.prompt,
@@ -129,7 +132,7 @@ export function createFakeHiggsfield(
     }
     state.credits -= unitCost * accepted;
     const rejected = Array.from({ length: count - accepted }, () => "Rechazada por el simulado.");
-    return { jobIds, rejected, raw: { jobs: jobIds.map((job_id, index) => ({ index, job_id })), rejected } };
+    return { jobIds, rejected, creditsSpent: unitCost * accepted, raw: { jobs: jobIds.map((job_id, index) => ({ index, job_id })), rejected } };
   }
 
   const port: HiggsfieldPort = {

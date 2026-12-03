@@ -938,7 +938,7 @@ export const generations = pgTable(
      * En duda: trabajos del historial que se parecen pero no se pueden adoptar con seguridad
      * (`{ jobId, createdAt, model, thumbUrl }`), para que la persona elija si es uno de ellos.
      */
-    candidates: jsonb("candidates").$type<Array<{ jobId: string; createdAt: string | null; model: string; thumbUrl: string | null }>>(),
+    candidates: jsonb("candidates").$type<Array<{ jobId: string; createdAt: string | null; model: string; thumbUrl: string | null; creditsSpent?: number }>>(),
     /** Quién y cuándo resolvió a mano una duda, y cómo (`adoptado` o `no_esta`). */
     resolvedBy: bigint("resolved_by", { mode: "number" }),
     resolvedAt: instant("resolved_at"),

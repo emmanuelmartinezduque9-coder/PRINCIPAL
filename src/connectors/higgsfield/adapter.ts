@@ -258,6 +258,14 @@ export function readQuote(data: unknown): HfQuote | null {
  * créditos insuficientes o la pregunta de las generaciones ilimitadas. Forma real:
  * «… backend request failed (422): cost params failed validation [...]».
  */
+/** Solo cargos devueltos tras enviar/consultar trabajos; nunca una cotización. */
+export function readCreditsSpent(data: unknown): number | undefined {
+  if (!isObject(data)) return undefined;
+  const cost = isObject(data.cost) ? data.cost : {};
+  const value = num(data.credits_spent) ?? num(data.creditsSpent) ?? num(data.charged_credits) ?? num(cost.credits) ?? num(cost.credits_exact);
+  return value !== null && value >= 0 ? Math.ceil(value) : undefined;
+}
+
 const CERTAIN_REJECTION = /failed validation|validation error|request failed \((400|402|422)\)|insufficient (credits|balance)|not enough credits|unlim_choice/i;
 
 /** ¿Higgsfield pregunta si pagar con generaciones ilimitadas? Entonces no ha enviado nada. */
@@ -335,11 +343,11 @@ function readJob(jobId: string, entry: Record<string, unknown> | undefined): HfJ
   const status = (text(entry.status) ?? text(entry.state) ?? "").toLowerCase();
   const error = reasonOf(entry);
   if (BLOCKED.has(status)) return { jobId, status: "failed", failure: status as "nsfw" | "ip_detected", error, urls: [] };
-  if (FAILED.has(status)) return { jobId, status: "failed", failure: "failed", error, urls: [] };
+  if (FAILED.has(status)) return { jobId, status: "failed", failure: "failed", error, urls: [], creditsSpent: readCreditsSpent(entry) };
   if (NOT_FOUND.has(status) || (!status && error)) return { jobId, status: "failed", failure: "not_found", error, urls: [] };
   if (DONE.has(status)) {
     const urls = urlsOf(entry);
-    return urls.length > 0 ? { jobId, status: "done", failure: null, error: null, urls } : pending;
+    return urls.length > 0 ? { jobId, status: "done", failure: null, error: null, urls, creditsSpent: readCreditsSpent(entry) } : pending;
   }
   return pending;
 }
@@ -432,6 +440,7 @@ export function readHistory(data: unknown, type: "image" | "video"): HfHistoryPa
     const kind = text(entry.type);
     items.push({
       jobId,
+      creditsSpent: readCreditsSpent(entry),
       type: kind === "image" || kind === "video" ? kind : type,
       model: text(entry.model) ?? text(params.model) ?? "",
       prompt: typeof params.prompt === "string" ? params.prompt : null,
@@ -565,7 +574,11 @@ export function createHiggsfieldPort(
           throw new HiggsfieldUnknownOutcomeError(raw);
         }
         if (read.jobIds.length === 0) throw new HiggsfieldRejectedError(read.rejected.join(" · ").slice(0, 500), raw);
-        return { ...read, raw };
+        const chargedJobs = listAt(result.data, "jobs")?.filter((entry) => isObject(entry) && jobIdOf(entry));
+        const jobCosts = chargedJobs?.map(readCreditsSpent);
+        const creditsSpent = readCreditsSpent(result.data) ??
+          (jobCosts?.length && jobCosts.every((cost) => cost !== undefined) ? jobCosts.reduce<number>((sum, cost) => sum + cost!, 0) : undefined);
+        return { ...read, creditsSpent, raw };
       });
     } catch (error) {
       const certain = error instanceof HiggsfieldAuthError || error instanceof HiggsfieldNotConnectedError || error instanceof HiggsfieldRejectedError;

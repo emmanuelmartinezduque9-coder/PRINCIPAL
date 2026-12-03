@@ -25,7 +25,7 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { avatarImageUrl } from "@/components/avatars/labels";
 import { CardInstructions } from "@/components/batches/card-instructions";
 import { AVATAR_MODE_LABELS, KIND_LABELS } from "@/components/videos/brief-labels";
-import { creditsLabel, formatCredits } from "@/components/videos/labels";
+import { creditsLabel } from "@/components/videos/labels";
 import { EditChange, EditDownload, editDownloadUrl, EditNotice, EditPlayer, SelfCheck, StartEditButton, useStartEdit } from "@/components/videos/edit-parts";
 import { useReferenceUploads } from "@/components/videos/upload-provider";
 import { requestLink, useMac } from "@/components/videos/use-mac";
@@ -690,10 +690,10 @@ export function BatchBoard({ batchId }: { batchId: number }) {
             </span>
             {done}/{rows.length}
           </span>
-          {credits > 0 || auto.budgetCredits !== null ? (
-            <span className="inline-flex h-7 items-center gap-1.5 rounded-full bg-muted px-2.5" title={auto.budgetCredits !== null ? "Comprometido / autorizado" : "Créditos"}>
+          {credits > 0 ? (
+            <span className="inline-flex h-7 items-center gap-1.5 rounded-full bg-muted px-2.5" title="Créditos gastados">
               <Coins className="size-3.5" aria-hidden />
-              {auto.budgetCredits !== null ? `${formatCredits(auto.committedCredits)}/${creditsLabel(auto.budgetCredits)}` : creditsLabel(credits)}
+              {creditsLabel(credits)}
             </span>
           ) : null}
           <time dateTime={data.batch.createdAt} className="px-1">

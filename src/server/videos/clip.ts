@@ -9,7 +9,6 @@ import { christmasTvLine, lastWasBlocked } from "@/server/videos/tele-navidad";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
 import { and, asc, desc, eq } from "drizzle-orm";
 import {
-  getHiggsfield,
   higgsfieldFakeMode,
   type HfMediaRef,
   type HfUpscaleRequest,
@@ -26,7 +25,7 @@ import { resolveClipModel, SEEDANCE, sourceProblem, wanDurationSeconds, type Cli
 import { getProductFor } from "@/server/products";
 import { listReferences } from "@/server/videos/referencias";
 import { fileSlug } from "@/server/videos/filename";
-import { asHttp, registerRequestBuilder, type GenDeps, type RequestBuilder } from "@/server/videos/generations";
+import { registerRequestBuilder, type GenDeps, type RequestBuilder } from "@/server/videos/generations";
 import { clipManifest, clipPromptFor, genjutsuToSeedanceTags, remapPeopleReferences, importedPeoplePrompt, MAX_IMAGE_REFS, genjutsuImageTag, type ManifestItem } from "@/server/videos/manifest";
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { NO_FLOATING_LOGOS } from "@/server/videos/localization";
@@ -40,7 +39,6 @@ import {
   latestDoneAnalysis,
   manifestRefsFor,
   NO_AUTO_AVATAR,
-  readVideoFrame,
   REFERENCE_OUTDATED,
   referenceOutdated,
   requireVideoOwner,
@@ -428,14 +426,13 @@ const NO_FINISHED_CLIP = "Todavía no hay clip que subir a 1080p.";
 /**
  * Topaz a 1080p sobre el clip hecho (orden de Emmanuel, 24/11/2026: todos los clips a 480p y luego
  * a 1080p, como en Codex, pedido 54): `topaz_video`, 1080p, `aspect_ratio: auto`, mejora `thd-3`,
- * sin interpolación. La entrada es el trabajo del clip. Higgsfield no lo presupuesta: va la
- * previsión (`estimateSeconds` → `upscaleEstimate`).
+ * sin interpolación. La entrada es el trabajo del clip: envío directo, sin previsión de créditos.
  */
 export const buildUpscaleRequest: RequestBuilder = async (user, video) => {
   requireVideoOwner(user, video);
   const clip = await finishedClip(video);
   if (!clip) throw new HttpError(409, NO_FINISHED_CLIP);
-  const request: HfUpscaleRequest & { estimateSeconds: number } = {
+  const request: HfUpscaleRequest = {
     model: "topaz_video",
     prompt: "",
     resolution: "1080p",
@@ -443,38 +440,12 @@ export const buildUpscaleRequest: RequestBuilder = async (user, video) => {
     enhancement: { model: "thd-3", astra_params: null, params: null },
     frameInterpolation: null,
     medias: [{ role: "video_references", value: clip.jobId }],
-    estimateSeconds: Math.round((video.segmentDurationMs ?? 15_000) / 1000),
+
   };
   return { request, count: 1 };
 };
 
 registerRequestBuilder("upscale", buildUpscaleRequest);
-
-/**
- * Estimación del clip ANTES de tener la imagen aprobada (para el presupuesto de «Enviar lote»):
- * el presupuesto del modelo del vídeo (`estimate_video_cost`) con la duración y la resolución del
- * vídeo, su prompt y la referencia. Sin la imagen ni las fotos (aún no existe la imagen); el precio
- * depende del modelo, la duración y la resolución. Genjutsu y Wan exigen al menos una imagen: va el
- * primer fotograma de la referencia en su lugar (subirlo no gasta). No gasta nada. Cuando se pida de verdad, el clip se
- * presupuesta otra vez con la petición completa (`requestGeneration`) y se compara con esto.
- */
-export async function estimateClipCredits(user: AuthUser, video: Video, deps: GenDeps = {}): Promise<number> {
-  requireVideoOwner(user, video);
-  if (video.referenceStatus !== "ready" || !video.referenceMediaId || !video.segmentDurationMs) throw new HttpError(409, NO_REFERENCE);
-  const model = resolveClipModel(video.clipModel, video.segmentDurationMs);
-  const problem = model === SEEDANCE ? null : sourceProblem(model, video.segmentDurationMs);
-  if (problem) throw new HttpError(409, problem);
-  const medias: HfMediaRef[] = [{ role: "video_references", value: video.referenceMediaId }];
-  if (model !== SEEDANCE) {
-    const frame = await readVideoFrame(user, video.id, 0);
-    const file = { bytes: frame.data, filename: `fotograma-${video.id}.jpg`, contentType: frame.mime, type: "image" as const };
-    medias.push({ role: "image_references", value: await ensureMedia(video.createdBy, file, deps) });
-  }
-  const request = clipRequest(model, video, video.videoPrompt ?? "", medias);
-  const port = deps.higgsfield ?? getHiggsfield();
-  const { credits } = await port.quoteVideo(video.createdBy, request).catch(asHttp);
-  return credits;
-}
 
 // ───────────────────────── Descarga ─────────────────────────
 
