@@ -1088,3 +1088,12 @@ describe("reels que piden una sesión de Instagram (EisWerk 31 y 32, 29/11/2026)
     expect(sessionFallbacks(["--cookies-from-browser", "brave"], () => false)).toEqual([[]]);
   });
 });
+
+describe("perfiles de Instagram sin depender de la sesión (orden del 03/12/2026)", () => {
+  it("sin archivo de sesión no da error de sesión: lee sin ella", async () => {
+    const { readInstagramProfile } = await import("../agente-mac/perfil.mjs");
+    const result = await readInstagramProfile("cuenta", { cookiesFile: "/no/existe.txt", brave: null, sleep: async () => {} });
+    // Sin navegador el motivo es el navegador, nunca «sin sesión».
+    expect(result.codigo).toBe("sin_brave");
+  });
+});

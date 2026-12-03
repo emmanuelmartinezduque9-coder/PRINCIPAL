@@ -151,19 +151,29 @@ export async function cdp(wsUrl) {
   return { send, close: () => ws.close() };
 }
 
-/** Lee un perfil de Instagram con Brave sin ventana. `deps.sleep` para esperar. */
-export async function readInstagramProfile(usuario, { cookiesFile, brave = headlessBrowser(), sleep, ytDlp = "yt-dlp", readReel = reelMetadata, enrich = true }) {
-  if (!brave) return { ok: false, codigo: "sin_brave", error: "No está Chrome ni Brave en /Applications: hace falta uno para leer perfiles de Instagram." };
-  let cookiesText = "";
+/**
+ * Lee un perfil de Instagram con Brave sin ventana. `deps.sleep` para esperar.
+ *
+ * Nunca depende de la sesión (orden de Emmanuel, 03/12/2026: «que no dependa de ninguna sesión para la
+ * creación de cuentas»): con sesión válida se usa; si no hay, caducó o Instagram no enseña los reels
+ * con ella, se vuelve a leer SIN sesión (Instagram enseña la cuadrícula de reels de una cuenta pública).
+ */
+export async function readInstagramProfile(usuario, options) {
+  const { cookiesFile } = options;
+  let cookies = [];
   try {
-    cookiesText = await fs.readFile(cookiesFile, "utf8");
+    cookies = instagramCookies(await fs.readFile(cookiesFile, "utf8"));
   } catch {
-    return { ok: false, codigo: "sin_sesion", error: "No hay archivo de sesión de Instagram en este Mac." };
+    cookies = [];
   }
-  const cookies = instagramCookies(cookiesText);
-  if (!cookies.some((c) => c.name === "sessionid")) {
-    return { ok: false, codigo: "sin_sesion", error: "El archivo de sesión no tiene la sesión de Instagram iniciada: ejecuta agente-mac/exportar-sesion.sh." };
-  }
+  const logged = cookies.some((c) => c.name === "sessionid") ? await readInstagramProfileOnce(usuario, { ...options, cookies }) : null;
+  if (logged?.ok || (logged && !["sin_sesion", "sin_reels", "aviso"].includes(logged.codigo))) return logged;
+  const anonymous = await readInstagramProfileOnce(usuario, { ...options, cookies: [], cookiesFile: null });
+  return anonymous.ok || !logged ? anonymous : logged;
+}
+
+async function readInstagramProfileOnce(usuario, { cookiesFile, cookies, brave = headlessBrowser(), sleep, ytDlp = "yt-dlp", readReel = reelMetadata, enrich = true }) {
+  if (!brave) return { ok: false, codigo: "sin_brave", error: "No está Chrome ni Brave en /Applications: hace falta uno para leer perfiles de Instagram." };
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "principal-perfil-"));
   const child = spawn(brave, ["--headless=new", `--user-data-dir=${dir}`, "--remote-debugging-port=0", "--no-first-run", "--no-default-browser-check", `--user-agent=${UA}`, "--window-size=1280,2600", "--lang=de-DE", "about:blank"], { stdio: "ignore", detached: true });
   let browser = null;
@@ -178,7 +188,7 @@ export async function readInstagramProfile(usuario, { cookiesFile, brave = headl
     const page = targets.find((t) => t.type === "page");
     browser = await cdp(page.webSocketDebuggerUrl);
     await browser.send("Network.enable");
-    await browser.send("Network.setCookies", { cookies });
+    if (cookies.length > 0) await browser.send("Network.setCookies", { cookies });
     await browser.send("Page.navigate", { url: `https://www.instagram.com/${usuario}/reels/` });
     await sleep(PAGE_WAIT_MS);
     const read = async () => JSON.parse((await browser.send("Runtime.evaluate", { expression: READ_PAGE, returnByValue: true })).result?.result?.value ?? "{}");
@@ -189,7 +199,7 @@ export async function readInstagramProfile(usuario, { cookiesFile, brave = headl
       await sleep(4_000);
       reelsPage = await read();
     }
-    if (reelsPage.login) return { ok: false, codigo: "sin_sesion", error: "Instagram pide iniciar sesión: la sesión guardada ya no vale." };
+    if (reelsPage.login && (reelsPage.reels ?? []).length === 0) return { ok: false, codigo: "sin_sesion", error: cookies.length ? "Instagram pide iniciar sesión: la sesión guardada ya no vale." : "Instagram pide iniciar sesión y sin sesión no enseña los reels de esta cuenta." };
     if (reelsPage.aviso && (reelsPage.reels ?? []).length === 0) {
       return { ok: false, codigo: "aviso", error: `Instagram enseña un aviso en la cuenta y no deja ver el perfil: «${reelsPage.aviso.slice(0, 200)}»` };
     }
@@ -258,7 +268,7 @@ export function tiktokProfileFrom(json, usuario) {
 /** Metadatos públicos con las mismas cookies; nunca se registran cookies ni stderr. */
 export function reelMetadata(url, { cookiesFile, ytDlp }) {
   return new Promise((resolve, reject) => {
-    execFile(ytDlp, ["--ignore-config", "--cookies", cookiesFile, "-J", "--skip-download", "--", canonicalReel(url)],
+    execFile(ytDlp, ["--ignore-config", ...(cookiesFile ? ["--cookies", cookiesFile] : []), "-J", "--skip-download", "--", canonicalReel(url)],
       { timeout: 45_000, maxBuffer: 4 * 1024 * 1024 }, (error, stdout) => {
         if (error) return reject(new Error("No se pudo leer el reel"));
         try { resolve(JSON.parse(stdout)); } catch { reject(new Error("Metadatos inválidos")); }
