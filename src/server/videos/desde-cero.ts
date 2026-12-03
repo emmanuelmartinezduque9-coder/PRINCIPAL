@@ -1,3 +1,11 @@
+import fs from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { getObjectStore } from "@/lib/object-store";
+import { functionalEvidenceFrames } from "@/server/videos/estilo-competencia";
+import { MAX_IMAGE_REFS } from "@/server/videos/manifest";
+import { cardPlanOf, phaseOrders } from "@/server/videos/card-plan";
+import { segmentAudioProblem, segmentPrompt } from "@/server/videos/segment-plan";
 import { and, asc, desc, eq } from "drizzle-orm";
 import { z } from "zod";
 import type { HfMediaRef, HfUpscaleRequest, HfVideoRequest } from "@/connectors/higgsfield";
@@ -412,6 +420,18 @@ function rolesParagraph(manifest: ManifestItem[], cast: ReferencePerson[], clip:
 const EXTENSIONS: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 
 async function mediaOf(user: AuthUser, video: Video, source: ManifestItem["source"], deps: GenDeps): Promise<string> {
+  if (source.kind === "functional_frame") {
+    const prefix = `competencia/owner-${video.createdBy}/${video.productId}/`;
+    if (!source.objectKey.startsWith(prefix) || source.objectKey.includes("..")) throw new HttpError(403, "Evidencia funcional de otro propietario o producto");
+    const store = getObjectStore();
+    if (!store) throw new HttpError(409, "Falta el almacén de evidencia funcional");
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "functional-body-ref-"));
+    try {
+      const target = path.join(dir, "frame.jpg");
+      await store.download(source.objectKey, target);
+      return ensureMedia(video.createdBy, { bytes: await fs.readFile(target), filename: `functional-${source.sourceHash}.jpg`, contentType: "image/jpeg", type: "image" }, deps);
+    } finally { await fs.rm(dir, { recursive: true, force: true }); }
+  }
   if (source.kind === "photo") {
     const photo = await readProductPhoto(user, source.photoId);
     return ensureMedia(video.createdBy, { bytes: photo.data, filename: `foto-${source.photoId}.${EXTENSIONS[photo.mime] ?? "jpg"}`, contentType: photo.mime, type: "image" }, deps);
@@ -458,6 +478,8 @@ const SANITIZE =
  * clip (Seedance 2.5 desde su imagen aprobada) o su Topaz.
  */
 export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: GenerationKind, deps: GenDeps) {
+  const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(video);
+  if (!functional.ready) throw new HttpError(409, `Esperando evidencia funcional: ${functional.missing.join(", ")}`, "FUNCTIONAL_EVIDENCE_PENDING");
   const { base, index } = parseShotKind(kind);
   const { shots, result } = await shotsNow(video);
   const seen = shotVideo(video, shots, index);
@@ -532,6 +554,18 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     { index: 1, tag: "@Image1", source: { kind: "approved_frame" }, role: opening ? "imagen_aprobada" : "referencia" },
     ...list.map((ref, i) => ({ index: i + 2, tag: `@Image${i + 2}`, source: ref.source, role: ref.role, ...(ref.personId ? { person: cast.find((p) => p.id === ref.personId) } : {}) }) as ManifestItem),
   ];
+  // Se anexan a la lista definitiva: ningún adjunto existente cambia de índice o papel.
+  if (manifest.length > MAX_IMAGE_REFS[SEEDANCE]) throw new HttpError(409, "Las referencias necesarias del cuerpo superan el límite de Seedance; no se omiten identidades ni producto.");
+  const physicalReferences: string[] = [];
+  if (functional.knowledge) {
+    for (const frame of functionalEvidenceFrames(functional.knowledge)) {
+      const index = manifest.length + 1;
+      if (index > MAX_IMAGE_REFS[SEEDANCE]) break;
+      const tag = `@Image${index}`;
+      manifest.push({ index, tag, source: { kind: "functional_frame", objectKey: frame.key, sourceHash: frame.sourceHash }, role: "funcionamiento" });
+      physicalReferences.push(`${tag} is verified physical evidence (${frame.start}–${frame.end}s, source hash ${frame.sourceHash}): use only product geometry, installation contact and orientation, control and result. Never use the person, identity, background or text as authority. Preserve the selected product variant throughout every shot.`);
+    }
+  }
   if (manifest.some((m) => m.source.kind === "avatar_pending")) throw new HttpError(409, "Aún no está elegida la persona real de esta toma.");
   const personTag = new Map(manifest.filter((m) => m.person).map((m) => [m.person!.id, m.tag]));
   const durationMs = scenes ? Math.round(scenes.at(-1)!.endS * 1000) : seen.segmentDurationMs!;
@@ -552,10 +586,20 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     ? `\n\nSpoken line (the only sound that matters): ${who.length ? `${join(who)} ${who.length > 1 ? "say it together" : "says it"}` : "the person filming says it"} out loud, clearly and naturally, in the language of the line, with mouths in sync: "${speech}". No other words, no music, no background song.`
     : "";
   const openingRole = opening ? "" : "@Image1 is the opening image of this video: it only fixes the people's faces, outfits and the product; this shot is a NEW scene in a different place and moment, described below, so do not copy its background, framing or pose. ";
-  const { phaseOrders } = await import("@/server/videos/card-plan");
-  const cardOrders = scenes ? phaseOrders(result.cardPlan as Parameters<typeof phaseOrders>[0], "clip") : "";
-  const action = scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${resolvePlaceholders(shot.videoPrompt, manifest, personTag).trim()}${timing}${spoken}`;
-  const prompt = `${openingRole}${rolesParagraph(manifest, cast, true)}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}`;
+  const cardPlan = cardPlanOf(result);
+  const segments = (cardPlan?.segments ?? []).filter((segment) => !segment.reuse && (isDesdeCero(video) || segment.part === "body" || segment.part === "whole"));
+  const audioProblem = segmentAudioProblem(segments);
+  if (audioProblem) throw new HttpError(409, audioProblem, "SEGMENT_AUDIO_CONFLICT");
+  if (segments.some((segment) => segment.effectiveModel && segment.effectiveModel !== SEEDANCE)) {
+    throw new HttpError(409, "El cuerpo nuevo pide un modelo distinto del generador de escenas Seedance. ¿Qué modelo debe usarse?", "SEGMENT_MODEL_CONFLICT");
+  }
+  const bodyOrderIds = new Set(segments.flatMap((segment) => segment.requirementIds));
+  const scopedPlan = cardPlan ? { ...cardPlan, segments: [], orders: cardPlan.orders.filter((order) => !segments.length || bodyOrderIds.has(order.id)) } : undefined;
+  const baseTime = !opening && segments.length ? Math.min(...segments.map((segment) => segment.startS)) : 0;
+  const bodyContract = segmentPrompt(segments.map((segment) => ({ ...segment, startS: segment.startS - baseTime, endS: segment.endS - baseTime })), isDesdeCero(video) ? undefined : "body");
+  const cardOrders = scenes ? `${phaseOrders(scopedPlan, "clip")}\n${bodyContract}` : `\n${bodyContract}`;
+  const action = scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${resolvePlaceholders(shot.videoPrompt, manifest, personTag).trim()}${timing}${spoken}${cardOrders}`;
+  const prompt = `${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame"), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}`;
   const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
   if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
   const medias: HfMediaRef[] = [{ role: opening ? "start_image" : "image_references", value: startJob }];
@@ -567,7 +611,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     aspectRatio: "9:16",
     duration: clipSeconds,
     resolution: video.clipResolution as HfVideoRequest["resolution"],
-    generateAudio: speech !== "",
+    generateAudio: true,
     bitrateMode: "high",
     medias,
   };

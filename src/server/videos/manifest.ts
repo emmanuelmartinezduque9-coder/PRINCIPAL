@@ -1,5 +1,5 @@
 import type { ReferencePerson, AutoPersonAvatar } from "@/lib/video-people";
-import { isClipModel, resolveClipModel, SEEDANCE, type ClipModel } from "@/lib/clip-models";
+import { isClipModel, resolveVideoClipModel, SEEDANCE, type ClipModel } from "@/lib/clip-models";
 import type { PhotoInfo, PhotoRole } from "@/server/photos";
 import type { Video } from "@/server/videos/videos";
 
@@ -44,6 +44,7 @@ export interface ManifestItem {
   ownerSelected?: boolean;
   person?: ReferencePerson;
   source:
+    | { kind: "functional_frame"; objectKey: string; sourceHash: string }
     | { kind: "reference_frame" }
     | { kind: "reference_video" }
     | { kind: "approved_frame" }
@@ -249,7 +250,7 @@ export function clipManifest(
   video: Video,
   input: ManifestRefs | PhotoInfo[],
   startImageIsImage1: boolean = START_IMAGE_IS_IMAGE1,
-  model: ClipModel = resolveClipModel(video.clipModel, video.segmentDurationMs),
+  model: ClipModel = resolveVideoClipModel(video),
 ): ManifestItem[] {
   const refs = refsOf(input);
   if (model !== SEEDANCE && isClipModel(model)) return genjutsuClipManifest(video, refs, model);
@@ -265,7 +266,9 @@ export function clipManifest(
 }
 
 /** Máximo de imágenes de referencia que admite cada modelo (catálogo de Higgsfield, 23/11/2026). */
-export const MAX_IMAGE_REFS: Record<Exclude<ClipModel, typeof SEEDANCE>, number> = {
+export const MAX_IMAGE_REFS: Record<ClipModel, number> = {
+  // Catálogo MCP contrastado en docs/research_notes/Superpoderes marketing y vídeo/seedance_fidelidad_y_superpoderes_video.md, A2.
+  [SEEDANCE]: 30,
   hf_mult_motion_control: 49,
   hf_mult_replace_object: 30,
   wan3_0_prime: 10,

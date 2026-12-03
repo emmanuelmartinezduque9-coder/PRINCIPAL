@@ -29,3 +29,34 @@ La tienda nombrada en la tarjeta es la única cadena en bolsas y carteles. Esta 
 Vitest cubre selección y deduplicación, última lectura real en PostgreSQL, TTL y cambio de conjunto, prompt de evidencia y restricciones, ausencia de competencia, y gateway falso con imágenes y tier medium. No se ejecutan llamadas reales de visión ni generación durante las pruebas. La prueba final de fidelidad requiere un vídeo real revisado contra su tarjeta; no se considera acreditada por estas pruebas de código.
 
 Resultados locales (01/12/2026): `npx tsc --noEmit` sin errores. Vitest con configuración temporal sin globalSetup: `tests/estilo-competencia.test.ts` y `tests/desde-cero.test.ts`, 24/24 pruebas aprobadas. La ejecución con configuración normal de `estilo-competencia-db`, `video-analysis` y `flujo-automatico` se detiene en globalSetup: `listen EPERM 127.0.0.1`; no llegaron a ejecutarse las pruebas PostgreSQL. ESLint de los módulos y pruebas nuevos, sin errores ni avisos. Detector probado con MP4 sintético de dos planos de un segundo: dos tomas y cuatro JPEG, tiempos 0–1 y 1–2. Sin llamadas reales a Claude ni a Higgsfield. Sin commit.
+
+## Revisión funcional (03/12/2026)
+
+La versión 2 separa las recetas de estilo de `functionalShots`: cada toma lleva URL, SHA-256 del
+archivo consultado, intervalo medido, variante verificable, componentes, instalación/orientación,
+manos, estados inicial/final, control, resultado, incertidumbres y afirmaciones con fuente y estado
+`observada/documentada/solicitada/inferida/desconocida`. Una foto inmóvil no acredita instalación:
+se exige transición de estados, punto de fijación, orientación, componentes y manos; las afirmaciones
+inferidas, solicitadas o desconocidas no cubren una dependencia funcional. La clasificación sigue
+siendo una lectura de visión de fotogramas de inicio/mitad: puede faltar evidencia de una acción
+breve entre ellos y queda pendiente; no se afirma que se haya observado el vídeo continuo.
+
+Las claves incluyen propietario, producto, variante, versión y hash de las correcciones. La caché
+antigua `product:<id>` deja de servir. Se valida TTL y conjunto de enlaces disponible, y la renovación
+comprueba la cobertura funcional requerida. Las fotos de síntesis de una variante se filtran por sus
+identificadores. El prefijo del almacén identifica al propietario y no existe un usuario de respaldo.
+La síntesis registra los enlaces realmente consultados y dice expresamente que se trata de hasta
+cinco posts entre los disponibles, sin acreditar los más virales de toda la cuenta.
+
+`functionalKnowledgeDependency` no usa `STYLE_MAX_WAIT_MS`. El helper común
+`ensureVideoFunctionalKnowledge` mantiene pendiente el vídeo que pide función sin evidencia,
+reutilizando el trabajo `video.estilo-competencia`. Cuando llega conocimiento, invalida únicamente
+instantáneas de desglose pendientes mediante el detector de obsolescencia existente, con bloqueo
+sobre el vídeo, y despierta `kickVideo`/el lote existente. Las generaciones enviadas, en duda o
+terminadas y las aprobaciones quedan protegidas; repetir el aviso de evidencia es idempotente.
+Las correcciones nuevas construyen otro ámbito y no pueden aceptar una síntesis anterior. No se
+toca la procedencia congelada de una adaptación.
+
+Las pruebas nuevas en `estilo-competencia.test.ts` comprueban evidencia frente a solicitud/inferencia,
+pieza inmóvil, variante y aislamiento de claves; `estilo-competencia-db.test.ts` comprueba invalidación
+pendiente, idempotencia y conservación de un trabajo ya enviado. No sustituyen revisión de un vídeo real.

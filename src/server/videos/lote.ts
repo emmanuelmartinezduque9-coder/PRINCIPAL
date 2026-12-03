@@ -24,7 +24,7 @@ import { tramoKind } from "@/server/videos/tramos";
 import { multiShotsOf } from "@/server/videos/tomas";
 import { baseKindOf, type BaseGenerationKind, BLOCKED, JOB_NOT_FOUND, MAX_REGENERATIONS, NO_CREDITS, TIMED_OUT, rejectRound, SYSTEM_REJECT_PREFIX, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
 import { BRIEF_CHANGED, clipModelProblem, getVideoFor, NO_AUTO_AVATAR, setVideoSong, referenceOutdated, REFERENCE_OUTDATED, staleness, updateVideoChoices, withProductNotes, type Video } from "@/server/videos/videos";
-import { CLIP_MODEL_LABEL, CLIP_MODELS, resolveClipModel, SEEDANCE, sourceProblem } from "@/lib/clip-models";
+import { CLIP_MODEL_LABEL, CLIP_MODELS, resolveVideoClipModel, SEEDANCE, sourceProblem } from "@/lib/clip-models";
 import { isPromptProblem, PROMPT_ERROR } from "@/server/videos/prompt-check";
 
 /**
@@ -265,7 +265,7 @@ const modelOf = (g: Generation) => (g.request as { model?: string } | null)?.mod
  */
 const blockedClips = (row: Row) => {
   // «Desde cero» genera siempre con Seedance, aunque la columna guarde otro modelo.
-  const current = row.video.kind === "desde_cero" || (row.tramo ?? 0) > 0 ? SEEDANCE : resolveClipModel(row.video.clipModel, row.video.segmentDurationMs);
+  const current = row.video.kind === "desde_cero" || (row.tramo ?? 0) > 0 ? SEEDANCE : resolveVideoClipModel(row.video);
   // Al volver a incluir el vídeo, los bloqueos de antes ya no cuentan (`sys:bloqueos-desde`: el último clip de entonces).
   const since = Number(row.video.ownerAnswers.find((answer) => answer.key === BLOCKS_SINCE)?.answer ?? 0);
   return row.clips.filter((g) => g.id > since && g.status === "failed" && g.error === BLOCKED && modelOf(g) === current).length;
@@ -386,7 +386,7 @@ export interface BatchQuestion {
   href: string | null;
 }
 
-type RowAsk = { state: "ready" } | { state: "waiting" } | { state: "questions"; questions: BatchQuestion[] } | { state: "needsAnalysis" };
+type RowAsk = { state: "ready" } | { state: "waiting" } | { state: "questions"; questions: BatchQuestion[] } | { state: "needsAnalysis" } | { state: "waitingDependency" };
 
 const videoHref = (video: Video) => `/productos/${video.productId}/videos/${video.id}`;
 const skipOption: QuestionOption = { value: SKIP, label: "Saltar este vídeo" };
@@ -597,6 +597,9 @@ async function askRow(user: AuthUser, row: Row, photos: PhotoInfo[], linkFailed:
       options: candidate ? [] : [{ value: "generar", label: "Generar caja" }], freeText: false, href: `/productos/${video.productId}` }]);
   }
 
+  const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(video);
+  if (!functional.ready) return { state: "waitingDependency" };
+
   const [latest] = row.analyses;
   // El desglose nunca se pregunta (orden del dueño, 24/11/2026): en marcha o en pausa por el tope, se espera
   // (la pausa se reanuda sola).
@@ -705,6 +708,10 @@ export async function answerQuestion(user: AuthUser, batchId: number, input: { v
     const missing = await videoMissingPackaging(user, video);
     if (missing) await generateVariantPackaging(user, video.productId, missing.variantId);
   } else if (question.kind === "cumplimiento") {
+    if (/modelo|Motion Transfer|Genjutsu/i.test(question.text)) {
+      const selected = /seedance/i.test(value) ? SEEDANCE : /wan/i.test(value) ? "wan3_0_prime" : /object swap/i.test(value) ? "hf_mult_replace_object" : /genjutsu|motion transfer/i.test(value) ? "hf_mult_motion_control" : null;
+      if (selected) await updateVideoChoices(user, video.id, { clipModel: selected });
+    }
     await saveAnswer(video.id, { key: `${question.key}:${Date.now()}`, question: question.text, answer: value, inBrief: true });
     await getDb().update(schema.videos).set({ autoStop: null, editStatus: null, editError: null, updatedAt: new Date() }).where(eq(schema.videos.id, video.id));
     await requestAnalysis(user, video.id);
@@ -815,12 +822,14 @@ export async function sendBatch(user: AuthUser, batchId: number): Promise<Batch>
     const [latest] = row.analyses;
     if (latest && ACTIVE_ANALYSIS.includes(latest.status)) continue;
     const done = row.analyses.find((a) => a.status === "done");
+    const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(row.video);
+    if (!functional.ready) continue;
     const notes = await withProductNotes(row.video);
     if (done && staleness(done, notes).staleReason === null) continue;
     if ((await missingForAnalysis(user, row.video, briefOf(notes))) !== null) continue;
     // Adaptación con Seedance: antes del desglose, el análisis de la competencia del producto (obligatorio, una sola vez).
     if ((row.video.kind === "adaptacion_concepto" || row.video.kind === "desde_cero")
-      && !(await (await import("@/server/videos/estilo-competencia")).competitorStyleReady({ jobName: "video.desglose", userId: user.id, productId: row.video.productId }))) continue;
+      && !(await (await import("@/server/videos/estilo-competencia")).competitorStyleReady({ jobName: "video.desglose", userId: user.id, productId: row.video.productId }, { variantId: row.video.variantId, corrections: [notes.note, notes.adaptation, notes.answers, notes.productNotes].filter(Boolean).join("\n") }))) continue;
     try {
       await requestAnalysis(user, row.video.id);
     } catch (error) {
@@ -1299,18 +1308,20 @@ async function advanceQuestions(user: AuthUser, batch: Batch, rows: Row[], deps:
   const ready = rows.filter((row) => asks.get(row.video.id)?.state === "ready");
   const onlyOwnerPending = rows.every((row) => {
     const ask = asks.get(row.video.id);
-    return ask?.state === "ready" || (ask?.state === "questions" && ask.questions.every(pendsOnOwner));
+    return ask?.state === "ready" || ask?.state === "waitingDependency" || (ask?.state === "questions" && ask.questions.every(pendsOnOwner));
   });
   if (ready.length > 0 && onlyOwnerPending) {
     return autoConfirmBatch(user, batch, ready, deps);
   }
   for (const row of rows) {
     if (asks.get(row.video.id)?.state !== "needsAnalysis") continue;
+    const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(row.video);
+    if (!functional.ready) continue;
     const notes = await withProductNotes(row.video);
     if ((await missingForAnalysis(user, row.video, briefOf(notes))) !== null) continue;
     // Adaptación con Seedance: antes del desglose, el análisis de la competencia del producto (obligatorio, una sola vez).
     if ((row.video.kind === "adaptacion_concepto" || row.video.kind === "desde_cero")
-      && !(await (await import("@/server/videos/estilo-competencia")).competitorStyleReady({ jobName: "video.desglose", userId: user.id, productId: row.video.productId }))) continue;
+      && !(await (await import("@/server/videos/estilo-competencia")).competitorStyleReady({ jobName: "video.desglose", userId: user.id, productId: row.video.productId }, { variantId: row.video.variantId, corrections: [notes.note, notes.adaptation, notes.answers, notes.productNotes].filter(Boolean).join("\n") }))) continue;
     try {
       await requestAnalysis(user, row.video.id);
     } catch (error) {
@@ -1388,6 +1399,8 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
   // Claude): se rehace aquí, sin preguntar, y su imagen se pide cuando esté.
   const waitingAnalysis = new Set<number>();
   for (const row of rows) {
+    const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(row.video);
+    if (!functional.ready) { waitingAnalysis.add(row.video.id); continue; }
     const done = row.analyses.find((a) => a.status === "done");
     // También sin referencia lista (su pregunta espera a que la vuelva a subir): no se pide nada de ese vídeo.
     if (row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX) || referenceMissing(row.video) || await videoMissingPackaging(user, row.video, done?.result ?? null)) {

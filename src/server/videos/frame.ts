@@ -112,7 +112,9 @@ async function requireAnalysisDone(video: Video): Promise<void> {
   const done = await latestDoneAnalysis(video);
   if (!done || done.staleReason === "reference") throw new HttpError(400, ANALYSIS_FIRST);
   if (done.staleReason === "brief") throw new HttpError(400, BRIEF_CHANGED);
-  if (video.adaptedFrom && (done.result as import("@/server/videos/analysis").Analysis | null)?.mecanica?.movimientoCompatible === false && ["hf_mult_motion_control", "auto"].includes(video.clipModel)) throw new HttpError(409, "Los movimientos del origen no sirven al producto de destino. Elige el modelo para reconstruir la demostración.");
+  const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(video);
+  if (!functional.ready) throw new HttpError(409, `Esperando evidencia funcional: ${functional.missing.join(", ")}`, "FUNCTIONAL_EVIDENCE_PENDING");
+  if (video.adaptedFrom && (done.result as import("@/server/videos/analysis").Analysis | null)?.mecanica?.movimientoCompatible === false && ["hf_mult_motion_control", "auto"].includes(video.clipModel ?? "")) throw new HttpError(409, "Los movimientos del origen no sirven al producto de destino. Elige el modelo para reconstruir la demostración.");
 }
 
 /** El `media_id` en Higgsfield de una referencia del manifiesto, subiéndola tal como está guardada si hace falta. */
