@@ -40,7 +40,12 @@ export async function assignPeople(context: AssignmentContext, people: Reference
     const required = people.filter((p) => !context.preserveOpening || !p.opening);
     if (answers.filter((a) => a.key.startsWith("persona:")).every((a) => saved?.some((p) => `persona:${p.personId}` === a.key && a.answer === `bib:${p.avatarId}`)) && saved?.length === required.length && new Set(saved.map((a) => a.avatarId)).size === saved.length && new Set(saved.map((a) => a.personId)).size === saved.length && required.every((p) => saved.some((a) => a.personId === p.id && library.some((v) => v.id === a.avatarId && meetsAvatarRequirements(v, p.hardRequirements ?? []))))) return { assignments: saved };
     const assignments: AutoPersonAvatar[] = [];
-    for (const [index, person] of people.entries()) {
+    // Las respuestas del dueño se reservan primero (lote 39, vídeo 215: eligió el avatar 62 para la niña
+    // pequeña dos veces, pero la niña mayor iba antes en el reparto, se llevaba ese avatar por automático
+    // y la pregunta ya respondida volvía a salir). Las demás personas eligen después, sin esos avatares.
+    const explicitOf = (person: ReferencePerson) => answers.some((a) => a.key === `persona:${person.id}` && a.answer.startsWith("bib:"));
+    const ordered = [...people.entries()].sort(([, a], [, b]) => Number(explicitOf(b)) - Number(explicitOf(a)));
+    for (const [index, person] of ordered) {
       const answer = answers.find((a) => a.key === `persona:${person.id}`);
       const explicitId = answer?.answer.startsWith("bib:") ? Number(answer.answer.slice(4)) : null;
       if (explicitId && !assignments.some((a) => a.avatarId === explicitId) && library.some((a) => a.id === explicitId)) {

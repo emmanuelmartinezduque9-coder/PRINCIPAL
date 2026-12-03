@@ -23,7 +23,9 @@ export async function ensureAutomaticCast(user: AuthUser, video: Video): Promise
   const done = await latestDoneAnalysis(video);
   if (!done || done.staleReason) return;
   const result = done.result as Analysis & { castVersion?: number };
-  const pending = result.questions?.find((q) => q.id.startsWith("persona:"));
+  // Una pregunta de persona ya respondida por el dueño no vuelve a parar el vídeo: se repara el reparto con su respuesta.
+  const answered = new Set((video.ownerAnswers ?? []).map((a) => a.key));
+  const pending = result.questions?.find((q) => q.id.startsWith("persona:") && !answered.has(q.id));
   if (pending) throw new HttpError(409, pending.text, PERSON_AVATAR_PENDING);
   if (result.castVersion === 5 && result.people?.every((p) => p.hardRequirements !== undefined && result.autoAvatars?.some((a) => a.personId === p.id)) && result.autoAvatars?.length === result.people.length && new Set(result.autoAvatars.map((a) => a.avatarId)).size === result.people.length) return;
   const context = { videoId: video.id, analysisId: done.id, productId: video.productId, userId: user.id, batchId: video.batchId };
