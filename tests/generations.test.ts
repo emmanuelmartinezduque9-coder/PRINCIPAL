@@ -407,6 +407,11 @@ describe("envío único", () => {
     await submitGeneration(id, { ...deps, higgsfield: racing });
     expect(await rowOf(id)).toMatchObject({ status: "submitted", jobIds: ["job-1", "job-2"], creditsSpent: 4, error: null });
     expect(submits()).toHaveLength(1);
+    // Adaptar, caso 10: el siguiente proceso recupera el job aceptado; no vuelve a enviarlo.
+    await sweepGenerations(deps);
+    await submitGeneration(id, deps);
+    expect(submits()).toHaveLength(1);
+    expect((await rowOf(id)).jobIds).toEqual(["job-1", "job-2"]);
   });
 
   it("la marca de envío se pone justo antes de la llamada que gasta, no al hacerse con la fila", async () => {

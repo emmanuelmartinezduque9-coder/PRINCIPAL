@@ -35,7 +35,7 @@ import { referenceEdit, targetPlace, withLocalPlaces, type ReferenceEdit } from 
 import { applyEditChange, changeSummary, recordChangeCheck, saveEditChange, type EditChangeResult } from "@/server/videos/cambio-montaje";
 import { checkOwnerCues, latestEditMap, mapFromCuts, type AppliedRender, type OwnerCue } from "@/server/videos/mapa-montaje";
 import { localizeText, marketOf, shopOfLocalization, type LocalizationItem } from "@/server/videos/localization";
-import { batchOfVideo, cleanSelfCheck, currentSpec, failEdit, MAX_EDIT_BYTES, queueEdit, readReferenceAudio, saveEdit, settleBatch, type EditSpec } from "@/server/videos/edits";
+import { batchOfVideo, cleanSelfCheck, requireSuccessfulEditCheck, requireAdaptedEditTexts, currentSpec, failEdit, MAX_EDIT_BYTES, queueEdit, readReferenceAudio, saveEdit, settleBatch, type EditSpec } from "@/server/videos/edits";
 
 /**
  * El montaje en la nube: el proceso en segundo plano de Railway monta los vídeos de la cola
@@ -50,8 +50,8 @@ import { batchOfVideo, cleanSelfCheck, currentSpec, failEdit, MAX_EDIT_BYTES, qu
  * - **Entradas**: los clips del almacén propio (o de Higgsfield si aún no se copiaron), la canción
  *   de la biblioteca, el audio de la referencia y la referencia de edición (`link-media.ts`: la
  *   nube con yt-dlp y, si no puede, el Mac). Mientras el Mac trae un enlace y da señales, el
- *   montaje espera (hasta 20 minutos desde que se pidió); si el Mac no responde, monta sin ese
- *   enlace y lo avisa. Nada importante depende del Mac.
+ *   montaje espera (hasta 20 minutos desde que se pidió); si la referencia no llega, falla sin
+ *   sustituir su edición por un patrón genérico.
  * - **Salida**: el MP4 al almacén (`montajes/<vídeo>/<montaje>.mp4`; sin almacén, a la base de
  *   datos) y una versión nueva en `edits`.
  */
@@ -166,7 +166,7 @@ async function finishFailed(run: Run, shown: string, detail: string, now: Date, 
 
 /**
  * Lo más que espera un montaje a que Claude pueda leer la edición de su referencia (la API sin saldo y
- * el Mac del dueño apagado o sin sesión). Pasado este tiempo se monta con el patrón de siempre.
+ * el Mac del dueño apagado o sin sesión). Pasado este tiempo falla sin fabricar una edición.
  */
 export const CLAUDE_WAIT_MS = 3 * 60 * 60_000;
 /** TEMPORAL (hasta el 25/11/2026): enlaces firmados (2 h) del último montaje de esos vídeos, en el registro. */
@@ -309,12 +309,12 @@ async function resolveLink(
   const what = kind === "edicion" ? "la referencia de edición" : "el audio de la referencia";
   const none: LinkOutcome = { file: null, breakdown: null, defer: false };
   if (!store) {
-    notes.push(`Sin almacén de archivos: se monta sin ${what}`);
+    notes.push(`Sin almacén de archivos: no se puede recuperar ${what}`);
     return none;
   }
   let row = await ensureLinkMedia(url);
   if (!row) {
-    notes.push(`El enlace de ${what} no es de un sitio admitido: se monta sin ${what}`);
+    notes.push(`El enlace de ${what} no es de un sitio admitido`);
     return none;
   }
   if (row.status === "pending" && !row.cloudTriedAt) {
@@ -325,17 +325,17 @@ async function resolveLink(
     const task = await macTaskStatus(row);
     if (task === null || task === "done" || task === "failed") {
       if (!(await requestFromMac(row, nowOf(deps)))) {
-        notes.push(`La nube no pudo traer ${what} y no hay Mac: se monta sin ella`);
+        notes.push(`La nube no pudo traer ${what} y no hay Mac`);
         return none;
       }
     }
     const waited = nowOf(deps).getTime() - run.createdAt.getTime();
     if (waited < LINK_WAIT_MAX_MS && (await macOnline(nowOf(deps)))) return { ...none, defer: true };
-    notes.push(`El Mac no responde y la nube no pudo traer ${what}: se monta sin ella`);
+    notes.push(`El Mac no responde y la nube no pudo traer ${what}`);
     return none;
   }
   if (row.status !== "ready") {
-    notes.push(`No se pudo traer ${what}: se monta sin ella`);
+    notes.push(`No se pudo traer ${what}`);
     return none;
   }
   const file = path.join(dir, kind === "edicion" ? "referencia-edicion.mp4" : "referencia-audio.mp4");
@@ -347,7 +347,7 @@ async function resolveLink(
   if (row.breakdownStatus === null) {
     breakdown = await decompose(file, dir, deps);
     await saveBreakdown(row.id, breakdown, nowOf(deps));
-    if (!breakdown) notes.push("rea-video no pudo analizar la referencia de edición: se monta con el patrón de siempre");
+    if (!breakdown) notes.push("rea-video no pudo analizar la referencia de edición: se lee por fotogramas con el editor");
   }
   if (!breakdown) return { file, breakdown: null, defer: false };
   const breakdownFile = path.join(dir, "breakdown.json");
@@ -499,6 +499,10 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
       return "deferred";
     }
 
+    if ((spec.editReferenceUrl || replicaLink) && !editRef?.file) {
+      throw new Error("No se puede acceder a la referencia de edición; no se sustituye por un montaje genérico.");
+    }
+
     // 2. Clips, canción, audio de la referencia y fuente.
     const clips: Array<{ role: string; path: string; trim?: { fromS: number; toS: number } }> = [];
     const sceneCuts = new Map<string, number[]>();
@@ -591,8 +595,7 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
         await store.download(spec.replicaReference.key, target);
         referenceFile = target;
       } catch (error) {
-        notes.push("No se pudo bajar el vídeo de referencia de la réplica: se monta con el patrón de siempre");
-        console.warn(`[montaje] Referencia de la réplica ${spec.replicaReference.key}: ${messageOf(error)}`);
+        throw new Error(`No se pudo bajar la referencia de la réplica: ${messageOf(error)}`);
       }
     }
     const [owner] = await getDb()
@@ -652,6 +655,9 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
       const { captionContext } = await import("@/server/videos/desde-cero");
       fromScratch = video ? await captionContext(video) : null;
     }
+    if ((spec.editReferenceUrl || spec.replicaReference) && !referenceFile) {
+      throw new Error("Falta la referencia de edición; no se sustituye por un montaje genérico.");
+    }
     if (referenceFile) {
       try {
         edicion = await referenceEdit({
@@ -683,8 +689,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           await defer(run, CLAUDE_RETRY_MS, nowOf(deps));
           return "deferred";
         }
-        notes.push("No se pudo leer la edición de la referencia: se monta con el patrón de siempre");
-        console.warn(`[montaje] Edición de la referencia del vídeo ${spec.videoId}: ${messageOf(error)}`);
+        throw new Error(`No se pudo leer la edición de la referencia: ${messageOf(error)}`);
       }
     } else if (!spec.editReferenceUrl) {
       notes.push("No está el vídeo de referencia de la réplica: se monta con el patrón de siempre");
@@ -755,6 +760,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         await finishFailed(run, "No se pudo aplicar el cambio pedido: vuelve a montar para intentarlo otra vez.", messageOf(error), nowOf(deps), notes);
         return "failed";
       }
+      if (changed.notApplied) throw new Error(`No se pudo aplicar el cambio pedido: ${changed.notApplied}`);
       await saveEditChange(spec.videoId, override, changed, edicion !== null, nowOf(deps));
       console.log(`[montaje] Vídeo ${spec.videoId}: cambio pedido aplicado (montaje ${run.id}): ${changeSummary(changed)}`);
       if (changed.songId !== undefined || changed.dub !== undefined || changed.voice !== undefined || changed.strongSeparation || changed.onlyPhrases !== undefined) {
@@ -784,6 +790,9 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         } catch (error) {
           if (!(error instanceof MediaError)) throw error;
         }
+      }
+      if (!referenceAudio && (spec.replicaReference || spec.editReferenceUrl || spec.kind === "adaptacion_concepto")) {
+        throw new Error("No se pudo recuperar el audio de la referencia. Elige una canción; no se selecciona otra automáticamente.");
       }
       if (!referenceAudio) {
         const fallback = await fallbackSong(dir);
@@ -851,6 +860,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     // 3. El montador.
     const work = path.join(dir, "trabajo");
     await fs.mkdir(work);
+    await requireAdaptedEditTexts(spec.videoId, [spec.texts.main, spec.texts.cta, ...(edicion?.cues.map((cue) => cue.text) ?? []), ...(fixedCues?.map((cue) => cue.texto) ?? [])]);
     const specPath = path.join(dir, "ficha.json");
     await fs.writeFile(
       specPath,
@@ -896,6 +906,8 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       await finishFailed(run, montajeFailure(String(detail).slice(0, 250)), `${detail} [${exit}]${tail ? ` ${tail}` : ""}`, nowOf(deps), notes);
       return "failed";
     }
+
+    requireSuccessfulEditCheck(result.autocomprobacion);
 
     const output = path.join(work, "salida.mp4");
     // Canción coincidente: sustituir la base antes de añadir los sonidos y voces de otras tomas.

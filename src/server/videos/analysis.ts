@@ -1,3 +1,4 @@
+import { adaptationMechanicsSchema, type AdaptationMechanics } from "@/server/videos/adaptation-rules";
 import { examplesFor } from "@/server/videos/aprendizaje/ejemplos";
 import { ensureCardPlan, phaseOrders, type CardPlan } from "@/server/videos/card-plan";
 import type { ReferencePerson, AutoPersonAvatar } from "@/lib/video-people";
@@ -107,9 +108,16 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
     instructions: analysisInstructions(brief, hookTiming(video), variants.map((variant) => variant.name), marketOf(product)) + "\nOrden expresa de Emmanuel, 25/11/2026: si hay imagen de entorno elegida o subida a mano, su habitación ES el fondo. En imagePrompt enumera en inglés todos los objetos que ves, uno a uno y con su posición; conserva mobiliario, decoración y objetos reconocibles sin quitar, cambiar ni ordenar nada. Coloca dentro acción, manos y producto de image 1 y reencuadra solo lo necesario. Conserva pantallas con contenido neutro sin personajes ni marcas." + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text,
     content: Array.isArray(extra) && extra.length > 0 ? [...(content as Exclude<LlmContent, string>), ...(extra as Exclude<LlmContent, string>)] : content,
     maxTokens: MAX_TOKENS,
-    schema: analysisSchema,
+    schema: video.adaptedFrom ? analysisSchema.refine((r) => r.mecanica !== undefined, "La adaptación necesita mecanica y mapa por toma") : analysisSchema,
   });
-  if (answer.data) answer.data = withCardPlan(normalizeReplicaLimit(answer.data, video, brief), cardPlan);
+  if (answer.data) {
+    if (video.adaptedFrom) {
+      const { validateAdaptationMechanics } = await import("@/server/videos/adaptation-rules");
+      const errors = validateAdaptationMechanics(answer.data.mecanica, video.adaptedFrom.tramos.map((t) => t.kind), [brief.note, brief.adaptation, brief.answers, brief.productNotes].filter(Boolean).join("\n"));
+      if (errors.length) throw new StepFailedError(errors.join(" "));
+    }
+    answer.data = withCardPlan(normalizeReplicaLimit(answer.data, video, brief), cardPlan);
+  }
   return { ...answer, brief, exampleIds: examples.ids };
 }
 
@@ -296,7 +304,9 @@ export function normalizeReplicaLimit(result: Analysis, video: Pick<Video, "cuts
   return { ...result, replicarHastaS: end };
 }
 
+
 export interface Analysis {
+  mecanica?: AdaptationMechanics;
   cardPlan?: CardPlan;
   /** Final del último plano solicitado, ajustado a los cortes reales de la referencia. */
   replicarHastaS?: number | null;
@@ -384,6 +394,7 @@ const seconds = z.number().min(0);
 const filled = z.string().min(1);
 
 export const analysisSchema: z.ZodType<Analysis> = z.object({
+  mecanica: adaptationMechanicsSchema.optional(),
   replicarHastaS: z.number().positive().nullable().optional().describe("Solo si note, adaptation o indicaciones del producto piden replicar hasta un plano o momento: segundo del FINAL de ese plano según los cortes detectados. Sin esa orden, null. No confundir con la duración del cuerpo ni del montaje."),
   conceptLogic: filled.describe("La lógica del concepto en una frase, en español."),
   shots: z
@@ -833,6 +844,12 @@ async function buildContent(
     ),
   ];
 
+  if (video.adaptedFrom) {
+    const { adaptationAnalysisContent, readAdaptationComposition } = await import("@/server/videos/adaptation-context");
+    content.push(textPart(await adaptationAnalysisContent(video)));
+    const composition = await readAdaptationComposition(video);
+    content.push(textPart("image 1 — imagen APROBADA del origen, SOLO composición; ninguna identidad viene de ella."), imagePart(await makeThumbnail(composition.data, "image", PHOTO_MAX_SIDE), "image/jpeg"));
+  }
   const frames = await getDb()
     .select({ timeMs: schema.videoFrames.timeMs, mime: schema.videoFrames.mime, data: schema.videoFrames.data })
     .from(schema.videoFrames)
@@ -949,7 +966,7 @@ export async function missingForAnalysis(user: AuthUser, video: Video, brief: Br
   if (needsAvatar && !manifest.some((item) => item.role === "avatar")) return NO_AVATAR;
   const product = await getProductFor(user, video.productId);
   if (product.kind !== "cancion" && !manifest.some((item) => item.role === "articulo")) return NO_ARTICLE;
-  if (brief.kind === "adaptacion_concepto" && brief.adaptation === null) return NO_ADAPTATION;
+  if (brief.kind === "adaptacion_concepto" && brief.adaptation === null && !video.adaptedFrom) return NO_ADAPTATION;
   if (brief.kind === "desde_cero" && brief.adaptation === null) return NO_IDEA;
   // El modelo elegido no admite el tramo: se pregunta antes de gastar en la imagen.
   return clipModelProblem(video);
@@ -1128,6 +1145,9 @@ async function analysisExtrasImpl(
   context?: AssignmentContext,
 ): Promise<{ extras: Pick<Analysis, "autoAvatar" | "autoAvatars" | "questions">; autoAvatarId: number | null }> {
   const extras: Pick<Analysis, "autoAvatar" | "autoAvatars" | "questions"> = {};
+  if (result.mecanica?.movimientoCompatible === false && brief.clipModel === "hf_mult_motion_control") {
+    extras.questions = [{ id: "adaptacion:modelo", text: "Los movimientos del origen no demuestran el producto de destino. Elige un modelo dirigido por el prompt para reconstruir la demostración." }];
+  }
   if (context && result.people?.length) {
     const { personRequirements } = await import("@/server/videos/person-requirements");
     result.people = await personRequirements(result.people, [brief.note, brief.answers, brief.adaptation, brief.productNotes], context);
@@ -1185,7 +1205,7 @@ async function analysisExtrasImpl(
   }
   // Las de Claude se conservan; las de la aplicación van detrás (con sus ids `avatar` y `variante`).
   const asked = (result.questions ?? []).filter((question) => question.id !== "avatar" && question.id !== "variante" && question.id !== "cobertura" && question.id !== "colores");
-  if (questions.length > 0) extras.questions = [...asked, ...questions];
+  if (questions.length > 0 || extras.questions?.length) extras.questions = [...asked, ...(extras.questions ?? []), ...questions];
   return { extras, autoAvatarId };
 }
 

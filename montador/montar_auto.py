@@ -464,11 +464,13 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
 
 
 # ---------------------------------------------------------------- resumen
+# Solo estos avisos invalidan el montaje (falta el informe o el render no cuadra con su línea de tiempo).
+# Los avisos creativos del patrón (plano largo, corte no previsto, rótulo fuera de beat) se enseñan, no paran el lote.
+AVISOS_BLOQUEANTES = ('El montador no hizo la autocomprobación', 'Fotogramas: esperados', 'La duración del render no coincide', 'Un rótulo cae fuera')
+
+
 def resumen(work, copia=None):
     chk_file = Path(work) / 'revision' / f'{Path(SALIDA).stem} - autocomprobacion.json'
-    if copia and not chk_file.exists():
-        # Réplica editada como su referencia: no hay patrón que comprobar (el clip va entero, como en Codex).
-        return dict(ok=True, avisos=[], planos=1, cortesEnBeat=None, intentos=1)
     if not chk_file.exists():
         return dict(ok=False, avisos=['El montador no hizo la autocomprobación'], planos=None, cortesEnBeat=None, intentos=None)
     chk = json.loads(chk_file.read_text())
@@ -551,7 +553,11 @@ def montar(spec, work, fuente=None):
         raise Fallo('El montador no dejó el vídeo')
     dur = float(json.loads(run([m.FFPROBE, '-v', 'error', '-show_entries', 'format=duration', '-of', 'json', salida]))['format']['duration'])
     copia = plan.get('tipo') == 'replica' and not any(c.get('auto') for c in plan['clips'])
-    return dict(ok=True, salida=SALIDA, duracion_s=round(dur, 3), autocomprobacion=resumen(work, copia), avisos=avisos,
+    check = resumen(work, copia)
+    bloqueantes = [a for a in check['avisos'] if a.startswith(AVISOS_BLOQUEANTES)]
+    if not check['ok'] and (bloqueantes or not check['avisos']):
+        raise Fallo("La autocomprobación del montaje falta o no es válida: " + "; ".join(bloqueantes or ['informe negativo sin motivo']))
+    return dict(ok=True, salida=SALIDA, duracion_s=round(dur, 3), autocomprobacion=check, avisos=avisos,
                 pistas_referencia=pistas)
 
 

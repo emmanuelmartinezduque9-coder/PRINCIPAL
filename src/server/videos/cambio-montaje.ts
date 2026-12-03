@@ -108,6 +108,7 @@ export async function requestEditChange(user: AuthUser, videoId: number, instruc
   const text = typeof instruction === "string" ? instruction.trim() : "";
   if (!text) throw new HttpError(400, "Escribe qué quieres cambiar.");
   if (text.length > MAX_CHANGE_CHARS) throw new HttpError(400, `Como mucho ${MAX_CHANGE_CHARS.toLocaleString("es-ES")} caracteres.`);
+  assertSupportedEditChange(text);
   const video = await getVideoFor(user, videoId);
   if (video.editStatus === "en_marcha") throw new HttpError(409, "Ya se está montando este vídeo: espera a que termine.");
   const owner = user.role === "dueno";
@@ -243,6 +244,7 @@ export interface EditChangeResult {
 
 /** Claude aplica el cambio a la ficha. Lanza si no puede (sin Claude: `LlmCapReachedError`). */
 export async function applyEditChange(input: EditChangeInput): Promise<EditChangeResult> {
+  assertSupportedEditChange(input.instruction);
   const songs = (await listSongs()).slice(0, 80);
   const ficha = {
     producto: input.product.name,
@@ -301,6 +303,13 @@ export async function applyEditChange(input: EditChangeInput): Promise<EditChang
     ...onlyPhrasesOf(data, input),
     summary: data.resumen.trim(),
   };
+}
+
+/** El esquema de edición no ejecuta cortes: rechazarlos antes de pedir una ficha que fingiría aplicarlos. */
+export function assertSupportedEditChange(instruction: string): void {
+  if (/(?:quita|elimina|borra|suprime|recorta|corta|reordena|mueve|intercambia|remove|delete|trim|reorder)\b[^.\n]{0,70}\b(?:clips?|planos?|tomas?|segmentos?|segundos?|frames?)\b/i.test(instruction)) {
+    throw new HttpError(409, "Este cambio requiere modificar los cortes del montaje y aún no se puede ejecutar aquí. No se ha aplicado.");
+  }
 }
 
 /** Las frases que se doblan solas (vídeo 166), de los n que eligió Claude en la lista de la referencia. */

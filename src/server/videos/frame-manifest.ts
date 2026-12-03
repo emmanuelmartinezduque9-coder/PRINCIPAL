@@ -148,12 +148,13 @@ export function filterSentences(text: string, drop: (sentence: string) => boolea
  * número del mismo papel en el manifiesto final (`to`), por papel y orden dentro del papel. Una cita
  * cuyo papel no se adjunta (p. ej. el producto que no se ve en esta apertura) se lleva su frase.
  */
-export function resolveFrameCitations(prompt: string, from: ManifestItem[], to: ManifestItem[]): string {
+export function resolveFrameCitations(prompt: string, from: ManifestItem[], to: ManifestItem[], strict = false): string {
   const marked = prompt.replace(CITATION, (text, word: string, n: string, offset: number, whole: string) => {
     const old = from.find((item) => item.index === Number(n));
     const ordinal = old ? from.filter((item) => item.role === old.role).indexOf(old) : -1;
     const target = old ? to.filter((item) => item.role === old.role)[ordinal] : undefined;
     const glued = /[\p{L}]/u.test(whole[offset + text.length] ?? "") ? " " : "";
+    if (!target && strict) throw new Error(`Adaptación: image ${n} no tiene adjunto equivalente en el manifiesto final.`);
     if (!target) return `${word} ${UNRESOLVED}${glued}`;
     return `${word} ${target.index}${glued}`;
   });

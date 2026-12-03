@@ -51,7 +51,7 @@ export async function listProductsFor(user: AuthUser, archived: ArchivedFilter =
  */
 /** Fotos de un producto con esos papeles (análisis de la competencia: verdad física del producto). */
 export async function productPhotosWithRoles(productId: number, roles: string[], limit = 8) {
-  return getDb().select({ role: schema.productPhotos.role, mime: schema.productPhotos.mime, data: schema.productPhotos.data }).from(schema.productPhotos)
+  return getDb().select({ id: schema.productPhotos.id, role: schema.productPhotos.role, mime: schema.productPhotos.mime, data: schema.productPhotos.data }).from(schema.productPhotos)
     .where(and(eq(schema.productPhotos.productId, productId), inArray(schema.productPhotos.role, roles))).limit(limit);
 }
 
@@ -330,4 +330,12 @@ export async function listCerebroProducts(): Promise<Product[]> {
 /** Lectura interna para los trabajos de canciones, sin sesión HTTP. */
 export async function songProducts(): Promise<Product[]> {
   return getDb().select().from(schema.products).where(eq(schema.products.kind, "cancion"));
+}
+
+/** Identidad comercial para comprobaciones internas; quien llama ya comprobó el acceso al vídeo. */
+export async function productIdentity(productId: number): Promise<Pick<Product, "name" | "instagramAccount" | "facebookAccount"> | undefined> {
+  const [product] = await getDb()
+    .select({ name: schema.products.name, instagramAccount: schema.products.instagramAccount, facebookAccount: schema.products.facebookAccount })
+    .from(schema.products).where(eq(schema.products.id, productId));
+  return product;
 }

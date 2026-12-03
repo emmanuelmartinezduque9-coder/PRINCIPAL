@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { adaptationSummary, inferredAdaptationOperation } from "@/lib/adaptation-summary";
 import { effectiveEditReference, emptyDraft, hasContent, newGroup, parseDraft, serializeDraft, type Draft, type Row } from "@/components/batches/draft";
 
 const row = (over: Partial<Row>): Row => ({
@@ -131,5 +132,25 @@ describe("«Traducción» en el borrador (29/11/2026)", () => {
     const parsed = parseDraft(old)!;
     expect(parsed.dubDialogue === true).toBe(false);
     expect(parsed.groups[0].rows.some((r) => r.dubDialogue === true)).toBe(false);
+  });
+});
+
+
+describe("tarjetas de adaptación entre cuentas", () => {
+  it("recupera varias adaptaciones con tomas, procedencia, variante y operación tras recargar", () => {
+    const source = { type: "adaptation" as const, videoId: 4, title: "Tres chicas en salón", version: "2026-12-03", productId: 1, variantId: 2, account: "@origen", snapshotSha256: "a".repeat(64), sourceSongId: 7, tramos: ["clip", "clip:1", "clip:2"], mechanics: { atencion: "Tres movimientos", ordenImprescindible: ["ocultar", "frase", "revelar"] } };
+    const draft: Draft = { ...emptyDraft(), groups: [{ ...newGroup(9), rows: [row({ key: "a", source, kind: "adaptacion_concepto", variant: 7, adaptationOperation: "idea_nueva", preserveSourceSong: true, clipModel: "seedance_2_5" }), row({ key: "b", source: { ...source, videoId: 5, title: "Empleados en tienda", tramos: ["clip"] }, kind: "adaptacion_concepto" })] }] };
+    expect(roundTrip(draft)).toEqual(draft);
+    expect(roundTrip(draft)?.groups[0].rows.map((item) => item.source)).toEqual(draft.groups[0].rows.map((item) => item.source));
+  });
+
+  it("deduce la operación con el destino vigente y el resumen conserva la mecánica de ese origen", () => {
+    const source = { productId: 1, variantId: 2 };
+    expect(inferredAdaptationOperation(source, { productId: 1, variantId: 2 })).toBe("misma_cuenta_otro_mercado");
+    expect(inferredAdaptationOperation(source, { productId: 1, variantId: 3 })).toBe("otra_variante");
+    expect(inferredAdaptationOperation(source, { productId: 9, variantId: 2 })).toBe("otro_producto");
+    expect(adaptationSummary("otro_producto", { atencion: "Tres chicas en el salón" }).preserved).toContain("Tres chicas en el salón");
+    expect(adaptationSummary("otro_producto").adapted).toContain("demostración");
+    expect(adaptationSummary("otra_variante").adapted).toContain("en todo el vídeo");
   });
 });

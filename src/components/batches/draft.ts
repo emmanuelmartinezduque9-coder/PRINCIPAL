@@ -1,3 +1,4 @@
+import { ADAPTATION_OPERATIONS, type AdaptationOperation } from "@/lib/adaptation-summary";
 import { DEFAULT_CLIP_MODEL_CHOICE, isClipModelChoice, type ClipModelChoice } from "@/lib/clip-models";
 import type { SongJson } from "@/components/songs/labels";
 import { DEFAULT_HOOK_SECONDS as DEFAULT_HOOK, MAX_HOOK_SECONDS, MIN_HOOK_SECONDS } from "@/components/videos/brief-labels";
@@ -25,7 +26,9 @@ export type Source =
   | { type: "link"; url: string }
   | { type: "missing"; name: string; size: number }
   /** «Regenerar un vídeo»: un vídeo anterior del producto cuya referencia preparada se reutiliza. */
-  | { type: "video"; videoId: number; title: string; version: string };
+  | { type: "video"; videoId: number; title: string; version: string }
+  /** Adaptación: selección aprobada de cualquier cuenta propia; el hash impide cambiar el origen al enviar. */
+  | { type: "adaptation"; videoId: number; title: string; version: string; productId: number; variantId: number | null; account: string; tramos: string[]; snapshotSha256: string; sourceSongId: number | null; mechanics?: { atencion?: string; expectativa?: string; ordenImprescindible?: string | string[] } | null };
 
 export interface Row {
   key: string;
@@ -37,6 +40,8 @@ export interface Row {
   kind: VideoKind;
   /** «Qué adaptación quieres» (solo con adaptación). */
   adaptation: string;
+  /** Vacío: operación deducida del producto y variante de destino. */
+  adaptationOperation?: AdaptationOperation;
   /** Duración solo con «Solo gancho»; cuerpos en orden con «Solo gancho» o «Adaptación». */
   hookSeconds: number;
   bodies: number[];
@@ -47,6 +52,8 @@ export interface Row {
   editReference: string;
   /** «Música»: una canción de la biblioteca o `null` (audio original). */
   song: SongJson | null;
+  /** Conserva por id la canción del origen salvo elección explícita de otra. */
+  preserveSourceSong?: boolean;
   /** Cómo se genera la réplica; `auto`: la del grupo (o «Automático»). */
   clipModel: ClipModelChoice;
   /** Imágenes de referencia subidas a mano (huella + papel); vacío: las del grupo. */
@@ -163,6 +170,14 @@ function parseSource(value: unknown): Source | null {
   if (value.type === "video" && isId(value.videoId) && typeof value.title === "string") {
     return { type: "video", videoId: value.videoId, title: value.title, version: typeof value.version === "string" ? value.version : "" };
   }
+  if (value.type === "adaptation" && isId(value.videoId) && isId(value.productId) && typeof value.title === "string" && typeof value.snapshotSha256 === "string" && /^[a-f0-9]{64}$/.test(value.snapshotSha256) && Array.isArray(value.tramos) && value.tramos.length > 0 && value.tramos.every((kind) => typeof kind === "string" && /^(?:clip(?::[0-9]+)?|toma:[0-9]+)$/.test(kind))) {
+    const mechanics = isRecord(value.mechanics) ? {
+      ...(typeof value.mechanics.atencion === "string" ? { atencion: value.mechanics.atencion } : {}),
+      ...(typeof value.mechanics.expectativa === "string" ? { expectativa: value.mechanics.expectativa } : {}),
+      ...(typeof value.mechanics.ordenImprescindible === "string" || (Array.isArray(value.mechanics.ordenImprescindible) && value.mechanics.ordenImprescindible.every((item) => typeof item === "string")) ? { ordenImprescindible: value.mechanics.ordenImprescindible as string | string[] } : {}),
+    } : null;
+    return { type: "adaptation", videoId: value.videoId, productId: value.productId, variantId: isId(value.variantId) ? value.variantId : null, title: value.title, version: text(value.version), account: text(value.account), tramos: value.tramos as string[], snapshotSha256: value.snapshotSha256, sourceSongId: isId(value.sourceSongId) ? value.sourceSongId : null, mechanics };
+  }
   return null;
 }
 
@@ -194,12 +209,14 @@ function parseRow(value: unknown): Row | null {
     variant: isId(value.variant) ? value.variant : null,
     kind: kindOf(value.kind),
     adaptation: text(value.adaptation),
+    ...(ADAPTATION_OPERATIONS.includes(value.adaptationOperation as AdaptationOperation) ? { adaptationOperation: value.adaptationOperation as AdaptationOperation } : {}),
     hookSeconds: hookOf(value.hookSeconds),
     ...(value.bodyClipTrims && typeof value.bodyClipTrims === "object" ? { bodyClipTrims: value.bodyClipTrims as Row["bodyClipTrims"] } : {}),
     bodies: Array.isArray(value.bodies) ? value.bodies.filter(isId) : [],
     note: text(value.note),
     editReference: text(value.editReference).slice(0, 2000),
     song: parseSong(value.song),
+    ...(value.preserveSourceSong === true ? { preserveSourceSong: true } : {}),
     // «auto» era «del grupo»: el grupo ya no elige, así que vuelve al de por defecto (Motion Transfer).
     clipModel: isClipModelChoice(value.clipModel) && value.clipModel !== "auto" ? value.clipModel : DEFAULT_CLIP_MODEL_CHOICE,
     ...(Array.isArray(value.refs) ? { refs: parseRefs(value.refs) } : {}),
