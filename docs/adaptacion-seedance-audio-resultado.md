@@ -99,3 +99,21 @@ Se conserva la rama `adaptacion-seedance-audio`, sin commits. No se modifican la
 - `npx tsc --noEmit`: **OK** (código 0).
 - `npx eslint .`: **OK** (código 0). Se repitió tras eliminar la configuración temporal de pruebas.
 - `git diff --check`: **OK**.
+
+
+## Segunda corrección de regresiones (03/12/2026)
+
+Leídos los seis errores completos de `../vitest-sa2.log` y su lista `../sa-fails2.txt` (ejecución de Emmanuel: 2048 pruebas correctas, seis fallos). Se mantiene `adaptacion-seedance-audio`, sin commit.
+
+- Motion Transfer, Object Swap y frase de Codex para la caja: el constructor añadía un salto de línea aunque `segmentPrompt` estuviera vacío. Ahora solo añade el separador cuando hay texto de segmentos. Sin segmentos, la composición del prompt recupera exactamente la de main, incluidas las frases añadidas por el manifiesto.
+- Petición Seedance 2.5: era la misma regresión de espacios; desaparece la tercera línea vacía antes de las reglas de marcas. Se conservan modelo, resolución, referencias y audio. `tests/video-clip.test.ts` no se modifica.
+- Síntesis vigente de competencia: la fixture usaba el propietario local 0 sin desactivar autenticación, por lo que `getActiveUser` rechazaba la lectura antes de consultar la síntesis. La fixture crea ahora una cuenta activa y un producto mediante `makeUser`/`makeProduct`; la clave y el contenido de caché usan ese propietario. Se mantienen las aserciones de síntesis física y prohibición de inventar, sin tocar ni debilitar la autorización de producción.
+- Caso 11–12: misma corrección de propietario. Además se refuerza el caso: crea una cuenta competidora sin evidencia, verifica la espera inicial, envejece el registro pendiente más allá de `STYLE_MAX_WAIT_MS` y comprueba que el estilo permite continuar mientras la instalación sigue bloqueada por falta de evidencia, sin generaciones.
+
+Verificación de esta corrección:
+
+- `npx tsc --noEmit`: correcto (código 0), repetido tras reforzar el timeout.
+- `npx eslint .`: código 0, cero errores y nueve avisos en archivos ajenos a esta corrección (`api.ts`, `body-classifier.ts`, `canciones.ts`, `frame-cast.ts` y cinco archivos de pruebas). ESLint de `clip.ts` y `estilo-competencia-db.test.ts`: correcto, sin avisos.
+- Suites sin PostgreSQL `seedance-request`, `adaptacion-seedance-audio`, `clip-model-explicit` y `boundaries`: **28/28 correctas**. Configuración temporal sin globalSetup eliminada después.
+- Intentado `npx vitest run tests/video-clip.test.ts tests/estilo-competencia-db.test.ts`: PostgreSQL no llega a arrancar porque este sandbox deniega `listen` en `127.0.0.1` (EPERM). Las 43 pruebas de esos dos archivos quedan pendientes de confirmar en el entorno PostgreSQL de Emmanuel; no se afirma que se hayan ejecutado aquí.
+- `git diff --check`: correcto.

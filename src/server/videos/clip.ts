@@ -322,7 +322,8 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   const language = model === SEEDANCE || video.adaptedFrom ? await getProductFor(user, video.productId).then((p) => p.language, () => "") : "";
   const sound = model === SEEDANCE ? `\n\n${seedanceSound(language)}` : "";
   const countdown = video.adaptedFrom ? await (await import("@/server/videos/adaptation-context")).adaptationCountdownRule(video, "clip", language) : "";
-  const generated = `${countdown ? countdown + "\n\n" : ""}${limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}\n${segmentPrompt(segments, "opening")}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}${sound}`;
+  const openingSegments = segmentPrompt(segments, "opening");
+  const generated = `${countdown ? countdown + "\n\n" : ""}${limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${openingSegments ? `\n${openingSegments}` : ""}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}${sound}`;
   // Seedance bloqueado por el filtro de Higgsfield con el vídeo de referencia adjunto (vídeo 34, lote 21, 30/11/2026:
   // los 4 intentos con @Video1 bloqueados, los que no lo llevaban pasaron): el reintento va SIN el vídeo de
   // referencia; los [Planos] ya describen cada toma, sus tiempos, la cámara y la acción.

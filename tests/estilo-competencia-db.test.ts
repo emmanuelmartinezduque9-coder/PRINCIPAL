@@ -3,6 +3,7 @@ import { createHash } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { truncateAll } from "./helpers/global-setup";
+import { makeProduct, makeUser } from "./helpers/fixtures";
 import { competitorCandidates, competitorStyleContent, competitorCacheKey, FUNCTIONAL_ANALYSIS_VERSION } from "@/server/videos/estilo-competencia";
 const ctx={jobName:"video.desglose",userId:0,productId:null};
 describe("competencia PostgreSQL",()=>{
@@ -27,7 +28,9 @@ describe("competencia PostgreSQL",()=>{
 
   it("entrega la síntesis vigente en el contenido del desglose",async()=>{
     const db=getDb();
-    const [product]=await db.insert(schema.products).values({name:"Luces",createdBy:0,summary:"Test"}).returning();
+    const owner = await makeUser("dueno");
+    const product = await makeProduct(owner, { name: "Luces" });
+    const ctx = { jobName: "video.desglose", userId: owner.id, productId: product.id };
     const [account]=await db.insert(schema.socialAccounts).values({network:"instagram",handle:"wheelray_",kind:"competidor",productId:product.id}).returning();
     const url="https://www.instagram.com/reel/example/";
     const [post]=await db.insert(schema.socialPosts).values({accountId:account.id,network:"instagram",shortcode:"example",url}).returning();
@@ -69,13 +72,19 @@ describe("dependencia funcional PostgreSQL", () => {
 it("11–12: sin evidencia funcional el vídeo espera incluso después del timeout del estilo", async () => {
   await truncateAll();
   const db = getDb();
-  const [product] = await db.insert(schema.products).values({ name: "Producto sin evidencia", createdBy: 0, summary: "Pieza" }).returning();
+  const owner = await makeUser("dueno");
+  const product = await makeProduct(owner, { name: "Producto sin evidencia", summary: "Pieza" });
   const { functionalKnowledgeDependency, competitorStyleReady, STYLE_MAX_WAIT_MS } = await import("@/server/videos/estilo-competencia");
   const scope = { variantId: null, corrections: "instalar en la válvula" };
-  const context = { jobName: "video.desglose", userId: 0, productId: product.id };
-  // El estilo puede continuar sin cuenta; la función no se inventa por esa autorización.
-  expect(await competitorStyleReady(context, scope)).toBe(true);
+  const context = { jobName: "video.desglose", userId: owner.id, productId: product.id };
+  await db.insert(schema.socialAccounts).values({ network: "instagram", handle: "sin_evidencia", kind: "competidor", productId: product.id });
+  // Primero espera al estilo; agotado su plazo, sigue exigiendo evidencia funcional.
+  expect(await competitorStyleReady(context, scope)).toBe(false);
+  expect(await functionalKnowledgeDependency(context, "instalar en la válvula", scope)).toMatchObject({ ready: false, missing: ["installation"] });
   expect(STYLE_MAX_WAIT_MS).toBeGreaterThan(0);
+  await db.update(schema.competitorStyleCache).set({ updatedAt: new Date(Date.now() - STYLE_MAX_WAIT_MS - 60_000) })
+    .where(eq(schema.competitorStyleCache.key, `pendiente:${competitorCacheKey(context, scope)}`));
+  expect(await competitorStyleReady(context, scope)).toBe(true);
   expect(await functionalKnowledgeDependency(context, "instalar en la válvula", scope)).toMatchObject({ready:false,missing:["installation"]});
   expect(await db.select().from(schema.generations)).toEqual([]);
 });
