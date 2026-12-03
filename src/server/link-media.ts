@@ -1,3 +1,4 @@
+import { executionMacOwner } from "@/server/mac-access";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -142,8 +143,8 @@ export async function fetchInCloud(row: Row, deps: FetchDeps = {}): Promise<bool
  * Pide el enlace al Mac del dueño (una tarea viva por enlace). `false` si no hay Mac del dueño
  * (ficha en vigor): entonces el enlace queda fallido para no esperar a nadie.
  */
-export async function requestFromMac(row: Row, now: Date = new Date()): Promise<boolean> {
-  const ownerId = await macOwnerId();
+export async function requestFromMac(row: Row, now: Date = new Date(), requesterId?: number): Promise<boolean> {
+  const ownerId = requesterId === undefined ? await macOwnerId() : await executionMacOwner(requesterId);
   if (ownerId === null) {
     await getDb().update(media).set({ status: "failed", error: "Sin Mac del dueño para traer el enlace.", updatedAt: now }).where(eq(media.id, row.id));
     return false;
@@ -158,7 +159,7 @@ export async function requestFromMac(row: Row, now: Date = new Date()): Promise<
       (
         await tx
           .insert(agentTasks)
-          .values({ kind: MEDIA_FETCH_TASK, url: row.url, createdBy: ownerId, createdAt: now, updatedAt: now })
+          .values({ kind: MEDIA_FETCH_TASK, url: row.url, createdBy: requesterId ?? ownerId, createdAt: now, updatedAt: now })
           .returning({ id: agentTasks.id })
       )[0].id;
     await tx.update(media).set({ agentTaskId: taskId, updatedAt: now }).where(eq(media.id, row.id));

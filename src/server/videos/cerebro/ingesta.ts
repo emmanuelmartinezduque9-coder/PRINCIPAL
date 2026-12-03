@@ -1,3 +1,4 @@
+import { productMacRequester } from "@/server/products";
 import { and, eq, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { listCerebroProducts } from "@/server/products";
@@ -10,6 +11,8 @@ export function shortcodeOf(url: string): string | null {
     const u = new URL(url);
     if (/(^|\.)instagram\.com$/.test(u.hostname)) return u.pathname.match(/\/(?:reel|p|tv)\/([\w-]+)/)?.[1] ?? null;
     if (/(^|\.)tiktok\.com$/.test(u.hostname)) return u.pathname.match(/\/video\/(\d+)/)?.[1] ?? null;
+    if (/(^|\.)youtube\.com$/.test(u.hostname)) return u.searchParams.get("v") ?? u.pathname.match(/\/(?:shorts|embed)\/([\w-]+)/)?.[1] ?? null;
+    if (u.hostname === "youtu.be") return u.pathname.split("/").filter(Boolean)[0] ?? null;
   } catch { /* Enlace no válido. */ }
   return null;
 }
@@ -21,6 +24,13 @@ export function profileIdentity(url: string): { network: string; handle: string 
       return { network: "instagram", handle: parts[0].toLowerCase() };
     if (/(^|\.)tiktok\.com$/.test(u.hostname) && parts.length === 1 && /^@[\w.]+$/.test(parts[0]))
       return { network: "tiktok", handle: parts[0].slice(1).toLowerCase() };
+    if (/(^|\.)youtube\.com$/.test(u.hostname)) {
+      const handle = parts[0]?.startsWith("@") && parts[0].length > 1;
+      const channel = ["channel", "c", "user"].includes(parts[0]) && !!parts[1];
+      const n = handle ? 1 : channel ? 2 : 0;
+      if (n && (parts.length === n || parts.length === n + 1 && ["shorts", "videos"].includes(parts[n])))
+        return { network: "youtube", handle: handle ? parts[0].slice(1).toLowerCase() : parts.slice(0, 2).join("/") };
+    }
   } catch { /* No es un perfil. */ }
   return null;
 }
@@ -117,8 +127,8 @@ export async function cerebroSweep(now = new Date()): Promise<void> {
     }
     for (const account of await getDb().select().from(schema.socialAccounts)) {
       try {
-        if (!["instagram", "tiktok"].includes(account.network)) continue;
-        const url = account.network === "instagram" ? `https://www.instagram.com/${account.handle}/` : `https://www.tiktok.com/@${account.handle}`;
+        if (!["instagram", "tiktok", "youtube"].includes(account.network)) continue;
+        const url = account.network === "instagram" ? `https://www.instagram.com/${account.handle}/` : account.network === "youtube" ? `https://www.youtube.com/${account.handle.includes("/") ? account.handle : "@" + account.handle}` : `https://www.tiktok.com/@${account.handle}`;
         const profile = await ensureLinkProfile(url);
         if (profile.status === "ready") await ingestReadyProfile(url);
         if (profile.status === "pending" && ["queued", "leased"].includes(await profileTaskStatus(profile) ?? "")) continue;
@@ -128,7 +138,8 @@ export async function cerebroSweep(now = new Date()): Promise<void> {
         if (every === null) continue;
         if (profile.agentTaskId === null || now.getTime() - profile.updatedAt.getTime() > every * 3600000) {
           await resetLinkProfile(url);
-          await requestProfileFromMac(await ensureLinkProfile(url), now);
+          const product = account.productId === null ? undefined : await productMacRequester(account.productId);
+          await requestProfileFromMac(await ensureLinkProfile(url), now, product?.createdBy);
         }
       } catch (error) { cerebroError(error); }
     }

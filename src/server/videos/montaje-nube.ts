@@ -202,7 +202,7 @@ export async function wakeRunsWaitingForClaude(now: Date = new Date()): Promise<
 }
 
 /** Marca (en `edit_runs.error` mientras espera en cola) de un montaje que espera a Claude. */
-export const WAITING_CLAUDE = "Esperando a Claude (sin saldo en la API y sin el Mac).";
+export const WAITING_CLAUDE = "Esperando al Mac del dueño.";
 
 /** Devuelve el montaje a la cola para dentro de `delayMs` sin gastar un intento (espera a un enlace). */
 async function defer(run: Run, delayMs: number, now: Date): Promise<void> {

@@ -2,7 +2,7 @@ import { agentStatus, createAgentToken, listAgents, revokeAgent } from "@/server
 import { handle } from "@/server/http";
 
 /**
- * Si quien pregunta tiene un Mac conectado (`{ online }`): con él puede pegar enlaces. El dueño
+ * Si quien pregunta tiene un Mac disponible (propio o de su organización, `{ online }`), puede pegar enlaces. El dueño
  * ve además cuándo dio señales por última vez y sus Mac con ficha en vigor.
  */
 export async function GET() {

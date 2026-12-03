@@ -16,7 +16,7 @@ const RUNNING = ["trayendo", "analizando", "mockup"];
 const STEPS: Array<{ key: string; label: string }> = [
   { key: "trayendo", label: "Traer el vídeo" },
   { key: "analizando", label: "Entender el producto y elegir la marca" },
-  { key: "mockup", label: "Mockup sobre fondo gris" },
+  { key: "mockup", label: "Mockup y logo" },
 ];
 
 function stepState(status: string, key: string): "hecho" | "ahora" | "pendiente" {
