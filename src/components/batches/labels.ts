@@ -1,3 +1,4 @@
+import { referenceReady } from "@/server/videos/reference-state";
 import type { Serialized } from "@/lib/api";
 import type { BatchSummary, BatchView } from "@/server/videos/batches";
 import type { AutoView, BatchQuestion, BatchQuote } from "@/server/videos/lote";
@@ -28,7 +29,7 @@ export const ready = {
    * adaptación, y sin desglose (o el último falló o ya no corresponde).
    */
   breakdown(row: BatchRowJson): boolean {
-    if (!row.mine || row.referenceStatus !== "ready" || row.referenceOutdated || row.needsAdaptation) return false;
+    if (!row.mine || !referenceReady(row) || row.referenceOutdated || row.needsAdaptation) return false;
     if (row.avatarMode === "elegido" && row.avatarPhotoId === null) return false;
     if (row.avatarMode === "biblioteca" && row.libraryAvatar === null) return false;
     const analysis = row.analysis;

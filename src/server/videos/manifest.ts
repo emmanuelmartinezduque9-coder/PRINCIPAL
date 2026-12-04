@@ -1,3 +1,4 @@
+import { withoutReference } from "./reference-state";
 import type { ReferencePerson, AutoPersonAvatar } from "@/lib/video-people";
 import { isClipModel, resolveVideoClipModel, SEEDANCE, type ClipModel } from "@/lib/clip-models";
 import type { PhotoInfo, PhotoRole } from "@/server/photos";
@@ -178,7 +179,7 @@ export function imageManifest(video: Video, input: ManifestRefs | PhotoInfo[]): 
   const refs = refsOf(input);
   const environment = chosen(refs.photos, video.environmentPhotoId, "entorno");
   const bank = environment.length === 0 ? (refs.pinterest ?? []) : [];
-  if (bank.length > 0 && refs.approvedMethod) return markOwner(codexOrder(video, refs, bank), refs);
+  if (bank.length > 0 && refs.approvedMethod) return markOwner(withoutReference(video) ? withoutComposition(codexOrder(video, refs, bank)) : codexOrder(video, refs, bank), refs);
   const working = firstOf(refs.photos, "funcionamiento", MAX_WORKING_REFS);
   const all = [...productRefs(video, refs), ...working, ...environment];
   const items: ManifestItem[] = [
@@ -192,7 +193,12 @@ export function imageManifest(video: Video, input: ManifestRefs | PhotoInfo[]): 
       items.push({ index, tag: `image ${index}`, source: { kind: "pinterest", sha256 }, role: "pinterest" });
     }
   }
-  return markOwner(items, refs);
+  return markOwner(withoutReference(video) ? withoutComposition(items) : items, refs);
+}
+
+function withoutComposition(items: ManifestItem[]): ManifestItem[] {
+  return items.filter((item) => item.source.kind !== "reference_frame")
+    .map((item, i) => ({ ...item, index: i + 1, tag: `image ${i + 1}` }));
 }
 
 /** Marca la procedencia manual sin cambiar la numeración del método aprobado. */
@@ -262,7 +268,7 @@ export function clipManifest(
   const numbered = startImageIsImage1 || video.frameUse !== "start_image";
   const first = numbered ? 2 : 1;
   return [
-    { index: 1, tag: "@Video1", source: { kind: "reference_video" }, role: "video_referencia" },
+    ...(withoutReference(video) ? [] : [{ index: 1, tag: "@Video1", source: { kind: "reference_video" as const }, role: "video_referencia" as const }]),
     numbered
       ? { index: 1, tag: "@Image1", source: { kind: "approved_frame" }, role: "imagen_aprobada" }
       : { index: 0, tag: START_IMAGE_TAG, source: { kind: "approved_frame" }, role: "imagen_aprobada" },

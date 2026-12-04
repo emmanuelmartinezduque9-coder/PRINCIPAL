@@ -416,6 +416,7 @@ export async function updateVideoChoices(user: AuthUser, videoId: number, input:
   }
 
   Object.assign(changes, checkKindInput(input, video));
+  if (video.referenceStatus === "not_required" && changes.kind !== undefined && changes.kind !== "desde_cero") throw new HttpError(400, "Un vídeo creado sin referencia debe conservar el tipo Desde cero.");
   if (input.note !== undefined) changes.note = cleanNote(input.note);
   if (input.bodyClipIds !== undefined) changes.bodyClipIds = await checkVideoBodies(video.productId, input.bodyClipIds);
 
@@ -764,7 +765,8 @@ export async function productNotesOf(video: Pick<Video, "batchId" | "productId">
  * La «Edición de referencia» que vale para el vídeo: la suya o, si no tiene, la del producto en su
  * lote (`batch_products.edit_reference_url`). `null` si no hay ninguna. La usa el paso de edición.
  */
-export async function effectiveEditReferenceUrl(video: Pick<Video, "batchId" | "productId" | "editReferenceUrl">): Promise<string | null> {
+export async function effectiveEditReferenceUrl(video: Pick<Video, "batchId" | "productId" | "editReferenceUrl"> & Partial<Pick<Video, "kind" | "referenceStatus">>): Promise<string | null> {
+  if (video.kind === "desde_cero" && video.referenceStatus === "not_required") return null;
   if (video.editReferenceUrl !== null || video.batchId === null) return video.editReferenceUrl;
   const [row] = await getDb()
     .select({ url: schema.batchProducts.editReferenceUrl })

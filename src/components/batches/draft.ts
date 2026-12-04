@@ -22,6 +22,7 @@ export type DraftAvatar = number | "nadie" | "sin_sustitucion" | "automatico" | 
  * soltó antes de recargar y hay que volver a arrastrar (`missing`, con su nombre y tamaño).
  */
 export type Source =
+  | { type: "scratch" }
   | { type: "file"; file: File; preview: string }
   | { type: "link"; url: string }
   | { type: "missing"; name: string; size: number }
@@ -165,6 +166,7 @@ const hookOf = (value: unknown) => (Number.isInteger(value) && (value as number)
 
 function parseSource(value: unknown): Source | null {
   if (!isRecord(value)) return null;
+  if (value.type === "scratch") return { type: "scratch" };
   if (value.type === "link" && typeof value.url === "string" && value.url) return { type: "link", url: value.url };
   if (value.type === "missing" && typeof value.name === "string" && Number.isSafeInteger(value.size)) {
     return { type: "missing", name: value.name, size: value.size as number };
@@ -211,7 +213,7 @@ function parseRow(value: unknown): Row | null {
     source,
     avatar: parseAvatar(value.avatar),
     variant: isId(value.variant) ? value.variant : null,
-    kind: kindOf(value.kind),
+    kind: source.type === "scratch" ? "desde_cero" : kindOf(value.kind),
     adaptation: text(value.adaptation),
     ...(ADAPTATION_OPERATIONS.includes(value.adaptationOperation as AdaptationOperation) ? { adaptationOperation: value.adaptationOperation as AdaptationOperation } : {}),
     hookSeconds: hookOf(value.hookSeconds),

@@ -14,10 +14,11 @@ export interface ProductPhoto {
   role: PhotoRole;
 }
 
-export type ReferenceStatus = "none" | "uploading" | "processing" | "ready" | "failed";
+export type ReferenceStatus = "not_required" | "none" | "uploading" | "processing" | "ready" | "failed";
 
 /** Estado de la referencia en palabras, con su tono. */
 export const REFERENCE_STATUS: Record<ReferenceStatus, { label: string; tone: "off" | "busy" | "ok" | "error" }> = {
+  not_required: { label: "Desde cero · sin referencia", tone: "ok" },
   none: { label: "Sin referencia", tone: "off" },
   uploading: { label: "Subiendo", tone: "busy" },
   processing: { label: "Preparando", tone: "busy" },

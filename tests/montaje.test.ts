@@ -825,3 +825,12 @@ describe("plan de la tarjeta en el montaje (lote 17, vídeos 143–145)", () => 
   });
 });
 
+
+it("desde cero sin referencia: canción obligatoria y ficha sin audio ni referencia editorial", async () => {
+  const video = await videoWithClip(dueno, { kind: "desde_cero", referenceStatus: "not_required", adaptation: "Producto sobre una mesa", avatarMode: "nadie", editReferenceUrl: REEL });
+  await expect(startEdit(dueno, video.id)).rejects.toThrow("¿Qué canción?");
+  const { song } = await uploadSong(dueno, mp3, { title: "Elegida" });
+  await getDb().update(schema.videos).set({ songId: song.id, audioMode: "cancion" }).where(eq(schema.videos.id, video.id));
+  const spec = await specOf((await startEdit(dueno, video.id)).runId);
+  expect(spec).toMatchObject({ song: { id: song.id }, referenceAudio: null, editReferenceUrl: null, replicaReference: null, musicOnly: true, dubDialogue: false });
+});

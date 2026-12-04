@@ -1,5 +1,6 @@
 "use client";
 
+import { referenceReady, withoutReference } from "@/server/videos/reference-state";
 import { ReferenceLinks } from "@/components/videos/reference-links";
 
 import { useQuery } from "@tanstack/react-query";
@@ -59,9 +60,9 @@ function pollEvery(view: VideoViewJson | undefined): number | false {
  * aprobada, o si ya hay algún clip (aunque luego cambie la referencia, se sigue viendo y descargando).
  */
 function reachableSteps(view: VideoViewJson): FlowStep[] {
-  const steps: FlowStep[] = ["referencia", "desglose"];
+  const steps: FlowStep[] = withoutReference(view.video) ? ["desglose"] : ["referencia", "desglose"];
   // El desglose va por dentro (24/11/2026): con la referencia lista, lo siguiente que se ve es la imagen.
-  if (view.analysis !== null || view.video.referenceStatus === "ready" || view.frame.current !== null) steps.push("imagen");
+  if (view.analysis !== null || referenceReady(view.video) || view.frame.current !== null) steps.push("imagen");
   if (view.frame.approvedResultId !== null || view.clip.current !== null) steps.push("clip");
   // «Vídeo listo»: en cuanto la imagen está aprobada (se va preparando solo) o ya hay clip o montaje.
   if (view.frame.approvedResultId !== null || view.clip.current !== null || view.edit.canStart || view.edit.latest !== null || view.edit.status !== "none") {
@@ -75,7 +76,7 @@ function firstStep(view: VideoViewJson, referenceDone: boolean): FlowStep {
   const reachable = reachableSteps(view);
   if (reachable.includes("montaje")) return "montaje";
   if (reachable.includes("imagen") && view.frame.current !== null) return "imagen";
-  return view.analysis || referenceDone ? "imagen" : "referencia";
+  return view.analysis || referenceDone || withoutReference(view.video) ? "imagen" : "referencia";
 }
 
 function Loading() {
@@ -173,7 +174,7 @@ function FlowBody({
 }) {
   const { video, analysis, imageManifest } = data;
   const referenceDone =
-    video.referenceStatus === "ready" &&
+    referenceReady(video) &&
     !data.referenceOutdated &&
     (!["elegido", "biblioteca"].includes(video.avatarMode) || imageManifest.some((item) => item.role === "avatar")) &&
     (!["adaptacion_concepto", "desde_cero"].includes(video.kind) || !!video.adaptation?.trim());

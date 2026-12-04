@@ -1,3 +1,4 @@
+import { referenceReady } from "./reference-state";
 import { generateVariantPackaging, packagingOf, videoMissingPackaging } from "@/server/packaging";
 import { PERSON_AVATAR_PENDING } from "@/server/videos/avatar-assignment";
 import { preferredChoice } from "@/server/videos/aprendizaje/preferencias";
@@ -513,7 +514,7 @@ async function askRow(user: AuthUser, row: Row, photos: PhotoInfo[], linkFailed:
   // La referencia: mientras se sube, se prepara o el Mac trae un enlace, se espera.
   const uploadingNow = video.referenceStatus === "uploading" && video.updatedAt.getTime() > Date.now() - UPLOAD_WAIT_MS;
   if (linkPending || video.referenceStatus === "processing" || uploadingNow) return { state: "waiting" };
-  if (video.referenceStatus !== "ready" || referenceOutdated(video)) {
+  if (!referenceReady(video) || referenceOutdated(video)) {
     const text =
       linkFailed ??
       (video.referenceStatus === "failed"
@@ -652,9 +653,9 @@ async function askRows(user: AuthUser, rows: Row[]): Promise<Map<number, RowAsk>
  * Preguntas que esperan solo a él y no frenan a los demás vídeos del lote: una persona sin foto real, una referencia que no
  * llegó o ya no vale, o una comprobación interna que no se arregló sola. Se ven también con el lote en imágenes o clips.
  */
-const pendsOnOwner = (q: Pick<BatchQuestion, "kind" | "key">) => q.key === "sys:embalaje" || q.kind === "persona" || q.kind === "referencia" || q.key === "sys:comprobacion-interna";
+const pendsOnOwner = (q: Pick<BatchQuestion, "kind" | "key">) => q.key === "sys:embalaje" || q.kind === "persona" || q.kind === "cancion" || q.kind === "referencia" || q.key === "sys:comprobacion-interna";
 
-const referenceMissing = (video: Video) => video.referenceStatus !== "ready" || referenceOutdated(video);
+const referenceMissing = (video: Video) => !referenceReady(video) || referenceOutdated(video);
 
 /** Las preguntas abiertas del lote; las personas siguen visibles durante la generación. */
 export async function batchQuestions(user: AuthUser, batchId: number): Promise<BatchQuestion[]> {
@@ -670,7 +671,7 @@ export async function batchQuestions(user: AuthUser, batchId: number): Promise<B
  * colaborador pueden resolver (falta la foto del artículo, qué adaptación quiere). Todo lo demás (desglose,
  * avatar, variante, modelo, referencia) lo resuelve el lote solo y nunca se ve.
  */
-const OWNER_QUESTION_KINDS = new Set<BatchQuestion["kind"]>(["articulo", "adaptacion", "cumplimiento", "persona", "referencia"]);
+const OWNER_QUESTION_KINDS = new Set<BatchQuestion["kind"]>(["articulo", "adaptacion", "cumplimiento", "persona", "referencia", "cancion"]);
 export const isOwnerQuestion = (question: Pick<BatchQuestion, "kind">) => OWNER_QUESTION_KINDS.has(question.kind);
 
 function cleanAnswer(value: unknown): string {

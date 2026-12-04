@@ -1,3 +1,4 @@
+import { referenceReady } from "./reference-state";
 import { and, asc, desc, eq, gte, isNotNull, isNull, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { enqueueJob } from "@/jobs/boss";
@@ -162,7 +163,7 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
   const { user, video } = found;
 
   // 1. Referencia y lo obligatorio (quién sale, la foto del artículo, la adaptación): lo pregunta la pantalla.
-  if (video.referenceStatus !== "ready" || referenceOutdated(video)) return;
+  if (!referenceReady(video) || referenceOutdated(video)) return;
   const brief = briefOf(await withProductNotes(video));
   if ((await missingForAnalysis(user, video, brief)) !== null) return;
 
@@ -338,7 +339,7 @@ export async function advanceSoloVideos(now: Date = new Date(), deps: GenDeps = 
         isNotNull(schema.videos.autoSince),
         isNull(schema.videos.autoStop),
         isNull(schema.videos.editStatus),
-        eq(schema.videos.referenceStatus, "ready"),
+        sql`(${schema.videos.referenceStatus} = 'ready' or (${schema.videos.kind} = 'desde_cero' and ${schema.videos.referenceStatus} = 'not_required'))`,
         gte(sql`greatest(${schema.videos.updatedAt}, ${schema.videos.autoSince})`, new Date(now.getTime() - SWEEP_WINDOW_MS)),
       ),
     )
@@ -364,7 +365,7 @@ export async function autoStatusOf(user: AuthUser, video: Video): Promise<AutoSt
   // Un montaje fallido no se queda como «montando»: se ve el motivo y se puede repetir.
   if (video.editStatus === "fallido") return { state: "question", text: video.editError ?? "El montaje falló.", retry: true };
   if (video.editStatus !== null) return { state: "working", step: "montaje" };
-  if (video.referenceStatus !== "ready" || referenceOutdated(video)) return { state: "working", step: "desglose" };
+  if (!referenceReady(video) || referenceOutdated(video)) return { state: "working", step: "desglose" };
   const missing = await missingForAnalysis(user, video, briefOf(await withProductNotes(video)));
   if (missing) return { state: "question", text: missing, retry: false };
   const done = await latestDoneAnalysis(video);

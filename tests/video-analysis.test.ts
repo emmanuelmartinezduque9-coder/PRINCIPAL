@@ -923,3 +923,35 @@ describe("rutas", () => {
     expect(foreign.status).toBe(404);
   });
 });
+
+describe("desglose desde cero sin referencia", () => {
+  it("guarda duración y cortes decididos por Claude y no repite un desglose con reference_media_id null", async () => {
+    await addPhoto("articulo");
+    const { createBatch, addVideoToBatch } = await import("@/server/videos/batches");
+    const { autoAnalyzePending, autoRequestAnalysis } = await import("@/server/videos/analysis");
+    const batch = await createBatch(ana, "Ideas");
+    v = await addVideoToBatch(ana, batch.id, { productId: producto.id, kind: "desde_cero", adaptation: "Seis planos del producto sobre una mesa, sin personas.", avatarMode: "nadie", avatarPhotoId: null, source: { type: "scratch" } });
+    expect(await autoAnalyzePending()).toBe(1);
+    const { rows } = await getPool().query("select id from video_analyses where video_id = $1", [v.id]);
+    const requested = { analysisId: rows[0].id as number };
+    expect(await autoRequestAnalysis(v.id)).toBe(false);
+    expect(requested.analysisId).toBeTypeOf("number");
+    const answer = {
+      conceptLogic: "Mostrar el producto", people: [], angleAudience: null, localization: [],
+      editTexts: { main: "Schau mal", cta: "Entdecke es" },
+      shots: Array.from({ length: 6 }, (_, i) => ({ startS: i * 1.5, endS: (i + 1) * 1.5,
+        description: "Producto sobre la mesa", place: "table in Germany", action: "Mostrar el producto", keepObjects: [], peopleIds: [],
+        productVisible: true, packagingVisible: false, workingVisible: false, search: "mesa alemana", speech: "", speakers: [],
+        imagePrompt: i === 0 ? "A photo of {ARTICLE} on {PLACE}." : "", videoPrompt: "Show {ARTICLE} on the table." })),
+    };
+    const fake = fakeMessages([planReply([], "generated"), { text: JSON.stringify(answer) }]);
+    await runAnalysis(requested.analysisId!, { gateway: createGateway({ client: fake.client }) });
+    const saved = await getVideoFor(ana, v.id);
+    expect(saved).toMatchObject({ referenceStatus: "not_required", referenceMediaId: null, segmentDurationMs: 9000, cutsMs: [1500, 3000, 4500, 6000, 7500] });
+    expect((await analysisRow(requested.analysisId!)).status).toBe("done");
+    expect(systemText(fake.calls.at(-1)!)).toContain("NO HAY vídeo de referencia");
+    expect(texts(fake.calls.at(-1)!).join("\n")).not.toContain("Fotograma de la referencia");
+    expect(await autoAnalyzePending()).toBe(0);
+    expect(await autoRequestAnalysis(v.id)).toBe(false);
+  });
+});

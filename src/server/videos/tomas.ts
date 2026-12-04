@@ -385,3 +385,18 @@ export function colorMismatch(cardText: string, scenes: ColorScene[] | null | un
   const text = scenes.flatMap((scene) => colorsIn(`${scene.description ?? ""}`));
   return inOrder(expected, text) ? null : { expected, got: text };
 }
+
+/** Sin referencia: conserva la duración que Claude asigna a cada toma, cerrando huecos y solapes. */
+export function ideaTimeline<T extends { startS: number; endS: number }>(shots: T[]): { shots: T[]; cutsMs: number[]; segmentDurationMs: number } {
+  let at = 0;
+  const consecutive = shots.slice(0, MAX_SHOTS).map((shot) => {
+    const duration = shot.endS - shot.startS;
+    if (!Number.isFinite(duration) || duration <= 0) throw new Error("La duración de cada toma debe ser positiva.");
+    const startS = at / 1000;
+    at += Math.max(MIN_SHOT_MS, Math.round(duration * 1000));
+    return { ...shot, startS, endS: at / 1000 };
+  });
+  if (!at) throw new Error("La idea necesita al menos una toma.");
+  const normalized = normalizeShots(consecutive, at);
+  return { shots: normalized, cutsMs: normalized.slice(1).map((s) => Math.round(s.startS * 1000)), segmentDurationMs: at };
+}

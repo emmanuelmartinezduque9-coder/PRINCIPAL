@@ -1,3 +1,4 @@
+import { referenceReady } from "./reference-state";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -344,6 +345,7 @@ export async function addVideoToBatch(
   batchId: number,
   input: {
     productId: number;
+    source?: unknown;
     avatarPhotoId: number | null;
     /** Con `biblioteca`: el avatar de la biblioteca (no retirado). */
     avatarLibraryId?: unknown;
@@ -382,6 +384,10 @@ export async function addVideoToBatch(
 ): Promise<Video> {
   const batch = await ownBatch(user, batchId, NOT_CREATOR);
   requireOpen(batch);
+  const scratch = input.source != null && typeof input.source === "object" && (input.source as { type?: unknown }).type === "scratch";
+  if (input.source != null && !scratch) throw new HttpError(400, "Fuente no válida.");
+  if (scratch && (input.kind !== "desde_cero" || input.linkUrl != null || input.regenerateFrom != null || input.adaptFrom != null || input.editReferenceUrl)) throw new HttpError(400, "Crear desde cero no lleva referencia.");
+  if (scratch && (typeof input.adaptation !== "string" || !input.adaptation.trim())) throw new HttpError(400, "Escribe tu idea de principio a fin.");
   const adapting = input.adaptFrom !== undefined && input.adaptFrom !== null;
   if (!adapting && input.adaptationShots !== undefined) throw new HttpError(400, "Elige un vídeo de origen para seleccionar sus clips.");
   if (adapting && input.regenerateFrom != null) throw new HttpError(400, "Elige adaptar o regenerar.");
@@ -438,6 +444,7 @@ export async function addVideoToBatch(
   const adaptedFrom = snapshot ? adaptationProvenance(snapshot, operacionDeAdaptacion({ productId: snapshot.sourceVideo.productId, variantId: snapshot.sourceVariantId }, { productId: input.productId, variantId, operation: input.adaptationOperation }), targetPhotos!) : null;
   const extras = {
     ...(adaptedFrom ? { adaptedFrom } : {}),
+    ...(scratch ? { referenceStatus: "not_required" } : {}),
     bodyClipTrims,
     batchId: batch.id,
     note,
@@ -843,7 +850,7 @@ async function ownBatchVideo(user: AuthUser, batchId: number, videoId: number): 
 export async function duplicateBatchVideo(user: AuthUser, batchId: number, videoId: number): Promise<Video> {
   const { batch, video } = await ownBatchVideo(user, batchId, videoId);
   requireOpen(batch);
-  const ready = video.referenceStatus === "ready";
+  const ready = referenceReady(video);
   const db = getDb();
   const [latest] = ready
     ? await db
@@ -878,7 +885,7 @@ export async function duplicateBatchVideo(user: AuthUser, batchId: number, video
       ownerAnswers: video.ownerAnswers,
       ...(ready
         ? {
-            referenceStatus: "ready",
+            referenceStatus: video.referenceStatus,
             referenceSource: video.referenceSource,
             referenceUrl: video.referenceUrl,
             referenceDurationMs: video.referenceDurationMs,

@@ -1,3 +1,4 @@
+import { withoutReference } from "./reference-state";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -30,7 +31,7 @@ import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { correctionsPrompt, ownerCorrections, PHONE_LOOK, PLACE_IS_REFERENCE, readPinterestImage, readyPinterestRefs, requirePinterestRefs } from "@/server/videos/pinterest";
 import { checkImagePrompt, checkVideoPrompt, PROMPT_BLACKLIST, PROMPT_ERROR } from "@/server/videos/prompt-check";
 import type { Video } from "@/server/videos/videos";
-import { MAX_SHOTS, multiShotsOf, normalizeShots, shotClipSeconds, type BodyScene, type ShotPlace } from "@/server/videos/tomas";
+import { MAX_SHOTS, ideaTimeline, multiShotsOf, normalizeShots, shotClipSeconds, type BodyScene, type ShotPlace } from "@/server/videos/tomas";
 
 export { MAX_SHOTS, MIN_SHOT_MS, normalizeShots, shotClipSeconds, shotsOf, type ShotPlace } from "@/server/videos/tomas";
 
@@ -69,7 +70,7 @@ const seconds = z.number().min(0);
 const filled = z.string().min(1);
 
 const shotSchema = z.object({
-  startS: seconds.describe("Inicio de la toma en el vídeo, en segundos (sobre los cortes de la referencia)."),
+  startS: seconds.describe("Inicio de la toma en el vídeo, en segundos."),
   endS: seconds.describe("Fin de la toma, en segundos."),
   description: filled.describe("Qué se ve y qué pasa en esta toma, en español, en una o dos frases."),
   place: filled.describe("El sitio de la toma, en inglés y localizado al país («bike shop in Germany at night»)."),
@@ -111,8 +112,10 @@ export type DesdeCeroAnswer = z.infer<typeof desdeCeroSchema>;
  * Convierte la respuesta de Claude en un desglose con la forma de siempre (`Analysis`): las tomas en `places` y en
  * `shots`, la primera en `imagePrompt` / `videoPrompt`, y las personas con sus apariciones (para `assignPeople`).
  */
-export function toAnalysis(answer: DesdeCeroAnswer, segmentMs: number, cutsMs: number[]): Analysis {
-  const shots = normalizeShots(answer.shots.map((s) => ({ ...s })), segmentMs, cutsMs);
+export function toAnalysis(answer: DesdeCeroAnswer, segmentMs: number | null, cutsMs: number[]): Analysis {
+  const timeline = segmentMs === null ? ideaTimeline(answer.shots) : null;
+  segmentMs = timeline?.segmentDurationMs ?? segmentMs!;
+  const shots = timeline?.shots ?? normalizeShots(answer.shots.map((s) => ({ ...s })), segmentMs, cutsMs);
   const ids = new Set(answer.people.map((p) => p.id));
   const people: ReferencePerson[] = answer.people.map((person) => {
     const appearances = shots
@@ -179,14 +182,20 @@ export const PLACEHOLDERS = `Marcadores (los resuelve la aplicación con el núm
 No escribas «image 3», «@Image2» ni ningún número: solo los marcadores. Un marcador cuya foto no exista se quita con su frase.`;
 
 /** Instrucciones del desglose de «Desde cero». */
-export function desdeCeroInstructions(brief: Brief, market: Market): string {
-  return `Tipo de vídeo: DESDE CERO. El dueño ha escrito su idea entera en <adaptacion> (dentro de <indicaciones_del_encargo>): es el guion del vídeo y se cumple TAL CUAL, toma a toma, sin quitar, añadir ni cambiar nada de lo que pide (personas, sitio, acción, orden, número de tomas, momento del día). El vídeo de referencia NO se copia: solo aporta el ritmo y la edición (cuántos planos, cuánto dura cada uno, dónde caen los cortes y con ellos el drop de la canción, y el estilo de los rótulos). Nada de lo que se ve en sus fotogramas (personas, producto, sitio, objetos, textos) pasa a nuestro vídeo.
+export function desdeCeroInstructions(brief: Brief, market: Market, noReference = false): string {
+  const referenceIntro = noReference
+    ? "NO HAY vídeo de referencia, cortes ni duración heredados. Crea un reel vertical desde la idea: planos cortos de aproximadamente 1–2 s y 8–15 s en total por defecto. Si el dueño especifica duración, ritmo o número de tomas, su idea manda. Decide startS/endS consecutivos desde 0, sin huecos ni solapes, con tiempo suficiente para acciones y frases habladas. La canción la elige el dueño de su biblioteca; nunca inventes audio de referencia. Rótulos con el estilo fijo por defecto de la app."
+    : "El vídeo de referencia NO se copia: solo aporta el ritmo y la edición (cuántos planos, cuánto dura cada uno, dónde caen los cortes y con ellos el drop de la canción, y el estilo de los rótulos). Nada de lo que se ve en sus fotogramas (personas, producto, sitio, objetos, textos) pasa a nuestro vídeo.";
+  const timing = noReference
+    ? "Decide sus duraciones desde la idea, sin ajustar a ningún corte de referencia. Por defecto 1–2 s por plano y 8–15 s totales; respeta cualquier duración explícita del dueño. Ninguna toma dura menos de 0,8 s."
+    : "Repártelas sobre el ritmo de la referencia: cada toma empieza en un corte de plano de la referencia (los tienes en segundos), la primera en 0 y la última acaba al final del tramo. Si la idea tiene menos tomas que la referencia planos, una toma ocupa varios planos seguidos (elige los cortes que mejor encajen con su duración natural); si tiene más, parte los planos más largos. Ninguna toma dura menos de 0,8 s.";
+  return `Tipo de vídeo: DESDE CERO. El dueño ha escrito su idea entera en <adaptacion> (dentro de <indicaciones_del_encargo>): es el guion del vídeo y se cumple TAL CUAL, toma a toma, sin quitar, añadir ni cambiar nada de lo que pide (personas, sitio, acción, orden, número de tomas, momento del día). ${referenceIntro}
 
 Aplica las reglas que se entregan arriba («Imágenes con Nano Banana», «Vídeo con Seedance 2.5» y «Localización por país»), con esta diferencia: aquí NO hay «image 1» de composición ni @Video1. Cada imagen se crea desde cero con fotos reales (personas, producto, Pinterest) y cada clip sale de su imagen aprobada como primer fotograma.
 
 Devuelve, con la forma pedida:
 1. conceptLogic: por qué funciona la idea, en una frase.
-2. shots: las tomas de la idea, en su orden. Repártelas sobre el ritmo de la referencia: cada toma empieza en un corte de plano de la referencia (los tienes en segundos), la primera en 0 y la última acaba al final del tramo. Si la idea tiene menos tomas que la referencia planos, una toma ocupa varios planos seguidos (elige los cortes que mejor encajen con su duración natural); si tiene más, parte los planos más largos. Ninguna toma dura menos de 0,8 s. Respeta el número de tomas que pide la idea (p. ej. «tres tomas de noche: carretera, bosque y ciudad» son tres tomas). Por toma:
+2. shots: las tomas de la idea, en su orden. ${timing} Respeta el número de tomas que pide la idea (p. ej. «tres tomas de noche: carretera, bosque y ciudad» son tres tomas). Por toma:
    - description (qué se ve), place (en inglés y localizado: ${market.countryEs}), action, keepObjects;
    - peopleIds: quién sale de people (vacío si no sale nadie o si es una toma en primera persona donde solo se ven manos: entonces describe las manos y la ropa de las mangas en el prompt);
    - productVisible / packagingVisible / workingVisible: si se ve el producto, su caja o el producto funcionando;
@@ -207,6 +216,7 @@ Localización
 ${localizationGuide(market)}
 
 Las explicaciones van en español; los prompts, en inglés.${brief.answers === null ? "" : " Las respuestas del dueño van en <respuestas_del_dueno>: aplícalas."}`;
+
 }
 
 /** El contenido del desglose: ficha, idea, ritmo de la referencia (cortes y fotogramas) y fotos del producto. */
@@ -235,7 +245,7 @@ export async function desdeCeroContent(
     ),
     ...(notes === null ? [] : [textPart(notes)]),
     textPart(
-      [
+      withoutReference(video) ? "No hay referencia de vídeo. Decide las tomas y sus segundos desde la idea: por defecto planos de 1–2 s y 8–15 s totales, salvo duración indicada por el dueño. No hay cortes a los que ajustarse." : [
         `Ritmo de la referencia (solo el ritmo; no se copia nada de lo que se ve):`,
         `Duración del tramo: ${secondsText(video.segmentDurationMs ?? 0)}.`,
         `Cortes de plano: ${cuts.length > 0 ? cuts.map(secondsText).join(", ") : "ninguno (es un solo plano: reparte las tomas a un ritmo natural)"}.`,
@@ -243,7 +253,7 @@ export async function desdeCeroContent(
       ].join("\n"),
     ),
   ];
-  const sample = frames.length <= 12 ? frames : Array.from({ length: 12 }, (_, i) => frames[Math.round((i * (frames.length - 1)) / 11)]);
+  const sample = withoutReference(video) ? [] : frames.length <= 12 ? frames : Array.from({ length: 12 }, (_, i) => frames[Math.round((i * (frames.length - 1)) / 11)]);
   for (const frame of sample) {
     const jpeg = await makeThumbnail(frame.data, "image", 512).catch(() => null);
     if (jpeg) content.push(textPart(`Fotograma de la referencia (solo para ver el ritmo y el estilo de los rótulos) — ${secondsText(frame.timeMs)}`), imagePart(jpeg, "image/jpeg"));
@@ -699,7 +709,7 @@ export async function captionContext(video: Video): Promise<{ indications: strin
   if (!shots) return null;
   const timeline = shots.map((shot, i) => `Toma ${i + 1} (${shot.startS.toFixed(1)}–${shot.endS.toFixed(1)} s): ${shot.description ?? shot.action}`).join(" ");
   return {
-    indications: `Este vídeo es «Desde cero»: la referencia SOLO da el ritmo, el momento y el estilo de los rótulos (cuántos, cuándo cambian, mayúsculas, emojis y saltos de línea). El TEXTO de cada rótulo se escribe nuevo para nuestra idea y para la toma que se ve en ese momento; nunca se copia lo que dice la referencia si habla de otra cosa. Los textos que el dueño fija en su idea (entre comillas o diciendo que es el texto) van tal cual. Idea del dueño: «${video.adaptation ?? ""}».${video.note ? ` Cambios del dueño: «${video.note}».` : ""}`,
+    indications: `Este vídeo es «Desde cero»: ${withoutReference(video) ? "sin referencia de edición, con el estilo fijo por defecto de la app y la canción elegida de la biblioteca." : "la referencia SOLO da el ritmo, el momento y el estilo de los rótulos (cuántos, cuándo cambian, mayúsculas, emojis y saltos de línea)."} El TEXTO de cada rótulo se escribe nuevo para nuestra idea y para la toma que se ve en ese momento; nunca se copia lo que dice la referencia si habla de otra cosa. Los textos que el dueño fija en su idea (entre comillas o diciendo que es el texto) van tal cual. Idea del dueño: «${video.adaptation ?? ""}».${video.note ? ` Cambios del dueño: «${video.note}».` : ""}`,
     scene: timeline,
   };
 }

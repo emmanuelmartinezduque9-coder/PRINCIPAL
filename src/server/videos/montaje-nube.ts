@@ -750,7 +750,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         throw new Error(`No se pudo leer la edición de la referencia: ${messageOf(error)}`);
       }
     } else if (!spec.editReferenceUrl) {
-      notes.push("No está el vídeo de referencia de la réplica: se monta con el patrón de siempre");
+      notes.push(spec.kind === "desde_cero" ? "Desde cero sin referencia: rótulos con el estilo fijo por defecto de la app" : "No está el vídeo de referencia de la réplica: se monta con el patrón de siempre");
     }
 
     // «¿Qué quieres cambiar?» (`cambio-montaje.ts`): los rótulos ya cambiados antes mandan sobre la lectura, y un

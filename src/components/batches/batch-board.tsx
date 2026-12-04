@@ -587,7 +587,7 @@ export function BatchBoard({ batchId }: { batchId: number }) {
   const shown = onlyReview ? toReview : rows;
   /** Se puede cambiar el enlace: es suyo, quien mira tiene Mac, y el enlace falló o la referencia aún no está lista. */
   const canChangeLink = (row: BatchRowJson) =>
-    row.mine && mac.available && (failedLink(row) !== null || (row.referenceStatus !== "ready" && row.referenceStatus !== "processing" && uploadOf(row).kind !== "uploading"));
+    row.mine && row.referenceStatus !== "not_required" && mac.available && (failedLink(row) !== null || (row.referenceStatus !== "ready" && row.referenceStatus !== "processing" && uploadOf(row).kind !== "uploading"));
   // Sin «Generar imágenes/clips»: el lote las pide solo (regla fija del dueño, 23/11/2026).
   const anyBulk = forReview.length + forDownload.length + forEdited.length > 0;
 

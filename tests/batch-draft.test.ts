@@ -161,3 +161,8 @@ it("conserva la selección de planos al recargar sin convertirla en tramos del p
   const draft = { ...emptyDraft(), groups: [{ ...newGroup(9), rows: [row({ source, kind: "adaptacion_concepto" })] }] };
   expect(roundTrip(draft)?.groups[0].rows[0].source).toEqual(source);
 });
+
+it("conserva la fila sin fuente al recargar, incluso sin producto elegido", () => {
+  const draft = { ...emptyDraft(), groups: [{ ...newGroup(null), rows: [row({ source: { type: "scratch" }, kind: "desde_cero", adaptation: "Una idea completa", open: true })] }] };
+  expect(roundTrip(draft)?.groups[0].rows[0]).toMatchObject({ source: { type: "scratch" }, kind: "desde_cero", adaptation: "Una idea completa" });
+});

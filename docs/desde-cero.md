@@ -61,3 +61,28 @@ Código: `src/server/videos/desde-cero.ts`, `src/server/videos/tomas.ts`; prueba
 Ya no hay `frame:N`. Cada toma sigue teniendo su clip de Seedance y su Topaz (para respetar el ritmo de la referencia):
 la primera arranca de la imagen aprobada; las demás llevan esa imagen solo como referencia de caras, ropa y producto, su
 escena (sitio, acción, ropa) descrita en el prompt y las fotos reales de Pinterest de su sitio. Caso: vídeo 123 del lote 15.
+
+
+## Crear desde cero sin vídeo de referencia (04/12/2026)
+
+En «Preparar lote», **Crear desde cero** añade una fila `source: { type: "scratch" }`, `kind: "desde_cero"`,
+con idea completa, canción de biblioteca, avatar, variante y cambios específicos. Se puede añadir antes de elegir el
+producto; al enviar usa el producto de su grupo. El borrador conserva estas filas al recargar. La idea escrita es
+obligatoria; si no hay canción, se mantiene la pregunta obligatoria «¿Qué canción?».
+
+El POST del lote acepta esa fuente explícita. La migración **0080_scratch_reference** añade el estado
+`reference_status = 'not_required'`, válido únicamente para `desde_cero` sin archivo, enlace ni media de referencia.
+Las filas antiguas con referencia pendiente (`none`) siguen esperando su subida. No se crea tarea de enlace para el Mac.
+
+Claude decide las tomas y sus `startS`/`endS` desde la idea: reel vertical, planos de aproximadamente **1–2 s** y
+**8–15 s** totales por defecto. Cualquier duración, ritmo o número de tomas indicado por el dueño tiene prioridad.
+`ideaTimeline` conserva la duración de cada toma, cierra huecos y solapes, redondea a milisegundos y parte planos
+mayores de 15 s para Seedance. Al guardar el desglose se guardan, en la misma transacción, `segmentDurationMs` y
+`cutsMs` derivados de las tomas normalizadas. No se ajustan a cortes ni a una duración anterior.
+
+Se usa la producción existente: **una imagen de apertura por vídeo**, personas reales de Pinterest/biblioteca,
+clips Seedance por toma, Topaz, empalme con la duración asignada y voces sin doblaje con Higgsfield. La miniatura es un
+icono; el detalle no pide subir referencia. Sin referencia editorial (tampoco se hereda la del grupo), el montador
+usa los rótulos con el estilo fijo por defecto de la app y la canción elegida, nunca audio de referencia.
+
+El tipo «Cero» con referencia mantiene sus instrucciones, cortes, ritmo y estilo editorial anteriores.

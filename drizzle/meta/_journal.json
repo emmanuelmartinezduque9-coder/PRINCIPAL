@@ -561,6 +561,13 @@
       "when": 1796310000001,
       "tag": "0079_product_physical_facts",
       "breakpoints": true
+    },
+    {
+      "idx": 80,
+      "version": "7",
+      "when": 1796310000002,
+      "tag": "0080_scratch_reference",
+      "breakpoints": true
     }
   ]
 }
