@@ -150,3 +150,27 @@ Mismos {avatar}, conjunto, {producto} y {espacio} en todos los planos. Manos rea
 en su mano y nunca atraviesa los dedos. Movimientos parecidos, no idénticos. Siguen el ritmo de @Video1 pero son sus propios movimientos naturales.
 Vídeo puro. Sin texto en pantalla, sin subtítulos, sin logotipos salvo la etiqueta propia del producto, sin marca de agua, sin música.
 ```
+
+## Desde cero: antes/después en dos planos — 05/12/2026
+
+Solo `desde_cero`: dos tomas consecutivas del mismo sitio, mismas personas/manos y mismo objeto,
+cuando la segunda muestra el resultado de la primera tras un corte, pueden llevar `continuesFrom`
+(índice base cero de la anterior). Se genera un único clip y un único Topaz para la pareja, sin otra
+imagen de apertura. Sin cadenas de parejas; suma máxima 15 s; duración solicitada ≥ suma y ≥ 4 s.
+Seguir el patrón aprobado de `docs/plustermaler-manual/prompts/clip-dino.txt`:
+
+```text
+This must be a clearly edited sequence of exactly two shots with one visible hard cut between them. Do not generate one continuous take.
+
+@ImageN is only a texture/result reference AFTER the action. Do not use its objects, people, drawings, packaging or text.
+
+Shot 1, 0–X s: [acción física completa y estado final antes del resultado].
+
+Hard cut.
+
+Shot 2, X–Y s: [mismo sitio, personas/manos y objeto; acción y resultado visible].
+```
+
+`@ImageN` se resuelve al adjunto real de `{WORKING}`, si existe; solo textura/resultado.
+Cada plano conserva su propio contrato de frase o silencio. La selección visual posterior encuentra
+el corte real y la ventana útil de cada toma; las ventanas no cambian sus duraciones de montaje.

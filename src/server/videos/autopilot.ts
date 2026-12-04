@@ -74,7 +74,8 @@ async function placesOf(video: Video): Promise<Array<{ index: number; video: Vid
     const shots = await currentShots(video);
     if (shots) {
       const rows = await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, video.id)).orderBy(asc(schema.generations.id));
-      return shots.map((_, index) => {
+      const { shotSourceIndex } = await import("./tomas");
+      return shots.map((_, index) => ({ index, source: video.kind === "desde_cero" ? shotSourceIndex(shots, index) : index })).filter(item => item.index === item.source).map(({ index }) => {
         const of = (base: "frame" | "clip" | "upscale") => rows.filter((g) => g.kind === shotKind(base, index));
         return { index, video: index === 0 && video.kind !== "desde_cero" ? video : shotVideo(video, shots, index), frames: of("frame"), clips: of("clip"), upscales: of("upscale") };
       });
