@@ -22,7 +22,7 @@ import { PINTEREST_PENDING } from "@/server/videos/pinterest";
 // Registra el constructor de la imagen inicial (`frame`) en las generaciones.
 import { approveFrame, rejectFrame } from "@/server/videos/frame";
 import { tramoKind } from "@/server/videos/tramos";
-import { multiShotsOf } from "@/server/videos/tomas";
+import { shotSourceIndex, multiShotsOf } from "@/server/videos/tomas";
 import { baseKindOf, type BaseGenerationKind, BLOCKED, JOB_NOT_FOUND, MAX_REGENERATIONS, NO_CREDITS, TIMED_OUT, rejectRound, SYSTEM_REJECT_PREFIX, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
 import { BRIEF_CHANGED, clipModelProblem, getVideoFor, NO_AUTO_AVATAR, setVideoSong, referenceOutdated, REFERENCE_OUTDATED, staleness, updateVideoChoices, withProductNotes, type Video } from "@/server/videos/videos";
 import { CLIP_MODEL_LABEL, CLIP_MODELS, resolveVideoClipModel, SEEDANCE, sourceProblem } from "@/lib/clip-models";
@@ -135,7 +135,7 @@ async function rowsOf(user: AuthUser, batch: Batch, options: { withSkipped?: boo
     const shots = done ? multiShotsOf(video.kind, (done.result as Record<string, unknown> | null) ?? null, video.segmentDurationMs, video) : null;
     if (shots) {
       const { shotVideo } = await import("@/server/videos/desde-cero");
-      row.parts = shots.map((_, index) => ({
+      row.parts = shots.map((_, index) => index).filter(index => video.kind !== "desde_cero" || shotSourceIndex(shots, index) === index).map((index) => ({
         video: index === 0 && video.kind !== "desde_cero" ? video : shotVideo(video, shots, index),
         tramo: index,
         frames: ofKind(tramoKind("frame", index)),

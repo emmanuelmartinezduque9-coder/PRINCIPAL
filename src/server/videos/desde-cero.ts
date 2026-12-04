@@ -31,7 +31,7 @@ import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { correctionsPrompt, ownerCorrections, PHONE_LOOK, PLACE_IS_REFERENCE, readPinterestImage, readyPinterestRefs, requirePinterestRefs } from "@/server/videos/pinterest";
 import { checkImagePrompt, checkVideoPrompt, PROMPT_BLACKLIST, PROMPT_ERROR } from "@/server/videos/prompt-check";
 import type { Video } from "@/server/videos/videos";
-import { MAX_SHOTS, ideaTimeline, multiShotsOf, normalizeShots, shotClipSeconds, type BodyScene, type ShotPlace } from "@/server/videos/tomas";
+import { MAX_SHOTS, pairAt, shotSourceIndex, ideaTimeline, multiShotsOf, normalizeShots, shotClipSeconds, type BodyScene, type ShotPlace } from "@/server/videos/tomas";
 
 export { MAX_SHOTS, MIN_SHOT_MS, normalizeShots, shotClipSeconds, shotsOf, type ShotPlace } from "@/server/videos/tomas";
 
@@ -70,6 +70,7 @@ const seconds = z.number().min(0);
 const filled = z.string().min(1);
 
 const shotSchema = z.object({
+  continuesFrom: z.number().int().nonnegative().optional().describe("Índice base cero de la toma anterior si es el resultado tras un corte en la misma escena, mismas personas/manos y objeto."),
   startS: seconds.describe("Inicio de la toma en el vídeo, en segundos."),
   endS: seconds.describe("Fin de la toma, en segundos."),
   description: filled.describe("Qué se ve y qué pasa en esta toma, en español, en una o dos frases."),
@@ -139,6 +140,7 @@ export function toAnalysis(answer: DesdeCeroAnswer, segmentMs: number | null, cu
     };
   });
   const places: ShotPlace[] = shots.map((shot, i) => ({
+    ...(shot.continuesFrom !== undefined ? { continuesFrom: shot.continuesFrom } : {}),
     startS: shot.startS,
     endS: shot.endS,
     place: shot.place,
@@ -210,6 +212,7 @@ Devuelve, con la forma pedida:
    - productVisible / packagingVisible / workingVisible: si se ve el producto, su caja o el producto funcionando;
    - search: qué foto real buscar en Pinterest para el SITIO de esa toma (p. ej. «interior de una tienda de bicicletas en Alemania, iluminación de tienda, cajas en estanterías»; «carretera comarcal alemana de noche»; «sendero de bosque alemán de noche»; «calle de una ciudad alemana de noche con farolas»). Solo el sitio: nunca personas;
    - imagePrompt: SOLO en la primera toma (en las demás, vacío): el vídeo lleva UNA sola imagen, la de apertura. Es el prompt de esa imagen (Nano Banana), en inglés, en prosa y párrafos corridos, de 2.500 a 4.500 caracteres. Es una foto vertical real de iPhone 17 Pro Max (cámara principal a 1x, balance de blancos neutro, colores vivos y fieles, HDR limpio, nítida, piel real con poros; nunca amarillenta, apagada ni con aspecto de IA). El sitio ES el de las fotos de Pinterest ({PLACE}): mismo estilo, materiales, colores y orden, igual de bonito; no inventes otro. Describe la escena completa en su estado inicial: el encuadre y el ángulo (primera persona si la toma lo es), quién está y dónde, qué hace con las manos, la ropa (según el público del producto: deportistas con ropa técnica, etc.), el producto exacto ({ARTICLE}/{ARTICLES}) con su forma, color, piezas y escala reales en la mano, la caja ({PACKAGING}) solo si se ve, el producto funcionando ({WORKING}) si se ve, y el sitio a partir de {PLACE} localizado a ${market.countryEs}. Si la toma pide muchas unidades (p. ej. «muchas cajas del producto»), di cuántas y cómo están colocadas: todas son la caja exacta de {PACKAGING}. Si algo está tapado (una manta encima de las cajas), en la imagen sigue TAPADO: la imagen es el primer fotograma, antes de la acción. Cada persona se cita por su marcador {PERSON:id}, con su cara exacta de esa foto. Sin texto sobreimpreso; ningún cuadro ni póster con caras;
+   - continuesFrom: índice BASE CERO de la toma inmediatamente anterior SOLO si ambas son la misma escena (mismo sitio, mismas personas/manos y objeto) y la segunda muestra el resultado de la primera tras un corte, por ejemplo terminar de colorear → corte → secador hincha pintura. No marques cambios de sitio ni acciones independientes. No encadenes parejas; suma máxima 15 s. Se generan juntas con exactamente dos planos y un corte visible, cada una conserva su duración de montaje.
    - speech y speakers: lo que la idea dice que las personas dicen en voz alta en esa toma (p. ej. «1, 2, 3, vamos a ver cómo sale»), TRADUCIDO al idioma del anuncio con naturalidad (alemán: «Eins, zwei, drei – mal sehen, wie es aussieht!»), corto para que quepa en la toma, y quién lo dice; si nadie habla, speech vacío. No inventes frases que la idea no pida;
    - videoPrompt: el prompt del clip de la toma para Seedance 2.5, en inglés, en párrafos (nunca títulos en mayúsculas), de menos de 2.500 caracteres. En la primera toma, {START} es el primer fotograma: no vuelvas a describir lo que ya se ve. Las demás tomas NO tienen imagen propia: su videoPrompt describe la escena entera desde el primer fotograma (sitio localizado, luz, encuadre, quién sale y con qué ropa, el producto) y la imagen de apertura solo se adjunta si comparte personas con esta toma, exclusivamente como referencia de identidad; nunca como primer fotograma ni referencia de sitio o composición; describe la acción física completa y su resultado visible, el movimiento de cámara (uno) y el estado final. Si la toma dura menos de 4 s, el clip dura 4 s pero solo se usan sus primeros segundos: la acción entera ocurre en esos segundos, empieza ya en marcha, y el resto solo mantiene el final. Una acción por toma; si hay una cuenta atrás o un gesto coordinado (p. ej. «1, 2, 3» y quitan la manta), escríbelo con sus tiempos. Cita al producto ({ARTICLE}), la caja ({PACKAGING}) y a cada persona ({PERSON:id}) con sus marcadores. Si la toma tiene speech, escribe que esas personas dicen EXACTAMENTE esa frase en voz alta, en ese idioma, con la boca sincronizada y en qué momento; si no, nadie habla. Nunca música, subtítulos ni texto en pantalla (la canción se pone después en el montaje).
 3. people: las personas distintas que salen con cara, con id, gender (mujer u hombre), approxAge y notes (cómo son y qué ropa llevan). Elígelas según el público del producto y lo que pide la idea (p. ej. ciclistas → personas atléticas con ropa de ciclismo). La aplicación pone una persona REAL para cada una (nunca una cara inventada); tú no describes su cara, solo su complexión, su ropa y su papel. En las tomas en primera persona no hace falta persona.
@@ -517,7 +520,9 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const { base, index } = parseShotKind(kind);
   const { shots, result } = await shotsNow(video);
   const seen = shotVideo(video, shots, index);
-  const shot = seen.shot!;
+  const originalShot = seen.shot!;
+  const pair = isDesdeCero(video) && base !== "frame" ? pairAt(shots, index) : undefined;
+  const shot = pair ? { ...originalShot, productVisible: originalShot.productVisible || pair.productVisible, packagingVisible: originalShot.packagingVisible || pair.packagingVisible, workingVisible: true } : originalShot;
   const { manifestRefsFor } = await import("@/server/videos/videos");
   const refs = await manifestRefsFor(user, video);
   const cast = (result.people as ReferencePerson[] | undefined) ?? [];
@@ -603,7 +608,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   }
   if (manifest.some((m) => m.source.kind === "avatar_pending")) throw new HttpError(409, "Aún no está elegida la persona real de esta toma.");
   const personTag = new Map(manifest.filter((m) => m.person).map((m) => [m.person!.id, m.tag]));
-  const durationMs = scenes ? Math.round(scenes.at(-1)!.endS * 1000) : seen.segmentDurationMs!;
+  const durationMs = pair ? Math.round((pair.endS - shot.startS) * 1000) : scenes ? Math.round(scenes.at(-1)!.endS * 1000) : seen.segmentDurationMs!;
   const clipSeconds = shotClipSeconds(durationMs);
   const used = durationMs / 1000;
   const timing = !scenes && clipSeconds * 1000 > durationMs + 400
@@ -634,8 +639,8 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const baseTime = isDesdeCero(video) ? shot.startS : !opening && segments.length ? Math.min(...segments.map((segment) => segment.startS)) : 0;
   const bodyContract = segmentPrompt(segments.map((segment) => ({ ...segment, startS: segment.startS - baseTime, endS: segment.endS - baseTime })), isDesdeCero(video) ? undefined : "body");
   const cardOrders = scenes ? `${phaseOrders(scopedPlan, "clip")}\n${bodyContract}` : `\n${bodyContract}`;
-  const action = scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${resolvePlaceholders(shot.videoPrompt, manifest, personTag).trim()}${timing}${isDesdeCero(video) ? "" : spoken}${cardOrders}`;
-  const prompt = `${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame"), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) ? `\n\nAuthoritative shot contract (overrides any conflicting instructions above): ${shotClipContract(shot, personTag)}` : ""}`;
+  const action = pair ? pairShotPrompt(originalShot, pair, manifest, personTag) + cardOrders : scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${resolvePlaceholders(shot.videoPrompt, manifest, personTag).trim()}${timing}${isDesdeCero(video) ? "" : spoken}${cardOrders}`;
+  const prompt = `${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (overrides any conflicting instructions above): ${shotClipContract(shot, personTag)}` : ""}`;
   const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
   if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
   const medias: HfMediaRef[] = [];
@@ -717,16 +722,27 @@ export async function finishedShotClip(video: Video, index: number): Promise<{ j
 }
 
 /** Para el montaje: cada toma con lo que dura (el clip de cada una se corta a eso al empalmar). */
-export async function splicePlan(video: Video): Promise<Array<{ index: number; durationMs: number; speech?: { text: string; gender: "hombre" | "mujer" } }> | null> {
+export async function splicePlan(video: Video): Promise<Array<{ index: number; sourceIndex?: number; startMs?: number; speed?: number; description?: string; context?: string; durationMs: number; speech?: { text: string; gender: "hombre" | "mujer" } }> | null> {
   const shots = await currentShots(video);
   if (!shots) return null;
   const { latestDoneAnalysis } = await import("@/server/videos/videos");
   const cast = (((await latestDoneAnalysis(video))?.result as { people?: ReferencePerson[] } | null)?.people) ?? [];
-  return shots.map((shot, index) => {
+  return Promise.all(shots.map(async (shot, index) => {
     const speaker = cast.find((p) => p.id === shot.speakers?.[0]);
     const text = shot.speech?.trim();
-    return { index, durationMs: Math.round((shot.endS - shot.startS) * 1000), ...(text ? { speech: { text, gender: speaker?.gender === "mujer" ? "mujer" as const : "hombre" as const } } : {}) };
-  });
+    const sourceIndex = isDesdeCero(video) ? shotSourceIndex(shots, index) : index;
+    const context = shot.continuesFrom !== undefined ? "Segundo plano de pareja: resultado después del corte" : pairAt(shots, index) ? "Primer plano de pareja: antes del corte" : undefined;
+    const durationMs = Math.round((shot.endS - shot.startS) * 1000);
+    let window = { startMs: 0, speed: 1 };
+    if (isDesdeCero(video)) {
+      try {
+        const clip = await (await import("./clip")).downloadableClip(video, sourceIndex);
+        if (clip) window = await (await import("./shot-window-store")).readShotWindow(video.id, clip.jobId, index, shot.videoPrompt, text, context, durationMs) ?? window;
+      } catch { /* Sin decisión: montaje histórico. */ }
+    }
+    if (text) window.speed = 1;
+    return { index, sourceIndex, ...window, description: shot.videoPrompt, context, durationMs, ...(text ? { speech: { text, gender: speaker?.gender === "mujer" ? "mujer" as const : "hombre" as const } } : {}) };
+  }));
 }
 
 /**
@@ -741,4 +757,20 @@ export async function captionContext(video: Video): Promise<{ indications: strin
     indications: `Este vídeo es «Desde cero»: ${withoutReference(video) ? "sin referencia de edición, con el estilo fijo por defecto de la app y la canción elegida de la biblioteca." : "la referencia SOLO da el ritmo, el momento y el estilo de los rótulos (cuántos, cuándo cambian, mayúsculas, emojis y saltos de línea)."} El TEXTO de cada rótulo se escribe nuevo para nuestra idea y para la toma que se ve en ese momento; nunca se copia lo que dice la referencia si habla de otra cosa. Los textos que el dueño fija en su idea (entre comillas o diciendo que es el texto) van tal cual. Idea del dueño: «${video.adaptation ?? ""}».${video.note ? ` Cambios del dueño: «${video.note}».` : ""}`,
     scene: timeline,
   };
+}
+
+export const PAIR_SHOT_BLOCK = "This must be a clearly edited sequence of exactly two shots with one visible hard cut between them. Do not generate one continuous take.";
+export function pairShotPrompt(first: ShotPlace, second: ShotPlace, manifest: ManifestItem[], people: Map<string, string>): string {
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const split = r2(first.endS - first.startS);
+  const total = r2(Math.max(4, second.endS - first.startS));
+  const shot = (s: ShotPlace) => {
+    const who = (s.speakers ?? []).map(id => people.get(id)).filter(Boolean);
+    const audio = s.speech?.trim()
+      ? `${who.length ? join(who as string[]) : "The person filming"} must say exactly once with synchronized mouths: "${s.speech.trim()}". No other speech.`
+      : "No speech, no voices, nobody talks.";
+    return `${resolvePlaceholders(s.videoPrompt, manifest, people)} Complete the action within ${r2(s.endS - s.startS)} seconds, starting immediately; then hold its visible final state. ${audio}`;
+  };
+  const working = manifest.filter(m => m.role === "funcionamiento").map(m => `${m.tag} is only a texture/result reference AFTER the action. Do not use its objects, people, drawings, packaging or text.`).join(" ");
+  return `${PAIR_SHOT_BLOCK}\n\n${working}\n\nShot 1, 0–${split} s: ${shot(first)}\n\nHard cut.\n\nShot 2, ${split}–${total} s: Same place, same people/hands and same object; show the result of shot 1. ${shot(second)}`;
 }

@@ -120,3 +120,31 @@ producto exacto por sus fotos, cámara del plano y ventana local de acción. Se 
 `No speech` salvo frase pedida y ausencia de texto editorial generado. Seedance pide al menos 4 s;
 `shotsOf` conserva los límites verificados y el montaje (`splicePlan` → `spliceClips`) recorta cada clip
 con su duración real. «Crear desde cero» sin referencia mantiene el flujo anterior.
+
+## Ventanas útiles y parejas antes/después — 05/12/2026
+
+Solo para `kind = 'desde_cero'`. Se mantiene UNA imagen de apertura. El desglose puede marcar
+`continuesFrom` (índice base cero de la toma inmediatamente anterior) cuando son la misma escena,
+personas/manos y objeto y el segundo plano muestra el resultado del primero tras un corte. No se
+encadenan parejas. Una pareja comparte una generación Seedance y su Topaz; la suma debe caber en
+los 15 s del modelo. Su petición dura al menos la suma de ambos planos y al menos 4 s, con dos
+ventanas explícitas y exactamente un corte seco visible, siguiendo `clip-dino.txt`. Las fotos
+`{WORKING}` aportan solo textura/resultado, nunca personas, dibujos, objetos, embalaje ni texto.
+
+Después de descargar el clip definitivo (Topaz si existe) y restaurar su audio, antes de empalmar,
+Claude recibe fotogramas cada 250 ms, con sus marcas de tiempo, acción, duración y frase. Elige
+`startMs` y `speed` por toma, localizando el corte en las parejas. Velocidad 1 por defecto; máximo
+1.25 solo si hace falta para mostrar la acción completa; con `speech` siempre 1 y frase entera.
+La decisión queda en `generations.raw.shotWindows`, asociada al trabajo real, índice, prompt,
+frase, papel dentro de la pareja y duración. No necesita migración. `splicePlan` recupera estas
+ventanas; el primer montaje las obtiene al descargar los clips. Cambiar el clip o contrato invalida
+la selección anterior. Un fallo de visión o persistencia usa inicio 0, velocidad 1 y sigue montando.
+
+Se comprueba con la duración real que `startMs + durationMs * speed` no sobrepase el archivo,
+recortando el inicio. ffmpeg aplica `trim` con inicio, `setpts` y `atempo`, mantiene la duración
+final de cada plano y concatena sin desplazar cortes. El audio ausente se rellena con silencio.
+La extracción de voz usa también el inicio elegido. Replicar, adaptar y gancho mantienen su flujo.
+
+Verificación: pruebas de ventanas, límites, fallo de visión, plan persistido y prompt de pareja en
+`tests/desde-cero-ventanas.test.ts`. La aprobación visual final sigue requiriendo un vídeo real
+pasado por la app y revisado contra la tarjeta; las pruebas automáticas no sustituyen esa revisión.
