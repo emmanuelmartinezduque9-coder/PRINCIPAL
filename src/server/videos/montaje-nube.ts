@@ -1137,6 +1137,15 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
 
     // 3d. Canción coincidente: todo el diálogo; otras canciones: las frases selectivas de siempre.
     // La comprobación de la voz se hace en el MP4 final, con la canción debajo.
+    // «Traducción» + una canción elegida que NO es la de la referencia (lo normal): se dobla TODO el diálogo hablado de
+    // la referencia y se pone encima de la canción. Antes solo se doblaba si la canción coincidía o había frases
+    // elegidas a mano, y el vídeo salía solo con la canción, sin avisar (lote 41, 04/12/2026: HaarZauber 47 y 48,
+    // PlusterMaler 9 y 11, ReifenGlanz 23).
+    if (song && spec.dubDialogue && !only.length && !syncedSong && referenceFile) {
+      const spoken = (await referencePhrasesFor(spec.videoId, referenceFile, dir, doblar, { userId: run.requestedBy, gateway: deps.gateway, learned })).filter((f) => f.tipo === "habla");
+      only = spoken.map((f) => ({ desde_s: f.desde, hasta_s: f.hasta, texto: f.texto }));
+      notes.push(only.length ? `Traducción con canción elegida: se doblan ${only.length} frases habladas de la referencia` : "Traducción con canción elegida: la referencia no tiene diálogo hablado que doblar; queda la canción");
+    }
     if (song && spec.dubDialogue && (only.length || syncedSong)) {
       if (!store) notes.push("Sin almacén de archivos: la voz doblada no se pone");
       else {
