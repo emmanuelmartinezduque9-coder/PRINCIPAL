@@ -1,3 +1,4 @@
+import { reuseSpeechSkip } from "./voz-sobre-cancion";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
 import crypto from "node:crypto";
 import { createReadStream } from "node:fs";
@@ -78,6 +79,7 @@ export function cardAsksDubbing(texts: Array<string | null | undefined>): boolea
 export interface DubContext {
   /** Canción limpia sincronizada: devuelve la voz sola sin mezclar ni separar música para la mezcla. */
   voiceOnly?: boolean;
+  selectedSong?: boolean;
   videoId: number;
   /** Cuándo se pidió el montaje: una duda anterior a él se puede volver a intentar (lo pidió la persona). */
   requestedAt: Date;
@@ -377,6 +379,12 @@ async function analyse(ctx: DubContext, stems: string, userId: number, target: {
   if (ctx.voiceOnly) {
     // La canción limpia viene de biblioteca. ElevenLabs ya pide drop_background_audio=true:
     // se envían únicamente las ventanas de habla, sin ejecutar un separador local.
+    if (ctx.selectedSong && ctx.forceWindows?.length) {
+      const windows = ctx.forceWindows;
+      const prepared = await ctx.doblar(["preparar-dialogo", ctx.audio, stems, "--ventanas", ...windows.map(([a, b]) => `${a}:${b}`)]);
+      if (!prepared.ok) throw new Error(prepared.error ?? "No se pudo preparar el diálogo");
+      return { kind: "speech", origin: null, raw: { ventanas: windows, ventanasHabla: windows, frases: (ctx.onlyPhrases ?? []).map(f => ({ desde: f.desde_s, hasta: f.hasta_s, texto: f.texto, tipo: "habla" })), decision: DECISION_VERSION } };
+    }
     const heard = await ctx.doblar(["transcribir", ctx.audio]) as DoblarResult & { idioma?: string; frases?: Phrase[] };
     if (!heard.ok) throw new Error(heard.error ?? "No se pudo transcribir el diálogo para la canción sincronizada");
     const phrases = (heard.frases ?? []).map((f) => ({ ...f, idioma: f.idioma ?? heard.idioma ?? null, prob: f.prob ?? 0, no_habla: f.no_habla ?? 0, confianza: f.confianza ?? 0, pista: "voz" }));
@@ -580,16 +588,20 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
     const chosen = (ctx.onlyPhrases ?? []).map((f): [number, number] => [f.desde_s, f.hasta_s]);
     const touchesChosen = ([a, b]: [number, number]) => chosen.some(([c, d]) => a < d && c < b);
     const forzar = ((row?.raw as { forzar?: Array<[number, number]> } | null)?.forzar ?? []).filter((w) => !chosen.length || touchesChosen(w));
-    if (forzar.length) ctx = { ...ctx, forceWindows: forzar };
+    if (forzar.length && !ctx.selectedSong) ctx = { ...ctx, forceWindows: forzar };
     const cantar = (row?.raw as { cantar?: Array<[number, number]> } | null)?.cantar ?? [];
-    if (cantar.length) ctx = { ...ctx, singWindows: cantar };
+    if (cantar.length && !ctx.selectedSong) ctx = { ...ctx, singWindows: cantar };
 
     // Ya se vio que no hace falta doblar este audio: nada. Las marcas de antes de decidir frase a frase habla o canto
     // (sin `decision: 2`; p. ej. «voz casi muda» con el diálogo en la música) se vuelven a mirar.
     if (row?.status === "skipped") {
-      if ((row.raw as { decision?: number } | null)?.decision === DECISION_VERSION) return { kind: "skip" };
+      if (reuseSpeechSkip(ctx.selectedSong === true, (row.raw as { decision?: number } | null)?.decision, DECISION_VERSION)) return { kind: "skip" };
       await update(row.id, { status: "failed", error: `${row.error ?? "sin doblar"} (se vuelve a decidir habla o canto)` });
       row = undefined;
+    }
+    if (ctx.selectedSong && row && String((row.raw as { provider?: string } | null)?.provider ?? "").startsWith("elevenlabs")) {
+      const voice = await storedVoiceOf(ctx, row);
+      if (voice) return { kind: "ready", path: voice, voice, origin: null };
     }
     // Doblajes de antes de decidir habla o canto (24/11/2026): se vuelve a mirar. Si era una canción, fuera el doblaje
     // y el audio original (una canción no se traduce); si era habla, se reutiliza sin pagar otra vez.
@@ -710,6 +722,7 @@ export async function dubbedAudio(ctx: DubContext): Promise<DubOutcome> {
         ctx.notes.push(`Diálogo en ${target.name}: la voz doblada ya hecha, mezclada otra vez (sin otro doblaje)`);
       } else {
         if (attempts.length >= 2) {
+          if (ctx.selectedSong) { ctx.notes.push("Traducción con canción elegida: no hay voz recuperable; no se solicita otro doblaje; queda la canción"); return { kind: "skip" }; }
           return { kind: "failed", shown: dubFailure("agotados los dos intentos con ElevenLabs para este audio"), detail: "límite de intentos" };
         }
         const bytes = await fs.readFile(path.join(stems, "dialogue-only.mp4"));
@@ -1379,10 +1392,10 @@ export async function referencePhrasesFor(
   referenceFile: string | null,
   dir: string,
   doblar: (args: string[]) => Promise<DoblarResult>,
-  classification?: { userId: number; gateway?: LlmGateway; learned?: number[] },
+  classification?: { userId: number; gateway?: LlmGateway; learned?: number[]; fresh?: boolean },
 ): Promise<Array<{ desde: number; hasta: number; texto: string; tipo?: string }>> {
   const rows = await getDb().select({ raw: dubs.raw }).from(dubs).where(eq(dubs.videoId, videoId)).orderBy(desc(dubs.id));
-  for (const row of rows) {
+  for (const row of classification?.fresh ? [] : rows) {
     const frases = (row.raw as { frases?: Array<Phrase & { tipo?: string }> } | null)?.frases;
     if (frases?.length) {
       return [...frases].sort((a, b) => a.desde - b.desde).map((f) => ({ desde: f.desde, hasta: f.hasta, texto: f.texto, ...(f.tipo ? { tipo: f.tipo } : {}) }));
@@ -1391,12 +1404,15 @@ export async function referencePhrasesFor(
   if (!referenceFile) return [];
   const heard = (await doblar(["transcribir", referenceFile]).catch(() => null)) as (DoblarResult & { frases?: Array<{ desde: number; hasta: number; texto: string }> }) | null;
   void dir;
-  if (!heard?.ok) return [];
+  if (!heard?.ok) {
+    if (classification?.fresh) throw new Error("No se pudo transcribir la referencia para traducir sobre la canción elegida");
+    return [];
+  }
   if (classification) {
     const phrases = (heard.frases ?? []).map((f) => ({ ...f, idioma: null, prob: 0, no_habla: 0, confianza: 0, pista: "voz" }));
     const kinds = await classifySpeechDetailed({ videoId, gateway: classification.gateway, learned: classification.learned }, classification.userId, null, phrases, []);
     if (!kinds) throw new Error("No se pudo distinguir el diálogo del canto para sincronizar la canción");
-    return phrases.map((f, i) => ({ desde: f.desde, hasta: f.hasta, texto: f.texto, tipo: kinds[i].kind }));
+    return phrases.map((f, i) => ({ desde: f.desde, hasta: f.hasta, texto: f.texto, tipo: classification.fresh && kinds[i].conversational ? "habla" : kinds[i].kind }));
   }
   return (heard.frases ?? []).map((f) => ({ desde: f.desde, hasta: f.hasta, texto: f.texto }));
 }

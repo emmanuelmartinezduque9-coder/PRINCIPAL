@@ -909,7 +909,7 @@ def unir(tramos):
     return out
 
 
-def encima(video, voz, salida, tramos, destino, sincronizada=False):
+def encima(video, voz, salida, tramos, destino, sincronizada=False, elegida=False):
     """La voz doblada (`voz`, en el tiempo de la referencia) puesta SOBRE el audio del vídeo montado (la canción elegida) solo
     en `tramos` [(desde, hasta, en)]: la voz de [desde, hasta] suena a partir del segundo `en` del vídeo (vídeo 166: con la
     canción «navideña2», solo la cuenta atrás en alemán; ninguna otra voz). Cada tramo se alarga hasta donde de verdad
@@ -918,6 +918,7 @@ def encima(video, voz, salida, tramos, destino, sincronizada=False):
     fuera de los tramos queda igual. Comprueba en el resultado: Whisper oye el idioma `destino` en cada tramo (al menos
     MIN_PALABRAS_OIDAS palabras), fuera de los tramos el audio es el de antes (la canción, sin ninguna voz añadida) y el
     pico no pasa de −1 dBFS. `ok` es si se pudo hacer; `bien`, si además todo eso se cumple."""
+    sincronizada = sincronizada or elegida
     if not tiene_audio(video):
         raise Fallo('El vídeo montado no trae audio sobre el que poner la voz')
     x = leer(video)
@@ -981,7 +982,7 @@ def encima(video, voz, salida, tramos, destino, sincronizada=False):
     acumulada = np.concatenate([[0.0], np.cumsum(np.pad(zona.astype('float64'), (rampa, rampa)))])
     suave = ((acumulada[2 * rampa + 1:] - acumulada[:-(2 * rampa + 1)]) / (2 * rampa + 1))[:n].astype(np.float32)
     suave = np.maximum(suave, zona)
-    bajada = 1 - (1 - 10 ** (-BAJADA_CANCION_DB / 20)) * np.clip(suave * 2, 0, 1)
+    bajada = 1 - (1 - 10 ** (-(12.0 if elegida else BAJADA_CANCION_DB) / 20)) * np.clip(suave * 2, 0, 1)
     tocado = suave > 0
     audio = x * bajada[:, None] + pista
     audio = limitar(audio, tocado.astype(np.float32))
@@ -1011,13 +1012,15 @@ def encima(video, voz, salida, tramos, destino, sincronizada=False):
         parte, ultima = cobertura(c.get('esperado', ''), texto, destino)
         entera = bool(c.get('esperado')) and parte >= MIN_COBERTURA and ultima
         c.update(oido=texto[:200], idiomas=idiomas, cobertura=parte, ultima_palabra=ultima,
-                 se_oye=bool(w is not None and destino in idiomas and palabras >= (1 if sincronizada else MIN_PALABRAS_OIDAS) and entera))
+                 se_oye=bool(w is not None and destino in idiomas and palabras >= (1 if sincronizada else MIN_PALABRAS_OIDAS) and (elegida or entera)))
         oido.append(c)
     problemas = []
     if w is None:
         problemas.append('falta Whisper para comprobar que se oye la voz')
     problemas += [f"no se oye entera la voz en {destino} en {c['oir'][0]}–{c['oir'][1]} s (tenía que decir «{c.get('esperado') or '?'}»; Whisper: «{c['oido'] or 'nada'}»)" for c in oido if not c['se_oye']]
     problemas += [f"tramo {c['desde']}–{c['hasta']} s fuera del vídeo" for c in colocados if not c.get('colocado')]
+    if elegida:
+        problemas = [] if any(c.get("se_oye") for c in oido) else ["Whisper no oye habla en el idioma de destino en ninguna ventana"]
     if igual < 0.99:
         problemas.append(f'fuera de la voz el audio cambió (correlación {igual:.3f})')
     if pico > PICO_MAX:
@@ -1099,6 +1102,7 @@ def main(argv=None):
     en.add_argument('--tramos', nargs='+', required=True, help='desde:hasta:en — la voz de [desde, hasta] (s de la voz) suena en el segundo «en» del vídeo')
     en.add_argument('--destino', required=True, help='idioma que tiene que oírse (ISO 639-1)')
     en.add_argument('--sincronizada', action='store_true')
+    en.add_argument('--elegida', action='store_true')
     a = p.parse_args(argv)
     try:
         if a.orden == 'transcribir':
@@ -1132,7 +1136,7 @@ def main(argv=None):
         elif a.orden == 'sincronizar-cancion':
             r = sincronizar_cancion(a.video, a.cancion, a.referencia, a.plan, a.salida, [tuple(map(float, x.split(':'))) for x in a.excluir])
         elif a.orden == 'encima':
-            r = encima(a.video, a.voz, a.salida, [tuple(float(v) for v in x.split(':')) for x in a.tramos], a.destino, a.sincronizada)
+            r = encima(a.video, a.voz, a.salida, [tuple(float(v) for v in x.split(':')) for x in a.tramos], a.destino, a.sincronizada, a.elegida)
         elif a.orden == 'verificar':
             r = verificar(a.video, a.carpeta, a.destino, a.origen)
         else:

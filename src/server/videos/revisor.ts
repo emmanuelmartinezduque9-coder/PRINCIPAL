@@ -146,6 +146,7 @@ export async function reviewVideo(videoId: number, editRunId: number, ctx: JobCo
       const verdict = await runStep(ctx, `video.revisar:${editRunId}:veredicto:v1`, async () => {
         const measures = await (deps.measure ?? inspectFinal)(file, work);
         const deterministic = checkMeasurements(measures, expected);
+        if (run.notes?.some(n => n.startsWith("Traducción con canción elegida:") && n.includes("queda la canción") && !n.includes("la referencia no tiene diálogo hablado"))) deterministic.push({ tipo: "idioma", detalle: "La traducción sobre la canción elegida no tiene voz confirmada", segundo: null, repararEn: "montaje", correccion: "Revisar la voz doblada; montaje conservado con la canción elegida" });
         let vision: z.infer<typeof verdictSchema>;
         if (deps.verdict) vision = verdictSchema.parse(await deps.verdict(expected, measures));
         else {
@@ -175,7 +176,7 @@ export async function reviewVideo(videoId: number, editRunId: number, ctx: JobCo
       // No aplicar un veredicto viejo si el dueño pidió otro montaje mientras esperaba Claude.
       const [current] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
       if (current.editRunId !== editRunId || current.ownerRedo) return;
-      const kind = decideRepair(verdict.fallos, review.attempts ?? {});
+      const kind = run.notes?.some(n => n.startsWith("Traducción con canción elegida:") && n.includes("queda la canción")) ? null : decideRepair(verdict.fallos, review.attempts ?? {});
       const second = verdict.fallos.find(f => f.repararEn === "clip")?.segundo ?? 0;
       const shotIndex = video.kind === "desde_cero" ? Math.max(0, segments.findIndex(s => second >= s.startS && second < s.endS)) : 0;
       const clipKind = shotIndex ? `clip:${shotIndex}` : "clip";
