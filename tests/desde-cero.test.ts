@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { SEEDANCE } from "@/lib/clip-models";
 import { briefOf, checkKindInput, isVideoKind } from "@/server/videos/brief";
-import { desdeCeroInstructions, desdeCeroSchema, resolvePlaceholders, shotKind, parseShotKind, toAnalysis } from "@/server/videos/desde-cero";
+import { desdeCeroInstructions, desdeCeroSchema, resolvePlaceholders, shotKind, parseShotKind, toAnalysis, shotOpeningReference, shotClipContract } from "@/server/videos/desde-cero";
 import { MARKETS } from "@/server/videos/localization";
 import { PHONE_LOOK, withPinterestRoles } from "@/server/videos/pinterest";
 import type { ManifestItem } from "@/server/videos/manifest";
@@ -309,4 +309,35 @@ it("sin referencia no anuncia imágenes ni vídeos de referencia inexistentes en
 it("la canción que falta es una pregunta visible para el dueño", async () => {
   const { isOwnerQuestion } = await import("@/server/videos/lote");
   expect(isOwnerQuestion({ kind: "cancion" })).toBe(true);
+});
+
+
+describe("Desde cero: aislamiento de tomas (PlusterMaler 233)", () => {
+  const opening = { ...shot(0, { endS: 6.45, peopleIds: ["p1", "p2"], speech: "3, 2, 1, mal sehen wie es rauskommt" }), ownerEnvironment: false };
+  const child = { ...shot(6.45, { endS: 8.2, place: "living room table in Germany", videoPrompt: "POV hands unpack markers and colour a drawing." }), ownerEnvironment: false };
+
+  it("otro sitio y otras personas: sin apertura adjunta, sin voces ni texto y acción inmediata de 1,75 s", () => {
+    const refs = shotOpeningReference(opening, child, 1);
+    expect(refs).toEqual([]);
+    const prompt = shotClipContract(child, new Map());
+    expect(prompt).toContain("No speech, no voices, no dialogue, no countdown");
+    expect(prompt).toContain("Only ambient sound");
+    expect(prompt).toContain("No text, titles, captions, subtitles, emojis, UI");
+    expect(prompt).toContain("starts immediately");
+    expect(prompt).toContain("No transition from another scene");
+    expect(prompt).toContain("first 1.75 seconds");
+    expect(prompt).not.toContain(opening.speech);
+  });
+
+  it("mismas personas: apertura solo como referencia, nunca imagen inicial; frase exacta una vez", () => {
+    const shared = { ...child, peopleIds: ["p1"], speech: "Schau mal!", speakers: ["p1"] };
+    expect(shotOpeningReference(opening, shared, 1)).toEqual([
+      { index: 1, tag: "@Image1", source: { kind: "approved_frame" }, role: "referencia" },
+    ]);
+    const prompt = shotClipContract(shared, new Map([["p1", "@Image2"]]));
+    expect(prompt).toContain('@Image2 must say exactly once, with synchronized mouths: "Schau mal!"');
+    expect(prompt.split("Schau mal!")).toHaveLength(2);
+    expect(prompt).toContain("No text");
+    expect(shotOpeningReference(opening, opening, 0)[0].role).toBe("imagen_aprobada");
+  });
 });

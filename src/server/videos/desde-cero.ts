@@ -178,7 +178,7 @@ export const PLACEHOLDERS = `Marcadores (los resuelve la aplicación con el núm
 - {PACKAGING}: la caja o el embalaje del producto.
 - {WORKING}: el producto funcionando (su luz, su efecto).
 - {PLACE}: las fotos reales de Pinterest del sitio de la toma (solo en imagePrompt).
-- {START}: la imagen aprobada de esta toma, que es el primer fotograma del clip (solo en videoPrompt).
+- {START}: la imagen de apertura, primer fotograma SOLO de la toma 1; no lo uses en las demás tomas.
 No escribas «image 3», «@Image2» ni ningún número: solo los marcadores. Un marcador cuya foto no exista se quita con su frase.`;
 
 /** Instrucciones del desglose de «Desde cero». */
@@ -202,7 +202,7 @@ Devuelve, con la forma pedida:
    - search: qué foto real buscar en Pinterest para el SITIO de esa toma (p. ej. «interior de una tienda de bicicletas en Alemania, iluminación de tienda, cajas en estanterías»; «carretera comarcal alemana de noche»; «sendero de bosque alemán de noche»; «calle de una ciudad alemana de noche con farolas»). Solo el sitio: nunca personas;
    - imagePrompt: SOLO en la primera toma (en las demás, vacío): el vídeo lleva UNA sola imagen, la de apertura. Es el prompt de esa imagen (Nano Banana), en inglés, en prosa y párrafos corridos, de 2.500 a 4.500 caracteres. Es una foto vertical real de iPhone 17 Pro Max (cámara principal a 1x, balance de blancos neutro, colores vivos y fieles, HDR limpio, nítida, piel real con poros; nunca amarillenta, apagada ni con aspecto de IA). El sitio ES el de las fotos de Pinterest ({PLACE}): mismo estilo, materiales, colores y orden, igual de bonito; no inventes otro. Describe la escena completa en su estado inicial: el encuadre y el ángulo (primera persona si la toma lo es), quién está y dónde, qué hace con las manos, la ropa (según el público del producto: deportistas con ropa técnica, etc.), el producto exacto ({ARTICLE}/{ARTICLES}) con su forma, color, piezas y escala reales en la mano, la caja ({PACKAGING}) solo si se ve, el producto funcionando ({WORKING}) si se ve, y el sitio a partir de {PLACE} localizado a ${market.countryEs}. Si la toma pide muchas unidades (p. ej. «muchas cajas del producto»), di cuántas y cómo están colocadas: todas son la caja exacta de {PACKAGING}. Si algo está tapado (una manta encima de las cajas), en la imagen sigue TAPADO: la imagen es el primer fotograma, antes de la acción. Cada persona se cita por su marcador {PERSON:id}, con su cara exacta de esa foto. Sin texto sobreimpreso; ningún cuadro ni póster con caras;
    - speech y speakers: lo que la idea dice que las personas dicen en voz alta en esa toma (p. ej. «1, 2, 3, vamos a ver cómo sale»), TRADUCIDO al idioma del anuncio con naturalidad (alemán: «Eins, zwei, drei – mal sehen, wie es aussieht!»), corto para que quepa en la toma, y quién lo dice; si nadie habla, speech vacío. No inventes frases que la idea no pida;
-   - videoPrompt: el prompt del clip de la toma para Seedance 2.5, en inglés, en párrafos (nunca títulos en mayúsculas), de menos de 2.500 caracteres. En la primera toma, {START} es el primer fotograma: no vuelvas a describir lo que ya se ve. Las demás tomas NO tienen imagen propia: su videoPrompt describe la escena entera desde el primer fotograma (sitio localizado, luz, encuadre, quién sale y con qué ropa, el producto) y la imagen de apertura solo aporta caras, ropa y producto; describe la acción física completa y su resultado visible, el movimiento de cámara (uno) y el estado final. Si la toma dura menos de 4 s, el clip dura 4 s pero solo se usan sus primeros segundos: la acción entera ocurre en esos segundos, empieza ya en marcha, y el resto solo mantiene el final. Una acción por toma; si hay una cuenta atrás o un gesto coordinado (p. ej. «1, 2, 3» y quitan la manta), escríbelo con sus tiempos. Cita al producto ({ARTICLE}), la caja ({PACKAGING}) y a cada persona ({PERSON:id}) con sus marcadores. Si la toma tiene speech, escribe que esas personas dicen EXACTAMENTE esa frase en voz alta, en ese idioma, con la boca sincronizada y en qué momento; si no, nadie habla. Nunca música, subtítulos ni texto en pantalla (la canción se pone después en el montaje).
+   - videoPrompt: el prompt del clip de la toma para Seedance 2.5, en inglés, en párrafos (nunca títulos en mayúsculas), de menos de 2.500 caracteres. En la primera toma, {START} es el primer fotograma: no vuelvas a describir lo que ya se ve. Las demás tomas NO tienen imagen propia: su videoPrompt describe la escena entera desde el primer fotograma (sitio localizado, luz, encuadre, quién sale y con qué ropa, el producto) y la imagen de apertura solo se adjunta si comparte personas con esta toma, exclusivamente como referencia de identidad; nunca como primer fotograma ni referencia de sitio o composición; describe la acción física completa y su resultado visible, el movimiento de cámara (uno) y el estado final. Si la toma dura menos de 4 s, el clip dura 4 s pero solo se usan sus primeros segundos: la acción entera ocurre en esos segundos, empieza ya en marcha, y el resto solo mantiene el final. Una acción por toma; si hay una cuenta atrás o un gesto coordinado (p. ej. «1, 2, 3» y quitan la manta), escríbelo con sus tiempos. Cita al producto ({ARTICLE}), la caja ({PACKAGING}) y a cada persona ({PERSON:id}) con sus marcadores. Si la toma tiene speech, escribe que esas personas dicen EXACTAMENTE esa frase en voz alta, en ese idioma, con la boca sincronizada y en qué momento; si no, nadie habla. Nunca música, subtítulos ni texto en pantalla (la canción se pone después en el montaje).
 3. people: las personas distintas que salen con cara, con id, gender (mujer u hombre), approxAge y notes (cómo son y qué ropa llevan). Elígelas según el público del producto y lo que pide la idea (p. ej. ciclistas → personas atléticas con ropa de ciclismo). La aplicación pone una persona REAL para cada una (nunca una cara inventada); tú no describes su cara, solo su complexión, su ropa y su papel. En las tomas en primera persona no hace falta persona.
 4. angleAudience: el público que pide la idea, si pide uno; si no, null.
 5. localization: lo que haya que adaptar al país (lugar, tienda, moneda, carteles, matrículas…), como {kind, original, target}; lista vacía si no hay nada.
@@ -425,6 +425,21 @@ function rolesParagraph(manifest: ManifestItem[], cast: ReferencePerson[], clip:
   return lines.join(" ");
 }
 
+/** Adjuntos de apertura: nunca es fotograma inicial de una toma posterior. */
+export function shotOpeningReference(openingShot: ShotPlace, shot: ShotPlace, index: number): ManifestItem[] {
+  if (index > 0 && !(shot.peopleIds ?? []).some((id) => openingShot.peopleIds?.includes(id))) return [];
+  return [{ index: 1, tag: "@Image1", source: { kind: "approved_frame" }, role: index === 0 ? "imagen_aprobada" : "referencia" }];
+}
+
+export function shotClipContract(shot: ShotPlace, personTag: Map<string, string>): string {
+  const speech = shot.speech?.trim();
+  const who = (shot.speakers ?? []).map((id) => personTag.get(id) ?? `person ${id}`);
+  const audio = speech
+    ? `${who.length ? join(who) : "The person filming"} must say exactly once, with synchronized mouths: "${speech}". No other words, voices or countdowns; no music.`
+    : "No speech, no voices, no dialogue, no countdown, no voiceover. Only ambient sound; no music.";
+  return `This shot starts immediately in its own action and place: ${shot.place}. Only these people may appear: ${(shot.peopleIds ?? []).join(", ") || "no visible faces; only hands if described"}. No transition from another scene, no opening-scene lead-in. Complete the action within the first ${Math.round((shot.endS - shot.startS) * 1000) / 1000} seconds, the exact shot duration used in the edit; hold the final state afterwards. ${audio} No text, titles, captions, subtitles, emojis, UI or text overlays inside the video. Preserve the exact product and packaging markings from their photos.`;
+}
+
 // ───────────────────────── Peticiones ─────────────────────────
 
 const EXTENSIONS: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
@@ -560,9 +575,10 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     ? [...new Set((await Promise.all(scenes.map((_, i) => shotPinterest(video, i + 1)))).map((refs) => refs[0]).filter(Boolean))].slice(0, MAX_SCENE_PLACES)
     : await shotPinterest(video, index);
   const list = [...shotRefs(shot, refs, video, [], true), ...pins.map((sha256): Ref => ({ source: { kind: "pinterest", sha256 }, role: "pinterest" }))];
+  const openingRefs = shotOpeningReference(shots[0], shot, isDesdeCero(video) ? index : 0).map((item) => ({ ...item, role: opening ? "imagen_aprobada" as const : "referencia" as const }));
   const manifest: ManifestItem[] = [
-    { index: 1, tag: "@Image1", source: { kind: "approved_frame" }, role: opening ? "imagen_aprobada" : "referencia" },
-    ...list.map((ref, i) => ({ index: i + 2, tag: `@Image${i + 2}`, source: ref.source, role: ref.role, ...(ref.personId ? { person: cast.find((p) => p.id === ref.personId) } : {}) }) as ManifestItem),
+    ...openingRefs,
+    ...list.map((ref, i) => ({ index: i + 1 + openingRefs.length, tag: `@Image${i + 1 + openingRefs.length}`, source: ref.source, role: ref.role, ...(ref.personId ? { person: cast.find((p) => p.id === ref.personId) } : {}) }) as ManifestItem),
   ];
   // Se anexan a la lista definitiva: ningún adjunto existente cambia de índice o papel.
   if (manifest.length > MAX_IMAGE_REFS[SEEDANCE]) throw new HttpError(409, "Las referencias necesarias del cuerpo superan el límite de Seedance; no se omiten identidades ni producto.");
@@ -595,9 +611,10 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const spoken = speech
     ? `\n\nSpoken line (the only sound that matters): ${who.length ? `${join(who)} ${who.length > 1 ? "say it together" : "says it"}` : "the person filming says it"} out loud, clearly and naturally, in the language of the line, with mouths in sync: "${speech}". No other words, no music, no background song.`
     : "";
-  const openingRole = opening ? "" : "@Image1 is the opening image of this video: it only fixes the people's faces, outfits and the product; this shot is a NEW scene in a different place and moment, described below, so do not copy its background, framing or pose. ";
+  const openingRole = !opening && openingRefs.length
+    ? "@Image1 is an identity reference only; do not show this place, these people or this framing unless listed in this shot. Use only the identities explicitly listed for this shot; never recreate the opening scene. " : "";
   const cardPlan = cardPlanOf(result);
-  const segments = (cardPlan?.segments ?? []).filter((segment) => !segment.reuse && (isDesdeCero(video) || segment.part === "body" || segment.part === "whole"));
+  const segments = (cardPlan?.segments ?? []).filter((segment) => !segment.reuse && (isDesdeCero(video) ? segment.startS < shot.endS && segment.endS > shot.startS : segment.part === "body" || segment.part === "whole"));
   const audioProblem = segmentAudioProblem(segments);
   if (audioProblem) throw new HttpError(409, audioProblem, "SEGMENT_AUDIO_CONFLICT");
   if (segments.some((segment) => segment.effectiveModel && segment.effectiveModel !== SEEDANCE)) {
@@ -605,15 +622,18 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   }
   const bodyOrderIds = new Set(segments.flatMap((segment) => segment.requirementIds));
   const scopedPlan = cardPlan ? { ...cardPlan, segments: [], orders: cardPlan.orders.filter((order) => !segments.length || bodyOrderIds.has(order.id)) } : undefined;
-  const baseTime = !opening && segments.length ? Math.min(...segments.map((segment) => segment.startS)) : 0;
+  const baseTime = isDesdeCero(video) ? shot.startS : !opening && segments.length ? Math.min(...segments.map((segment) => segment.startS)) : 0;
   const bodyContract = segmentPrompt(segments.map((segment) => ({ ...segment, startS: segment.startS - baseTime, endS: segment.endS - baseTime })), isDesdeCero(video) ? undefined : "body");
   const cardOrders = scenes ? `${phaseOrders(scopedPlan, "clip")}\n${bodyContract}` : `\n${bodyContract}`;
-  const action = scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${resolvePlaceholders(shot.videoPrompt, manifest, personTag).trim()}${timing}${spoken}${cardOrders}`;
-  const prompt = `${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame"), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}`;
+  const action = scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${resolvePlaceholders(shot.videoPrompt, manifest, personTag).trim()}${timing}${isDesdeCero(video) ? "" : spoken}${cardOrders}`;
+  const prompt = `${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame"), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) ? `\n\nAuthoritative shot contract (overrides any conflicting instructions above): ${shotClipContract(shot, personTag)}` : ""}`;
   const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
   if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
-  const medias: HfMediaRef[] = [{ role: opening ? "start_image" : "image_references", value: startJob }];
-  for (const item of manifest.slice(1)) medias.push({ role: "image_references", value: await mediaOf(user, video, item.source, deps) });
+  const medias: HfMediaRef[] = [];
+  for (const item of manifest) medias.push({
+    role: opening && item.source.kind === "approved_frame" ? "start_image" : "image_references",
+    value: item.source.kind === "approved_frame" ? startJob : await mediaOf(user, video, item.source, deps),
+  });
   const request: HfVideoRequest = {
     model: SEEDANCE,
     mode: "omni_reference",

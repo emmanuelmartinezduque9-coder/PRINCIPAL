@@ -86,3 +86,16 @@ icono; el detalle no pide subir referencia. Sin referencia editorial (tampoco se
 usa los rótulos con el estilo fijo por defecto de la app y la canción elegida, nunca audio de referencia.
 
 El tipo «Cero» con referencia mantiene sus instrucciones, cortes, ritmo y estilo editorial anteriores.
+
+
+## Aislamiento de cada toma (04/12/2026, PlusterMaler 233)
+
+La apertura solo es `start_image` en la primera toma. En las posteriores se adjunta exclusivamente
+como referencia de identidad cuando comparten algún `peopleId`; nunca aporta sitio ni encuadre.
+Sin personas compartidas (incluido POV de manos), se omite y se renumeran las fotos del producto,
+caja, personas reales y Pinterest. Sigue habiendo una sola imagen generada por vídeo.
+Cada toma lleva un contrato explícito: acción desde el primer fotograma, sin transición, duración
+exacta del plano dentro del clip (Seedance sigue requiriendo al menos 4 s, el montaje recorta),
+solo ambiente si `speech` está vacío, o hablantes y frase exacta una vez. Nunca rótulos, subtítulos,
+emojis ni interfaz generados; se conservan los detalles exactos del producto y su caja.
+El contrato de segmentos se limita a los que solapan la toma y se expresa en su tiempo local.
