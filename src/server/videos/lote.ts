@@ -1031,13 +1031,25 @@ function internalCheckQuestion(message: string): string {
  * Rehace el desglose de un vídeo cuyo prompt no pasa la comprobación. `false` si ya se rehízo
  * `MAX_PROMPT_REDOS` veces hoy (entonces sí se para: algo no cuadra y repetir solo gastaría).
  */
-async function redoPrompt(user: AuthUser, row: Row): Promise<boolean> {
+async function redoPrompt(user: AuthUser, row: Row, message = ""): Promise<boolean> {
+  // Orden del dueño (04/12/2026, lote 41): un texto de generación que no pasa la comprobación nunca se le pregunta
+  // (no es algo que él decida). Se rehace el desglose con el error como corrección; con Claude en su Mac no cuesta.
+  // Pasados los primeros intentos, uno cada media hora como mucho, sin parar nunca el vídeo.
   const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
   const recent = row.analyses.filter((analysis) => analysis.createdAt >= since).length;
-  if (recent > MAX_PROMPT_REDOS) return false;
+  const last = row.analyses[0];
+  if (recent > MAX_PROMPT_REDOS && last && Date.now() - last.createdAt.getTime() < ANALYSIS_BACKOFF_MS) return true;
+  if (message) {
+    await saveAnswer(row.video.id, {
+      key: "sys:texto-generacion",
+      question: "Corrección automática del texto de generación",
+      answer: `El texto de generación anterior no pasó la comprobación: ${message.slice(0, 600)} Escríbelo de nuevo citando solo las imágenes que se adjuntan, con su número y papel exactos, y sin direcciones web ni identificadores.`,
+      inBrief: true,
+    });
+  }
   try {
     await requestAnalysis(user, row.video.id);
-    console.warn(`[lotes] Vídeo ${row.video.id}: el prompt no pasaba la comprobación; se rehace el desglose.`);
+    console.warn(`[lotes] Vídeo ${row.video.id}: el prompt no pasaba la comprobación; se rehace el desglose con el error como corrección.`);
   } catch (error) {
     if (!(error instanceof HttpError)) throw error;
     // Ya hay uno en marcha: se espera a que termine.
@@ -1131,8 +1143,11 @@ export async function onRequestError(user: AuthUser, batch: Batch, row: Row, kin
     return "skip";
   }
   if (isInternalCheckError(error)) {
-    if (row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX)) return "skip";
-    if (await redoPrompt(user, row)) return "skip";
+    if (row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX)) {
+      // Paradas de antes de esta orden: se quitan y el vídeo sigue rehaciendo su texto solo.
+      await getDb().update(schema.videos).set({ autoStop: null, updatedAt: new Date() }).where(eq(schema.videos.id, row.video.id));
+    }
+    if (await redoPrompt(user, row, message)) return "skip";
     const reason = internalCheckQuestion(message);
     await getDb().update(schema.videos).set({ autoSkipped: false, autoStop: INTERNAL_CHECK_PREFIX + reason, updatedAt: new Date() }).where(eq(schema.videos.id, row.video.id));
     return "skip";
@@ -1411,6 +1426,13 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
   // Un vídeo que aún no tiene un desglose que valga (p. ej. volvió al lote tras un fallo de la API de
   // Claude): se rehace aquí, sin preguntar, y su imagen se pide cuando esté.
   const waitingAnalysis = new Set<number>();
+  // Paradas «Comprobación interna» de antes del 04/12/2026: ya no se pregunta; se quitan y el texto se rehace solo.
+  for (const row of rows.filter((r) => r.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX))) {
+    const message = row.video.autoStop!.slice(INTERNAL_CHECK_PREFIX.length);
+    await getDb().update(schema.videos).set({ autoStop: null, updatedAt: new Date() }).where(eq(schema.videos.id, row.video.id));
+    await redoPrompt(user, row, message);
+  }
+  if (rows.some((r) => r.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX))) rows = await rowsOf(user, batch);
   for (const row of rows) {
     const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(row.video);
     if (!functional.ready) { waitingAnalysis.add(row.video.id); continue; }
