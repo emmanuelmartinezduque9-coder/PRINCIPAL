@@ -36,7 +36,7 @@ export function cookieArgs(file = COOKIES_FILE, exists = existsSync) {
   return exists(file) ? ["--cookies", file] : ["--cookies-from-browser", "brave"];
 }
 
-export const VERSION = "1.12.0";
+export const VERSION = "1.13.0";
 
 /** Sitios de los que se descarga, con sus subdominios. La misma lista que el servidor. */
 export const LINK_HOSTS = ["instagram.com", "tiktok.com", "youtube.com", "youtu.be", "facebook.com", "fb.watch"];
@@ -641,7 +641,8 @@ export async function runOnce(config, deps) {
   // Carpeta temporal propia (solo la puede leer este usuario: `mkdtemp` la crea con 700).
   const dir = await deps.fs.mkdtemp(path.join(config.tmpDir ?? os.tmpdir(), TMP_PREFIX));
   const file = path.join(dir, song ? SONG_FILE : profile ? "perfil.json" : pinterest ? "pinterest.json" : datos ? "datos.json" : "video.mp4");
-  const url = new URL(task.url).href;
+  const url = !datos && !pinterest && !profile ? new URL(await resolveShareLink(task.url, deps.fetch)).href : new URL(task.url).href;
+  if (url !== new URL(task.url).href) log(`Enlace de compartir resuelto: ${url}`);
   const maxMb = song ? 25 : 100;
   try {
     log(datos ? "Buscando datos de mercado (Amazon, anuncios de Meta, TikTok, YouTube)" : pinterest ? "Buscando referencias en Pinterest" : profile ? `Leyendo el perfil ${task.url}` : `Descargando ${task.url}`);
@@ -677,6 +678,33 @@ export async function runOnce(config, deps) {
     return "done";
   } finally {
     await deps.fs.rm(dir, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+/**
+ * Enlaces cortos de compartir de Facebook (`facebook.com/share/r/…`, `/share/v/…`, `fb.watch/…`): yt-dlp no los abre
+ * (vídeo 59 del lote 41, 04/12/2026). Se pide UNA sola redirección, sin seguirla, y solo se acepta si lleva al vídeo
+ * directo dentro de facebook.com (`/reel/…`, `/watch…`, `/videos/…`): nunca a otro sitio ni a la red de casa.
+ */
+export async function resolveShareLink(raw, fetchFn = fetch) {
+  let url;
+  try { url = new URL(raw); } catch { return raw; }
+  const host = url.hostname.replace(/^(www|m|web)\./, "");
+  const isShare = (host === "facebook.com" && /^\/share\/(r|v)\//.test(url.pathname)) || host === "fb.watch";
+  if (!isShare || url.protocol !== "https:") return raw;
+  try {
+    const response = await fetchFn(url.href, { redirect: "manual", headers: { "User-Agent": "facebookexternalhit/1.1", Accept: "text/html" }, signal: AbortSignal.timeout(20_000) });
+    const location = response.headers.get("location");
+    if (!location) return raw;
+    const target = new URL(location, url.href);
+    const targetHost = target.hostname.replace(/^(www|m|web)\./, "");
+    if (target.protocol !== "https:" || targetHost !== "facebook.com" || !/^\/(reel\/\d+|watch\/?|videos\/|[^/]+\/videos\/)/.test(target.pathname)) return raw;
+    const clean = new URL(`https://www.facebook.com${target.pathname}`);
+    const v = target.searchParams.get("v");
+    if (v) clean.searchParams.set("v", v);
+    return clean.href;
+  } catch {
+    return raw;
   }
 }
 
