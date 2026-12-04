@@ -291,23 +291,29 @@ export async function classifyAvatarRequirements<T extends AvatarSummary>(librar
   const { getGateway } = await import("@/llm/gateway");
   const { imagePart, textPart } = await import("@/llm/content");
   const { z } = await import("zod");
-  const result: T[] = [];
-  for (const avatar of library) {
-    const missing = requirements.filter((r) => !avatar.tags.includes(requirementTag(r)) && !avatar.tags.includes(requirementTag(r, false)));
-    if (!missing.length) { result.push(avatar); continue; }
-    const image = await readAvatarImage(avatar.id);
-    const answer = await (gateway ?? getGateway()).call({
-      tier: "small", stepKey: `avatar-visible-v1:${image.sha256}:${missing.map((r) => requirementTag(r)).sort().join(":")}`,
-      ...context, rules: [], maxTokens: 4000,
-      instructions: "Comprueba SOLO requisitos visuales observables en esta foto real: tono de piel, pelo, ropa, accesorios. No infieras etnia, nacionalidad ni creencias religiosas. Una petición de representación musulmana se comprueba como vestimenta musulmana visible, nunca como religión de la persona. matches=false si no se ve claramente o hay duda. Devuelve exactamente una entrada por requisito solicitado, conservando su texto literal.",
-      content: [textPart(JSON.stringify(missing)), imagePart(image.data, image.mime as "image/jpeg")],
-      schema: z.object({ evidence: z.array(z.object({ requirement: z.string(), matches: z.boolean() })) }),
-    });
-    const evidence = answer.data?.evidence;
-    if (!evidence || evidence.length !== missing.length || new Set(evidence.map((e) => e.requirement)).size !== missing.length || missing.some((r) => !evidence.some((e) => e.requirement === r))) throw new Error("Clasificación visual incompleta del avatar.");
-    const tags = evidence.map((e) => requirementTag(e.requirement, e.matches));
-    await getDb().update(schema.avatars).set({ tags: [...new Set([...avatar.tags, ...tags])], updatedAt: new Date() }).where(eq(schema.avatars.id, avatar.id));
-    result.push({ ...avatar, tags: [...avatar.tags, ...tags] });
+  if (library.length > 8) throw new Error("Una tanda visual admite como máximo 8 avatares.");
+  const pending = library.map((avatar) => ({ avatar, missing: requirements.filter((r) => !avatar.tags.includes(requirementTag(r)) && !avatar.tags.includes(requirementTag(r, false))) })).filter((p) => p.missing.length);
+  if (!pending.length) return library;
+  const images = await Promise.all(pending.map(async (p) => ({ ...p, image: await readAvatarImage(p.avatar.id) })));
+  const answer = await (gateway ?? getGateway()).call({
+    tier: "small", stepKey: `avatar-visible-v1:batch:${createHash("sha256").update(JSON.stringify(images.map(({ avatar, missing, image }) => [avatar.id, image.sha256, missing.map((r) => requirementTag(r)).sort()]))).digest("hex")}`,
+    ...context, rules: [], maxTokens: 8000,
+    instructions: "Comprueba SOLO requisitos físicos observables de cada foto real. No infieras etnia, nacionalidad ni creencias religiosas. matches=false si no se ve claramente o hay duda. Cada imagen está precedida por su avatarId y sus requisitos. Devuelve avatars con exactamente una entrada por avatarId y evidence con una entrada por requisito solicitado, conservando su texto literal.",
+    content: images.flatMap(({ avatar, missing, image }) => [textPart(JSON.stringify({ avatarId: avatar.id, requirements: missing })), imagePart(image.data, image.mime as "image/jpeg")]),
+    schema: z.object({ avatars: z.array(z.object({ avatarId: z.number(), evidence: z.array(z.object({ requirement: z.string(), matches: z.boolean() })) })) }),
+  });
+  const answers = answer.data?.avatars;
+  // Validate the entire batch before persisting anything.
+  if (!answers || answers.length !== pending.length || new Set(answers.map((a) => a.avatarId)).size !== pending.length || pending.some(({ avatar, missing }) => {
+    const evidence = answers.find((a) => a.avatarId === avatar.id)?.evidence;
+    return !evidence || evidence.length !== missing.length || new Set(evidence.map((e) => e.requirement)).size !== missing.length || missing.some((r) => !evidence.some((e) => e.requirement === r));
+  })) throw new Error("Clasificación visual incompleta del avatar.");
+  const updated = new Map<number, T>();
+  for (const { avatar } of pending) {
+    const tags = answers.find((a) => a.avatarId === avatar.id)!.evidence.map((e) => requirementTag(e.requirement, e.matches));
+    // Merge in SQL so concurrent classifications of different requirements cannot erase each other.
+    await getDb().update(schema.avatars).set({ tags: sql`array(select distinct unnest(${schema.avatars.tags} || ARRAY[${sql.join(tags.map((tag) => sql`${tag}`), sql`, `)}]::text[]))`, updatedAt: new Date() }).where(eq(schema.avatars.id, avatar.id));
+    updated.set(avatar.id, { ...avatar, tags: [...new Set([...avatar.tags, ...tags])] });
   }
-  return result;
+  return library.map((avatar) => updated.get(avatar.id) ?? avatar);
 }

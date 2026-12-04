@@ -3,7 +3,7 @@ export const MAC_STEPS = ["desglose", "pinterest", "sala", "rotulos", "voz", "ot
 export type MacStep = typeof MAC_STEPS[number];
 export type MacEngine = "claude" | "codex" | "comparar";
 export type MacEngines = Record<MacStep, MacEngine>;
-export const DEFAULT_MAC_ENGINES: MacEngines = { desglose: "comparar", pinterest: "comparar", sala: "comparar", rotulos: "comparar", voz: "comparar", otros: "claude" };
+export const DEFAULT_MAC_ENGINES: MacEngines = { desglose: "claude", pinterest: "claude", sala: "claude", rotulos: "claude", voz: "claude", otros: "claude" };
 export const MAC_STEP_LABELS: Record<MacStep, string> = { desglose: "Desglose de la referencia", pinterest: "Fotos de Pinterest", sala: "Prompt de sala e imagen inicial", rotulos: "Lectura y cambios de rótulos", voz: "Habla, canto y doblaje", otros: "Resto de llamadas" };
 
 /** Se mira el trabajo y el paso, nunca palabras sueltas del hash o del producto. */
