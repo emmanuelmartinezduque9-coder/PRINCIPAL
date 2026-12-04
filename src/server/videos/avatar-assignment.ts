@@ -17,9 +17,14 @@ export class MissingPersonAvatarError extends Error {
   }
 }
 
+/** Un requisito que habla del cuerpo de la persona (lo que se puede exigir a su foto real), no de su acción o su ropa. */
+export function bodyTrait(requirement: string): boolean {
+  return /\b(piel|pelo|cabello|calv|barba|bigote|canas?|rubi|moren|pelirroj|negr[oa]s?|asi[aá]tic|afro|altur|alt[oa]|baj[oa]|complexi|gord|delgad|muscul|embaraz|tatu|gafas|pecas|edad|años)\w*/i.test(requirement);
+}
+
 /** Persona de la que no se ve la cara (solo manos, POV, de espaldas): su foto no tiene que ser del país ni de su edad. */
-export function facelessPerson(person: Pick<ReferencePerson, "id" | "notes">): boolean {
-  return /\b(manos?|hands?|pov|espaldas?|brazos?|piernas?|pies)\b|sin cara|no se ve (la|su) cara/i.test(`${person.id.replace(/_/g, " ")} ${person.notes ?? ""}`);
+export function facelessPerson(person: Pick<ReferencePerson, "id" | "notes"> & Partial<Pick<ReferencePerson, "hardRequirements">>): boolean {
+  return /\b(manos?|hands?|pov|espaldas?|brazos?|piernas?|pies)\b|sin cara|no se ve (la|su) cara/i.test(`${person.id.replace(/_/g, " ")} ${person.notes ?? ""} ${(person.hardRequirements ?? []).join(" ")}`);
 }
 
 /** Compute/search outside the transaction; recheck current reservations under a waiting lock. */
@@ -84,7 +89,10 @@ export async function assignPeople(context: AssignmentContext, people: Reference
       // biblioteca, primero las del país; solo se respetan los requisitos del cuerpo pedidos por el dueño.
       if (!chosen && exhausted) {
         const traits = countryTraits(countries);
-        const any = library.filter((a) => a.group === target.group && !assignments.some((assigned) => assigned.avatarId === a.id) && meetsAvatarRequirements(a, person.hardRequirements ?? []));
+        // Sin cara no se exige nada del cuerpo; con cara, solo los rasgos físicos (piel, pelo, complexión…): el
+        // desglose a veces mete acciones o ropa («sostiene la máquina», «solo manos») como requisitos (lote 41).
+        const required = facelessPerson(person) ? [] : (person.hardRequirements ?? []).filter(bodyTrait);
+        const any = library.filter((a) => a.group === target.group && !assignments.some((assigned) => assigned.avatarId === a.id) && meetsAvatarRequirements(a, required));
         // Con cara visible, en un producto con país (Alemania…) solo personas de ese país (orden del 04/12/2026); sin cara
         // (solo manos, POV, de espaldas) vale cualquiera del grupo.
         chosen = any.find((a) => a.tags.some((t) => traits.includes(t))) ?? (!traits.length || facelessPerson(person) ? any[0] : undefined) ?? null;

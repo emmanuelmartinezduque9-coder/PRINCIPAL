@@ -199,3 +199,15 @@ describe("personas sin cara (orden del dueño, 04/12/2026)", () => {
     expect(facelessPerson({ id: "nieto", notes: "Joven delgado, conductor" })).toBe(false);
   });
 });
+
+describe("requisitos que no son del cuerpo (lote 41, 04/12/2026)", () => {
+  it("distingue rasgos físicos de acciones o ropa", async () => {
+    const { bodyTrait, facelessPerson } = await import("@/server/videos/avatar-assignment");
+    expect(bodyTrait("piel oscura")).toBe(true);
+    expect(bodyTrait("Pelo rubio largo")).toBe(true);
+    expect(bodyTrait("Sostiene siempre la máquina rosa y blanca a la izquierda del encuadre")).toBe(false);
+    expect(bodyTrait("Identidad distinta de shopper y de office_girl_young")).toBe(false);
+    expect(bodyTrait("Ropa deportiva técnica")).toBe(false);
+    expect(facelessPerson({ id: "mujer", notes: "", hardRequirements: ["Solo manos y piernas, sin cara"] })).toBe(true);
+  });
+});
