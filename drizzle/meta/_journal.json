@@ -546,16 +546,16 @@
       "version": "7",
       "when": 1796309217901,
       "tag": "0077_clip_model_explicit",
-        "breakpoints": true
-      },
-      {
+      "breakpoints": true
+    },
+    {
       "idx": 78,
       "version": "7",
       "when": 1796310000000,
       "tag": "0078_youtube_profiles",
-        "breakpoints": true
-      },
-      {
+      "breakpoints": true
+    },
+    {
       "idx": 79,
       "version": "7",
       "when": 1796310000001,
@@ -574,6 +574,13 @@
       "version": "7",
       "when": 1796310000004,
       "tag": "0082_biblioteca_conceptos",
+      "breakpoints": true
+    },
+    {
+      "idx": 83,
+      "version": "7",
+      "when": 1796310000005,
+      "tag": "0083_concept_snapshot",
       "breakpoints": true
     }
   ]

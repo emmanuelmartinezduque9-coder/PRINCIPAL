@@ -122,6 +122,9 @@ const titleLock = (productId: number) => sql`select pg_advisory_xact_lock(hashte
 
 /** Lo que un lote fija al crear el vídeo (ya comprobado por `addVideoToBatch`). */
 export interface NewVideoExtras {
+  conceptSnapshot?: import("@/lib/concept-snapshot").ConceptSnapshot;
+  referenceStatus?: string;
+  segmentDurationMs?: number;
   batchId?: number;
   note?: string | null;
   avatarPhotoId?: number | null;
@@ -416,7 +419,8 @@ export async function updateVideoChoices(user: AuthUser, videoId: number, input:
   }
 
   Object.assign(changes, checkKindInput(input, video));
-  if (video.referenceStatus === "not_required" && changes.kind !== undefined && changes.kind !== "desde_cero") throw new HttpError(400, "Un vídeo creado sin referencia debe conservar el tipo Desde cero.");
+  if (video.referenceStatus === "not_required" && !video.conceptSnapshot && changes.kind !== undefined && changes.kind !== "desde_cero") throw new HttpError(400, "Un vídeo creado sin referencia debe conservar el tipo Desde cero.");
+  if (video.conceptSnapshot && changes.kind !== undefined && changes.kind !== video.kind) throw new HttpError(400, "El alcance de esta plantilla está congelado en el encargo. Añade otra tarjeta para cambiarlo.");
   if (input.note !== undefined) changes.note = cleanNote(input.note);
   if (input.bodyClipIds !== undefined) changes.bodyClipIds = await checkVideoBodies(video.productId, input.bodyClipIds);
 

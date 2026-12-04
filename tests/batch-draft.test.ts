@@ -1,3 +1,5 @@
+import fs from "node:fs";
+import type { Catalog } from "@/server/concept-library/catalog";
 import { describe, expect, it } from "vitest";
 import { adaptationSummary, inferredAdaptationOperation } from "@/lib/adaptation-summary";
 import { effectiveEditReference, emptyDraft, hasContent, newGroup, parseDraft, serializeDraft, type Draft, type Row } from "@/components/batches/draft";
@@ -165,4 +167,26 @@ it("conserva la selección de planos al recargar sin convertirla en tramos del p
 it("conserva la fila sin fuente al recargar, incluso sin producto elegido", () => {
   const draft = { ...emptyDraft(), groups: [{ ...newGroup(null), rows: [row({ source: { type: "scratch" }, kind: "desde_cero", adaptation: "Una idea completa", open: true })] }] };
   expect(roundTrip(draft)?.groups[0].rows[0]).toMatchObject({ source: { type: "scratch" }, kind: "desde_cero", adaptation: "Una idea completa" });
+});
+
+
+describe("borrador con biblioteca de conceptos", () => {
+  it("reabre la versión literal, alcance, instrucciones y ajustes sin leer de nuevo el catálogo", () => {
+    const catalog = JSON.parse(fs.readFileSync("reglas/biblioteca-conceptos.json", "utf8")) as Catalog;
+    const template = catalog.versions.find((v) => v.name === "1,2,3" && !v.sourceAccount)!;
+    const snapshot = structuredClone(template);
+    const song = { id: 7, title: "Drop", number: 3, sections: [], durationMs: 1000, dropMs: 200, startMs: 0, mime: "audio/mpeg", size: 10, sha256: "x", createdAt: "2026-11-22T00:00:00.000Z" };
+    const card = row({ source: { type: "library", snapshot, scope: "solo_gancho" }, kind: "solo_gancho", variant: 15, avatar: "bib-9", note: "Una mujer en casa.\nTela opaca completa.", adaptation: "Conservar la cuenta.\nUsar la caja de esta variante.", clipModel: "seedance_2_5", clipModelExplicit: true, refs: [{ sha256: "a".repeat(64), role: "fondo" }], referenceSource: { type: "link", url: "https://www.instagram.com/reel/original/" }, song });
+    const draft = { ...emptyDraft(), groups: [{ ...newGroup(2), rows: [card] }] };
+    template.originalPrompt = "Cambio posterior del catálogo";
+    const reopened = roundTrip(draft)!.groups[0].rows[0];
+    expect(reopened).toEqual(card);
+    expect(reopened.source).toMatchObject({ snapshot: { version: snapshot.version, originalPrompt: snapshot.originalPrompt } });
+    expect(snapshot.originalPrompt).not.toBe(template.originalPrompt);
+  });
+
+  it("no convierte un snapshot dañado en una tarjeta sin plantilla ni pierde su alcance", () => {
+    const draft = { ...emptyDraft(), groups: [{ ...newGroup(2), rows: [row({ source: { type: "library", snapshot: { id: "incorrecto" } as never, scope: "completo" } })] }] };
+    expect(roundTrip(draft)!.groups[0].rows).toEqual([]);
+  });
 });

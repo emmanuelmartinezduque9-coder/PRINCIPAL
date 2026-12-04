@@ -28,9 +28,9 @@ export async function seedConceptLibrary(db: Db = getDb()): Promise<number> {
   return importConceptCatalog(catalog, db);
 }
 
-/** userId debe proceder de la sesión/propietario resuelto en servidor, nunca del cuerpo HTTP. */
+/** ownerId procede del producto autorizado; 0 es el usuario local sin sesión. Nunca del cuerpo HTTP. */
 export async function listConceptLibrary(ownerId: number, db: Db = getDb()) {
-  if (!Number.isSafeInteger(ownerId) || ownerId <= 0) throw new Error("Propietario obligatorio");
+  if (!Number.isSafeInteger(ownerId) || ownerId < 0) throw new Error("Propietario obligatorio");
   const t = schema.conceptTemplates;
   return db.select().from(t).where(or(
     and(isNull(t.sourceAccount), isNull(t.ownerId)),

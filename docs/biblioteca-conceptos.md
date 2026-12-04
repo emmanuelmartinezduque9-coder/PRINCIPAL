@@ -1,16 +1,18 @@
-# Biblioteca de conceptos — estado parcial (04/12/2026)
+# Biblioteca de conceptos — fases 1, 2 y 3 (04/12/2026)
 
 ## Alcance real de esta entrega
 
-Se ha implementado la base de datos e importación de la fase 1. **La funcionalidad completa no está terminada y todavía no aparece en «Preparar lote».** No se han cambiado los flujos de generación, adaptación, aprobación ni edición existentes. No se ha consumido ninguna generación de pago.
+La biblioteca se conecta a **Preparar lote**: «Usar concepto validado», junto a «Crear desde cero», «Regenerar un vídeo» y «Adaptar a otra cuenta». Dentro de una tarjeta de tipo Gancho se accede a la misma biblioteca filtrada. Se eligen producto/cuenta, variante, familia, versión y alcance; las instrucciones, avatar, referencias de imagen, canción y modelo siguen en la tarjeta normal. Una tarjeta por familia, con las 18 iniciales primero, buscador y desplegable de versiones con su evidencia de validación. El prompt original puede consultarse sin generar.
 
-La rama es `biblioteca-conceptos`, sin commit. La especificación temporal se leyó completa y se elimina al cerrar la ejecución, por orden del dueño. No se ha escrito en las fuentes montadas ni en Finanzas.
+La rama es `biblioteca-conceptos`; esta entrega permanece **sin commit** y no publica ni migra producción. No había conflictos de Git. Se conserva `0082_biblioteca_conceptos` de fase 1 y se añade `0083_concept_snapshot` después de ella; en este checkout figura 0080 y no figura 0081. No se ha escrito en fuentes montadas ni en Finanzas. La especificación temporal se leyó entera y se elimina al cerrar por orden del dueño.
+
+**Límite comprobado:** los ejemplos históricos importados no tienen archivo reproducible accesible. El selector lo indica; no inventa miniaturas ni atribuye aprobación visual. Solo Seedance puede ejecutar estas versiones sin vídeo fuente; las opciones que necesitan fuente se muestran deshabilitadas y el servidor rechaza una selección incompatible antes de generar. No hay sustitución silenciosa de modelo.
 
 ## Datos e importación
 
 - Migración `0082_biblioteca_conceptos`, registrada en `drizzle/meta/_journal.json`. Se deja libre 0081 para la otra rama indicada por Emmanuel.
 - Tabla `concept_templates`: familia, nombre, tipo, versión, prompt íntegro y hash, cuenta de procedencia, propietario, definición completa y fecha. La definición incluye orígenes (ruta, sección, línea cuando existe y hash del archivo), mecánica, variables, compatibilidad, modelo histórico, requisitos, evidencia y ejemplos registrados.
-- Versiones inmutables identificadas por SHA-256 de familia, hash de prompt y cuenta fuente. Las actualizaciones del prompt crean otra versión; la reimportación nunca borra ni actualiza versiones existentes ni sus asignaciones de propietario. Todavía no hay snapshots de encargos: corresponden a la fase 2 pendiente.
+- Versiones inmutables identificadas por SHA-256 de familia, hash de prompt y cuenta fuente. Las actualizaciones del prompt crean otra versión; la reimportación nunca borra ni actualiza versiones existentes ni sus asignaciones de propietario. Cada encargo de biblioteca guarda ahora su snapshot íntegro independiente en `videos.concept_snapshot`; el borrador conserva esa misma versión literal y su alcance.
 - `scripts/importar-biblioteca-conceptos.mts` lee las fuentes y escribe atómicamente [el JSON versionado](../reglas/biblioteca-conceptos.json). No usa IA ni reconstruye prompts. Comprueba hash y longitud registrados del texto UTF-8.
 - Funciones de servidor: `readSourceCatalog`, `importConceptCatalog`, `seedConceptLibrary`, `listConceptLibrary` en `src/server/concept-library/`.
 - `runMigrations` carga el JSON idempotentemente después de migrar, con la misma conexión y después del control que impide migrar Finanzas. Producción no necesita el SSD.
@@ -25,13 +27,13 @@ node --import tsx scripts/importar-biblioteca-conceptos.mts --db
 node --import tsx scripts/importar-biblioteca-conceptos.mts --root=/ruta/a/fuentes
 ```
 
-La salida JSON no contiene archivos multimedia: los IDs históricos de ejemplos se conservan como **no accesibles**, sin convertirlos en URLs reproducibles. Los originales y metadatos completos de los registros se conservan en `registeredRecords`. Los comentarios `NOTAS (nunca se envían al motor)` permanecen en el original íntegro como evidencia documental; este campo todavía no se envía al proveedor. La fase 3 deberá separar notas y prompt ejecutable, conservando el original.
+La salida JSON no contiene archivos multimedia: los IDs históricos de ejemplos se conservan como **no accesibles**, sin convertirlos en URLs reproducibles. Los originales y metadatos completos de los registros se conservan en `registeredRecords`. Los comentarios `NOTAS (nunca se envían al motor)` permanecen en el original íntegro como evidencia documental; este campo todavía no se envía al proveedor. El ejecutor separa el bloque documental `NOTAS (nunca se envían al motor)` del prompt ejecutable, conservando intacto el original en el snapshot.
 
 ## Propiedad y estado de validación
 
-Las plantillas maestras iniciales se guardan como comunes. Las versiones por cuenta son privadas; el histórico maestro posterior queda en cuarentena `__historico_sin_propietario__`. **No se ha asignado automáticamente ninguna cuenta antigua a Emmanuel, a un colaborador ni al primer usuario.** La consulta de servidor solo devuelve plantillas comunes o privadas asignadas explícitamente al dueño solicitado. Su caller futuro debe resolver ese dueño desde la sesión y la cuenta de destino, nunca desde un parámetro de cliente sin autorización.
+Las plantillas maestras iniciales se guardan como comunes. Las versiones por cuenta son privadas; el histórico maestro posterior queda en cuarentena `__historico_sin_propietario__`. **No se ha asignado automáticamente ninguna cuenta antigua a Emmanuel, a un colaborador ni al primer usuario.** La consulta de servidor solo devuelve plantillas comunes o privadas asignadas explícitamente al dueño solicitado. `GET /api/conceptos?productId=…` autoriza el producto con la sesión y resuelve su propietario en servidor, nunca desde un identificador de propietario enviado por el cliente.
 
-Falta la vinculación verificada de las cuentas históricas con los propietarios actuales. Las filas privadas sin dueño no aparecen en las consultas de biblioteca. No se exponen rutas HTTP nuevas ni se importa el JSON en componentes de cliente.
+Falta la vinculación verificada de las cuentas históricas con los propietarios actuales. Las filas privadas sin dueño no aparecen en las consultas de biblioteca. El endpoint devuelve familias/versiones permitidas; no se importa el JSON del catálogo completo en componentes de cliente. Al añadir la fila, el servidor recupera la versión autorizada y comprueba su hash: no confía en el prompt enviado por el navegador.
 
 Solo dos títulos maestros indican explícitamente `validado ✅`: «1,2,3 DISCOMAGIA (italiano)» y «RECETA COCINA MMS — C3 EISWERK». Se registra **evidencia documental del prompt** (`documented_template`), no revisión visual ni de audio. Los demás permanecen `pending`. Un job, frame o `literal_en_registro` nunca se interpreta como aprobación. No se han acreditado ventas ni rendimiento comercial, ni se han descargado o visto los ejemplos históricos.
 
@@ -98,20 +100,33 @@ Para las decisiones se leyeron `CLAUDE.md`, README, documentación existente de 
 
 ## Qué adapta automáticamente
 
-**Todavía nada en producción de vídeos.** La importación separa el prompt original de metadatos de mecánica y variables, conserva el diálogo y las versiones literales y etiqueta demostraciones especializadas. No transforma escenas ni hace sustituciones de nombres. Las descripciones de mecánica son metadatos de preparación no validados (`reviewed: false`). No se ha añadido un ejecutor paralelo.
+El desglose y el plan por segmento reciben el **prompt literal de la versión elegida**, su mecánica y variables como base obligatoria. Se exige reconstruir estados y acciones para producto, variante, caja, país/idioma, avatares y contexto del destino, con mapa de adaptación. No sustituye una versión concreta por la maestra genérica. Reutiliza ficha y evidencia funcional, manifiestos de artículo/embalaje, localización, Pinterest, aprobación de imagen, cola y montaje existentes. Las demostraciones especializadas incompatibles se rechazan; no se inventa la función de otro producto.
 
-## Comprobaciones realizadas
+Para «1,2,3» se añade en código un segmento de hasta seis segundos con contrato de diálogo; en alemán: «Eins… Zwei… Drei… Mal sehen, wie es geworden ist.». Frame y clip reciben ocultación completa con tela opaca, tres movimientos, revelado tras la frase salvo corrección explícita coherente y resultado visible aproximadamente un segundo. Se detectan antes de generar las duraciones incompatibles, contradicciones de ocultación/voz/revelado y modelos sin fuente. Estos controles técnicos **no acreditan que la interpretación natural quepa realmente en el audio generado**: eso exige escuchar y medir un resultado real.
 
-- Importación real ejecutada desde el volumen montado y JSON generado; comprobación de hash y bytes de los prompts que tienen estos datos en origen.
-- Seis pruebas puras de `tests/biblioteca-conceptos.test.ts`: cobertura de las 18 familias, variantes literales de 1,2,3, evidencia limitada a prompt, omisiones, compatibilidad especializada, detección de alteraciones, conservación de espacios/saltos y repetición determinista sobre fuentes de prueba. El importador rechaza hashes incorrectos y referencias fuera de la raíz.
-- Comando puro: `node node_modules/vitest/vitest.mjs run --config tests/helpers/vitest-biblioteca-pure.config.mts --configLoader native`.
-- `npm run typecheck`: ejecutado sin errores. ESLint de los archivos nuevos de TypeScript y `migrate.ts`: sin errores. `git diff --check`: sin errores.
-- PostgreSQL: pruebas escritas en `tests/biblioteca-conceptos-pg.test.ts` para importación concurrente/idempotente, carga sin SSD, aislamiento de propietarios y conservación de versiones/asignaciones. **No ejecutadas**: el global setup no puede abrir `127.0.0.1` (`listen EPERM`). No se ha migrado una base local ni producción.
-- No se ha probado el selector, un borrador con plantilla, un envío ni un resultado real; no existen todavía. Ninguna validación visual, escucha o aprobación humana nueva.
+Se comprueban residuos del contexto fuente (incluido `zielalarm` y empleados/carrito/almacén en destino doméstico). Los prompts finales y el mapa quedan en el análisis normal; los jobs y adjuntos conservan la trazabilidad existente. La duración del clip sin referencia se obtiene del desglose adaptado, sin exigir subir un vídeo. El montaje conserva el audio del clip generado y el diálogo requerido; una biblioteca sin fuente no busca el audio de una referencia inexistente ni elige una canción de respaldo. La canción explícita sigue el flujo normal.
 
-## Pendientes concretos, por fase
+El snapshot sobrevive a serializar/reabrir el borrador y a duplicar una tarjeta de lote. Cambiar el catálogo no cambia un encargo anterior. La recuperación de jobs aceptados y el control de gasto siguen usando los pasos y trabajadores existentes; no se añade un ejecutor paralelo ni reenvíos automáticos propios.
 
-1. **Cierre de fase 1:** resolver los propietarios de cuentas privadas y completar agrupamiento semántico, tipo, mecánica estructurada, compatibilidad y modelos efectivos del histórico no identificado. Recuperar ejemplos accesibles y evidencia de aprobación por versión sin elevar el registro a aprobación. Ejecutar las pruebas PostgreSQL en un entorno que permita arrancarlo. La carga automática desde JSON está implementada, pero no verificada con una base real aquí.
-2. **Fase 2 entera:** botón «Usar concepto validado» y entrada de Gancho sobre la misma biblioteca; producto/variante → concepto/ejemplo → alcance → propuesta → ajustes/referencias/modelo; añadir por el lote existente. Snapshot de plantilla/versión en fila y encargo y persistencia al reabrir borrador. No se han modificado `new-batch.tsx` ni el selector existente.
-3. **Fase 3 entera:** usar el prompt literal elegido como base del desglose, reconstrucción por variables y contrato de escena, comprobaciones de conflicto y sincronización 1,2,3 antes de gastar, referencias exactas de variante/caja, integración con localización, modelos por segmento, contrato de diálogo, revisión y vigilante existentes. El original alemán y sus variantes se conservan, pero todavía no se ejecutan desde la biblioteca.
-4. **Fase 4 de la especificación:** faltan las pruebas técnicas de los 12 escenarios del flujo (EisWerk Alemania, prenda, una persona en casa, variante, fondo propio, voz real, modelos por parte, cuerpo reutilizado, borrador, recuperación sin gasto doble, snapshot de encargo y revisión final contra tarjeta/producto). Las pruebas entregadas cubren únicamente datos/importación/aislamiento/versionado, no sustituyen esos escenarios.
+## Comprobaciones técnicas de esta entrega
+
+Resultado: **97 pruebas puras pasan en 10 archivos**. `npx tsc --noEmit -p .` pasa; ESLint de los archivos modificados y nuevos pasa; `git diff --check` pasa. Las pruebas puras cubren catálogo, snapshot de borrador, instrucciones y adjuntos, entradas renderizadas en servidor, contrato literal y documental, contextualización, cuenta atrás, modelos por segmento, cuerpo reutilizado y audio. Son pruebas de datos, contratos y solicitudes; no son revisión de fotogramas ni escucha de audio.
+
+Comandos reproducibles:
+
+```sh
+npx tsc --noEmit -p .
+node node_modules/vitest/vitest.mjs run --config tests/helpers/vitest-biblioteca-pure.config.mts --configLoader native
+node node_modules/vitest/vitest.mjs run --config tests/helpers/vitest-biblioteca-pg.config.mts --configLoader native
+```
+
+- PostgreSQL: pruebas escritas para importación concurrente/idempotente, carga sin SSD, aislamiento por propietario, selección autorizada, compatibilidad, creación por el lote normal, snapshot y duplicado. Intento real con `tests/helpers/vitest-biblioteca-pg.config.mts`: **no ejecutadas**, el global setup falla con `listen EPERM 127.0.0.1`. También se incluyen los casos del flujo automático existente en ese runner. No se ha migrado una base real aquí.
+- Recuperación sin doble gasto: se conserva la infraestructura existente; no se ha simulado aquí una desconexión de un job pagado de biblioteca.
+- Voz efectiva, sincronización, variante/caja visibles, calidad de fondo, corte/drop y revisión final contra tarjeta/producto: pendientes de generación real y revisión humana. No se ha consumido ninguna generación pagada.
+
+## Pendientes concretos
+
+1. Ejecutar migraciones y pruebas PostgreSQL en un entorno con permisos para arrancarlo; probar el diálogo y añadir una tarjeta en un navegador con base de datos. El render técnico en servidor no sustituye ese recorrido interactivo.
+2. Recuperar ejemplos multimedia accesibles y vincular propietarios históricos; completar agrupamiento y revisión semántica del histórico en cuarentena. Se mantienen las 704 versiones originales; no se han añadido prompts inventados ni nuevas aprobaciones.
+3. Validar con un vídeo real los escenarios de la sección 12: EisWerk Alemania, prenda, una persona en casa, variante/caja, fondo propio, voz y sincronización, cuerpo/modelos por parte, reutilización de cuerpo, recuperación y revisión final. Los casos técnicos que se puedan ejecutar sin generación no acreditan resultado visual ni audio.
+4. Para usar Genjutsu/Wan con una plantilla hará falta un ejemplo fuente accesible y compatible y conectar esa fuente a la selección. Hoy las versiones importadas solo aportan prompt literal y Seedance es el modelo ejecutable sin esa fuente.

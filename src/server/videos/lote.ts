@@ -557,7 +557,7 @@ async function askRow(user: AuthUser, row: Row, photos: PhotoInfo[], linkFailed:
     });
   }
   // La música no se pregunta: «Audio original» en la tarjeta es una elección (el audio de la referencia).
-  if (video.kind === "adaptacion_concepto" && !video.adaptation?.trim()) {
+  if (video.kind === "adaptacion_concepto" && !video.conceptSnapshot && !video.adaptation?.trim()) {
     questions.push({ key: "sys:adaptacion", kind: "adaptacion", text: "¿Qué adaptación quieres?", options: [], freeText: true, href: null });
   }
   // «Desde cero» sin canción (orden de Emmanuel, 29/11/2026): nunca suena la referencia; la elige él.

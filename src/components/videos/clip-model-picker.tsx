@@ -21,6 +21,7 @@ export function ClipModelSelect({
   compact = false,
   allowNone = false,
   inherited,
+  allowedChoices,
 }: {
   value: string;
   onChange: (next: ClipModelChoice | null) => void;
@@ -32,6 +33,8 @@ export function ClipModelSelect({
   allowNone?: boolean;
   /** Con «Automático», el modelo que hereda del grupo (se enseña «Del grupo · …»). */
   inherited?: ClipModelChoice;
+  /** Modelos compatibles con los adjuntos disponibles de esta tarjeta. */
+  allowedChoices?: readonly ClipModelChoice[];
 }) {
   // `auto` (de antes) se enseña como el de por defecto, Motion Transfer.
   const fromGroup = value === "auto" && inherited !== undefined && inherited !== "auto";
@@ -43,7 +46,7 @@ export function ClipModelSelect({
       onValueChange={(next) => {
         if (next === shown) return;
         if (allowNone && next === NO_GROUP_CHOICE) onChange(null);
-        else if (isClipModelChoice(next)) onChange(next);
+        else if (isClipModelChoice(next) && (!allowedChoices || allowedChoices.includes(next))) onChange(next);
       }}
     >
       <SelectTrigger id={id} aria-label={label} className={cn(compact
@@ -60,7 +63,7 @@ export function ClipModelSelect({
       <SelectContent position="popper" align="start">
         {allowNone ? <SelectItem value={NO_GROUP_CHOICE}>Modelo: sin elegir</SelectItem> : null}
         {CLIP_MODEL_OPTIONS.map((choice) => (
-          <SelectItem key={choice} value={choice}
+          <SelectItem key={choice} value={choice} disabled={allowedChoices !== undefined && !allowedChoices.includes(choice)}
             onPointerUp={() => { if (choice === shown) onChange(choice); }}
             onKeyDown={(event) => { if (choice === shown && (event.key === "Enter" || event.key === " ")) onChange(choice); }}
           >

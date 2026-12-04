@@ -1,3 +1,4 @@
+import type { ConceptVersion } from "@/server/concept-library/catalog";
 import { ADAPTATION_OPERATIONS, type AdaptationOperation } from "@/lib/adaptation-summary";
 import { DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE, isClipModelChoice, type ClipModelChoice } from "@/lib/clip-models";
 import type { SongJson } from "@/components/songs/labels";
@@ -22,6 +23,7 @@ export type DraftAvatar = number | "nadie" | "sin_sustitucion" | "automatico" | 
  * soltó antes de recargar y hay que volver a arrastrar (`missing`, con su nombre y tamaño).
  */
 export type Source =
+  | { type: "library"; snapshot: ConceptVersion; scope: "solo_gancho" | "completo" }
   | { type: "scratch" }
   | { type: "file"; file: File; preview: string }
   | { type: "link"; url: string }
@@ -34,6 +36,8 @@ export type Source =
 export interface Row {
   key: string;
   source: Source;
+  /** Referencia conservada al probar un gancho de biblioteca; permite volver sin perderla. */
+  referenceSource?: Exclude<Source, { type: "library" }>;
   /** `null`: el avatar habitual del producto. */
   avatar: DraftAvatar | null;
   /** La variante del producto; `null`: las fotos de siempre. */
@@ -149,6 +153,7 @@ export function serializeDraft(draft: Draft): unknown {
       rows: group.rows.map((row) => ({
         ...row,
         error: null,
+        ...(row.referenceSource ? { referenceSource: row.referenceSource.type === "file" ? { type: "missing", name: row.referenceSource.file.name, size: row.referenceSource.file.size } : row.referenceSource } : {}),
         source:
           row.source.type === "file"
             ? { type: "missing", name: row.source.file.name, size: row.source.file.size }
@@ -166,6 +171,11 @@ const hookOf = (value: unknown) => (Number.isInteger(value) && (value as number)
 
 function parseSource(value: unknown): Source | null {
   if (!isRecord(value)) return null;
+  if (value.type === "library") {
+    const v = value.snapshot;
+    if (!isRecord(v) || typeof v.id !== "string" || !/^[a-f0-9]{64}$/.test(v.id) || v.version !== v.id || typeof v.originalPrompt !== "string" || !v.originalPrompt.trim() || typeof v.promptHash !== "string" || !/^[a-f0-9]{64}$/.test(v.promptHash) || typeof v.family !== "string" || typeof v.name !== "string" || !["gancho", "cuerpo", "secuencia"].includes(v.type as string) || !isRecord(v.fixedMechanic) || !Array.isArray(v.origins) || !isRecord(v.validation) || !isRecord(v.compatibility) || !Array.isArray(v.adaptableVariables) || (value.scope !== "solo_gancho" && value.scope !== "completo")) return null;
+    return { type: "library", snapshot: v as unknown as ConceptVersion, scope: value.scope };
+  }
   if (value.type === "scratch") return { type: "scratch" };
   if (value.type === "link" && typeof value.url === "string" && value.url) return { type: "link", url: value.url };
   if (value.type === "missing" && typeof value.name === "string" && Number.isSafeInteger(value.size)) {
@@ -208,12 +218,14 @@ function parseRow(value: unknown): Row | null {
   if (!isRecord(value)) return null;
   const source = parseSource(value.source);
   if (!source) return null;
+  const referenceSource = parseSource(value.referenceSource);
   return {
+    ...(referenceSource && referenceSource.type !== "library" ? { referenceSource } : {}),
     key: typeof value.key === "string" && value.key ? value.key : nextKey("fila"),
     source,
     avatar: parseAvatar(value.avatar),
     variant: isId(value.variant) ? value.variant : null,
-    kind: source.type === "scratch" ? "desde_cero" : kindOf(value.kind),
+    kind: source.type === "scratch" ? "desde_cero" : source.type === "library" ? (source.scope === "solo_gancho" ? "solo_gancho" : "adaptacion_concepto") : kindOf(value.kind),
     adaptation: text(value.adaptation),
     ...(ADAPTATION_OPERATIONS.includes(value.adaptationOperation as AdaptationOperation) ? { adaptationOperation: value.adaptationOperation as AdaptationOperation } : {}),
     hookSeconds: hookOf(value.hookSeconds),

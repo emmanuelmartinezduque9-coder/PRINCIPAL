@@ -619,6 +619,7 @@ export const videos = pgTable(
      * «Qué adaptación quieres» (máx. 12.000 caracteres). Solo cuenta con `kind = adaptacion_concepto`;
      * si se pasa a `replicar` se conserva sin usarse, para no perderla por un clic.
      */
+    conceptSnapshot: jsonb("concept_snapshot").$type<import("@/lib/concept-snapshot").ConceptSnapshot>(),
     adaptedFrom: jsonb("adapted_from").$type<import("@/server/videos/adaptacion-cuentas").AdaptedFrom>(),
     adaptation: text("adaptation"),
     /**
@@ -770,7 +771,7 @@ export const videos = pgTable(
     check("videos_avatar_only_chosen", sql`${t.avatarMode} = 'elegido' or ${t.avatarPhotoId} is null`),
     check("videos_avatar_library_only_biblioteca", sql`${t.avatarMode} = 'biblioteca' or ${t.avatarLibraryId} is null`),
     index("videos_variant").on(t.variantId),
-    check("videos_scratch_reference_valid", sql`${t.referenceStatus} <> 'not_required' or (${t.kind} = 'desde_cero' and ${t.referenceMediaId} is null and ${t.referenceUrl} is null and ${t.referenceStorageKey} is null)`),
+    check("videos_scratch_reference_valid", sql`${t.referenceStatus} <> 'not_required' or ((${t.kind} = 'desde_cero' or (${t.conceptSnapshot} is not null and ${t.kind} in ('adaptacion_concepto', 'solo_gancho'))) and ${t.referenceMediaId} is null and ${t.referenceUrl} is null and ${t.referenceStorageKey} is null)`),
     check("videos_reference_status_valid", sql`${t.referenceStatus} in ('none', 'uploading', 'processing', 'ready', 'failed', 'not_required')`),
     check("videos_reference_source_valid", sql`${t.referenceSource} is null or ${t.referenceSource} in ('file', 'link')`),
     check("videos_frame_use_valid", sql`${t.frameUse} in ('start_image', 'contextual_reference')`),
