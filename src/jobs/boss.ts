@@ -26,7 +26,7 @@ import {
   type JobContext,
 } from "@/jobs/steps";
 import { shutdownBudget } from "@/lib/shutdown";
-import { hasRoom, settleInterruptedSpend } from "@/server/spend";
+import { activeSpender, hasRoom, settleInterruptedSpend } from "@/server/spend";
 
 /**
  * Cola de trabajos sobre PostgreSQL (pg-boss, en su propio esquema `pgboss` de la misma base de
@@ -242,7 +242,7 @@ export async function startWorker(): Promise<void> {
   const current = await openAs(true);
   const { boss } = current;
 
-  defineSchedule(RESUME_TASK, "5 * * * *", async () => {
+  defineSchedule(RESUME_TASK, "*/5 * * * *", async () => {
     await resumePausedJobs();
   });
   // Cada 5 minutos y no solo al arrancar: un paso se da por interrumpido a los 2 minutos sin
@@ -377,9 +377,13 @@ export async function resumePausedJobs(now: Date = new Date()): Promise<number> 
   if (rows.length === 0) return 0;
 
   const room = new Map<number, boolean>();
+  const soloMac = (await (await import("@/server/claude-mac")).getMacMode()) === "solo_mac";
   const ready: StalledJob[] = [];
   for (const job of groupByJob(rows)) {
-    if (!room.has(job.userId)) room.set(job.userId, await hasRoom(job.userId, now));
+    // Solo Mac (03/12/2026): Claude va por el Mac del dueño y no gasta saldo de la API; una pausa es «el Mac no
+    // respondió», nunca falta de dinero. Se reanuda siempre (si el Mac sigue sin responder, vuelve a pausar y la
+    // siguiente pasada lo intenta otra vez). Lote 41, 04/12/2026: 9 desgloses parados horas por el tope de la API.
+    if (!room.has(job.userId)) room.set(job.userId, soloMac ? await activeSpender(job.userId) : await hasRoom(job.userId, now));
     if (room.get(job.userId)) ready.push(job);
   }
   return requeueAll(ready, paused);
