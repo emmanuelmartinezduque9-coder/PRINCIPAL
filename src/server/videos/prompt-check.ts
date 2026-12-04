@@ -209,6 +209,10 @@ export function checkFramePrompt(prompt: string, manifest: ManifestItem[], optio
     rolesOf.set(claim.n, (rolesOf.get(claim.n) ?? new Set()).add(claim.role));
     // Sin avatares, las personas son las de image 1 («sin sustitución»); sin entorno nuevo, su sitio también.
     if (slot.role === "composicion" && ((claim.role === "persona" && !hasAvatar) || (claim.role === "entorno" && !hasEnvironment))) continue;
+    // «the woman of image 1», «the room of image 1»: describe a la persona o el sitio del fotograma original (lo que
+    // se sustituye), no le da otro papel a image 1. Vídeo 50 de HaarZauber (lote 41, 04/12/2026): esto paraba el
+    // vídeo con una pregunta absurda al dueño.
+    if (slot.role === "composicion" && (claim.role === "persona" || claim.role === "entorno" || claim.role === "textura") && /\bof\s+image\s+1\b/i.test(claim.quote)) continue;
     if (ALLOWED[claim.role].includes(slot.role)) continue;
     const missing = !slots.some((s) => ALLOWED[claim.role].includes(s.role));
     error(`image ${claim.n} se usa como ${CLAIM_NAMES[claim.role]} («${claim.quote}»), pero lo que se adjunta como image ${claim.n} es ${SLOT_ROLE_NAMES[slot.role]}.${missing ? ` No se adjunta ${CLAIM_NAMES[claim.role]}.` : ""}`);
