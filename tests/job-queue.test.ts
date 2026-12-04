@@ -8,6 +8,7 @@ import { jobKey, listPausedJobs, runStep, type JobContext } from "@/jobs/steps";
 import { setAssignments } from "@/server/access";
 import type { AuthUser } from "@/server/auth";
 import { setPersonDisabled } from "@/server/people";
+import * as claudeMac from "@/server/claude-mac";
 import { reserveSpend, settleSpend, setGlobalCap, setUserCap } from "@/server/spend";
 import { makeProduct, makeUser } from "./helpers/fixtures";
 import { truncateAll } from "./helpers/global-setup";
@@ -330,7 +331,21 @@ describe("pausa por tope", () => {
     expect(await step("k-global")).toMatchObject({ status: "done" });
   });
 
+  it("solo Mac: una pausa se reanuda aunque no quede saldo de la API (lote 41, 04/12/2026)", async () => {
+    let calls = 0;
+    work = async (data, ctx) => {
+      calls += 1;
+      if (calls === 1) await pay(ctx, "k-solo-mac");
+    };
+    await setUserCap(dueno, ana.id, 0);
+    await enqueueJob<Data>(JOB, forAna(), { nota: "solo mac" });
+    await runToIdle();
+    expect(await step("k-solo-mac")).toMatchObject({ status: "paused_cap" });
+    expect(await resumePausedJobs()).toBe(1);
+  });
+
   it("sin saldo, resumePausedJobs no reencola nada", async () => {
+    vi.spyOn(claudeMac, "getMacMode").mockResolvedValue("api" as never);
     work = async (data, ctx) => {
       await pay(ctx, "k-sin-saldo");
     };
@@ -345,6 +360,7 @@ describe("pausa por tope", () => {
   });
 
   it("al cambiar de mes, el trabajo en pausa se reanuda una sola vez y el gasto del mes anterior no cuenta", async () => {
+    vi.spyOn(claudeMac, "getMacMode").mockResolvedValue("api" as never);
     const now = new Date();
     const lastMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15));
     await setUserCap(dueno, ana.id, 20_000);
@@ -738,7 +754,7 @@ describe("recuperación tras una caída", () => {
 describe("tareas programadas", () => {
   it("programa la reanudación cada hora (minuto 5) y la recuperación cada 5 minutos, en UTC", () => {
     const byName = new Map(schedules.map((schedule) => [schedule.name, schedule]));
-    expect(byName.get("reanudar-pausados")).toMatchObject({ cron: "5 * * * *", timezone: "UTC" });
+    expect(byName.get("reanudar-pausados")).toMatchObject({ cron: "*/5 * * * *", timezone: "UTC" });
     expect(byName.get("recuperar-pasos")).toMatchObject({ cron: "*/5 * * * *", timezone: "UTC" });
     expect(byName.get("prueba-programada")).toMatchObject({ cron: "0 3 * * *", timezone: "UTC" });
   });
