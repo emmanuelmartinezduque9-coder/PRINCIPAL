@@ -10,6 +10,7 @@ export type Remedy = "analysis" | "clear_check" | "persona" | "download" | "edit
 export interface VigilanteState {
   idleMinutes: number;
   ownerWaiting?: boolean;
+  reviewing?: boolean;
   analysisStatus?: string;
   analysisIdleMinutes?: number;
   analysisRetryMinutes?: number;
@@ -22,7 +23,7 @@ export interface VigilanteState {
 }
 /** Decisión sin efectos. Los límites también se aplican a intentos que arrojan un error. */
 export function decideRemedy(s: VigilanteState): Remedy {
-  if (s.ownerWaiting || s.idleMinutes <= 20) return "wait";
+  if (s.ownerWaiting || s.reviewing || s.idleMinutes <= 20) return "wait";
   if (s.internalCheck) return "clear_check";
   if (s.persona) return "persona";
   if ((s.analysisRetryMinutes ?? Infinity) >= 30 &&
@@ -48,6 +49,7 @@ export async function runVigilante(now = new Date()): Promise<VigilanteSummary |
   try {
     locked = (await connection.query("select pg_try_advisory_lock(hashtextextended('principal.vigilante', 0)) as locked")).rows[0].locked;
     if (!locked) return null;
+    await (await import("./revisor")).recoverPendingReviews(now);
     const summary: VigilanteSummary = { at: now.toISOString(), batches: [] };
     const batches = await getDb().select().from(schema.batches).where(inArray(schema.batches.status, ["preguntas", "imagenes", "revision_imagenes", "clips"]));
     for (const batch of batches) {
@@ -66,7 +68,7 @@ export async function runVigilante(now = new Date()): Promise<VigilanteSummary |
             const generations = await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, video.id)).orderBy(schema.generations.id);
             const [edit] = await getDb().select().from(schema.editRuns).where(eq(schema.editRuns.videoId, video.id)).orderBy(desc(schema.editRuns.id)).limit(1);
             // edit_runs no tiene updated_at: sus señales reales son heartbeat/started/finished/created.
-            const dates = [video.updatedAt, analysis?.updatedAt, ...generations.flatMap(g => [g.finishedAt, g.submittedAt, g.intentAt]), edit?.heartbeatAt, edit?.startedAt, edit?.finishedAt, edit?.createdAt].filter((d): d is Date => !!d);
+            const dates = [video.review?.at ? new Date(video.review.at) : null, video.updatedAt, analysis?.updatedAt, ...generations.flatMap(g => [g.finishedAt, g.submittedAt, g.intentAt]), edit?.heartbeatAt, edit?.startedAt, edit?.finishedAt, edit?.createdAt].filter((d): d is Date => !!d);
             const idleMinutes = minutes(now, new Date(Math.max(...dates.map(d => d.getTime()))));
             if (idleMinutes <= 20) continue;
             const ownQuestions = questions.filter(q => q.videoId === video.id);
@@ -79,7 +81,7 @@ export async function runVigilante(now = new Date()): Promise<VigilanteSummary |
             const key = `vigilante.video.${video.id}`;
             const log = await getSetting<RetryLog>(key) ?? {};
             const edits = (log.edits ?? []).filter(d => d.slice(0, 10) === now.toISOString().slice(0, 10));
-            const remedy = decideRemedy({ idleMinutes, ownerWaiting, analysisStatus: analysis?.status, analysisIdleMinutes: minutes(now, analysis?.updatedAt), analysisRetryMinutes: minutes(now, log.analysis), internalCheck: video.autoStop?.startsWith("Comprobación interna:"), persona: !!persona, failedLink: video.referenceStatus === "failed" && (!!video.referenceUrl || video.linkTaskId !== null), downloadRetryMinutes: minutes(now, log.download), failedEdit: edit?.status === "failed", editRetriesToday: edits.length });
+            const remedy = decideRemedy({ idleMinutes, reviewing: !!video.review && ["pendiente", "reparando", "no_cumple"].includes(video.review.status), ownerWaiting, analysisStatus: analysis?.status, analysisIdleMinutes: minutes(now, analysis?.updatedAt), analysisRetryMinutes: minutes(now, log.analysis), internalCheck: video.autoStop?.startsWith("Comprobación interna:"), persona: !!persona, failedLink: video.referenceStatus === "failed" && (!!video.referenceUrl || video.linkTaskId !== null), downloadRetryMinutes: minutes(now, log.download), failedEdit: edit?.status === "failed", editRetriesToday: edits.length });
             if (remedy === "wait") continue;
             shouldKick = true;
             entry = { videoId: video.id, minutesStopped: Math.floor(idleMinutes), remedy };

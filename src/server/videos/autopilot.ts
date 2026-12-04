@@ -161,6 +161,7 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
   const found = await autoVideo(videoId);
   if (!found) return;
   const { user, video } = found;
+  if (video.review && ["reparando", "no_cumple"].includes(video.review.status)) return;
 
   // 1. Referencia y lo obligatorio (quién sale, la foto del artículo, la adaptación): lo pregunta la pantalla.
   if (!referenceReady(video) || referenceOutdated(video)) return;
@@ -361,6 +362,7 @@ export async function autoStatusOf(user: AuthUser, video: Video): Promise<AutoSt
   if (video.batchId !== null) return { state: "lote" };
   if (video.autoSince === null) return { state: "off" };
   if (video.autoStop !== null) return { state: "question", text: video.autoStop, retry: true };
+  if (video.review && ["pendiente", "reparando"].includes(video.review.status)) return { state: "working", step: "montaje" };
   if (video.editStatus === "hecho") return { state: "done" };
   // Un montaje fallido no se queda como «montando»: se ve el motivo y se puede repetir.
   if (video.editStatus === "fallido") return { state: "question", text: video.editError ?? "El montaje falló.", retry: true };
