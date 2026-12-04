@@ -248,7 +248,7 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
   // Todas sus correcciones a esta imagen, en orden (la última manda si se contradicen), no solo la última.
   const system = await lastSystemReason(video.id, tramoKind("frame", tramo));
   const correction = [correctionsPrompt(await ownerCorrections(video.id, tramoKind("frame", tramo)), "image"), system ? `Correction for this new image: ${system}` : ""].filter(Boolean).join("\n\n");
-  const prompt = `${core}${await learnedSuffix("frame", video.productId)}${(await preferencesFor("imagen", { videoId: video.id, tramo })).text}${phaseOrders(cardPlanOf((await latestDoneAnalysis(video))?.result), "imagen")}${correction ? `\n\n${correction}` : ""}`;
+  let prompt = `${core}${await learnedSuffix("frame", video.productId)}${(await preferencesFor("imagen", { videoId: video.id, tramo })).text}${phaseOrders(cardPlanOf((await latestDoneAnalysis(video))?.result), "imagen")}${correction ? `\n\n${correction}` : ""}`;
   // Antes de gastar: vocabulario, y el prompt contra el manifiesto (números, papeles, frases incompatibles).
   // Lo que añaden las órdenes del dueño manda: ahí solo se comprueban los números.
   const errors = [
@@ -258,7 +258,21 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
     ...checkFramePrompt(core, manifest),
     ...checkFramePrompt(prompt, manifest, { phrases: false }),
   ].filter((issue, i, all) => issue.level === "error" && all.findIndex((other) => other.message === issue.message) === i);
-  if (errors.length > 0) throw new HttpError(400, errors.map((issue) => issue.message).join(" "), PROMPT_ERROR);
+  if (errors.length > 0) {
+    // Vídeo 21 de ReifenGlanz (lote 41, 04/12/2026): el texto citaba «image 5» con 3 fotos adjuntas. Se quitan las frases
+    // que citan fotos que no se adjuntan y, si así pasa la comprobación, se sigue con ese texto (sin rehacer ni parar).
+    const max = Math.max(...manifest.map((item) => item.index));
+    const repaired = errors.every((issue) => /^image \d+ no existe/.test(issue.message)) ? withoutMissingImages(prompt, max) : null;
+    const coreRepaired = repaired === null ? null : withoutMissingImages(core, max);
+    const still = repaired === null || coreRepaired === null ? errors : [
+      ...checkImagePrompt(repaired, manifest),
+      ...checkFramePrompt(coreRepaired, manifest),
+      ...checkFramePrompt(repaired, manifest, { phrases: false }),
+    ].filter((issue) => issue.level === "error");
+    if (repaired === null || still.length > 0) throw new HttpError(400, errors.map((issue) => issue.message).join(" "), PROMPT_ERROR);
+    console.warn(`[imagen] Vídeo ${video.id}: el texto citaba fotos que no se adjuntan; se quitan esas frases y se sigue.`);
+    prompt = repaired;
+  }
 
   const model = await getImageModel();
   const medias: HfMediaRef[] = [];
@@ -273,6 +287,16 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
 };
 
 registerRequestBuilder("frame", buildFrameRequest);
+
+/** El texto sin las frases que citan fotos por encima de la última adjunta («image 5» con 3 fotos). */
+export function withoutMissingImages(text: string, max: number): string {
+  const cites = (sentence: string) => [...sentence.matchAll(/\bimages?\s+(\d+)/gi)].some((m) => Number(m[1]) > max);
+  return text
+    .split(/\n\s*\n/)
+    .map((paragraph) => paragraph.split(/(?<=[.!?])[ \t]+/).filter((sentence) => !cites(sentence)).join(" ").trim())
+    .filter(Boolean)
+    .join("\n\n");
+}
 
 // ───────────────────────── Aprobar y rechazar ─────────────────────────
 

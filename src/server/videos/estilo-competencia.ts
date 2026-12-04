@@ -347,7 +347,14 @@ export async function functionalKnowledgeDependency(ctx: JobContext, text: strin
       await queueCompetitorStyle(ctx, hash(candidates.map(c => c.url).sort()), candidates, scope);
     }
   }
-  return { ready: missing.length === 0, missing, revision: hash({ key: competitorCacheKey(ctx, scope), fingerprint: row?.fingerprint, functional: knowledge?.functional ?? [] }), knowledge };
+  // Orden del dueño (04/12/2026, lote 41 vídeo 22 de ReifenGlanz, parado todo el día): si la competencia ya se analizó
+  // y no enseña algún paso (instalación, demostración), se sigue con lo que hay y con los datos del producto; solo se
+  // espera mientras el análisis aún no existe.
+  const timedOut = missing.length > 0 && !knowledge && await (async () => {
+    const pending = await cached(`pendiente:${competitorCacheKey(ctx, scope)}`);
+    return !!pending && Date.now() - pending.updatedAt.getTime() > STYLE_MAX_WAIT_MS;
+  })();
+  return { ready: missing.length === 0 || !!knowledge || timedOut, missing, revision: hash({ key: competitorCacheKey(ctx, scope), fingerprint: row?.fingerprint, functional: knowledge?.functional ?? [] }), knowledge };
 }
 /** Solo rehacer planes aún pendientes: jamás invalida una generación ya aceptada. */
 export function functionalPlanNeedsRefresh(previousRevision: string | null | undefined, nextRevision: string, acceptedGeneration: boolean): boolean {
