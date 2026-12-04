@@ -1,10 +1,11 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createHash } from "node:crypto";
+import type { LlmGateway } from "@/llm/gateway";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { truncateAll } from "./helpers/global-setup";
 import { makeProduct, makeUser } from "./helpers/fixtures";
-import { competitorCandidates, competitorStyleContent, competitorCacheKey, FUNCTIONAL_ANALYSIS_VERSION } from "@/server/videos/estilo-competencia";
+import { competitorCandidates, competitorFingerprint, competitorStyleContent, competitorCacheKey, competitorStyleReady, refreshCompetitorStyle, FUNCTIONAL_ANALYSIS_VERSION } from "@/server/videos/estilo-competencia";
 const ctx={jobName:"video.desglose",userId:0,productId:null};
 describe("competencia PostgreSQL",()=>{
  beforeEach(truncateAll);
@@ -26,7 +27,7 @@ describe("competencia PostgreSQL",()=>{
     await db.delete(schema.socialAccounts).where(eq(schema.socialAccounts.id,account.id));
   });
 
-  it("entrega la síntesis vigente en el contenido del desglose",async()=>{
+  it("dos vídeos con tarjetas diferentes reutilizan el análisis del producto sin llamar visión",async()=>{
     const db=getDb();
     const owner = await makeUser("dueno");
     const product = await makeProduct(owner, { name: "Luces" });
@@ -35,8 +36,27 @@ describe("competencia PostgreSQL",()=>{
     const url="https://www.instagram.com/reel/example/";
     const [post]=await db.insert(schema.socialPosts).values({accountId:account.id,network:"instagram",shortcode:"example",url}).returning();
     await db.insert(schema.socialMetrics).values({postId:post.id,observedAt:new Date(),views:100,source:"test",raw:{}});
-    const fingerprint=createHash("sha256").update(JSON.stringify([url])).digest("hex");
+    const fingerprint=await competitorFingerprint(product.id, [{url,views:100}]);
     await db.insert(schema.competitorStyleCache).values({key:competitorCacheKey({...ctx,productId:product.id}),productId:product.id,fingerprint,data:{version:FUNCTIONAL_ANALYSIS_VERSION,userId:ctx.userId,productId:product.id,variantId:null,correctionsHash:createHash("sha256").update(JSON.stringify("")).digest("hex"),functional:[],consultedScope:{urls:[url],selection:"posts disponibles"},synthesis:{verdadFisica:"LED en la válvula junto a la llanta",recetas:[]},videos:[]}});
+    const videos = await db.insert(schema.videos).values([
+      { productId: product.id, createdBy: owner.id, title: "uno", kind: "adaptacion_concepto", note: "En Lidl" },
+      { productId: product.id, createdBy: owner.id, title: "dos", kind: "adaptacion_concepto", note: "En Aldi, encender con el mando" },
+    ]).returning();
+    const call = vi.fn().mockRejectedValue(new Error("No debe volver a analizar"));
+    const gateway = { call } as unknown as LlmGateway;
+    for (const video of videos) {
+      const scope = { variantId: video.variantId, corrections: video.note };
+      expect(await competitorStyleReady(ctx, scope)).toBe(true);
+      await refreshCompetitorStyle(ctx, fingerprint, [{ url, views: 100 }], gateway, scope);
+      const reused = await competitorStyleContent(ctx, scope);
+      expect(JSON.stringify(reused)).toContain("LED en la válvula");
+    }
+    expect(call).not.toHaveBeenCalled();
+    expect(await db.select().from(schema.competitorStyleCache)).toHaveLength(1);
+    // Cambiar cuentas invalida aun sin añadir ni quitar vídeos.
+    await db.update(schema.socialAccounts).set({ handle: "otra_cuenta" }).where(eq(schema.socialAccounts.id, account.id));
+    expect(await competitorFingerprint(product.id, [{ url, views: 100 }])).not.toBe(fingerprint);
+    await db.update(schema.socialAccounts).set({ handle: "wheelray_" }).where(eq(schema.socialAccounts.id, account.id));
     const content=await competitorStyleContent({...ctx,productId:product.id});
     expect(JSON.stringify(content)).toContain("LED en la válvula");
     expect(JSON.stringify(content)).toContain("NUNCA inventes");

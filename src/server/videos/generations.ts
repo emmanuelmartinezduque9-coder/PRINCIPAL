@@ -385,7 +385,7 @@ export async function requestGeneration(
   user: AuthUser,
   videoId: number,
   kind: GenerationKind,
-  input: { expectedCredits?: unknown; ownerOverride?: boolean } = {},
+  input: { expectedCredits?: unknown; ownerOverride?: boolean; reviewRunId?: number } = {},
   deps: GenDeps = {},
 ): Promise<{ generationId: number }> {
   const video = await getVideoFor(user, videoId);
@@ -396,7 +396,10 @@ export async function requestGeneration(
   requireVideoOwner(user, video);
   if (video.ownerRedo && !input.ownerOverride) throw new HttpError(409, BUSY);
   if (input.ownerOverride && user.role !== "dueno") throw new HttpError(403, "Solo el dueño puede rehacer a mano.");
-  nextRound(await rowsOf(getDb(), video.id, kind), input.ownerOverride);
+  const reviewOverride = input.reviewRunId !== undefined;
+  const validReview = (v: Video) => v.review?.status === "reparando" && v.review.checkedEditRunId === input.reviewRunId && v.review.action?.kind === "clip" && [(v.review.action.clipKind ?? "clip"), (v.review.action.clipKind ?? "clip").replace(/^clip/, "upscale")].includes(kind) && (v.review.attempts?.clip ?? 0) <= 1 && !!v.approvedFrameResultId && !v.ownerRedo;
+  if (reviewOverride && !validReview(video)) throw new HttpError(403, "No hay reparación de clip reservada por el revisor.");
+  nextRound(await rowsOf(getDb(), video.id, kind), input.ownerOverride || reviewOverride);
 
   const { request, count, snapshot } = await buildRequest(user, video, kind, deps, input.ownerOverride);
   let generationId: number;
@@ -414,7 +417,17 @@ export async function requestGeneration(
       // Lo que no es una columna del vídeo (las indicaciones del lote) también puede haber cambiado:
       // si el último desglose ya no vale, no se apunta nada.
       if (current && (await latestDoneAnalysis(current))?.staleReason) throw new HttpError(409, VIDEO_CHANGED);
-      const round = nextRound(await rowsOf(tx, video.id, kind), input.ownerOverride);
+      if (reviewOverride) {
+        if (!current || !validReview(current)) throw new HttpError(409, VIDEO_CHANGED);
+        let afterId = current.review!.action!.afterGenerationId ?? 0;
+        if (baseKindOf(kind) === "upscale") {
+          const clips = await rowsOf(tx, video.id, (current.review!.action!.clipKind ?? "clip") as GenerationKind);
+          afterId = Math.max(afterId, ...clips.map(g => g.id));
+        }
+        const existing = (await rowsOf(tx, video.id, kind)).find(g => g.id > afterId);
+        if (existing) return existing.id;
+      }
+      const round = nextRound(await rowsOf(tx, video.id, kind), input.ownerOverride || reviewOverride);
       const [row] = await tx
         .insert(generations)
         .values({ videoId: video.id, kind, round, ownerOverride: input.ownerOverride === true, status: "intent", userId: video.createdBy, request, count, quotedCredits: 0, intentAt: clock(deps) })

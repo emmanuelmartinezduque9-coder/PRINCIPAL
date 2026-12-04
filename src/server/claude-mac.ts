@@ -1,6 +1,7 @@
 import { executionMacOwner, macRequesters } from "@/server/mac-access";
 import type { z } from "zod";
 import { bindMacSchema } from "@/server/mac-comparisons";
+import { MAX_MAC_RETRIES, isMacInterruption } from "@/llm/mac-retry";
 import { DEFAULT_MAC_ENGINES, MAC_STEPS, macStepOf, type MacEngines } from "@/llm/mac-engines";
 import crypto from "node:crypto";
 import { and, asc, eq, gte, inArray, isNull, lt, sql, type SQL } from "drizzle-orm";
@@ -76,8 +77,12 @@ export async function setMacMode(owner: AuthUser, mode: unknown): Promise<MacMod
 }
 
 export const MAC_ENGINES_SETTING = "claude.mac.engines";
+// Los ajustes de la campaña de comparación anterior no deben mantenerla activa al desplegar.
+// Una elección nueva del dueño vuelve a habilitarla expresamente desde el mismo ajuste.
+export const MAC_ENGINES_OPT_IN_SETTING = "claude.mac.engines.optIn20261204";
 export async function getMacEngines(): Promise<MacEngines> {
-  const saved = await getSetting<Partial<MacEngines>>(MAC_ENGINES_SETTING);
+  const saved = await getSetting<boolean>(MAC_ENGINES_OPT_IN_SETTING) === true
+    ? await getSetting<Partial<MacEngines>>(MAC_ENGINES_SETTING) : null;
   const out = { ...DEFAULT_MAC_ENGINES };
   for (const step of MAC_STEPS) if (["claude", "codex", "comparar"].includes(saved?.[step] ?? "")) out[step] = saved![step]!;
   return out;
@@ -87,6 +92,7 @@ export async function setMacEngines(owner: AuthUser, value: unknown): Promise<vo
   if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).length !== MAC_STEPS.length ||
     !MAC_STEPS.every((step) => ["claude", "codex", "comparar"].includes((value as MacEngines)[step]))) throw new HttpError(400, "Motores no válidos.");
   await setSetting(MAC_ENGINES_SETTING, value);
+  await setSetting(MAC_ENGINES_OPT_IN_SETTING, true);
 }
 
 async function limitedUntil(now: Date): Promise<Date | null> {
@@ -128,8 +134,8 @@ type Stored = { job: MacJob } | { result: MacAnswer } | { failure: { limit: bool
 
 /**
  * Deja la llamada en la cola del Mac de `userId` y espera la respuesta. Nunca lanza por el Mac: si no
- * llega, dice por qué (`apagado`, `limite`, `fallo`, `grande`) y la tarea queda cerrada (el Mac que la
- * tuviera se entera en su siguiente latido y corta).
+ * llega, conserva la tarea y reintenta los cortes hasta dos veces antes de decir por qué
+ * (`apagado`, `limite`, `fallo`, `grande`). Cada reserva nueva invalida la anterior.
  */
 export async function runOnMac(
   input: { userId: number; stepKey: string; job: MacJob; schema?: z.ZodType },
@@ -156,21 +162,22 @@ export async function runOnMac(
   const taskId = task.id;
   if (input.job.engine === "comparar") bindMacSchema(taskId, input.schema);
 
-  const giveUp = async (reason: "apagado" | "fallo", detail: string): Promise<MacOutcome> => {
-    await db
-      .update(agentTasks)
-      .set({ status: "failed", error: detail.slice(0, MAX_ERROR), payload: null, leaseExpiresAt: null, uploadId: null, updatedAt: now() })
-      .where(and(eq(agentTasks.id, taskId), inArray(agentTasks.status, ["queued", "leased"])));
+  const recoverOrFail = async (reason: "apagado" | "fallo", detail: string, observed: { status: string; autoRetry: number; uploadId: string | null }): Promise<MacOutcome | null> => {
+    await failClaudeCodeTask({ id: taskId }, and(
+      eq(agentTasks.status, observed.status), eq(agentTasks.autoRetry, observed.autoRetry),
+      observed.uploadId === null ? isNull(agentTasks.uploadId) : eq(agentTasks.uploadId, observed.uploadId),
+    ), detail, now());
     // Si justo terminó entretanto, vale su respuesta.
     const [row] = await db.select({ status: agentTasks.status, payload: agentTasks.payload }).from(agentTasks).where(eq(agentTasks.id, taskId));
     const stored = row?.payload as Stored;
     if (row?.status === "done" && stored && "result" in stored) return { ok: true, taskId, answer: stored.result };
+    if (row?.status !== "failed" && row?.status !== "done") return null;
     return { ok: false, reason, detail };
   };
 
   for (;;) {
     const [row] = await db
-      .select({ status: agentTasks.status, payload: agentTasks.payload, error: agentTasks.error, leaseExpiresAt: agentTasks.leaseExpiresAt, createdBy: agentTasks.createdBy })
+      .select({ status: agentTasks.status, payload: agentTasks.payload, error: agentTasks.error, leaseExpiresAt: agentTasks.leaseExpiresAt, createdBy: agentTasks.createdBy, autoRetry: agentTasks.autoRetry, updatedAt: agentTasks.updatedAt, leasedAt: agentTasks.leasedAt, uploadId: agentTasks.uploadId })
       .from(agentTasks)
       .where(eq(agentTasks.id, taskId));
     if (!row) return { ok: false, reason: "fallo", detail: "La tarea del Mac ha desaparecido." };
@@ -181,16 +188,30 @@ export async function runOnMac(
       return { ok: false, reason: limit ? "limite" : "fallo", detail: row.error ?? "El Mac no dio detalles." };
     }
     const current = now();
-    const waited = current.getTime() - started.getTime();
-    if (waited > MAX_WAIT_MS) return giveUp("fallo", "El Mac tardó demasiado en contestar.");
+    // Cada reencolado conserva el mensaje y abre su propia espera; el primero incluye la cola.
+    const attemptStart = row.leasedAt ?? (row.autoRetry > 0 ? row.updatedAt : started);
+    const waited = current.getTime() - attemptStart.getTime();
+    if (waited > MAX_WAIT_MS) {
+      const outcome = await recoverOrFail("fallo", "El Mac tardó demasiado en contestar.", row);
+      if (outcome) return outcome;
+      continue;
+    }
     if (row.status === "queued") {
       const seen = await lastSeenOf(input.userId);
-      if (!isOnline(seen.lastSeenAt, current) || (!seen.claude && !seen.codex)) return giveUp("apagado", "El Mac se apagó (o Claude Code perdió la sesión) antes de recoger la llamada.");
+      if ((!isOnline(seen.lastSeenAt, current) || (!seen.claude && !seen.codex)) && (row.autoRetry === 0 || waited > UNCLAIMED_MS)) {
+        const outcome = await recoverOrFail("apagado", "El Mac se apagó (o Claude Code perdió la sesión) antes de recoger la llamada.", row);
+        if (outcome) return outcome;
+        continue;
+      }
       if (waited > UNCLAIMED_MS && !(await busyWithClaude(input.userId, current))) {
-        return giveUp("fallo", "El Mac no recoge llamadas de Claude (¿agente sin actualizar a 1.8.0?).");
+        const outcome = await recoverOrFail("fallo", "El Mac no recoge llamadas de Claude (¿agente sin actualizar a 1.8.0?).", row);
+        if (outcome) return outcome;
+        continue;
       }
     } else if (row.status === "leased" && row.leaseExpiresAt && row.leaseExpiresAt < current) {
-      return giveUp("fallo", "El Mac dejó de dar señales con la llamada a medias.");
+      const outcome = await recoverOrFail("fallo", "El Mac dejó de dar señales con la llamada a medias.", row);
+      if (outcome) return outcome;
+      continue;
     }
     await sleep(POLL_MS);
   }
@@ -313,6 +334,10 @@ export async function finishClaudeCodeTask(agentId: number, taskId: number, resu
     changes = { status: "done", error: null, payload: { result: answer } };
   } else {
     const limit = result.limite === true;
+    if (!limit && isMacInterruption(result.error)) {
+      await failClaudeCodeTask(task, mine, clip(result.error, MAX_ERROR), now);
+      return;
+    }
     changes = { status: "failed", error: clip(result.error, MAX_ERROR) || "El Mac no dio detalles.", payload: { failure: { limit } } };
     if (limit) await setSetting(MAC_LIMIT_SETTING, new Date(now.getTime() + LIMIT_PAUSE_MS).toISOString());
   }
@@ -324,12 +349,23 @@ export async function finishClaudeCodeTask(agentId: number, taskId: number, resu
   if (closed.length === 0) throw new HttpError(409, TASK_LOST);
 }
 
-/** Cierra como fallida una llamada (reserva caducada, sin Mac…): sin el mensaje. */
+/** Reencola un corte hasta dos veces; solo después retira el mensaje y falla el paso. */
 export async function failClaudeCodeTask(task: { id: number }, condition: SQL | undefined, reason: string, now: Date): Promise<void> {
-  await getDb()
-    .update(agentTasks)
-    .set({ status: "failed", error: reason, payload: null, leaseExpiresAt: null, uploadId: null, updatedAt: now })
-    .where(and(eq(agentTasks.id, task.id), condition));
+  await getDb().transaction(async (tx) => {
+    const [current] = await tx.select().from(agentTasks)
+      .where(and(eq(agentTasks.id, task.id), inArray(agentTasks.status, ["queued", "leased"]), condition))
+      .for("update");
+    if (!current) return;
+    const stored = current.payload as Stored;
+    const retry = current.autoRetry < MAX_MAC_RETRIES && stored && "job" in stored;
+    await tx.update(agentTasks).set({
+      status: retry ? "queued" : "failed",
+      autoRetry: retry ? current.autoRetry + 1 : current.autoRetry,
+      payload: retry ? current.payload : null,
+      error: retry ? null : reason.slice(0, MAX_ERROR),
+      agentId: null, leasedAt: null, leaseExpiresAt: null, uploadId: null, availableAt: null, updatedAt: now,
+    }).where(eq(agentTasks.id, current.id));
+  });
 }
 
 // ───────────────────────── Ajustes: lo hecho en el Mac este mes ─────────────────────────

@@ -22,7 +22,7 @@ describe("el paso del motor del Mac", () => {
     ["video.referencia:7:referencia:hash", "otros"],
     ["futuro:7:desglose:hash", "otros"],
   ])("%s → %s", (key, expected) => expect(macStepOf(key)).toBe(expected));
-  it("compara el próximo lote del dueño y conserva Claude en el resto", () => {
-    expect(DEFAULT_MAC_ENGINES).toEqual({ desglose: "comparar", pinterest: "comparar", sala: "comparar", rotulos: "comparar", voz: "comparar", otros: "claude" });
+  it("usa solo Claude por defecto en todos los pasos", () => {
+    expect(DEFAULT_MAC_ENGINES).toEqual({ desglose: "claude", pinterest: "claude", sala: "claude", rotulos: "claude", voz: "claude", otros: "claude" });
   });
 });

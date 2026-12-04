@@ -1,3 +1,4 @@
+import { reviewLabel } from "@/lib/video-review";
 import { referenceReady } from "@/server/videos/reference-state";
 import type { Serialized } from "@/lib/api";
 import type { BatchSummary, BatchView } from "@/server/videos/batches";
@@ -204,6 +205,8 @@ export function generationState(generation: GenerationJson, kind: "frame" | "cli
 
 /** El montaje de una fila, como chip del tablero. */
 export function editState(edit: BatchRowJson["edit"]): StepState {
+  const label = reviewLabel(edit.review);
+  if (label) return { label, tone: edit.review?.status === "ok" ? "ok" : edit.review?.status === "no_cumple" ? "error" : "busy" };
   switch (edit.status) {
     case "en_cola":
       return { label: "En cola", tone: "busy" };
@@ -226,6 +229,7 @@ export function pollEvery(view: BatchViewJson | undefined, uploading: boolean): 
   let slow = false;
   let links = false;
   for (const row of view.rows) {
+    if (row.edit.review && ["pendiente", "reparando"].includes(row.edit.review.status)) return 5000;
     if (pendingLink(row)) links = true;
     if (row.referenceStatus === "processing") return 3000;
     const analysis = row.analysis?.status;
@@ -248,7 +252,7 @@ export function pollEvery(view: BatchViewJson | undefined, uploading: boolean): 
 /** Huella del estado de una fila: cambia cuando la fila avanza (o cambia) en cualquier paso. */
 export function rowState(row: BatchRowJson): string {
   const gen = (g: GenerationJson) => `${g.current?.id ?? 0}:${g.current?.status ?? ""}:${g.current?.rejectReason ?? ""}:${g.approvedResultId ?? 0}`;
-  return [row.updatedAt, row.referenceStatus, row.link?.status ?? "", row.analysis?.status ?? "", gen(row.frame), gen(row.clip)].join("|");
+  return [row.updatedAt, row.edit.review?.status, row.edit.review?.at, row.referenceStatus, row.link?.status ?? "", row.analysis?.status ?? "", gen(row.frame), gen(row.clip)].join("|");
 }
 
 /** Ruta de la pantalla de un vídeo. */
@@ -290,13 +294,14 @@ export const RISK_LABELS: Record<BatchRowJson["risks"][number]["kind"], string> 
 
 /** Un vídeo pendiente siempre cuenta, incluso fuera del envío o con un montaje anterior. */
 export function unfinished(row: BatchRowJson): boolean {
-  return row.skipped || row.redoPending || row.edit.status !== "hecho" ||
+  return row.skipped || row.redoPending || (row.edit.review ? row.edit.review.status !== "ok" : row.edit.status !== "hecho") ||
     Boolean(row.frame.current?.rejectReason || row.clip.current?.rejectReason);
 }
 
 /** Acción pendiente del vídeo; los trabajos en curso llevan a su detalle. */
 export function pendingAction(row: BatchRowJson): string | null {
   if (!unfinished(row)) return null;
+  if (row.edit.review && ["pendiente", "reparando", "no_cumple"].includes(row.edit.review.status)) return "Ver vídeo";
   if (row.skipped) return "Volver a incluir";
   if (row.redoPending) return "Ver avance";
   if (row.frame.current?.rejectReason || row.clip.current?.rejectReason) return "Escribir corrección";

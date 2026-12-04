@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { analyzeCompetitor, cacheFresh, selectTopFive, STYLE_TTL, stylePrompt } from "@/server/videos/estilo-competencia";
+import { analyzeCompetitor, analyzeInParallel, cacheFresh, competitorSourcesFingerprint, selectTopFive, STYLE_TTL, stylePrompt } from "@/server/videos/estilo-competencia";
 import type { LlmGateway } from "@/llm/gateway";
 import { textPart, imagePart } from "@/llm/content";
 
@@ -55,7 +55,7 @@ describe("conocimiento funcional separado del estilo", () => {
     expect(functionalCoverage([{ ...shot, claims: [{ ...shot.claims[0], status: "solicitada" }] }], ["installation"])).toEqual([]);
     expect(requiredFunctionalCapabilities("desembalaje, poniéndoselo en la bicicleta, pulsa el mando y tres demostraciones")).toEqual(["installation", "activation", "demonstration"]);
   });
-  it("propietario, variante, versión y correcciones invalidan una caché antigua", async () => {
+  it("propietario, variante y versión aíslan la caché, pero las tarjetas y correcciones la reutilizan", async () => {
     const { competitorCacheKey, knowledgeMatches, FUNCTIONAL_ANALYSIS_VERSION } = await import("@/server/videos/estilo-competencia");
     const a = { ...ctx, userId: 10, productId: 20 };
     const scope = { variantId: 30, corrections: "válvula, no buje" };
@@ -64,7 +64,9 @@ describe("conocimiento funcional separado del estilo", () => {
     expect(knowledgeMatches(knowledge, a, scope)).toBe(true);
     expect(knowledgeMatches(knowledge, { ...a, userId: 11 }, scope)).toBe(false);
     expect(knowledgeMatches(knowledge, a, { ...scope, variantId: 31 })).toBe(false);
-    expect(knowledgeMatches(knowledge, a, { ...scope, corrections: "otra corrección" })).toBe(false);
+    expect(knowledgeMatches(knowledge, a, { ...scope, corrections: "otra corrección" })).toBe(true);
+    expect(competitorCacheKey(a, scope)).toBe(competitorCacheKey(a, { ...scope, corrections: "otra tarjeta" }));
+    expect(competitorCacheKey(a, scope)).not.toBe(competitorCacheKey(a, { ...scope, variantId: 31 }));
     expect(knowledgeMatches({ ...knowledge, version: 1 }, a, scope)).toBe(false);
     expect(competitorCacheKey(a, scope)).not.toBe(competitorCacheKey({ ...a, userId: 11 }, scope));
   });
@@ -85,4 +87,45 @@ it("las referencias funcionales conservan fuente/hash y rechazan activos de otro
   const knowledge = { version: FUNCTIONAL_ANALYSIS_VERSION, userId: 3, productId: 4, variantId: 5, correctionsHash: "x", synthesis: { verdadFisica: "válvula", recetas: [] }, functional: [shot], consultedScope: { urls: [shot.source], selection: "parcial" }, videos: [{ url: shot.source, analysis, frames: [["competencia/owner-3/4/hash/frame.jpg"]] }] };
   expect(functionalEvidenceFrames(knowledge)).toEqual([{ key: "competencia/owner-3/4/hash/frame.jpg", source: shot.source, sourceHash: shot.sourceHash, start: 0, end: 2 }]);
   expect(() => functionalEvidenceFrames({ ...knowledge, userId: 9 })).toThrow("fuera del propietario");
+});
+
+
+it("analiza cinco vídeos en paralelo con un máximo de tres y conserva su orden", async () => {
+  let active = 0;
+  let peak = 0;
+  const gates = Array.from({ length: 5 }, () => {
+    let resolve!: () => void;
+    const promise = new Promise<void>(r => { resolve = r; });
+    return { promise, resolve };
+  });
+  const started: number[] = [];
+  const result = analyzeInParallel([0, 1, 2, 3, 4], async index => {
+    started.push(index);
+    peak = Math.max(peak, ++active);
+    await gates[index].promise;
+    --active;
+    return index * 2;
+  });
+  expect(started).toEqual([0, 1, 2]);
+  gates[1].resolve();
+  await vi.waitFor(() => expect(started).toEqual([0, 1, 2, 3]));
+  gates[0].resolve();
+  await vi.waitFor(() => expect(started).toEqual([0, 1, 2, 3, 4]));
+  gates.forEach(gate => gate.resolve());
+  expect(await result).toEqual([0, 2, 4, 6, 8]);
+  expect(peak).toBe(3);
+});
+
+
+it("la huella cambia por cuentas o vídeos, y no por orden ni vistas", () => {
+  const account = { id: 1, network: "instagram", handle: "competencia" };
+  const video = { url: "https://example.com/reel/1", views: 100 };
+  const fingerprint = competitorSourcesFingerprint([account], [video]);
+  expect(competitorSourcesFingerprint([account], [{ ...video, views: 200 }])).toBe(fingerprint);
+  expect(competitorSourcesFingerprint([{ ...account, handle: "otra" }], [video])).not.toBe(fingerprint);
+  expect(competitorSourcesFingerprint([account, { ...account, id: 2 }], [video])).not.toBe(fingerprint);
+  expect(competitorSourcesFingerprint([account], [{ ...video, url: "https://example.com/reel/2" }])).not.toBe(fingerprint);
+  expect(competitorSourcesFingerprint([account], [])).not.toBe(fingerprint);
+  const other = { ...account, id: 2 };
+  expect(competitorSourcesFingerprint([account, other], [video])).toBe(competitorSourcesFingerprint([other, account], [video]));
 });

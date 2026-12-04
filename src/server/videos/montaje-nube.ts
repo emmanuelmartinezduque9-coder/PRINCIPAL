@@ -1141,7 +1141,9 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     // la referencia y se pone encima de la canción. Antes solo se doblaba si la canción coincidía o había frases
     // elegidas a mano, y el vídeo salía solo con la canción, sin avisar (lote 41, 04/12/2026: HaarZauber 47 y 48,
     // PlusterMaler 9 y 11, ReifenGlanz 23).
+    let autoAll = false;
     if (song && spec.dubDialogue && !only.length && !syncedSong && referenceFile) {
+      autoAll = true;
       const spoken = (await referencePhrasesFor(spec.videoId, referenceFile, dir, doblar, { userId: run.requestedBy, gateway: deps.gateway, learned })).filter((f) => f.tipo === "habla");
       only = spoken.map((f) => ({ desde_s: f.desde, hasta_s: f.hasta, texto: f.texto }));
       notes.push(only.length ? `Traducción con canción elegida: se doblan ${only.length} frases habladas de la referencia` : "Traducción con canción elegida: la referencia no tiene diálogo hablado que doblar; queda la canción");
@@ -1167,10 +1169,13 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           return "failed";
         }
         const dub = await dubbedAudio({
-          videoId: spec.videoId, requestedAt: run.createdAt, audio: refAudio, language: spec.product.language, forced: spec.dubForced === true,
+          videoId: spec.videoId, requestedAt: run.createdAt, audio: refAudio, language: spec.product.language, forced: spec.dubForced === true || autoAll,
           referenceVideo: referenceFile, dir, store, notes, elevenlabs: deps.elevenlabs, fetch: deps.fetch, now: deps.now,
           pollSeconds: deps.dubPollSeconds, gateway: deps.gateway, learned, doblar,
           voiceDirections: override?.voz ?? [], strongSeparation: override?.separacionFuerte ?? null, onlyPhrases: syncedSong ? null : only, voiceOnly: syncedSong,
+          // Las frases que ya se clasificaron como habla mandan: el filtro de «la voz es una canción» no las descarta
+          // (HaarZauber 47, 04/12/2026: «Three, two, one! It's finally here!» con Jingle Bell Rock detrás se dio por canto).
+          ...(autoAll ? { forceWindows: only.map((f): [number, number] => [f.desde_s, f.hasta_s]) } : {}),
         });
         if (dub.kind === "defer") {
           await defer(run, dub.delayMs, nowOf(deps));
@@ -1180,7 +1185,10 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           await finishFailed(run, dub.shown, dub.detail, nowOf(deps), notes);
           return "failed";
         }
-        if ((dub.kind === "skip" && !syncedSong) || (dub.kind === "ready" && !dub.voice)) {
+        if (autoAll && (dub.kind === "skip" || (dub.kind === "ready" && !dub.voice))) {
+          // Traducción con canción elegida y sin voz que doblar: el vídeo sale con la canción y queda anotado; no falla.
+          notes.push("Traducción con canción elegida: no se obtuvo voz doblada; queda la canción");
+        } else if ((dub.kind === "skip" && !syncedSong) || (dub.kind === "ready" && !dub.voice)) {
           await finishFailed(run, montajeFailure("no hay voz doblada de las frases pedidas (la referencia no tiene diálogo que doblar ahí)"), "sin voz doblada", nowOf(deps), notes);
           return "failed";
         }
@@ -1308,7 +1316,11 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     });
     if (!finished && store && key) await store.delete(key).catch(() => {});
     // «Traducción» cambiada mientras este montaje ya se ejecutaba (29/11/2026): se vuelve a montar solo con la nueva.
-    if (finished) await remountIfTranslationChanged(spec, nowOf(deps));
+    if (finished) {
+      await (await import("./revisor")).enqueueReview(spec.videoId, run.id)
+        .catch(error => console.error("[revisor] revisión pendiente de reencolar", error));
+      await remountIfTranslationChanged(spec, nowOf(deps));
+    }
     // TEMPORAL (hasta el 25/11/2026): para comprobar a mano sonido y rótulos de los montajes reparados del lote 6.
     if (finished && store && key && VERIFY_VIDEOS.has(spec.videoId) && nowOf(deps) < VERIFY_UNTIL) {
       const link = await store.signedUrl(key, { expiresIn: 2 * 3600 }).catch(() => null);

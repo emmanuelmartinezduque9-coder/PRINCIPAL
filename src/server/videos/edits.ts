@@ -382,7 +382,7 @@ async function lockVideo(tx: Tx, videoId: number): Promise<Video | null> {
  * rótulos que no estaban guardados quedan guardados en el vídeo (para que se puedan cambiar). 409
  * si ya hay uno en marcha o si falta algún clip.
  */
-export async function queueEdit(video: Video, product: Product, requestedBy: number, now: Date, options: { ownerOverride?: boolean } = {}): Promise<{ runId: number }> {
+export async function queueEdit(video: Video, product: Product, requestedBy: number, now: Date, options: { ownerOverride?: boolean; reviewRunId?: number } = {}): Promise<{ runId: number }> {
   if (options.ownerOverride) {
     if (requestedBy !== video.createdBy || !await ownerRedoPending(video.id, "clip")) throw new HttpError(403, "No hay un clip pedido por el dueño.");
   } else await requireBatchRunning(video.id);
@@ -390,6 +390,13 @@ export async function queueEdit(video: Video, product: Product, requestedBy: num
   return getDb().transaction(async (tx) => {
     const locked = await lockVideo(tx, video.id);
     if (!locked) throw new HttpError(404, "Vídeo no encontrado.");
+    if (options.reviewRunId !== undefined) {
+      if (locked.editRunId !== options.reviewRunId) {
+        if (locked.editRunId === null) throw new HttpError(409, "El montaje a reparar ya no está vigente.");
+        return { runId: locked.editRunId };
+      }
+      if (locked.ownerRedo || locked.review?.status !== "reparando") throw new HttpError(409, "La reparación ya no está vigente.");
+    }
     const [active] = await tx
       .select({ id: schema.editRuns.id })
       .from(schema.editRuns)
@@ -694,7 +701,7 @@ export async function settleBatch(batchId: number | null): Promise<void> {
   const [batch] = await getDb().select().from(schema.batches).where(eq(schema.batches.id, batchId));
   if (batch?.status !== "listo") return;
   const list = await getDb().select().from(videos).where(and(eq(videos.batchId, batch.id), eq(videos.createdBy, batch.createdBy)));
-  if (list.length === 0 || !list.every((video) => !video.autoSkipped && !video.ownerRedo && video.editStatus === "hecho")) return;
+  if (list.length === 0 || !list.every((video) => !video.autoSkipped && !video.ownerRedo && video.editStatus === "hecho" && (!video.review || ["ok", "no_cumple"].includes(video.review.status)))) return;
   const generations = await getDb().select().from(schema.generations)
     .where(inArray(schema.generations.videoId, list.map((video) => video.id))).orderBy(schema.generations.id);
   if (list.some((video) => ["frame", "clip"].some((kind) => {
@@ -797,7 +804,7 @@ export async function saveEdit(
   });
   await tx
     .update(videos)
-    .set({ editStatus: "hecho", editError: null, editReview: sql`case when exists (select 1 from products where products.id = ${videos.productId} and products.phone_id is not null) then 'pendiente' else null end`, editReviewReason: null })
+    .set({ review: sql`jsonb_build_object('status', 'pendiente', 'checkedEditRunId', ${input.runId}::bigint, 'issues', '[]'::jsonb, 'repairs', coalesce(${videos.review}->'repairs', '0'::jsonb), 'attempts', coalesce(${videos.review}->'attempts', '{}'::jsonb), 'at', ${now.toISOString()}::text)`, editStatus: "hecho", editError: null, editReview: sql`case when exists (select 1 from products where products.id = ${videos.productId} and products.phone_id is not null) then 'pendiente' else null end`, editReviewReason: null })
     .where(and(eq(videos.id, input.videoId), eq(videos.editRunId, input.runId)));
   return { version };
 }
@@ -892,6 +899,7 @@ export async function openEditStream(edit: { id: number; size: number; storageKe
 export type EditStatus = "none" | "en_cola" | "montando" | "hecho" | "fallido";
 
 export interface EditView {
+  review?: import("./revisor").VideoReview | null;
   status: EditStatus;
   /** Por qué falló el último montaje (apto para la persona), o `null`. */
   error: string | null;
@@ -937,6 +945,7 @@ export async function editViews(user: AuthUser, list: Array<Video & { clipReady:
           ? video.editStatus
           : "none";
     result.set(video.id, {
+      review: video.review,
       status,
       error: status === "fallido" ? video.editError : null,
       latest: last

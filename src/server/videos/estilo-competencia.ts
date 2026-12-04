@@ -16,8 +16,8 @@ import { getObjectStore } from "@/lib/object-store";
 import { getProductFor, productCreators, productPhotosWithRoles } from "@/server/products";
 import { runStep, type JobContext } from "@/jobs/steps";
 
-/** Versiona también las claves de pasos: un análisis antiguo nunca acredita función. */
-export const FUNCTIONAL_ANALYSIS_VERSION = 2;
+/** v3: evidencia independiente de tarjetas/correcciones; versiona también los pasos. */
+export const FUNCTIONAL_ANALYSIS_VERSION = 3;
 export type FunctionalScope = { variantId?: number | null; corrections?: string | null };
 export const functionalClaimSchema = z.object({
   affirmation: z.string(), capability: z.enum(["geometry", "installation", "activation", "demonstration"]),
@@ -42,10 +42,35 @@ type Candidate = { url: string; views: number | null };
 export function selectTopFive<T extends Candidate>(posts: T[]): T[] {
   return [...new Map(posts.map(p => [p.url, p])).values()].sort((a,b) => (b.views ?? -1) - (a.views ?? -1) || a.url.localeCompare(b.url)).slice(0,5);
 }
+/** Cinco fuentes, como mucho tres análisis en marcha; espera también a los demás si uno falla. */
+export async function analyzeInParallel<T, R>(items: T[], analyze: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let next = 0;
+  const workers = Array.from({ length: Math.min(3, items.length) }, async () => {
+    while (next < items.length) {
+      const index = next++;
+      results[index] = await analyze(items[index]);
+    }
+  });
+  const finished = await Promise.allSettled(workers);
+  const failure = finished.find((result): result is PromiseRejectedResult => result.status === "rejected");
+  if (failure) throw failure.reason;
+  return results;
+}
 export function cacheFresh(row: { fingerprint: string; updatedAt: Date } | undefined, fingerprint: string, now = new Date()) {
   return !!row && row.fingerprint === fingerprint && now.getTime() - row.updatedAt.getTime() < STYLE_TTL;
 }
 const hash = (x: unknown) => createHash("sha256").update(JSON.stringify(x)).digest("hex");
+/** Cambios de cuentas también invalidan, aunque conserven las mismas URLs o no tengan posts. */
+export function competitorSourcesFingerprint(accounts: { id: number; network: string; handle: string }[], candidates: Candidate[]): string {
+  return hash({ accounts: [...accounts].map(({ id, network, handle }) => ({ id, network, handle })).sort((a, b) => a.id - b.id),
+    urls: [...new Set(candidates.map(c => c.url))].sort() });
+}
+export async function competitorFingerprint(productId: number, candidates: Candidate[]): Promise<string> {
+  const accounts = await getDb().select({ id: schema.socialAccounts.id, network: schema.socialAccounts.network, handle: schema.socialAccounts.handle })
+    .from(schema.socialAccounts).where(and(eq(schema.socialAccounts.productId, productId), eq(schema.socialAccounts.kind, "competidor")));
+  return competitorSourcesFingerprint(accounts, candidates);
+}
 export async function competitorCandidates(productId: number): Promise<Candidate[]> {
   const db = getDb();
   const product = await productMacRequester(productId);
@@ -85,12 +110,12 @@ export type CompetitorKnowledge = {
 };
 type Style = CompetitorKnowledge;
 export function competitorCacheKey(ctx: JobContext, scope: FunctionalScope = {}) {
-  return `product:${ctx.productId}:owner:${ctx.userId}:variant:${scope.variantId ?? "none"}:v${FUNCTIONAL_ANALYSIS_VERSION}:${hash(scope.corrections ?? "")}`;
+  return `product:${ctx.productId}:owner:${ctx.userId}:variant:${scope.variantId ?? "none"}:v${FUNCTIONAL_ANALYSIS_VERSION}`;
 }
 export function knowledgeMatches(value: unknown, ctx: JobContext, scope: FunctionalScope = {}): value is CompetitorKnowledge {
   const v = value as Partial<CompetitorKnowledge> | null;
   return !!v && v.version === FUNCTIONAL_ANALYSIS_VERSION && v.userId === ctx.userId && v.productId === ctx.productId
-    && v.variantId === (scope.variantId ?? null) && v.correctionsHash === hash(scope.corrections ?? "") && z.array(functionalShotSchema).safeParse(v.functional).success;
+    && v.variantId === (scope.variantId ?? null) && z.array(functionalShotSchema).safeParse(v.functional).success;
 }
 async function requireKnowledgeOwner(ctx: JobContext) {
   if (!ctx.productId) throw new Error("Conocimiento sin producto");
@@ -110,24 +135,16 @@ export async function refreshCompetitorStyle(ctx:JobContext, fingerprint:string,
   await requireKnowledgeOwner(ctx);
   const productKey = competitorCacheKey(ctx, scope);
   const existing = await validKnowledge(ctx, scope);
-  if (existing && cacheFresh(existing, fingerprint)) {
-    const required = requiredFunctionalCapabilities(scope.corrections ?? "");
-    const variant = scope.variantId == null ? undefined : await variantForKnowledge(productId, scope.variantId);
-    const covered = functionalCoverage((existing.data as Style).functional, required, variant?.name ?? null);
-    if (covered.length === required.length) return;
-    // Mismas fuentes y correcciones: releerlas no convierte desconocido en observado.
-    throw new Error("Evidencia funcional insuficiente en las fuentes consultadas; esperando nueva evidencia o corrección del dueño.");
-  }
+  // Las correcciones se aplican al escribir el vídeo: no cambian la evidencia de las fuentes.
+  if (existing && cacheFresh(existing, fingerprint)) return;
   const store = getObjectStore(); if (!store) throw new Error("Sin almacén para fotogramas de competencia");
   const prompt = await fs.readFile(path.join(process.cwd(),"scripts/estilo-competencia/PROMPT_ANALISIS.md"),"utf8");
-  // Se piden las 5 descargas a la vez y se espera a que estén (antes se pedía una, fallaba el trabajo y solo avanzaba un
-  // vídeo por intento: 01/12/2026, @wheelray_).
+  // Pide todas las descargas pendientes, hasta tres a la vez, antes de analizar.
   await requestAllDownloads(candidates.map((c) => c.url), ctx.userId);
-  const videos:Observed[] = [];
-  for (const c of candidates) {
+  const videos = await analyzeInParallel(selectTopFive(candidates), async (c): Promise<Observed> => {
     const key = `${productKey}:post:${hash(c.url)}`;
     const previous = await cached(key);
-    if (cacheFresh(previous,c.url)) { videos.push(previous!.data as Observed); continue; }
+    if (cacheFresh(previous,c.url)) return previous!.data as Observed;
     const revision = `${fingerprint}:${previous?.updatedAt.getTime() ?? 0}`;
     const observed = await runStep(ctx, `${key}:${revision}`, async () => {
       let media = await ensureLinkMedia(c.url);
@@ -143,7 +160,7 @@ export async function refreshCompetitorStyle(ctx:JobContext, fingerprint:string,
         const result = await runProgramOutput("python3",[path.join(process.cwd(),"scripts/estilo-competencia/cortes.py"),file,dir],{timeoutMs:300000});
         if (result.code !== 0) throw new Error("Falló el detector de cortes de competencia");
         const shots = JSON.parse(result.stdout) as {inicio:number;duracion:number;frames:string[]}[];
-        const content:Exclude<LlmContent,string> = [textPart(`Fuente ${c.url}, hash ${sourceHash}. Variante solicitada ${scope.variantId ?? "sin variante"}; no atribuyas esa variante si la evidencia no la identifica. Correcciones del dueño: ${scope.corrections ?? "ninguna"}`)];
+        const content:Exclude<LlmContent,string> = [textPart(`Fuente ${c.url}, hash ${sourceHash}. Variante solicitada ${scope.variantId ?? "sin variante"}; no atribuyas esa variante si la evidencia no la identifica.`)];
         const frameKeys:string[][] = [];
         for (const [i,s] of shots.entries()) {
           content.push(textPart(`Toma ${i}, inicio ${s.inicio}, duración ${s.duracion}; imágenes inicio y mitad`));
@@ -165,8 +182,8 @@ export async function refreshCompetitorStyle(ctx:JobContext, fingerprint:string,
         const value = {url:c.url,analysis,frames:frameKeys}; await save(key,productId,c.url,value); return value;
       } finally { await fs.rm(dir,{recursive:true,force:true}); }
     });
-    videos.push(observed);
-  }
+    return observed;
+  });
   let photos = await productPhotosWithRoles(productId,["articulo","funcionamiento","embalaje"]);
   if (scope.variantId != null) {
     const variant = await variantForKnowledge(productId, scope.variantId);
@@ -185,24 +202,24 @@ export async function refreshCompetitorStyle(ctx:JobContext, fingerprint:string,
     if (!video?.analysis.tomas[recipe.toma] || video.analysis.tomas[recipe.toma].papel !== role.papel) throw new Error("Síntesis sin evidencia de toma para ese papel");
   }
   const knowledge: Style = { version: FUNCTIONAL_ANALYSIS_VERSION, userId: ctx.userId, productId,
-    variantId: scope.variantId ?? null, correctionsHash: hash(scope.corrections ?? ""), synthesis, videos,
+    variantId: scope.variantId ?? null, correctionsHash: hash(""), synthesis, videos,
     functional: videos.flatMap(v => v.analysis.functionalShots),
     consultedScope: { urls: videos.map(v => v.url), selection: "Hasta cinco vídeos más vistos entre los posts/perfiles disponibles consultados; no acredita toda la cuenta" } };
   await save(productKey,productId,fingerprint,knowledge);
   const { resumeFunctionalDependents } = await import("@/server/videos/functional-dependency");
   await resumeFunctionalDependents(ctx.userId, productId, scope.variantId ?? null);
 }
-/** Pide a la vez todas las descargas que falten (nube o, si no se puede, el Mac). */
+/** Pide todas las descargas que falten (nube o Mac), con la misma concurrencia acotada. */
 async function requestAllDownloads(urls: string[], requesterId: number) {
-  for (const url of urls) {
+  await analyzeInParallel(urls, async (url) => {
     try {
       let media = await ensureLinkMedia(url);
-      if (!media || media.status === "ready") continue;
+      if (!media || media.status === "ready") return;
       await fetchInCloud(media);
       media = await ensureLinkMedia(url);
       if (media && media.status !== "ready") await requestFromMac(media, new Date(), requesterId);
     } catch (e) { console.warn(`[estilo competencia] No se pudo pedir ${url}:`, e instanceof Error ? e.message : String(e)); }
-  }
+  });
 }
 
 /** Espera (como mucho 15 min) a que el Mac entregue un vídeo pedido. */
@@ -224,7 +241,7 @@ export async function competitorStyleContent(ctx:JobContext, scope: FunctionalSc
     await requireKnowledgeOwner(ctx);
     const candidates = await competitorCandidates(ctx.productId);
     if (!candidates.length) return [textPart("Estilo competencia: sin vídeos disponibles; continúa con el flujo habitual. La tienda que nombra la tarjeta es la única marca de tienda en todas las escenas (bolsas, carteles); nunca otra cadena.")];
-    const fingerprint = hash(candidates.map(c=>c.url).sort());
+    const fingerprint = await competitorFingerprint(ctx.productId, candidates);
     const row = await validKnowledge(ctx, scope);
     if (!row || !cacheFresh(row, fingerprint)) {
       const { queueCompetitorStyle } = await import("@/jobs/estilo-competencia");
@@ -262,7 +279,7 @@ export async function competitorStyleReady(ctx: JobContext, scope: FunctionalSco
   if (!ctx.productId) return true;
   const ready = await validKnowledge(ctx, scope);
   const available = await competitorCandidates(ctx.productId);
-  if (ready && cacheFresh(ready, hash(available.map(c => c.url).sort()))) return true;
+  if (ready && cacheFresh(ready, await competitorFingerprint(ctx.productId, available))) return true;
   const accounts = await getDb().select({ id: schema.socialAccounts.id }).from(schema.socialAccounts)
     .where(and(eq(schema.socialAccounts.productId, ctx.productId), eq(schema.socialAccounts.kind, "competidor")));
   if (!accounts.length) return true;
@@ -276,7 +293,7 @@ export async function competitorStyleReady(ctx: JobContext, scope: FunctionalSco
   const candidates = await competitorCandidates(ctx.productId);
   if (candidates.length) {
     const { queueCompetitorStyle } = await import("@/jobs/estilo-competencia");
-    await queueCompetitorStyle(ctx, hash(candidates.map((c) => c.url).sort()), candidates, scope);
+    await queueCompetitorStyle(ctx, await competitorFingerprint(ctx.productId, candidates), candidates, scope);
   }
   return false;
 }
@@ -293,11 +310,13 @@ export async function queueMissingCompetitorStyles(): Promise<number> {
     if (row.productId === null || row.userId === null) continue;
     try {
       const ctx = { jobName: "video.estilo-competencia", userId: row.userId, productId: row.productId };
-      if (await validKnowledge(ctx)) continue;
       const candidates = await competitorCandidates(row.productId);
       if (!candidates.length) continue;
+      const fingerprint = await competitorFingerprint(row.productId, candidates);
+      const existing = await validKnowledge(ctx);
+      if (existing && cacheFresh(existing, fingerprint)) continue;
       const { queueCompetitorStyle } = await import("@/jobs/estilo-competencia");
-      await queueCompetitorStyle(ctx, hash(candidates.map((c) => c.url).sort()), candidates);
+      await queueCompetitorStyle(ctx, fingerprint, candidates);
       queued += 1;
     } catch (e) { console.warn(`[estilo competencia] Producto ${row.productId}:`, e instanceof Error ? e.message : String(e)); }
   }
@@ -331,7 +350,7 @@ export async function functionalKnowledgeDependency(ctx: JobContext, text: strin
   if (!ctx.productId || required.length === 0) return { ready: true, missing: [], revision: "not-required" };
   const cachedRow = await validKnowledge(ctx, scope);
   const candidates = await competitorCandidates(ctx.productId);
-  const row = cachedRow && cacheFresh(cachedRow, hash(candidates.map(c => c.url).sort())) ? cachedRow : undefined;
+  const row = cachedRow && cacheFresh(cachedRow, await competitorFingerprint(ctx.productId, candidates)) ? cachedRow : undefined;
   const knowledge = row?.data as CompetitorKnowledge | undefined;
   let variant: string | null = null;
   if (scope.variantId != null) {
@@ -344,7 +363,7 @@ export async function functionalKnowledgeDependency(ctx: JobContext, text: strin
   if (missing.length) {
     if (candidates.length) {
       const { queueCompetitorStyle } = await import("@/jobs/estilo-competencia");
-      await queueCompetitorStyle(ctx, hash(candidates.map(c => c.url).sort()), candidates, scope);
+      await queueCompetitorStyle(ctx, await competitorFingerprint(ctx.productId, candidates), candidates, scope);
     }
   }
   // Orden del dueño (04/12/2026, lote 41 vídeo 22 de ReifenGlanz, parado todo el día): si la competencia ya se analizó

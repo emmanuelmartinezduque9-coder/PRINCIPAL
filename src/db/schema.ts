@@ -709,6 +709,7 @@ export const videos = pgTable(
     /** Antiguo: la tarea del Mac del último montaje pedido cuando se montaba en el Mac (hasta el 23/11/2026). */
     editTaskId: bigint("edit_task_id", { mode: "number" }).references((): AnyPgColumn => agentTasks.id, { onDelete: "set null" }),
     /** El último montaje pedido (`edit_runs`). */
+    review: jsonb("review").$type<import("@/server/videos/revisor").VideoReview>(),
     editRunId: bigint("edit_run_id", { mode: "number" }).references((): AnyPgColumn => editRuns.id, { onDelete: "set null" }),
     /** Rótulos del montaje (el principal y el CTA). Los propone el desglose; quien creó el vídeo o el dueño los cambia. */
     editMainText: text("edit_main_text"),
@@ -1158,8 +1159,8 @@ export const agentTasks = pgTable(
     /** Veces que se ha reservado. */
     attempts: integer("attempts").notNull().default(0),
     /**
-     * Reintento automático de un enlace que falló (`link_download`): 0 la tarea original, 1..3 cada
-     * reintento que el servidor puso en cola solo (`MAX_LINK_RETRIES`).
+     * Reintento automático: `link_download`, 0..3 (`MAX_LINK_RETRIES`); `claude_code`,
+     * 0..2 cortes de ejecución recuperados conservando el mensaje (`MAX_MAC_RETRIES`).
      */
     autoRetry: integer("auto_retry").notNull().default(0),
     /** Un reintento automático no se reserva antes de esta hora (`null`: en cuanto haya un Mac). */
@@ -2129,6 +2130,16 @@ export const videoAdaptationSources = pgTable("video_adaptation_sources", {
   snapshotSha256: text("snapshot_sha256").notNull(),
   createdAt: instant("created_at").notNull().defaultNow(),
 }, (t) => [uniqueIndex("video_adaptation_sources_video").on(t.videoId), check("video_adaptation_sources_operation", sql`${t.operation} in ('misma_cuenta_otro_mercado', 'otra_variante', 'otro_producto', 'idea_nueva')`)]);
+
+/** Auditoría del revisor automático, independiente de la aprobación del dueño. */
+export const videoReviewFindings = pgTable("video_review_findings", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  videoId: bigint("video_id", { mode: "number" }).notNull().references(() => videos.id, { onDelete: "cascade" }),
+  editRunId: bigint("edit_run_id", { mode: "number" }).notNull().references(() => editRuns.id, { onDelete: "cascade" }),
+  tipo: text("tipo").notNull(), detalle: text("detalle").notNull(), repararEn: text("reparar_en").notNull(),
+  reparado: boolean("reparado").notNull().default(false),
+  createdAt: instant("created_at").notNull().defaultNow(),
+}, t => [index("video_review_findings_video").on(t.videoId, t.editRunId)]);
 
 /** Versiones inmutables importadas. Las privadas sin dueño quedan en cuarentena. */
 export const conceptTemplates = pgTable("concept_templates", {

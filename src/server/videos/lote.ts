@@ -831,7 +831,7 @@ export async function sendBatch(user: AuthUser, batchId: number): Promise<Batch>
     if ((await missingForAnalysis(user, row.video, briefOf(notes))) !== null) continue;
     // Adaptación con Seedance: antes del desglose, el análisis de la competencia del producto (obligatorio, una sola vez).
     if ((row.video.kind === "adaptacion_concepto" || row.video.kind === "desde_cero")
-      && !(await (await import("@/server/videos/estilo-competencia")).competitorStyleReady({ jobName: "video.desglose", userId: user.id, productId: row.video.productId }, { variantId: row.video.variantId, corrections: [notes.note, notes.adaptation, notes.answers, notes.productNotes].filter(Boolean).join("\n") }))) continue;
+      && !(await (await import("@/server/videos/estilo-competencia")).competitorStyleReady({ jobName: "video.desglose", userId: user.id, productId: row.video.productId }, { variantId: row.video.variantId }))) continue;
     try {
       await requestAnalysis(user, row.video.id);
     } catch (error) {
@@ -1176,7 +1176,7 @@ export async function onRequestError(user: AuthUser, batch: Batch, row: Row, kin
 
 /** Pide directamente una generación; conserva las reglas de permisos, referencias y rondas. */
 async function requestFor(user: AuthUser, batch: Batch, rows: Row[], row: Row, kind: GenerationKind, deps: GenDeps): Promise<boolean> {
-  if (row.video.ownerRedo) return false;
+  if (row.video.ownerRedo || (row.video.review && ["reparando", "no_cumple"].includes(row.video.review.status))) return false;
   if (baseKindOf(kind) === "frame" && await videoMissingPackaging(user, row.video)) return false;
   // La subida a 1080p de un clip anterior (el clip se rehízo) se descarta como corrección del sistema: si no, el
   // núcleo pide rechazarla antes de regenerar y el vídeo se queda sin subir ni montar (FalterPfote, lote 10).
@@ -1343,7 +1343,7 @@ async function requestMissingAnalyses(user: AuthUser, rows: Row[], asks: Awaited
     if ((await missingForAnalysis(user, row.video, briefOf(notes))) !== null) continue;
     // Adaptación con Seedance: antes del desglose, el análisis de la competencia del producto (obligatorio, una sola vez).
     if ((row.video.kind === "adaptacion_concepto" || row.video.kind === "desde_cero")
-      && !(await (await import("@/server/videos/estilo-competencia")).competitorStyleReady({ jobName: "video.desglose", userId: user.id, productId: row.video.productId }, { variantId: row.video.variantId, corrections: [notes.note, notes.adaptation, notes.answers, notes.productNotes].filter(Boolean).join("\n") }))) continue;
+      && !(await (await import("@/server/videos/estilo-competencia")).competitorStyleReady({ jobName: "video.desglose", userId: user.id, productId: row.video.productId }, { variantId: row.video.variantId }))) continue;
     try {
       await requestAnalysis(user, row.video.id);
     } catch (error) {
@@ -1390,7 +1390,7 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
   if (noCredits) await pauseBatch(batch, { kind: "saldo", reason: noCredits.error!, videoId: noCredits.videoId });
 
   const skipFor = async (row: Row, kind: BaseGenerationKind, s: Stage) => {
-    if (row.video.ownerRedo) return false;
+    if (row.video.ownerRedo || row.video.review?.status === "reparando" || row.video.review?.status === "no_cumple") return false;
     const list = kind === "frame" ? row.frames : row.clips;
     // Un trabajo vencido que Higgsfield aún puede entregar se espera (ni se repite ni se saca el vídeo).
     if (s === "failed" && list.at(-1) && stillMayArrive(list.at(-1)!)) return false;
@@ -1434,6 +1434,7 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
   }
   if (rows.some((r) => r.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX))) rows = await rowsOf(user, batch);
   for (const row of rows) {
+    if (row.video.review && ["reparando", "no_cumple"].includes(row.video.review.status)) { waitingAnalysis.add(row.video.id); continue; }
     const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(row.video);
     if (!functional.ready) { waitingAnalysis.add(row.video.id); continue; }
     const done = row.analyses.find((a) => a.status === "done");
@@ -1737,7 +1738,7 @@ export async function autoView(user: AuthUser, batch: Batch): Promise<AutoView> 
       imagenes: countIf((row) => ["done", "approved"].includes(frameStage(row, batch))),
       revision: countIf((row) => row.video.approvedFrameResultId !== null),
       clips: countIf((row) => clipStage(row, batch) === "done"),
-      montaje: countIf((row) => row.video.editStatus === "hecho"),
+      montaje: countIf((row) => row.video.editStatus === "hecho" && (!row.video.review || row.video.review.status === "ok")),
     },
     questions: asked.reduce((n, a) => n + (a.state === "questions" ? a.questions.filter(isOwnerQuestion).length : 0), 0),
     readyToConfirm: false,

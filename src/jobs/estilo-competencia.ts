@@ -9,7 +9,8 @@ const NAME = "video.estilo-competencia";
 type Data = { fingerprint:string; candidates:{url:string;views:number|null}[]; scope?: FunctionalScope };
 defineJob<Data>(NAME, async (data,ctx)=>{ await refreshCompetitorStyle(ctx,data.fingerprint,data.candidates, undefined, data.scope); }, "Analizar estilo de competencia");
 export async function queueCompetitorStyle(ctx:JobContext,fingerprint:string,candidates:Data["candidates"], scope: FunctionalScope = {}) {
-  const data = {fingerprint,candidates,scope};
+  // El análisis pertenece al producto y la variante; ninguna tarjeta crea otro trabajo.
+  const data = {fingerprint,candidates,scope: { variantId: scope.variantId ?? null }};
   const key = jobKey(NAME,ctx.userId,ctx.productId,data);
   await getDb().transaction(async tx => {
     await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${key}))`);

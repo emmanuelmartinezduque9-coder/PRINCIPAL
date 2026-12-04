@@ -1,9 +1,9 @@
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { avatarTarget, pickAvatar, meetsAvatarRequirements, type AvatarTarget, type AvatarUsage, type ChoosableAvatar } from "@/lib/avatar-choice";
+import { avatarTarget, pickAvatar, meetsAvatarRequirements, requirementTag, type AvatarTarget, type AvatarUsage, type ChoosableAvatar } from "@/lib/avatar-choice";
 import { countryTraits } from "@/lib/avatar-groups";
 import type { AutoPersonAvatar, ReferencePerson } from "@/lib/video-people";
-import { classifyAvatarRequirements, activeAvatarSummaries, readAvatarImage } from "@/server/avatars";
+import { classifyAvatarRequirements, activeAvatarSummaries, readAvatarImage, type AvatarSummary } from "@/server/avatars";
 import { findRealAvatar } from "@/server/videos/pinterest";
 
 export interface AssignmentContext { audienceStyle?: string; videoId: number; analysisId: number; productId: number; userId: number; batchId: number | null; fixedPrimaryId?: number | null; preserveOpening?: boolean }
@@ -27,8 +27,36 @@ export function facelessPerson(person: Pick<ReferencePerson, "id" | "notes"> & P
   return /\b(manos?|hands?|pov|espaldas?|brazos?|piernas?|pies)\b|sin cara|no se ve (la|su) cara/i.test(`${person.id.replace(/_/g, " ")} ${person.notes ?? ""} ${(person.hardRequirements ?? []).join(" ")}`);
 }
 
+/** Cheap demographic gate before sending any portrait to vision. Country comes from stored tags. */
+export function avatarVisionCandidates<T extends ChoosableAvatar>(library: T[], target: AvatarTarget, countries: string[], usage: AvatarUsage[], faceless = false): T[] {
+  const traits = countryTraits(countries);
+  const count = (id: number) => usage.filter((u) => u.avatarId === id).length;
+  return library.filter((a) => a.group === target.group && (faceless || (
+    a.ageYears !== null && (target.age === null ? a.ageYears >= 18 && a.ageYears <= 55 : Math.abs(a.ageYears - target.age) <= 12)
+    && (!traits.length || a.tags.some((t) => traits.includes(t)))
+  ))).sort((a, b) => count(a.id) - count(b.id) || (a.number ?? Infinity) - (b.number ?? Infinity) || a.id - b.id);
+}
+
+/** The mutable budget belongs to a person, including all Pinterest/transaction retries. */
+export async function classifyPersonCandidates<T extends AvatarSummary>(library: T[], candidates: T[], requirements: string[], context: { userId: number; productId: number }, budget: { calls: number }, classify: (library: T[], requirements: string[], context: { userId: number; productId: number }) => Promise<T[]> = classifyAvatarRequirements): Promise<T[]> {
+  if (!requirements.length || candidates.some((a) => meetsAvatarRequirements(a, requirements))) return library;
+  const unknown = candidates.filter((a) => !requirements.some((r) => a.tags.includes(requirementTag(r, false))) && requirements.some((r) => !a.tags.includes(requirementTag(r))));
+  const updated = new Map<number, T>();
+  for (let offset = 0; offset < unknown.length && budget.calls < 3; offset += 8) {
+    budget.calls++;
+    const batch = await classify(unknown.slice(offset, offset + 8), requirements, context);
+    for (const a of batch) updated.set(a.id, a);
+    if (batch.some((a) => meetsAvatarRequirements(a, requirements))) break;
+  }
+  return library.map((a) => updated.get(a.id) ?? a);
+}
+
 /** Compute/search outside the transaction; recheck current reservations under a waiting lock. */
 export async function assignPeople(context: AssignmentContext, people: ReferencePerson[], principal: AvatarTarget | null, countries: string[], find = findRealAvatar): Promise<AutoPersonAvatar[]> {
+  const facelessIds = new Set(people.filter(facelessPerson).map((p) => p.id));
+  // Actions/clothing are instructions for the scene, never constraints on the real portrait.
+  people = people.map((p, index) => ({ ...p, hardRequirements: facelessIds.has(p.id) ? [] : (p.hardRequirements ?? (index === 0 ? principal?.hardRequirements : undefined) ?? []).filter(bodyTrait) }));
+  const budgets = new Map(people.map((p) => [p.id, { calls: 0 }]));
   const db = getDb();
   async function readState(connection: Pick<typeof db, "execute">) {
     const saved = await connection.execute<{ assignments: AutoPersonAvatar[] | null; answers?: Array<{ key: string; answer: string }> }>(sql`select result->'autoAvatars' as assignments, (select owner_answers from videos where id = ${context.videoId}) as answers from video_analyses where id = ${context.analysisId}`);
@@ -82,8 +110,8 @@ export async function assignPeople(context: AssignmentContext, people: Reference
       // poco usado de la biblioteca que parar el desglose y el lote.
       const exhausted = (levels.get(person.id) ?? 0) >= 4;
       const excluded = exhausted ? assignments.map((a) => a.avatarId) : [...assignments.map((a) => a.avatarId), ...last, ...usage.filter((u) => context.batchId !== null && u.batchId === context.batchId).map((u) => u.avatarId)];
-      const selectionTarget = exhausted ? { ...target, age: null, style: undefined } : (levels.get(person.id) ?? 0) > 0 ? { ...target, style: undefined } : target;
-      let chosen = pickAvatar(selectionTarget, library.filter((a) => !assignments.some((assigned) => assigned.avatarId === a.id)), countries, { usage, productId: context.productId, batchId: context.batchId, exclude: excluded });
+      const selectionTarget = facelessIds.has(person.id) ? { ...target, age: null, style: undefined } : exhausted ? { ...target, age: null, style: undefined } : (levels.get(person.id) ?? 0) > 0 ? { ...target, style: undefined } : target;
+      let chosen = pickAvatar(selectionTarget, library.filter((a) => !assignments.some((assigned) => assigned.avatarId === a.id)), facelessIds.has(person.id) ? [] : countries, { usage, productId: context.productId, batchId: context.batchId, exclude: excluded });
       // Orden del dueño (04/12/2026, lote 41: «usa cualquier manos con tal de que sean de mujer»): agotado Pinterest,
       // nunca se pregunta por una persona. Vale cualquier persona real del mismo grupo (mujer, hombre, niña, niño) de la
       // biblioteca, primero las del país; solo se respetan los requisitos del cuerpo pedidos por el dueño.
@@ -91,11 +119,11 @@ export async function assignPeople(context: AssignmentContext, people: Reference
         const traits = countryTraits(countries);
         // Sin cara no se exige nada del cuerpo; con cara, solo los rasgos físicos (piel, pelo, complexión…): el
         // desglose a veces mete acciones o ropa («sostiene la máquina», «solo manos») como requisitos (lote 41).
-        const required = facelessPerson(person) ? [] : (person.hardRequirements ?? []).filter(bodyTrait);
+        const required = facelessIds.has(person.id) ? [] : (person.hardRequirements ?? []).filter(bodyTrait);
         const any = library.filter((a) => a.group === target.group && !assignments.some((assigned) => assigned.avatarId === a.id) && meetsAvatarRequirements(a, required));
         // Con cara visible, en un producto con país (Alemania…) solo personas de ese país (orden del 04/12/2026); sin cara
         // (solo manos, POV, de espaldas) vale cualquiera del grupo.
-        chosen = any.find((a) => a.tags.some((t) => traits.includes(t))) ?? (!traits.length || facelessPerson(person) ? any[0] : undefined) ?? null;
+        chosen = any.find((a) => a.tags.some((t) => traits.includes(t))) ?? (!traits.length || facelessIds.has(person.id) ? any[0] : undefined) ?? null;
       }
       if (!chosen) {
         return { missing: { person, target, excluded } };
@@ -106,9 +134,19 @@ export async function assignPeople(context: AssignmentContext, people: Reference
   }
 
   for (;;) {
-    const requirements = [...new Set(people.flatMap((p) => p.hardRequirements ?? []))];
-    const library = await classifyAvatarRequirements(await activeAvatarSummaries(), requirements, context);
-    let selection = choose(await readState(db), library);
+    const state = await readState(db);
+    let library = await activeAvatarSummaries();
+    let selection = choose(state, library);
+    // Classify only the missing role, excluding portraits already reserved by the earlier roles/history.
+    while (selection.missing) {
+      const { person, target, excluded } = selection.missing;
+      if (!person.hardRequirements?.length || budgets.get(person.id)!.calls >= 3) break;
+      const candidates = avatarVisionCandidates(library.filter((a) => !excluded.includes(a.id)), target, countries, state.usage, facelessIds.has(person.id));
+      library = await classifyPersonCandidates(library, candidates, person.hardRequirements, context, budgets.get(person.id)!);
+      const next = choose(state, library);
+      if (next.missing?.person.id === person.id) { selection = next; break; }
+      selection = next;
+    }
     if (selection.assignments) {
       // Only SQL and in-memory selection while holding the connection/lock. Another
       // analysis may have reserved a candidate while we were searching Pinterest.
