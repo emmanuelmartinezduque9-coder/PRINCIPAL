@@ -18,6 +18,8 @@ const SEEDANCE_MAX_S_INTERNAL = 15;
 
 /** Lo que una toma lleva además de lo de un sitio (`AnalysisPlace`). */
 export interface ShotPlace extends AnalysisPlace {
+  /** Índice base cero de la toma anterior de la misma escena, antes/después. */
+  continuesFrom?: number;
   /** Qué se ve, en español (para el dueño y para los rótulos). */
   description?: string;
   /** Las personas (ids de `people`) que salen en la toma. */
@@ -276,11 +278,12 @@ export function productionPlanOf(
   const coverage = (result?.cardCoverage as CardCoverage[] | null | undefined) ?? [];
   const coversOf = (n: number) => coverage.filter((item) => item.shot === n).map((item) => item.phrase);
   if (video.kind === "desde_cero") {
-    const generated = (shotsOf(result, video.segmentDurationMs) ?? []).map((shot, i) => ({
-      index: i, model: "seedance_2_5" as const, durationS: Math.round((shot.endS - shot.startS) * 100) / 100,
-      clipSeconds: shotClipSeconds(Math.round((shot.endS - shot.startS) * 1000)), description: shot.description ?? shot.action, speech: shot.speech ?? "", covers: coversOf(i),
-    }));
-    const uncovered = coverage.filter((item) => item.shot === null || !generated.some((shot) => shot.index === item.shot)).map((item) => item.phrase);
+    const allShots = shotsOf(result, video.segmentDurationMs) ?? [];
+    const generated = allShots.map((shot, i) => ({
+      index: i, model: "seedance_2_5" as const, durationS: Math.round(((pairAt(allShots, i)?.endS ?? shot.endS) - shot.startS) * 100) / 100,
+      clipSeconds: shotClipSeconds(Math.round(((pairAt(allShots, i)?.endS ?? shot.endS) - shot.startS) * 1000)), description: [shot.description ?? shot.action, pairAt(allShots, i)?.description ?? pairAt(allShots, i)?.action].filter(Boolean).join(" → "), speech: [shot.speech, pairAt(allShots, i)?.speech].filter(Boolean).join(" "), covers: [...coversOf(i), ...(pairAt(allShots, i) ? coversOf(i + 1) : [])],
+    })).filter(shot => shotSourceIndex(allShots, shot.index) === shot.index);
+    const uncovered = coverage.filter((item) => item.shot === null || !allShots.some((_, index) => index === item.shot)).map((item) => item.phrase);
     return { replicated: null, generated, replicatedCovers: [], uncovered };
   }
   const body = bodyScenesOf(result);
@@ -423,4 +426,14 @@ export function ideaTimeline<T extends { startS: number; endS: number }>(shots: 
   if (!at) throw new Error("La idea necesita al menos una toma.");
   const normalized = normalizeShots(consecutive, at);
   return { shots: normalized, cutsMs: normalized.slice(1).map((s) => Math.round(s.startS * 1000)), segmentDurationMs: at };
+}
+
+/** Parejas consecutivas, sin cadenas ni generaciones de más de 15 segundos. */
+export function shotSourceIndex(shots: ShotPlace[], index: number): number {
+  const previous = shots[index - 1];
+  return index > 0 && shots[index]?.continuesFrom === index - 1 && previous?.continuesFrom === undefined &&
+    (shots[index].endS - previous.startS) <= 15 ? index - 1 : index;
+}
+export function pairAt(shots: ShotPlace[], index: number): ShotPlace | undefined {
+  return shotSourceIndex(shots, index + 1) === index ? shots[index + 1] : undefined;
 }

@@ -269,18 +269,26 @@ export function shiftToCut(trim: { fromS: number; toS: number }, plannedStartS: 
  * generó de más (cada toma dura lo que su plano en la referencia).
  */
 async function fetchClip(clip: EditSpec["clips"][number], target: string, store: ObjectStore | null, deps: MontajeDeps, videoId: number): Promise<void> {
-  if (!clip.parts || clip.parts.length < 2) {
-    const source = clip.parts?.[0] ?? clip;
-    await fetchOne(source, target, store, deps);
-    await restoreUpscaledAudio(videoId, { ...clip, ...source, parts: undefined }, target, store, deps);
+  if (!clip.parts) {
+    await fetchOne(clip, target, store, deps);
+    await restoreUpscaledAudio(videoId, clip, target, store, deps);
     return;
   }
-  const files: Array<{ path: string; durationMs: number }> = [];
+  const files: Array<{ path: string; durationMs: number; startMs?: number; speed?: number }> = [];
   for (const [i, part] of clip.parts.entries()) {
     const file = `${target.replace(/\.mp4$/, "")}-toma-${i}.mp4`;
     await fetchOne(part, file, store, deps);
     await restoreUpscaledAudio(videoId, { ...clip, ...part, parts: undefined }, file, store, deps);
-    files.push({ path: file, durationMs: part.durationMs });
+    if (part.description !== undefined) {
+      const { storedShotWindow } = await import("./shot-window-store");
+      const [owner] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
+      if (owner?.kind === "desde_cero") {
+        const window = await storedShotWindow({ file, durationMs: part.durationMs, description: part.description, speech: part.speech?.text, context: part.context, stepKey: `video:${videoId}:window:${part.jobId}:${part.shotIndex}`, userId: owner.createdBy, productId: owner.productId, gateway: deps.gateway, jobId: part.jobId, videoId, shotIndex: part.shotIndex ?? i });
+        const { validateShotWindow } = await import("./shot-window");
+        Object.assign(part, validateShotWindow(window, part.durationMs, (await probeVideo(file)).durationMs, !!part.speech));
+      }
+    }
+    files.push({ path: file, durationMs: part.durationMs, startMs: part.startMs, speed: part.speed });
   }
   await spliceClips(files, target);
   console.log(`[montaje] Empalme de ${files.length} tomas: ${files.map((f) => `${(f.durationMs / 1000).toFixed(2)} s`).join(" + ")}.`);
@@ -1110,8 +1118,8 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       let offsetMs = 0;
       const parts: import("@/server/videos/voces-desde-cero").SpokenPart[] = [];
       for (const [i, part] of spokenParts.entries()) {
-        const file = spokenParts.length < 2 ? path.join(dir, "clip-0.mp4") : path.join(dir, `clip-0-toma-${i}.mp4`);
-        if (part.speech) parts.push({ file, offsetMs, durationMs: part.durationMs, speech: part.speech });
+        const file = path.join(dir, `clip-0-toma-${i}.mp4`);
+        if (part.speech) parts.push({ file, offsetMs, durationMs: part.durationMs, speech: part.speech, sourceStartMs: part.startMs ?? 0 });
         offsetMs += part.durationMs;
       }
       const track = await buildVoiceTrack({ parts, totalMs: offsetMs, language: spec.product.language, dir, doblar, userId: run.requestedBy, notes, elevenlabs: deps.elevenlabs });

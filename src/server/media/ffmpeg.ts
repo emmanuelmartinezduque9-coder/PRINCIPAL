@@ -297,7 +297,17 @@ export async function normalizeClip(
  * del modelo se corta), al tamaño del primero (sin deformar), a 24 fps, como el empalme por tomas de
  * Codex (corte por fotograma y concatenación, crf 16).
  */
-export async function spliceClips(parts: Array<{ path: string; durationMs: number }>, outPath: string): Promise<void> {
+export function spliceWindowFilters(part: { durationMs: number; startMs?: number; speed?: number }) {
+  const start = (part.startMs ?? 0) / 1000;
+  const speed = part.speed ?? 1;
+  const duration = part.durationMs * speed / 1000;
+  return {
+    video: `trim=start=${start}:duration=${duration},setpts=(PTS-STARTPTS)/${speed},tpad=stop_mode=clone:stop_duration=${part.durationMs / 1000},trim=duration=${part.durationMs / 1000}`,
+    audio: `atrim=start=${start}:duration=${duration},asetpts=PTS-STARTPTS,atempo=${speed},apad=whole_dur=${part.durationMs / 1000},atrim=duration=${part.durationMs / 1000}`,
+  };
+}
+
+export async function spliceClips(parts: Array<{ path: string; durationMs: number; startMs?: number; speed?: number }>, outPath: string): Promise<void> {
   if (parts.length === 0) throw new MediaError(UNREADABLE);
   assertSafePath(outPath);
   const { width, height } = await probeVideo(parts[0].path);
@@ -306,19 +316,29 @@ export async function spliceClips(parts: Array<{ path: string; durationMs: numbe
   const inputs: string[] = [];
   const chains: string[] = [];
   for (const [i, part] of parts.entries()) {
+    if (part.startMs !== undefined || part.speed !== undefined) {
+      const clipMs = (await probeVideo(part.path)).durationMs;
+      part.speed = Math.max(1, Math.min(1.25, Number.isFinite(part.speed) ? part.speed! : 1, clipMs / part.durationMs));
+      part.startMs = Math.max(0, Math.min(Number.isFinite(part.startMs) ? part.startMs! : 0, clipMs - part.durationMs * part.speed));
+    }
     inputs.push(...inputArgs(await fileDemuxer(part.path), part.path));
     chains.push(
-      `[${i}:v]trim=duration=${toSeconds(part.durationMs)},setpts=PTS-STARTPTS,scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format=yuv420p[v${i}]`,
+      `[${i}:v]${part.startMs === undefined && part.speed === undefined ? `trim=duration=${toSeconds(part.durationMs)},setpts=PTS-STARTPTS` : spliceWindowFilters(part).video},scale=${w}:${h}:force_original_aspect_ratio=decrease,pad=${w}:${h}:(ow-iw)/2:(oh-ih)/2,setsar=1,fps=24,format=yuv420p[v${i}]`,
     );
   }
-  const filter = `${chains.join(";")};${parts.map((_, i) => `[v${i}]`).join("")}concat=n=${parts.length}:v=1:a=0[out]`;
+  const withAudio = parts.some(p => p.startMs !== undefined || p.speed !== undefined);
+  if (withAudio) for (const [i, part] of parts.entries()) {
+    const { stdout } = await run("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "stream=index", "-of", "csv=p=0", ...inputArgs(await fileDemuxer(part.path), part.path)], UNREADABLE);
+    chains.push(stdout.toString().trim() ? `[${i}:a]${spliceWindowFilters(part).audio},aformat=sample_rates=44100:channel_layouts=stereo[a${i}]` : `anullsrc=r=44100:cl=stereo,atrim=duration=${part.durationMs / 1000}[a${i}]`);
+  }
+  const filter = `${chains.join(";")};${parts.map((_, i) => `[v${i}]`).join("")}concat=n=${parts.length}:v=1:a=0[out]${withAudio ? `;${parts.map((_, i) => `[a${i}]`).join("")}concat=n=${parts.length}:v=0:a=1[aout]` : ""}`;
   try {
     await run("ffmpeg", [
       "-v", "error", "-nostdin", "-y", "-threads", "2",
       ...inputs,
       "-filter_complex", filter,
       "-map", "[out]",
-      "-an",
+      ...(withAudio ? ["-map", "[aout]", "-c:a", "aac"] : ["-an"]),
       "-c:v", "libx264", "-preset", "medium", "-crf", "16",
       "-movflags", "+faststart",
       "-f", "mp4",
