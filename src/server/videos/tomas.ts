@@ -20,6 +20,7 @@ const SEEDANCE_MAX_S_INTERNAL = 15;
 export interface ShotPlace extends AnalysisPlace {
   /** Índice base cero de la toma anterior de la misma escena, antes/después. */
   continuesFrom?: number;
+  sceneIndex?: number;
   /** Qué se ve, en español (para el dueño y para los rótulos). */
   description?: string;
   /** Las personas (ids de `people`) que salen en la toma. */
@@ -103,7 +104,7 @@ export function referenceTimeline(takes: ReferenceTake[], segmentMs: number, fra
 export function shotsOf(result: Record<string, unknown> | null | undefined, segmentMs: number | null): ShotPlace[] | null {
   const places = result?.places as ShotPlace[] | null | undefined;
   if (!Array.isArray(places) || places.length === 0 || !segmentMs) return null;
-  return normalizeShots(places.map((p) => ({ ...p })), segmentMs, [], result?.referenceTakes as ReferenceTake[] | undefined);
+  return normalizeScenes(normalizeShots(places.map((p) => ({ ...p })), segmentMs, [], result?.referenceTakes as ReferenceTake[] | undefined));
 }
 
 /** Segundos que se piden a Seedance para una toma (lo que sobra se corta al empalmar). */
@@ -437,3 +438,20 @@ export function shotSourceIndex(shots: ShotPlace[], index: number): number {
 export function pairAt(shots: ShotPlace[], index: number): ShotPlace | undefined {
   return shotSourceIndex(shots, index + 1) === index ? shots[index + 1] : undefined;
 }
+
+/** Explicit scenes are consecutive runs; legacy analyses retain their single opening. */
+export function normalizeScenes<T extends ShotPlace>(shots: T[]): T[] {
+  if (!shots.some(s => s.sceneIndex !== undefined)) return shots;
+  let scene = -1;
+  return shots.map((shot, i) => {
+    const paired = shotSourceIndex(shots, i) !== i;
+    const startsScene = !paired && (i === 0 || shot.sceneIndex === undefined || shot.sceneIndex !== shots[i - 1].sceneIndex);
+    if (startsScene) scene++;
+    return { ...shot, sceneIndex: scene, imagePrompt: startsScene ? shot.imagePrompt : "" };
+  });
+}
+export const sceneIndexOf = (shots: ShotPlace[], index: number): number => shots[index]?.sceneIndex ?? 0;
+export function sceneShots(shots: ShotPlace[]): ShotPlace[] {
+  return shots.filter((shot, i) => i === 0 || shot.sceneIndex !== undefined && shot.sceneIndex !== shots[i - 1].sceneIndex);
+}
+export const sceneStartIndex = (shots: ShotPlace[], scene: number): number => shots.findIndex((_, i) => sceneIndexOf(shots, i) === scene);

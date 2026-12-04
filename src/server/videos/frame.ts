@@ -8,7 +8,7 @@ import { cardPlanOf, phaseOrders } from "@/server/videos/card-plan";
 import { christmasTvLine, lastWasBlocked } from "@/server/videos/tele-navidad";
 import { tramoKind } from "@/server/videos/tramos";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
-import { and, eq, gt, isNull, notInArray, sql } from "drizzle-orm";
+import { and, eq, gt, inArray, isNull, notInArray, sql } from "drizzle-orm";
 import type { HfMediaRef } from "@/connectors/higgsfield";
 import { getDb, getSetting, schema, setSetting } from "@/db/client";
 import type { AuthUser } from "@/server/auth";
@@ -314,13 +314,23 @@ const CLIP_RELEASES_FRAME = ["not_sent", "failed"];
  * instantánea que la imagen aprobada cambió.
  */
 const noClipOf = (kind: GenerationKind, frameKind: GenerationKind = "frame"): GenerationGuard => async (tx, video) => {
+  let clipKinds: GenerationKind[] = [kind];
+  if (video.kind === "desde_cero") {
+    const { currentShots, shotKind } = await import("./desde-cero");
+    const { sceneIndexOf, shotSourceIndex } = await import("./tomas");
+    const shots = await currentShots(video);
+    if (shots?.some(s => s.sceneIndex !== undefined)) {
+      const scene = Number(frameKind.split(":")[1] ?? 0);
+      clipKinds = [...new Set(shots.flatMap((_, i) => sceneIndexOf(shots, i) === scene ? [shotKind("clip", shotSourceIndex(shots, i))] : []))];
+    }
+  }
   const [clip] = await tx
     .select({ id: schema.generations.id })
     .from(schema.generations)
     .where(
       and(
         eq(schema.generations.videoId, video.id),
-        eq(schema.generations.kind, kind),
+        inArray(schema.generations.kind, clipKinds),
         notInArray(schema.generations.status, CLIP_RELEASES_FRAME),
         isNull(schema.generations.rejectReason),
         // Una apertura rehecha a mano ya no queda atada a clips de aperturas anteriores.
@@ -337,7 +347,15 @@ const clipKindOf = (frameKind: GenerationKind): GenerationKind => frameKind.repl
 
 /** Una sola imagen por vídeo en todos los tipos (también «Desde cero» desde el 29/11/2026). */
 async function requireKindFor(videoId: number, kind: GenerationKind): Promise<void> {
-  void videoId;
+  if (kind !== "frame") {
+    const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
+    if (video?.kind === "desde_cero") {
+      const { currentShots } = await import("./desde-cero");
+      const shots = await currentShots(video);
+      const index = Number(kind.split(":")[1]);
+      if (kind.startsWith("frame:") && shots?.some(s => s.sceneIndex === index)) return;
+    }
+  }
   if (kind !== "frame") throw new HttpError(409, "Este vídeo lleva una sola imagen");
 }
 
@@ -350,9 +368,12 @@ export async function approveFrame(user: AuthUser, videoId: number, resultId: nu
 }
 
 /** Rechaza la última ronda de la única imagen inicial con un motivo de una línea. */
-export async function rejectFrame(user: AuthUser, videoId: number, reason: string, kind: GenerationKind = "frame"): Promise<void> {
+export async function rejectFrame(user: AuthUser, videoId: number, reason: string, kind: GenerationKind = "frame", guard?: GenerationGuard): Promise<void> {
   await requireKindFor(videoId, kind);
-  await rejectRound(user, videoId, kind, reason, { guard: noClipOf(clipKindOf(kind), kind) });
+  await rejectRound(user, videoId, kind, reason, { guard: async (tx, video) => {
+    await noClipOf(clipKindOf(kind), kind)(tx, video);
+    await guard?.(tx, video);
+  } });
   const tramo = Number(kind.split(":")[1] ?? 0);
   // Un rechazo del dueño (no un paso automático) rehace la referencia y el prompt con sala con su
   // motivo como corrección (ver `ownerCorrections` en `pinterest.ts`).

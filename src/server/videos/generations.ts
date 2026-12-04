@@ -205,7 +205,7 @@ async function buildRequest(user: AuthUser, video: Video, kind: GenerationKind, 
   // «Desde cero» (`desde-cero.ts`): una imagen, un clip con Seedance 2.5 y un Topaz por toma (`frame:N`…).
   // Y las tomas del cuerpo generado de un «Solo gancho» (`clip:N`, `upscale:N`; `tomas.ts`).
   // Regla 4 del dueño: una sola imagen por vídeo, en todos los tipos.
-  if (kind.startsWith("frame:")) throw new HttpError(409, "Este vídeo lleva una sola imagen");
+  if (kind.startsWith("frame:") && video.kind !== "desde_cero") throw new HttpError(409, "Este vídeo lleva una sola imagen");
   if (video.kind === "desde_cero" || kind.includes(":")) {
     const { buildDesdeCeroRequest } = await import("@/server/videos/desde-cero");
     return buildDesdeCeroRequest(user, video, kind, deps).catch(asHttp) as Promise<Awaited<ReturnType<RequestBuilder>>>;
@@ -385,7 +385,7 @@ export async function requestGeneration(
   user: AuthUser,
   videoId: number,
   kind: GenerationKind,
-  input: { expectedCredits?: unknown; ownerOverride?: boolean; reviewRunId?: number } = {},
+  input: { expectedCredits?: unknown; ownerOverride?: boolean; sceneCorrection?: boolean; reviewRunId?: number } = {},
   deps: GenDeps = {},
 ): Promise<{ generationId: number }> {
   const video = await getVideoFor(user, videoId);
@@ -394,12 +394,14 @@ export async function requestGeneration(
     if (missing) throw new HttpError(409, missing.text);
   }
   requireVideoOwner(user, video);
-  if (video.ownerRedo && !input.ownerOverride) throw new HttpError(409, BUSY);
+  const sceneCorrection = input.sceneCorrection && video.ownerRedo?.sceneIndex !== undefined && kind === (video.ownerRedo.sceneIndex === 0 ? "frame" : `frame:${video.ownerRedo.sceneIndex}`);
+  if (input.sceneCorrection && !sceneCorrection) throw new HttpError(403, "No hay corrección de escena pendiente.");
+  if (video.ownerRedo && !input.ownerOverride && !sceneCorrection) throw new HttpError(409, BUSY);
   if (input.ownerOverride && user.role !== "dueno") throw new HttpError(403, "Solo el dueño puede rehacer a mano.");
   const reviewOverride = input.reviewRunId !== undefined;
   const validReview = (v: Video) => v.review?.status === "reparando" && v.review.checkedEditRunId === input.reviewRunId && v.review.action?.kind === "clip" && [(v.review.action.clipKind ?? "clip"), (v.review.action.clipKind ?? "clip").replace(/^clip/, "upscale")].includes(kind) && (v.review.attempts?.clip ?? 0) <= 1 && !!v.approvedFrameResultId && !v.ownerRedo;
   if (reviewOverride && !validReview(video)) throw new HttpError(403, "No hay reparación de clip reservada por el revisor.");
-  nextRound(await rowsOf(getDb(), video.id, kind), input.ownerOverride || reviewOverride);
+  nextRound(await rowsOf(getDb(), video.id, kind), input.ownerOverride || reviewOverride || sceneCorrection);
 
   const { request, count, snapshot } = await buildRequest(user, video, kind, deps, input.ownerOverride);
   let generationId: number;
@@ -407,7 +409,7 @@ export async function requestGeneration(
     generationId = await getDb().transaction(async (tx) => {
       await generationLock(tx, video.id);
       const [current] = await tx.select().from(schema.videos).where(eq(schema.videos.id, video.id)).for("no key update");
-      if (current?.ownerRedo && !input.ownerOverride) throw new HttpError(409, BUSY);
+      if (current?.ownerRedo && !input.ownerOverride && !(sceneCorrection && JSON.stringify(current.ownerRedo) === JSON.stringify(video.ownerRedo))) throw new HttpError(409, BUSY);
       if (snapshot && Object.keys(snapshot).length > 0) {
         const changed =
           !current ||
@@ -427,7 +429,7 @@ export async function requestGeneration(
         const existing = (await rowsOf(tx, video.id, kind)).find(g => g.id > afterId);
         if (existing) return existing.id;
       }
-      const round = nextRound(await rowsOf(tx, video.id, kind), input.ownerOverride || reviewOverride);
+      const round = nextRound(await rowsOf(tx, video.id, kind), input.ownerOverride || reviewOverride || sceneCorrection);
       const [row] = await tx
         .insert(generations)
         .values({ videoId: video.id, kind, round, ownerOverride: input.ownerOverride === true, status: "intent", userId: video.createdBy, request, count, quotedCredits: 0, intentAt: clock(deps) })

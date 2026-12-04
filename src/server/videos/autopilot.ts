@@ -67,17 +67,17 @@ async function generationsOf(videoId: number): Promise<{ frames: Generation[]; c
 /**
  * Solo las generaciones únicas del vídeo: los sufijos históricos no bloquean el avance.
  */
-async function placesOf(video: Video): Promise<Array<{ index: number; video: Video; frames: Generation[]; clips: Generation[]; upscales: Generation[] }>> {
+async function placesOf(video: Video): Promise<Array<{ index: number; frameIndex?: number; video: Video; frames: Generation[]; clips: Generation[]; upscales: Generation[] }>> {
   // «Desde cero» (`desde-cero.ts`): una imagen, un clip y un Topaz por toma.
   {
     const { currentShots, shotVideo, shotKind } = await import("@/server/videos/desde-cero");
     const shots = await currentShots(video);
     if (shots) {
       const rows = await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, video.id)).orderBy(asc(schema.generations.id));
-      const { shotSourceIndex } = await import("./tomas");
+      const { shotSourceIndex, sceneIndexOf } = await import("./tomas");
       return shots.map((_, index) => ({ index, source: video.kind === "desde_cero" ? shotSourceIndex(shots, index) : index })).filter(item => item.index === item.source).map(({ index }) => {
-        const of = (base: "frame" | "clip" | "upscale") => rows.filter((g) => g.kind === shotKind(base, index));
-        return { index, video: index === 0 && video.kind !== "desde_cero" ? video : shotVideo(video, shots, index), frames: of("frame"), clips: of("clip"), upscales: of("upscale") };
+        const of = (base: "frame" | "clip" | "upscale") => rows.filter((g) => g.kind === shotKind(base, base === "frame" ? sceneIndexOf(shots, index) : index));
+        return { index, frameIndex: sceneIndexOf(shots, index), video: index === 0 && video.kind !== "desde_cero" ? video : shotVideo(video, shots, index), frames: of("frame"), clips: of("clip"), upscales: of("upscale") };
       });
     }
   }
@@ -200,14 +200,13 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
   const creditFailure = places.flatMap((p) => p.frames.concat(p.clips, p.upscales)).find((g) => g.status === "not_sent" && g.error?.startsWith("No tienes créditos suficientes"));
   if (creditFailure) return stop(video.id, creditFailure.error!);
 
-  // 3. Imagen inicial única (salvo compatibilidad): se pide sola y espera la aprobación visual.
-  // Una sola imagen por vídeo: la del primer sitio o toma.
-  for (const place of places.slice(0, 1)) {
+  // 3. Genera todas las imágenes de escena sin esperar aprobaciones intermedias.
+  for (const place of places.filter((place, i) => places.findIndex(p => (p.frameIndex ?? 0) === (place.frameIndex ?? 0)) === i)) {
     const frame = frameStageOf(place.video, place.frames);
-    if (frame === "need") return busy ? undefined : requestAuto(user, video, kindAt("frame", place.index), deps);
+    if (frame === "need") return busy ? undefined : requestAuto(user, video, kindAt("frame", place.frameIndex ?? 0), deps);
     if (frame === "failed" || frame === "maxed") return stop(video.id, frameStopReason(frame, place.frames));
   }
-  if (frameStageOf(places[0].video, places[0].frames) !== "approved") return;
+  if (places.some(p => frameStageOf(p.video, p.frames) !== "approved")) return;
 
   // 4. Clips por entorno, en cuanto el frame está aprobado.
   for (const place of places) {
@@ -317,9 +316,9 @@ export async function resumeVideo(user: AuthUser, videoId: number, deps: GenDeps
   if (!found) return;
   // Un fallo que ya se dio por visto: se pide otra ronda directamente (el núcleo pone el máximo de rondas).
   for (const place of await placesOf(found.video)) {
-    if (frameStageOf(place.video, place.frames) === "failed") return requestAuto(found.user, found.video, "frame", deps);
+    if (frameStageOf(place.video, place.frames) === "failed") return requestAuto(found.user, found.video, kindAt("frame", place.frameIndex ?? 0), deps);
     if (place.video.approvedFrameResultId !== null && clipStageOf(place.clips) === "failed") {
-      return requestAuto(found.user, found.video, "clip", deps);
+      return requestAuto(found.user, found.video, kindAt("clip", place.index), deps);
     }
   }
   await advanceVideo(video.id, deps);

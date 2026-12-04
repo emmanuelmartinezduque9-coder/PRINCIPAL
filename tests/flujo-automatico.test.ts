@@ -37,7 +37,7 @@ import { instantPinterest } from "./helpers/pinterest";
 
 /**
  * Regla fija del dueño (23/11/2026): el vídeo va solo de principio a fin. Sin avisos de riesgos, sin
- * «Generar 2 imágenes · Esto cuesta 4 créditos»: una imagen por vídeo que se pide sola al terminar
+ * «Generar 2 imágenes · Esto cuesta 4 créditos»: una imagen por vídeo (por escena en desde cero desde el 05/12/2026) que se pide sola al terminar
  * el desglose; luego clip y montaje. Solo se para con una pregunta obligatoria.
  *
  * Orden expresa de Emmanuel, 25/11/2026: un frame, un clip y un Topaz por vídeo, incluidos los antiguos.
@@ -750,4 +750,44 @@ describe("sitios de la referencia: un frame, un clip y un Topaz por vídeo", () 
     expect(rows[0].request.medias.filter((m: {role: string}) => m.role === "image_references")).toHaveLength(3);
   });
 
+});
+
+// Excepción expresa 05/12/2026: únicamente desde cero, imágenes por escena.
+describe("desde cero: revisión de todas las escenas", () => {
+  it("genera las imágenes seguidas y corrige una escena sin rehacer las otras", async () => {
+    const id = await soloVideo();
+    await advanceVideo(id, deps);
+    await runQueuedAnalyses();
+    // Simula el resultado persistido del nuevo desglose; las llamadas a generación son reales con HF falso.
+    const places = [0, 1, 2].map(index => ({
+      sceneIndex: index === 0 ? 0 : 1, startS: index * 2, endS: index * 2 + 2,
+      place: index === 0 ? "Lidl interior in Germany" : "home table in Germany", action: "Hold the product",
+      description: index === 0 ? "Caja en Lidl" : "Caja sobre la mesa", keepObjects: [], ownerEnvironment: false,
+      peopleIds: [], productVisible: true, packagingVisible: false, workingVisible: false,
+      search: index === 0 ? "interior Lidl Alemania" : "mesa casa Alemania", speech: "", speakers: [],
+      imagePrompt: index === 2 ? "" : "Real phone photo. Exact product from {ARTICLE}, at the real place from {PLACE}. No text overlays.",
+      videoPrompt: "{START} is the first frame. The hand holds {ARTICLE}, keeping its exact geometry. No text overlays.",
+    }));
+    const result = { ...WITH_RISKS, people: [], places, risks: [], questions: [], frameUse: "start_image" };
+    await getPool().query("update videos set kind = 'desde_cero', adaptation = 'Caja en Lidl y dos tomas en la mesa' where id = $1", [id]);
+    await getPool().query("update video_analyses set kind = 'desde_cero', adaptation = 'Caja en Lidl y dos tomas en la mesa', clip_model = 'seedance_2_5', result = $2::jsonb where video_id = $1", [id, JSON.stringify(result)]);
+    for (let i = 0; i < 4; i++) { await advanceVideo(id, deps); await sendAndFinish(); }
+    expect((await generations()).map(g => [g.kind, g.count])).toEqual([["frame", 1], ["frame:1", 1]]);
+    const opening = await firstCandidate(id);
+    await approveFrame(ana, id, opening);
+    const before = (await generations()).filter(g => g.kind === "frame");
+    await redoFromCard(ana, null, id, "frame", { sceneIndex: 1, text: "Keep the table blue" }, deps);
+    await sendAndFinish();
+    await advanceOwnerRedo(id, deps);
+    for (let i = 0; i < 3; i++) await advanceVideo(id, deps);
+    expect((await generations()).filter(g => g.kind === "frame")).toEqual(before);
+    expect((await generations()).map(g => g.kind)).toEqual(["frame", "frame:1", "frame:1"]);
+    expect((await getVideoFor(ana, id)).approvedFrameResultId).toBe(opening);
+    const { rows: corrections } = await getPool().query("select request from generations where video_id = $1 and kind = 'frame:1' order by id desc limit 1", [id]);
+    expect(corrections[0].request.prompt).toContain("Keep the table blue");
+    const { rows: latest } = await getPool().query("select r.id from generation_results r join generations g on g.id = r.generation_id where g.video_id = $1 and g.kind = 'frame:1' order by g.id desc limit 1", [id]);
+    await approveFrame(ana, id, Number(latest[0].id), "frame:1");
+    await advanceVideo(id, deps);
+    expect((await generations()).at(-1)?.kind).toBe("clip");
+  });
 });

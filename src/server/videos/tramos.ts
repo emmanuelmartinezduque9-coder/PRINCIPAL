@@ -4,7 +4,7 @@ import { HttpError } from "@/server/http";
 import { usesPlaces, type AnalysisPlace } from "@/server/videos/analysis";
 import type { GenerationKind } from "@/server/videos/generations";
 import type { Video } from "@/server/videos/videos";
-import { BODY_TRAMO_BASE, bodyScenesOf, multiShotsOf, shotsOf, type ShotPlace } from "@/server/videos/tomas";
+import { sceneShots, BODY_TRAMO_BASE, bodyScenesOf, multiShotsOf, shotsOf, type ShotPlace } from "@/server/videos/tomas";
 
 /** Una toma de «Desde cero» vista como sitio (para Pinterest y la revisión de imágenes). */
 export function shotAsTramo(shot: ShotPlace, index: number): Tramo {
@@ -15,7 +15,7 @@ export function shotAsTramo(shot: ShotPlace, index: number): Tramo {
     place: shot.search ? `${shot.place} (${shot.search})` : shot.place,
     action: shot.description ? `${shot.action}. ${shot.description}` : shot.action,
     keepObjects: shot.keepObjects ?? [],
-    ownerEnvironment: false,
+    ownerEnvironment: shot.ownerEnvironment,
     imagePrompt: shot.imagePrompt,
     videoPrompt: shot.videoPrompt,
   };
@@ -100,7 +100,7 @@ export async function tramosOf(
   if (!video.segmentDurationMs) return null;
   if (video.kind === "desde_cero") {
     const shots = shotsOf(result === undefined ? await latestResult(video.id) : result, video.segmentDurationMs);
-    return shots?.map(shotAsTramo) ?? null;
+    return shots ? (shots.some(s => s.sceneIndex !== undefined) ? sceneShots(shots) : shots).map(shotAsTramo) : null;
   }
   if (!usesPlaces(video.kind as Parameters<typeof usesPlaces>[0])) return null;
   const found = result === undefined ? await latestResult(video.id) : result;
@@ -111,7 +111,8 @@ export async function tramosOf(
 export function placeOf(result: Record<string, unknown> | null, segmentMs: number | null, index: number, kind?: string): Tramo | null {
   if (!segmentMs) return null;
   if (kind === "desde_cero") {
-    const shot = shotsOf(result, segmentMs)?.[index];
+    const shots = shotsOf(result, segmentMs);
+    const shot = (shots?.some(s => s.sceneIndex !== undefined) ? sceneShots(shots) : shots)?.[index];
     return shot ? shotAsTramo(shot, index) : null;
   }
   // Una toma generada aparte de una réplica, adaptación o gancho (`pinterestTramoOf`).
@@ -145,10 +146,14 @@ export interface PlaceFrameView {
 
 /** Las aperturas de los sitios extra de un vídeo, para la pantalla (vacío con un solo sitio). */
 export async function placeFrameViews(video: Video, viewerId: number): Promise<PlaceFrameView[]> {
-  // Una sola imagen por vídeo en todos los tipos (también «Desde cero» desde el 29/11/2026).
-  void video;
-  void viewerId;
-  return [];
+  if (video.kind !== "desde_cero") return [];
+  const shots = shotsOf(await latestResult(video.id), video.segmentDurationMs);
+  if (!shots?.some(s => s.sceneIndex !== undefined)) return [];
+  const { generationView } = await import("./generations");
+  return Promise.all(sceneShots(shots).map(async shot => ({
+    tramo: shot.sceneIndex!, place: shot.description ?? shot.action, startMs: Math.round(shot.startS * 1000),
+    referenceFrameIndex: 0, frame: await generationView(video, tramoKind("frame", shot.sceneIndex!), viewerId),
+  })));
 }
 
 /** El sitio pedido por la pantalla (`tramo` del cuerpo): 0 si no viene, `NaN` si no vale. */

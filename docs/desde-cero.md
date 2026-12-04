@@ -148,3 +148,44 @@ La extracción de voz usa también el inicio elegido. Replicar, adaptar y gancho
 Verificación: pruebas de ventanas, límites, fallo de visión, plan persistido y prompt de pareja en
 `tests/desde-cero-ventanas.test.ts`. La aprobación visual final sigue requiriendo un vídeo real
 pasado por la app y revisado contra la tarjeta; las pruebas automáticas no sustituyen esa revisión.
+
+## Imágenes de inicio por escena — 05/12/2026
+
+Excepción autorizada expresamente por Emmanuel: «si va a dar estos resultados sí lo permito».
+Se aplica únicamente a `kind = 'desde_cero'`, con referencia o sin ella. Sustituye las secciones
+anteriores que fijaban una sola apertura para nuevos desgloses de este tipo. Replicar, adaptar y
+gancho conservan su flujo.
+
+El desglose decide `sceneIndex` por toma. Una escena agrupa tomas consecutivas con el mismo sitio,
+personas/manos y objeto principal que pueden arrancar del mismo fotograma. Cambiar el encuadre
+inicial, dibujo, objeto o sitio inicia otra escena. Una pareja `continuesFrom` comparte siempre
+escena, imagen y clip. Tomas independientes de una misma escena comparten imagen, conservando
+sus clips separados. `normalizeScenes` compacta los índices por grupos consecutivos y fuerza
+las parejas a la misma escena; solo la primera toma de cada escena conserva `imagePrompt`.
+Los índices de clip siguen siendo índices de toma; los de imagen son índices de escena.
+
+La escena 0 usa `frame` y `approvedFrameResultId`; las demás usan `frame:N` y las aprobaciones
+existentes de `videos.tramo_approvals`. Pinterest usa `video_pinterest_refs.tramo = sceneIndex`.
+Cada petición Nano Banana produce exactamente una imagen, con Pinterest real de ese sitio,
+las fotos del producto y caja cuando aparecen y las personas reales asignadas. `ownerEnvironment`
+solo permite sustituir Pinterest por la foto del dueño en la escena cuyo tipo de sitio cubre.
+Si existe una imagen aprobada anterior relacionada por personas o sitio, se adjunta exclusivamente
+como referencia de continuidad, sin imponer su acción, dibujo ni encuadre a la nueva escena.
+
+Autopilot y lote generan todas las imágenes seguidas y las presentan en los componentes existentes,
+con número y descripción de escena. No se exige aprobar la primera para generar las siguientes.
+«Aprobar todas» incluye todas las escenas; ningún clip empieza hasta aprobarlas todas. Cada toma
+o pareja usa como `start_image` la imagen aprobada de SU escena.
+
+La corrección «¿Qué corrijo?» persiste una petición en `ownerRedo` con `sceneIndex`; bajo el cerrojo
+del vídeo se rechaza únicamente esa imagen y se reserva un intento nuevo. El barrido existente
+reanuda Pinterest y esa generación tras reinicios. Conserva las otras aprobaciones, generaciones
+y análisis; los demás vídeos del lote siguen avanzando. No hay reintentos pagados tras un nuevo
+rechazo sin otra corrección. La protección de imagen revisa todos los clips que dependen de ella,
+aunque sus índices de toma sean distintos del índice de escena.
+
+Compatibilidad: un análisis guardado sin `sceneIndex` mantiene su imagen de apertura única y el
+contrato anterior de sus clips. No se infieren escenas por texto de análisis antiguos ni se recrean
+sus imágenes. No hace falta migración: los campos de escena y de corrección viven en JSON existente.
+Pruebas: `tests/desde-cero-escenas.test.ts`, además de las de desde cero, ventanas, límites y tramos.
+La validación visual final requiere todavía un vídeo real revisado contra la tarjeta.

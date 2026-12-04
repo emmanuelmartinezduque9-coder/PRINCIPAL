@@ -15,7 +15,7 @@ export async function requireBatchRunning(videoId: number): Promise<void> {
 }
 
 /** Solo el trabajo concreto pedido desde la tarjeta puede atravesar una pausa manual. */
-export async function ownerRedoPending(videoId: number, kind: "frame" | "clip"): Promise<boolean> {
+export async function ownerRedoPending(videoId: number, kind: "frame" | "clip", sceneIndex?: number): Promise<boolean> {
   const [video] = await getDb().select({ redo: schema.videos.ownerRedo }).from(schema.videos).where(eq(schema.videos.id, videoId));
-  return video?.redo?.kind === kind;
+  return video?.redo?.kind === kind && (sceneIndex === undefined || (video.redo.sceneIndex ?? 0) === sceneIndex);
 }

@@ -72,7 +72,7 @@ export function PlaceFrames({
           <div key={place.tramo} className="flex flex-col gap-2 border-t pt-3">
             <div className="flex flex-wrap items-center gap-2">
               <p className="text-sm font-medium">
-                {kind === "desde_cero" ? "Toma" : "Sitio"} {place.tramo + 1} · desde {(place.startMs / 1000).toFixed(1).replace(".", ",")} s
+                {kind === "desde_cero" ? "Escena" : "Sitio"} {place.tramo + 1} · desde {(place.startMs / 1000).toFixed(1).replace(".", ",")} s
               </p>
               <span className="text-sm text-muted-foreground">{place.place}</span>
               {approved !== null ? (
@@ -93,7 +93,7 @@ export function PlaceFrames({
               {canAct ? (
                 <RejectDialog
                   label="Rechazar"
-                  title="¿Por qué no vale?"
+                  title="¿Qué corrijo?"
                   pending={saving === `${place.tramo}:rechazar`}
                   onReject={(reason) => send(place, "rechazar", { reason })}
                   className="h-8 w-fit gap-2 px-3"
@@ -125,7 +125,7 @@ export function PlaceFrames({
                       <button
                         type="button"
                         onClick={() => onZoom?.(result)}
-                        aria-label={`Ampliar la apertura ${index + 1} de ${kind === "desde_cero" ? "la toma" : "el sitio"} ${place.tramo + 1} de ${title}`}
+                        aria-label={`Ampliar la apertura ${index + 1} de ${kind === "desde_cero" ? "la escena" : "el sitio"} ${place.tramo + 1} de ${title}`}
                         className="absolute inset-0 cursor-zoom-in outline-none focus-visible:ring-3 focus-visible:ring-ring/50"
                       >
                         <ResultImage sources={previewsOf(result)} />

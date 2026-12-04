@@ -31,7 +31,7 @@ import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { correctionsPrompt, ownerCorrections, PHONE_LOOK, PLACE_IS_REFERENCE, readPinterestImage, readyPinterestRefs, requirePinterestRefs } from "@/server/videos/pinterest";
 import { checkImagePrompt, checkVideoPrompt, PROMPT_BLACKLIST, PROMPT_ERROR } from "@/server/videos/prompt-check";
 import type { Video } from "@/server/videos/videos";
-import { MAX_SHOTS, pairAt, shotSourceIndex, ideaTimeline, multiShotsOf, normalizeShots, shotClipSeconds, type BodyScene, type ShotPlace } from "@/server/videos/tomas";
+import { normalizeScenes, sceneIndexOf, sceneStartIndex, MAX_SHOTS, pairAt, shotSourceIndex, ideaTimeline, multiShotsOf, normalizeShots, shotClipSeconds, type BodyScene, type ShotPlace } from "@/server/videos/tomas";
 
 export { MAX_SHOTS, MIN_SHOT_MS, normalizeShots, shotClipSeconds, shotsOf, type ShotPlace } from "@/server/videos/tomas";
 
@@ -45,11 +45,10 @@ export { MAX_SHOTS, MIN_SHOT_MS, normalizeShots, shotClipSeconds, shotsOf, type 
  * 1. El desglose (`desdeCeroAsk`) reparte la idea en tomas sobre los cortes de la referencia y escribe, por toma, qué
  *    buscar en Pinterest, el prompt de la imagen (Nano Banana) y el del clip (Seedance 2.5). Se guarda con la forma de
  *    siempre: las tomas en `places` (con sus prompts) y la primera también en `imagePrompt` / `videoPrompt`.
- * 2. UNA sola imagen por vídeo (regla 4 del dueño; en «Desde cero» desde el 29/11/2026): la de apertura (`frame`), una
- *    por intento, con las personas reales, el producto exacto y su caja y las fotos de Pinterest de su sitio.
- * 3. Con la imagen aprobada, cada toma pide su clip con Seedance 2.5 (`clip` / `clip:N`) y su Topaz (`upscale:N`). La
- *    primera arranca de la imagen (primer fotograma); las demás no tienen imagen propia: la apertura solo les da caras,
- *    ropa y producto, su escena va descrita en su prompt y llevan las fotos reales de su sitio (Pinterest).
+ * 2. Una imagen de inicio por escena explícita (05/12/2026), con Pinterest, personas reales y producto exacto.
+ *    Los análisis antiguos sin sceneIndex conservan la apertura única.
+ * 3. Tras aprobar todas las imágenes, cada toma (o pareja) usa la imagen de SU escena como start_image,
+ *    con Seedance 2.5 y Topaz. Tomas independientes de una escena comparten el mismo inicio.
  * 4. El montaje empalma las tomas con la duración de cada una (`splicePlan`) y monta encima la edición de la
  *    referencia (sus cortes, su canción sin la voz y sus rótulos, con el texto de esta idea).
  *
@@ -70,6 +69,8 @@ const seconds = z.number().min(0);
 const filled = z.string().min(1);
 
 const shotSchema = z.object({
+  ownerEnvironment: z.boolean().optional().describe("La referencia de entorno del dueño cubre el tipo de sitio de ESTA escena."),
+  sceneIndex: z.number().int().nonnegative().optional().describe("Escena de inicio, base cero. Consecutivas que comparten sitio, personas/manos, objeto y fotograma inicial. Una pareja siempre comparte escena."),
   continuesFrom: z.number().int().nonnegative().optional().describe("Índice base cero de la toma anterior si es el resultado tras un corte en la misma escena, mismas personas/manos y objeto."),
   startS: seconds.describe("Inicio de la toma en el vídeo, en segundos."),
   endS: seconds.describe("Fin de la toma, en segundos."),
@@ -84,7 +85,7 @@ const shotSchema = z.object({
   search: filled.describe("Qué foto real buscar en Pinterest para el sitio de esta toma, en español (sitio, país, luz, época)."),
   speech: z.string().describe("La frase que dicen en voz alta en esta toma, traducida al idioma del anuncio; vacío si nadie habla."),
   speakers: z.array(z.string()).describe("Ids de people que dicen la frase (todos a la vez si la dicen juntos); vacío si nadie habla o habla quien graba."),
-  imagePrompt: z.string().describe("Prompt de la única imagen del vídeo, en inglés, con los marcadores {…}; solo en la primera toma (vacío en las demás)."),
+  imagePrompt: z.string().describe("Un prompt Nano Banana por escena con los marcadores {…}; solo en su primera toma, vacío en las demás."),
   videoPrompt: filled.describe("Prompt del clip de esta toma para Seedance 2.5, en inglés, con los marcadores {…}."),
 });
 
@@ -139,14 +140,16 @@ export function toAnalysis(answer: DesdeCeroAnswer, segmentMs: number | null, cu
       appearances: appearances.length > 0 ? appearances : [{ startS: 0, endS: segmentMs / 1000, shot: 1 }],
     };
   });
-  const places: ShotPlace[] = shots.map((shot, i) => ({
+  const places: ShotPlace[] = normalizeScenes(shots.map((shot, i) => ({
+    // Desglose nuevo sin escenas marcadas: cada toma es su propia escena (nunca vuelve a la imagen única).
+    sceneIndex: shot.sceneIndex ?? (shots.some((s) => s.sceneIndex !== undefined) ? undefined : i),
     ...(shot.continuesFrom !== undefined ? { continuesFrom: shot.continuesFrom } : {}),
     startS: shot.startS,
     endS: shot.endS,
     place: shot.place,
     action: shot.action,
     keepObjects: shot.keepObjects,
-    ownerEnvironment: false,
+    ownerEnvironment: shot.ownerEnvironment ?? false,
     imagePrompt: shot.imagePrompt,
     videoPrompt: referenceTakes ? `${shot.videoPrompt}\nThis scene only, local action window 0–${referenceTakes[i].duracionS} s. Reference shot framing and movement (structure only): ${referenceTakes[i].camara}. Do not import the reference scene or another shot. Keep the exact product from its supplied photos.` : shot.videoPrompt,
     description: shot.description,
@@ -157,7 +160,7 @@ export function toAnalysis(answer: DesdeCeroAnswer, segmentMs: number | null, cu
     search: shot.search,
     speech: shot.speech.trim(),
     speakers: shot.speakers.filter((id) => ids.has(id)),
-  }));
+  })));
   const main = people[0];
   return {
     ...(referenceTakes ? { referenceTakes } : {}),
@@ -189,7 +192,7 @@ export const PLACEHOLDERS = `Marcadores (los resuelve la aplicación con el núm
 - {PACKAGING}: la caja o el embalaje del producto.
 - {WORKING}: el producto funcionando (su luz, su efecto).
 - {PLACE}: las fotos reales de Pinterest del sitio de la toma (solo en imagePrompt).
-- {START}: la imagen de apertura, primer fotograma SOLO de la toma 1; no lo uses en las demás tomas.
+- {START}: el primer fotograma aprobado de la escena de esta toma.
 No escribas «image 3», «@Image2» ni ningún número: solo los marcadores. Un marcador cuya foto no exista se quita con su frase.`;
 
 /** Instrucciones del desglose de «Desde cero». */
@@ -210,11 +213,13 @@ Devuelve, con la forma pedida:
    - description (qué se ve), place (en inglés y localizado: ${market.countryEs}), action, keepObjects;
    - peopleIds: quién sale de people (vacío si no sale nadie o si es una toma en primera persona donde solo se ven manos: entonces describe las manos y la ropa de las mangas en el prompt);
    - productVisible / packagingVisible / workingVisible: si se ve el producto, su caja o el producto funcionando;
+   - ownerEnvironment: true únicamente si la referencia de entorno del dueño cubre el tipo de sitio de ESTA escena; en los otros sitios, false y Pinterest propio.
    - search: qué foto real buscar en Pinterest para el SITIO de esa toma (p. ej. «interior de una tienda de bicicletas en Alemania, iluminación de tienda, cajas en estanterías»; «carretera comarcal alemana de noche»; «sendero de bosque alemán de noche»; «calle de una ciudad alemana de noche con farolas»). Solo el sitio: nunca personas;
-   - imagePrompt: SOLO en la primera toma (en las demás, vacío): el vídeo lleva UNA sola imagen, la de apertura. Es el prompt de esa imagen (Nano Banana), en inglés, en prosa y párrafos corridos, de 2.500 a 4.500 caracteres. Es una foto vertical real de iPhone 17 Pro Max (cámara principal a 1x, balance de blancos neutro, colores vivos y fieles, HDR limpio, nítida, piel real con poros; nunca amarillenta, apagada ni con aspecto de IA). El sitio ES el de las fotos de Pinterest ({PLACE}): mismo estilo, materiales, colores y orden, igual de bonito; no inventes otro. Describe la escena completa en su estado inicial: el encuadre y el ángulo (primera persona si la toma lo es), quién está y dónde, qué hace con las manos, la ropa (según el público del producto: deportistas con ropa técnica, etc.), el producto exacto ({ARTICLE}/{ARTICLES}) con su forma, color, piezas y escala reales en la mano, la caja ({PACKAGING}) solo si se ve, el producto funcionando ({WORKING}) si se ve, y el sitio a partir de {PLACE} localizado a ${market.countryEs}. Si la toma pide muchas unidades (p. ej. «muchas cajas del producto»), di cuántas y cómo están colocadas: todas son la caja exacta de {PACKAGING}. Si algo está tapado (una manta encima de las cajas), en la imagen sigue TAPADO: la imagen es el primer fotograma, antes de la acción. Cada persona se cita por su marcador {PERSON:id}, con su cara exacta de esa foto. Sin texto sobreimpreso; ningún cuadro ni póster con caras;
+   - sceneIndex: obligatorio por toma, base cero consecutivo. Una escena agrupa tomas consecutivas con el mismo sitio, personas/manos, objeto y fotograma inicial. Otro encuadre inicial, dibujo, objeto o sitio inicia otra escena. continuesFrom siempre comparte escena.
+   - imagePrompt: SOLO en la primera toma de cada escena (en las demás, vacío): una imagen de inicio por escena. Es el prompt de esa imagen (Nano Banana), en inglés, en prosa y párrafos corridos, de 2.500 a 4.500 caracteres. Es una foto vertical real de iPhone 17 Pro Max (cámara principal a 1x, balance de blancos neutro, colores vivos y fieles, HDR limpio, nítida, piel real con poros; nunca amarillenta, apagada ni con aspecto de IA). El sitio ES el de las fotos de Pinterest ({PLACE}): mismo estilo, materiales, colores y orden, igual de bonito; no inventes otro. Describe la escena completa en su estado inicial: el encuadre y el ángulo (primera persona si la toma lo es), quién está y dónde, qué hace con las manos, la ropa (según el público del producto: deportistas con ropa técnica, etc.), el producto exacto ({ARTICLE}/{ARTICLES}) con su forma, color, piezas y escala reales en la mano, la caja ({PACKAGING}) solo si se ve, el producto funcionando ({WORKING}) si se ve, y el sitio a partir de {PLACE} localizado a ${market.countryEs}. Si la toma pide muchas unidades (p. ej. «muchas cajas del producto»), di cuántas y cómo están colocadas: todas son la caja exacta de {PACKAGING}. Si algo está tapado (una manta encima de las cajas), en la imagen sigue TAPADO: la imagen es el primer fotograma, antes de la acción. Cada persona se cita por su marcador {PERSON:id}, con su cara exacta de esa foto. Sin texto sobreimpreso; ningún cuadro ni póster con caras;
    - continuesFrom: índice BASE CERO de la toma inmediatamente anterior SOLO si ambas son la misma escena (mismo sitio, mismas personas/manos y objeto) y la segunda muestra el resultado de la primera tras un corte, por ejemplo terminar de colorear → corte → secador hincha pintura. No marques cambios de sitio ni acciones independientes. No encadenes parejas; suma máxima 15 s. Se generan juntas con exactamente dos planos y un corte visible, cada una conserva su duración de montaje.
    - speech y speakers: lo que la idea dice que las personas dicen en voz alta en esa toma (p. ej. «1, 2, 3, vamos a ver cómo sale»), TRADUCIDO al idioma del anuncio con naturalidad (alemán: «Eins, zwei, drei – mal sehen, wie es aussieht!»), corto para que quepa en la toma, y quién lo dice; si nadie habla, speech vacío. No inventes frases que la idea no pida;
-   - videoPrompt: el prompt del clip de la toma para Seedance 2.5, en inglés, en párrafos (nunca títulos en mayúsculas), de menos de 2.500 caracteres. En la primera toma, {START} es el primer fotograma: no vuelvas a describir lo que ya se ve. Las demás tomas NO tienen imagen propia: su videoPrompt describe la escena entera desde el primer fotograma (sitio localizado, luz, encuadre, quién sale y con qué ropa, el producto) y la imagen de apertura solo se adjunta si comparte personas con esta toma, exclusivamente como referencia de identidad; nunca como primer fotograma ni referencia de sitio o composición; describe la acción física completa y su resultado visible, el movimiento de cámara (uno) y el estado final. Si la toma dura menos de 4 s, el clip dura 4 s pero solo se usan sus primeros segundos: la acción entera ocurre en esos segundos, empieza ya en marcha, y el resto solo mantiene el final. Una acción por toma; si hay una cuenta atrás o un gesto coordinado (p. ej. «1, 2, 3» y quitan la manta), escríbelo con sus tiempos. Cita al producto ({ARTICLE}), la caja ({PACKAGING}) y a cada persona ({PERSON:id}) con sus marcadores. Si la toma tiene speech, escribe que esas personas dicen EXACTAMENTE esa frase en voz alta, en ese idioma, con la boca sincronizada y en qué momento; si no, nadie habla. Nunca música, subtítulos ni texto en pantalla (la canción se pone después en el montaje).
+   - videoPrompt: el prompt del clip de la toma para Seedance 2.5, en inglés, en párrafos (nunca títulos en mayúsculas), de menos de 2.500 caracteres. {START} es el primer fotograma aprobado de SU escena, compartido por todas sus tomas. No cambies las manos, mesa, personas ni producto de esa imagen; describe la acción física completa y su resultado visible, el movimiento de cámara (uno) y el estado final. Si la toma dura menos de 4 s, el clip dura 4 s pero solo se usan sus primeros segundos: la acción entera ocurre en esos segundos, empieza ya en marcha, y el resto solo mantiene el final. Una acción por toma; si hay una cuenta atrás o un gesto coordinado (p. ej. «1, 2, 3» y quitan la manta), escríbelo con sus tiempos. Cita al producto ({ARTICLE}), la caja ({PACKAGING}) y a cada persona ({PERSON:id}) con sus marcadores. Si la toma tiene speech, escribe que esas personas dicen EXACTAMENTE esa frase en voz alta, en ese idioma, con la boca sincronizada y en qué momento; si no, nadie habla. Nunca música, subtítulos ni texto en pantalla (la canción se pone después en el montaje).
 3. people: las personas distintas que salen con cara, con id, gender (mujer u hombre), approxAge y notes (cómo son y qué ropa llevan). Elígelas según el público del producto y lo que pide la idea (p. ej. ciclistas → personas atléticas con ropa de ciclismo). La aplicación pone una persona REAL para cada una (nunca una cara inventada); tú no describes su cara, solo su complexión, su ropa y su papel. En las tomas en primera persona no hace falta persona.
 4. angleAudience: el público que pide la idea, si pide uno; si no, null.
 5. localization: lo que haya que adaptar al país (lugar, tienda, moneda, carteles, matrículas…), como {kind, original, target}; lista vacía si no hay nada.
@@ -310,9 +315,9 @@ export function shotVideo(video: Video, shots: ShotPlace[], index: number): Shot
     segmentDurationMs: endMs - startMs,
     imagePrompt: shot.imagePrompt,
     videoPrompt: shot.videoPrompt,
-    environmentPhotoId: null,
-    // UNA sola imagen por vídeo (orden de Emmanuel, 29/11/2026): todas las tomas cuelgan de la apertura aprobada.
-    approvedFrameResultId: video.approvedFrameResultId,
+    environmentPhotoId: shot.ownerEnvironment ? video.environmentPhotoId : null,
+    // Escenas explícitas: aprobación propia; análisis antiguo: apertura única.
+    approvedFrameResultId: sceneIndexOf(shots, index) === 0 ? video.approvedFrameResultId : (approvals[`frame:${sceneIndexOf(shots, index)}`] ?? null),
     approvedClipResultId: index === 0 ? video.approvedClipResultId : (approvals[`clip:${index}`] ?? null),
     tramo: { index, startMs, endMs, place: shot.place, base: video },
     shot,
@@ -519,7 +524,8 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   if (!functional.ready) throw new HttpError(409, `Esperando evidencia funcional: ${functional.missing.join(", ")}`, "FUNCTIONAL_EVIDENCE_PENDING");
   const { base, index } = parseShotKind(kind);
   const { shots, result } = await shotsNow(video);
-  const seen = shotVideo(video, shots, index);
+  const shotIndex = base === "frame" ? sceneStartIndex(shots, index) : index;
+  const seen = shotVideo(video, shots, shotIndex);
   const originalShot = seen.shot!;
   const pair = isDesdeCero(video) && base !== "frame" ? pairAt(shots, index) : undefined;
   const shot = pair ? { ...originalShot, productVisible: originalShot.productVisible || pair.productVisible, packagingVisible: originalShot.packagingVisible || pair.packagingVisible, workingVisible: true } : originalShot;
@@ -528,7 +534,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const cast = (result.people as ReferencePerson[] | undefined) ?? [];
   refs.people = cast;
   refs.autoAvatars = (result.autoAvatars as AutoPersonAvatar[] | undefined) ?? [];
-  const snapshot = { kind: video.kind, adaptation: video.adaptation, note: video.note, variantId: video.variantId, avatarMode: video.avatarMode, referenceMediaId: video.referenceMediaId };
+  const snapshot = { kind: video.kind, adaptation: video.adaptation, note: video.note, variantId: video.variantId, avatarMode: video.avatarMode, referenceMediaId: video.referenceMediaId, approvedFrameResultId: video.approvedFrameResultId, tramoApprovals: video.tramoApprovals };
 
   if (base === "upscale") {
     const clip = await finishedShotClip(video, index);
@@ -546,35 +552,50 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     return { request, count: 1 };
   }
 
-  // Una sola imagen por vídeo (regla 4 del dueño, también en «Desde cero» desde el 29/11/2026): la de la primera toma.
-  if (base === "frame" && index > 0) throw new HttpError(409, "Este vídeo lleva una sola imagen");
+  // El sufijo de frame es el índice de escena; sin escenas explícitas solo existe la apertura.
+  if (base === "frame" && index > 0 && !shots.some(s => s.sceneIndex !== undefined)) throw new HttpError(409, "Este vídeo lleva una sola imagen");
   if (base === "frame") {
     // Regla fija del dueño: toda imagen inicial lleva fotos reales de Pinterest (también al regenerar).
-    await requirePinterestRefs(video.id, index);
-    const pinterest = await readyPinterestRefs(video.id, index);
+    const manualEnvironment = shot.ownerEnvironment && video.environmentPhotoId !== null;
+    if (!manualEnvironment) await requirePinterestRefs(video.id, index);
+    const pinterest = manualEnvironment ? [] : await readyPinterestRefs(video.id, index);
     const list = shotRefs(shot, refs, video, pinterest, false);
+    if (manualEnvironment) list.push({ source: { kind: "photo", photoId: video.environmentPhotoId! }, role: "pinterest" });
     const manifest: ManifestItem[] = list.map((ref, i) => ({ index: i + 1, tag: `image ${i + 1}`, source: ref.source, role: ref.role, ...(ref.personId ? { person: cast.find((p) => p.id === ref.personId) } : {}) }) as ManifestItem);
     if (manifest.some((m) => m.source.kind === "avatar_pending")) throw new HttpError(409, "Aún no está elegida la persona real de esta toma.");
     const personTag = new Map(manifest.filter((m) => m.person).map((m) => [m.person!.id, m.tag]));
     const { reason } = await lastReject(video.id, kind);
     const correction = reason ? `\n\nCorrection from the owner for this new image (it overrides everything else): ${reason.replace(/^Corrección automática: (del dueño: )?/, "")}` : "";
     const { NO_PEOPLE_PICTURES } = await import("@/server/videos/frame");
-    const prompt = `${resolvePlaceholders(shot.imagePrompt, manifest, personTag).trim()}\n\n${rolesParagraph(manifest, cast, false)} ${PHONE_LOOK} Vertical 9:16, no text overlays. ${NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}${correction}${await learnedSuffix("frame", video.productId)}`;
+    let prompt = `${resolvePlaceholders(shot.imagePrompt, manifest, personTag).trim()}\n\n${rolesParagraph(manifest, cast, false)} ${PHONE_LOOK} Vertical 9:16, no text overlays. ${NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}${correction}${await learnedSuffix("frame", video.productId)}`;
     const errors = checkImagePrompt(prompt, manifest).filter((issue) => issue.level === "error");
     if (errors.length > 0) throw new HttpError(400, errors.map((issue) => issue.message).join(" "), PROMPT_ERROR);
     const { getImageModel } = await import("@/server/videos/frame");
     const medias: HfMediaRef[] = [];
     for (const item of manifest) medias.push({ role: "image_references", value: await mediaOf(user, video, item.source, deps) });
+    if (shots[shotIndex].sceneIndex !== undefined) {
+      for (let previous = shotIndex - 1; previous >= 0; previous--) {
+        const related = shots[previous].place === shot.place || (shot.peopleIds ?? []).some(id => shots[previous].peopleIds?.includes(id));
+        if (!related) continue;
+        const previousScene = sceneIndexOf(shots, previous);
+        const approved = previousScene === 0 ? video.approvedFrameResultId : video.tramoApprovals?.[`frame:${previousScene}`] ?? null;
+        const job = await approvedJobId(video.id, shotKind("frame", previousScene), approved);
+        if (!job) continue;
+        prompt += `\nimage ${medias.length + 1} is ONLY a continuity reference for shared identities or the same place; never copy its action, object or framing. The scene prompt, real people, product photos and Pinterest above remain authoritative.`;
+        medias.push({ role: "image_references", value: job });
+        break;
+      }
+    }
     // Regla fija del dueño (27/11/2026): UNA imagen por intento.
     return { request: { model: await getImageModel(), prompt, aspectRatio: "9:16" as const, resolution: "2k" as const, medias }, count: 1, snapshot };
   }
 
-  // Clip con Seedance 2.5. La primera toma arranca de la imagen aprobada (primer fotograma); las demás no tienen imagen
-  // propia: la apertura solo les da caras, ropa y producto, y su escena (sitio, acción, ropa) va en su prompt, con las
-  // fotos reales de su sitio (Pinterest) si ya están.
-  const startJob = await approvedJobId(video.id, "frame", video.approvedFrameResultId);
+  // Cada clip arranca de su escena; los análisis antiguos mantienen su contrato de apertura.
+  const scene = isDesdeCero(video) ? sceneIndexOf(shots, index) : 0;
+  const sceneMode = isDesdeCero(video) && shots[index].sceneIndex !== undefined;
+  const startJob = await approvedJobId(video.id, shotKind("frame", scene), seen.approvedFrameResultId);
   if (!startJob) throw new HttpError(409, NO_FRAME);
-  const opening = index === 0;
+  const opening = index === 0 || sceneMode;
   // El resto generado de un vídeo con réplica: UN clip con todas sus escenas (orden de Emmanuel, 29/11/2026), con una
   // foto real del entorno de cada escena (la de su búsqueda en Pinterest).
   const scenes = !opening && !isDesdeCero(video) ? shot.scenes ?? null : null;
@@ -589,7 +610,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     ? [...new Set((await Promise.all(scenes.map((_, i) => shotPinterest(video, i + 1)))).map((refs) => refs[0]).filter(Boolean))].slice(0, MAX_SCENE_PLACES)
     : await shotPinterest(video, index);
   const list = [...shotRefs(shot, refs, video, [], true), ...pins.map((sha256): Ref => ({ source: { kind: "pinterest", sha256 }, role: "pinterest" }))];
-  const openingRefs = shotOpeningReference(shots[0], shot, isDesdeCero(video) ? index : 0).map((item) => ({ ...item, role: opening ? "imagen_aprobada" as const : "referencia" as const }));
+  const openingRefs = shotOpeningReference(shots[0], shot, sceneMode ? 0 : isDesdeCero(video) ? index : 0).map((item) => ({ ...item, role: opening ? "imagen_aprobada" as const : "referencia" as const }));
   const manifest: ManifestItem[] = [
     ...openingRefs,
     ...list.map((ref, i) => ({ index: i + 1 + openingRefs.length, tag: `@Image${i + 1 + openingRefs.length}`, source: ref.source, role: ref.role, ...(ref.personId ? { person: cast.find((p) => p.id === ref.personId) } : {}) }) as ManifestItem),
