@@ -1,5 +1,6 @@
 "use client";
 
+import { reviewLabel } from "@/lib/video-review";
 import { useQueryClient } from "@tanstack/react-query";
 import { Clapperboard, Copy, Loader2, Package, Trash2 } from "lucide-react";
 import { useId, useState } from "react";
@@ -177,6 +178,7 @@ export function RowActions({ batchId, row }: { batchId: number; row: BatchRowJso
 
   return (
     <>
+      {reviewLabel(row.edit.review) ? <span role="status" className="text-xs text-muted-foreground">{reviewLabel(row.edit.review)}</span> : null}
       <OwnerRedo batchId={batchId} row={row} />
       {row.skipped ? (
         <Button variant="outline" className="h-auto min-h-8 w-full gap-1.5 whitespace-normal px-2 py-1 text-sm" disabled={busy !== null} onClick={() => void run("include")}>

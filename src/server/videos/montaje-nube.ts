@@ -1316,7 +1316,11 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     });
     if (!finished && store && key) await store.delete(key).catch(() => {});
     // «Traducción» cambiada mientras este montaje ya se ejecutaba (29/11/2026): se vuelve a montar solo con la nueva.
-    if (finished) await remountIfTranslationChanged(spec, nowOf(deps));
+    if (finished) {
+      await (await import("./revisor")).enqueueReview(spec.videoId, run.id)
+        .catch(error => console.error("[revisor] revisión pendiente de reencolar", error));
+      await remountIfTranslationChanged(spec, nowOf(deps));
+    }
     // TEMPORAL (hasta el 25/11/2026): para comprobar a mano sonido y rótulos de los montajes reparados del lote 6.
     if (finished && store && key && VERIFY_VIDEOS.has(spec.videoId) && nowOf(deps) < VERIFY_UNTIL) {
       const link = await store.signedUrl(key, { expiresIn: 2 * 3600 }).catch(() => null);

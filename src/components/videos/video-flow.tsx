@@ -48,6 +48,7 @@ function pollEvery(view: VideoViewJson | undefined): number | false {
   if (generations.some((s) => s !== undefined && RUNNING_STATUSES.includes(s))) return 3000;
   if (generations.includes("unknown")) return 15_000;
   // Un montaje en la cola o montándose.
+  if (view.edit.review && ["pendiente", "reparando"].includes(view.edit.review.status)) return 5000;
   if (view.edit.status === "en_cola" || view.edit.status === "montando") return 5000;
   // El flujo automático va a pedir lo siguiente (desglose, imagen, clip o montaje).
   if (view.auto.state === "working" || view.auto.state === "off") return 3000;

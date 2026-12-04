@@ -1,3 +1,4 @@
+import { afterReviewAnalysisJob, advanceReviewGeneration } from "@/server/videos/revisor";
 import { queuePendingSongs } from "@/jobs/canciones";
 import { CANCION_JOB, ensurePersonalizedSong } from "@/server/videos/canciones";
 import { defineJob, defineSchedule } from "@/jobs/registry";
@@ -47,6 +48,7 @@ defineJob<{ analysisId: number }>(
     if (typeof analysisId !== "number") throw new StepFailedError("Datos del trabajo no válidos.");
     await runAnalysis(analysisId);
     // Con el desglose hecho, la imagen se pide sola (vídeo suelto) o el lote sigue.
+    if (await afterReviewAnalysisJob(analysisId)) return;
     await kickVideoOfAnalysis(analysisId);
   },
   "Desglosar el vídeo de referencia",
@@ -71,6 +73,7 @@ defineJob<{ generationId: number }>(
   async ({ generationId }) => {
     if (typeof generationId !== "number") throw new StepFailedError("Datos del trabajo no válidos.");
     await finalizeGeneration(generationId);
+    await advanceReviewGeneration(generationId);
     // Paso del efecto del producto (si hace falta), antes de que siga el vídeo. Nada más: la imagen
     // inicial se le enseña SIEMPRE al dueño, sin rechazos ni regeneraciones automáticas por calidad
     // (orden de Emmanuel, 29/11/2026). Solo los fallos técnicos de Higgsfield se reintentan.
