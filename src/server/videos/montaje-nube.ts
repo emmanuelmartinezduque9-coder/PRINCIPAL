@@ -837,7 +837,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
 
     // Ningún montaje sale mudo (orden del 24/11/2026): sin canción ni audio de la referencia guardado, el audio del
     // vídeo de referencia (el de la réplica o el de edición); si tampoco, una canción de la biblioteca. Y se avisa.
-    if (!personalized && !spec.song && !referenceAudio) {
+    if (!personalized && !spec.song && !referenceAudio && !spec.conceptVersion) {
       if (referenceFile) {
         const out = path.join(dir, "referencia-audio-respaldo.m4a");
         try {

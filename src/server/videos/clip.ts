@@ -1,3 +1,6 @@
+import { withoutReference, referenceReady } from "./reference-state";
+import { conceptPreflight, isCountdownTemplate, revealCorrection } from "./concept-execution";
+import { countdownClipConstraint } from "./adaptation-rules";
 import { productPhysicsPrompt, physicalFactsFor, checkProductPhysicsPrompt, type PhysicalAnalysis } from "@/server/videos/product-physics";
 import { modelForPart, segmentAudioProblem, segmentPrompt } from "@/server/videos/segment-plan";
 import { adaptationCheckOptions } from "@/server/videos/adaptation-validation";
@@ -108,6 +111,7 @@ async function approvedFrameJobId(video: Video): Promise<string | null> {
  * no se apunta nada (409).
  */
 const CLIP_SNAPSHOT = [
+  "conceptSnapshot",
   "approvedFrameResultId",
   "referenceStatus",
   "referenceMediaId",
@@ -192,7 +196,7 @@ export function seedanceSound(language: string): string {
 
 export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   requireVideoOwner(user, video);
-  if (video.referenceStatus !== "ready" || !video.referenceMediaId || !video.segmentDurationMs) throw new HttpError(409, NO_REFERENCE);
+  if (!referenceReady(video) || (!video.referenceMediaId && !withoutReference(video)) || !video.segmentDurationMs) throw new HttpError(409, NO_REFERENCE);
   if (referenceOutdated(video)) throw new HttpError(409, REFERENCE_OUTDATED);
   const analysis = await latestDoneAnalysis(video);
   if (!analysis) throw new HttpError(409, NO_ANALYSIS);
@@ -218,6 +222,9 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   if (!approvedJobId) throw new HttpError(409, NO_FRAME);
 
   const model = modelForPart(segments, "opening", resolveVideoClipModel(video));
+  const conceptProduct = video.conceptSnapshot ? await getProductFor(user, video.productId) : null;
+  const conceptProblem = conceptPreflight({ snapshot: video.conceptSnapshot, kind: video.kind, hookSeconds: video.hookSeconds, model, language: conceptProduct?.language ?? "", notes: [video.note, video.adaptation].filter(Boolean).join("\n"), productName: conceptProduct?.name, hasReference: !!video.referenceMediaId });
+  if (conceptProblem) throw new HttpError(409, conceptProblem, "CONCEPT_CONFLICT");
   const problem = model === SEEDANCE ? null : sourceProblem(model, video.segmentDurationMs!);
   if (problem) throw new HttpError(409, problem);
   const refs = await manifestRefsFor(user, video);
@@ -320,7 +327,7 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   const ownerOrders = `${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}${phaseOrders(cardPlanOf(analysis.result), "clip", limit == null ? undefined : "opening")}`;
   const language = model === SEEDANCE || video.adaptedFrom ? await getProductFor(user, video.productId).then((p) => p.language, () => "") : "";
   const sound = model === SEEDANCE ? `\n\n${seedanceSound(language)}` : "";
-  const countdown = video.adaptedFrom ? await (await import("@/server/videos/adaptation-context")).adaptationCountdownRule(video, "clip", language) : "";
+  const countdown = isCountdownTemplate(video.conceptSnapshot) ? countdownClipConstraint(language, revealCorrection([video.note, video.adaptation].filter(Boolean).join("\n"))) : video.adaptedFrom ? await (await import("@/server/videos/adaptation-context")).adaptationCountdownRule(video, "clip", language) : "";
   const physicalAnalysis = analysis.result as PhysicalAnalysis | null;
   const physicalProduct = await getProductFor(user, video.productId);
   const physicalFacts = physicalFactsFor(physicalProduct, physicalAnalysis);

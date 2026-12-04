@@ -1,3 +1,4 @@
+import { conceptPreflight, conceptAnalysisInstructions, conceptLiteralContent, withConceptPlan, conceptOutputProblems, conceptTimelineProblems } from "./concept-execution";
 import { referenceReady, withoutReference } from "./reference-state";
 import { analysisPhysicalFactsSchema, installationShotSchema, productPhysicsPrompt, type PhysicalAnalysis } from "@/server/videos/product-physics";
 import { modelForPart } from "@/server/videos/segment-plan";
@@ -90,9 +91,13 @@ const MAX_TOKENS = 40_000;
 async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, callKey: string, user: AuthUser, video: Video, extra: LlmContent) {
   const product = await getProductFor(user, video.productId);
   const brief = briefOf(await withProductNotes(video));
+  const conceptNotes = [brief.note, brief.adaptation, brief.answers, brief.productNotes].filter(Boolean).join("\n");
+  const conceptProblem = conceptPreflight({ snapshot: video.conceptSnapshot, kind: video.kind, hookSeconds: video.hookSeconds, model: brief.clipModel, language: product.language, notes: conceptNotes, productName: product.name, hasReference: !!video.referenceMediaId });
+  if (conceptProblem) throw new HttpError(409, conceptProblem, "CONCEPT_CONFLICT");
   const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(video);
   if (!functional.ready) throw new HttpError(409, `Esperando evidencia funcional: ${functional.missing.join(", ")}`, "FUNCTIONAL_EVIDENCE_PENDING");
-  const cardPlan = await ensureCardPlan(ctx, { ...video, functionalRevision: functional.revision, functionalKnowledge: functional.knowledge }, brief, deps.gateway);
+  let cardPlan = await ensureCardPlan(ctx, { ...video, functionalRevision: functional.revision, functionalKnowledge: functional.knowledge, conceptLanguage: product.language, conceptDestination: { name: product.name, language: product.language, countries: product.countries } }, brief, deps.gateway);
+  cardPlan = withConceptPlan(cardPlan, video.conceptSnapshot, { language: product.language, notes: conceptNotes, model: brief.clipModel, variantId: video.variantId });
   if (functional.revision !== "not-required") cardPlan.functionalRevision = functional.revision;
   const planContent = textPart(phaseOrders(cardPlan, "desglose") + "\nPlan completo: " + JSON.stringify(cardPlan) + (product.kind === "cancion" ? "" : productPhysicsPrompt(product.physicalFacts ?? null, "clip") + "\nLa escala y el punto de montaje del DESTINO mandan sobre el original en cada toma. Si falta un dato, pídelo al conocimiento_funcional suministrado con su fuente; sin evidencia, tamaño desconocido sin exagerarlo. Escribe cm y relación con mano, rueda y caja en cada aparición."));
   extra = [...(typeof extra === "string" ? [textPart(extra)] : extra), planContent];
@@ -111,10 +116,10 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
     userId: ctx.userId,
     productId: ctx.productId,
     rules: await loadRules(analysisRuleSlugs(brief.kind, brief.clipModel)),
-    instructions: (brief.kind === "adaptacion_concepto" && (!video.clipModel || video.clipModel === "auto") ? "MODELO EFECTIVO: Seedance en TODO el vídeo. generatedBody=null y replicarHastaS=null: TODAS las escenas narrativas de la tarjeta van en videoPrompt del único clip, con tiempos consecutivos. " : "") + analysisInstructions(brief, hookTiming(video), variants.map((variant) => variant.name), marketOf(product)) + "\nOrden expresa de Emmanuel, 25/11/2026: si hay imagen de entorno elegida o subida a mano, su habitación ES el fondo. En imagePrompt enumera en inglés todos los objetos que ves, uno a uno y con su posición; conserva mobiliario, decoración y objetos reconocibles sin quitar, cambiar ni ordenar nada. Coloca dentro acción, manos y producto de image 1 y reencuadra solo lo necesario. Conserva pantallas con contenido neutro sin personajes ni marcas." + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text,
+    instructions: (brief.kind === "adaptacion_concepto" && (!video.clipModel || video.clipModel === "auto") ? "MODELO EFECTIVO: Seedance en TODO el vídeo. generatedBody=null y replicarHastaS=null: TODAS las escenas narrativas de la tarjeta van en videoPrompt del único clip, con tiempos consecutivos. " : "") + analysisInstructions(brief, hookTiming(video), variants.map((variant) => variant.name), marketOf(product)) + "\nOrden expresa de Emmanuel, 25/11/2026: si hay imagen de entorno elegida o subida a mano, su habitación ES el fondo. En imagePrompt enumera en inglés todos los objetos que ves, uno a uno y con su posición; conserva mobiliario, decoración y objetos reconocibles sin quitar, cambiar ni ordenar nada. Coloca dentro acción, manos y producto de image 1 y reencuadra solo lo necesario. Conserva pantallas con contenido neutro sin personajes ni marcas." + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text + (video.conceptSnapshot ? "\n\n" + conceptAnalysisInstructions(video.conceptSnapshot, product.language, conceptNotes) : ""),
     content: Array.isArray(extra) && extra.length > 0 ? [...(content as Exclude<LlmContent, string>), ...(extra as Exclude<LlmContent, string>)] : content,
     maxTokens: MAX_TOKENS,
-    schema: video.adaptedFrom ? analysisSchema.refine((r) => r.mecanica !== undefined, "La adaptación necesita mecanica y mapa por toma") : analysisSchema,
+    schema: video.adaptedFrom || video.conceptSnapshot ? analysisSchema.refine((r) => r.mecanica !== undefined, "La adaptación necesita mecanica y mapa por toma") : analysisSchema,
   });
   if (answer.data) {
     // La adaptación por defecto es un único vídeo Seedance; las tomas siguen en el plan narrativo.
@@ -131,6 +136,15 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
     const normalized = normalizeReplicaLimit(answer.data, video, brief);
     if (brief.kind === "adaptacion_concepto" && modelForPart(cardPlan.segments ?? [], "opening", brief.clipModel) === SEEDANCE && !video.bodyClipIds.length) delete normalized.replicarHastaS;
     answer.data = withCardPlan(normalized, cardPlan);
+    if (video.conceptSnapshot) {
+      const duration = Math.max(...answer.data.shots.map(shot => shot.endS));
+      if (!Number.isFinite(duration) || duration <= 0 || duration > 15 || (video.kind === "solo_gancho" && duration > video.hookSeconds)) throw new StepFailedError("El desglose de biblioteca excede la duración permitida para esta solicitud.");
+      const timelineProblems = conceptTimelineProblems(video.conceptSnapshot, answer.data.shots, cardPlan);
+      if (timelineProblems.length) throw new StepFailedError(timelineProblems.join(" "));
+      const problems = conceptOutputProblems(video.conceptSnapshot, answer.data, `${product.name}\n${product.summary}\n${conceptNotes}`, product.language);
+      if (problems.length) throw new StepFailedError(problems.join(" "));
+      answer.data.conceptTemplate = { id: video.conceptSnapshot.template.id, version: video.conceptSnapshot.template.version, promptHash: video.conceptSnapshot.template.promptHash, scope: video.conceptSnapshot.scope };
+    }
   }
   return { ...answer, brief, exampleIds: examples.ids };
 }
@@ -352,6 +366,7 @@ export function normalizeReplicaLimit(result: Analysis, video: Pick<Video, "cuts
 
 
 export interface Analysis extends PhysicalAnalysis {
+  conceptTemplate?: { id: string; version: string; promptHash: string; scope: "solo_gancho" | "completo" };
   referenceTakes?: import("./tomas").ReferenceTake[];
   internalNotes?: string[];
   mecanica?: AdaptationMechanics;
@@ -897,6 +912,7 @@ async function buildContent(
     ),
   ];
 
+  if (video.conceptSnapshot) content.push(textPart(conceptLiteralContent(video.conceptSnapshot)));
   if (video.adaptedFrom) {
     const { adaptationAnalysisContent, readAdaptationComposition } = await import("@/server/videos/adaptation-context");
     content.push(textPart(await adaptationAnalysisContent(video)));
@@ -1019,8 +1035,10 @@ export async function missingForAnalysis(user: AuthUser, video: Video, brief: Br
   if (needsAvatar && !manifest.some((item) => item.role === "avatar")) return NO_AVATAR;
   const product = await getProductFor(user, video.productId);
   if (product.kind !== "cancion" && !manifest.some((item) => item.role === "articulo")) return NO_ARTICLE;
-  if (brief.kind === "adaptacion_concepto" && brief.adaptation === null && !video.adaptedFrom) return NO_ADAPTATION;
+  if (brief.kind === "adaptacion_concepto" && brief.adaptation === null && !video.adaptedFrom && !video.conceptSnapshot) return NO_ADAPTATION;
   if (brief.kind === "desde_cero" && brief.adaptation === null) return NO_IDEA;
+  const conceptProblem = conceptPreflight({ snapshot: video.conceptSnapshot, kind: video.kind, hookSeconds: video.hookSeconds, model: brief.clipModel, language: product.language, notes: [brief.note, brief.adaptation, brief.answers, brief.productNotes].filter(Boolean).join("\n"), productName: product.name, hasReference: !!video.referenceMediaId });
+  if (conceptProblem) return conceptProblem;
   // El modelo elegido no admite el tramo: se pregunta antes de gastar en la imagen.
   return clipModelProblem(video);
 }
@@ -1135,7 +1153,7 @@ export async function autoAnalyzePending(): Promise<number> {
     .where(
       and(
         eq(schema.batches.autoAnalyze, true),
-        sql`(${schema.videos.referenceStatus} = 'ready' or (${schema.videos.kind} = 'desde_cero' and ${schema.videos.referenceStatus} = 'not_required'))`,
+        sql`(${schema.videos.referenceStatus} = 'ready' or ((${schema.videos.kind} = 'desde_cero' or ${schema.videos.conceptSnapshot} is not null) and ${schema.videos.referenceStatus} = 'not_required'))`,
         eq(schema.videos.skipAutoAnalysis, false),
         sql`not exists (select 1 from video_analyses a where a.video_id = ${schema.videos.id} and a.reference_media_id is not distinct from ${schema.videos.referenceMediaId})`,
         // Los requisitos de `missingForAnalysis`, en SQL.
@@ -1144,7 +1162,7 @@ export async function autoAnalyzePending(): Promise<number> {
         sql`(${schema.videos.avatarMode} <> 'biblioteca' or ${schema.videos.avatarLibraryId} is not null)`,
         sql`(${schema.videos.kind} not in ('adaptacion_concepto', 'desde_cero') or nullif(trim(${schema.videos.adaptation}), '') is not null)`,
         // `referenceOutdated`: la referencia se preparó con el tramo que el vídeo usa ahora.
-        sql`(${schema.videos.kind} = 'desde_cero' and ${schema.videos.referenceStatus} = 'not_required') or ${schema.videos.segmentDurationMs} = least(${schema.videos.referenceDurationMs}, case when ${schema.videos.kind} = 'solo_gancho' then ${schema.videos.hookSeconds} * 1000 else ${MAX_SEGMENT_MS} end)`,
+        sql`((${schema.videos.kind} = 'desde_cero' or ${schema.videos.conceptSnapshot} is not null) and ${schema.videos.referenceStatus} = 'not_required') or ${schema.videos.segmentDurationMs} = least(${schema.videos.referenceDurationMs}, case when ${schema.videos.kind} = 'solo_gancho' then ${schema.videos.hookSeconds} * 1000 else ${MAX_SEGMENT_MS} end)`,
       ),
     )
     .orderBy(asc(schema.videos.updatedAt), asc(schema.videos.id))
@@ -1378,6 +1396,7 @@ export async function runAnalysis(analysisId: number, deps: { gateway?: LlmGatew
       .select({
         referenceMediaId: schema.videos.referenceMediaId,
         referenceStatus: schema.videos.referenceStatus,
+        conceptSnapshot: schema.videos.conceptSnapshot,
         editOverride: schema.videos.editOverride,
         kind: schema.videos.kind,
         avatarMode: schema.videos.avatarMode,
@@ -1441,7 +1460,10 @@ export async function runAnalysis(analysisId: number, deps: { gateway?: LlmGatew
     if (!saved || superseded) return;
     await tx
       .update(schema.videos)
-      .set({ ...(withoutReference(video) ? {
+      .set({ ...(video.conceptSnapshot ? {
+        segmentDurationMs: Math.round(Math.max(...step.result.shots.map(shot => shot.endS), video.kind === "solo_gancho" ? video.hookSeconds : 0) * 1000),
+        cutsMs: step.result.shots.slice(1).map(shot => Math.round(shot.startS * 1000)),
+      } : withoutReference(video) ? {
         segmentDurationMs: Math.round(step.result.places!.at(-1)!.endS * 1000),
         cutsMs: step.result.places!.slice(1).map((shot) => Math.round(shot.startS * 1000)),
       } : step.result.referenceTakes ? { cutsMs: step.result.referenceTakes.slice(1).map(t => Math.round(t.desdeS * 1000)) } : {}), imagePrompt: step.result.imagePrompt, videoPrompt: step.result.videoPrompt, frameUse: step.result.frameUse, editOverride, updatedAt: new Date() })

@@ -619,6 +619,7 @@ export const videos = pgTable(
      * «Qué adaptación quieres» (máx. 12.000 caracteres). Solo cuenta con `kind = adaptacion_concepto`;
      * si se pasa a `replicar` se conserva sin usarse, para no perderla por un clic.
      */
+    conceptSnapshot: jsonb("concept_snapshot").$type<import("@/lib/concept-snapshot").ConceptSnapshot>(),
     adaptedFrom: jsonb("adapted_from").$type<import("@/server/videos/adaptacion-cuentas").AdaptedFrom>(),
     adaptation: text("adaptation"),
     /**
@@ -771,7 +772,7 @@ export const videos = pgTable(
     check("videos_avatar_only_chosen", sql`${t.avatarMode} = 'elegido' or ${t.avatarPhotoId} is null`),
     check("videos_avatar_library_only_biblioteca", sql`${t.avatarMode} = 'biblioteca' or ${t.avatarLibraryId} is null`),
     index("videos_variant").on(t.variantId),
-    check("videos_scratch_reference_valid", sql`${t.referenceStatus} <> 'not_required' or (${t.kind} = 'desde_cero' and ${t.referenceMediaId} is null and ${t.referenceUrl} is null and ${t.referenceStorageKey} is null)`),
+    check("videos_scratch_reference_valid", sql`${t.referenceStatus} <> 'not_required' or ((${t.kind} = 'desde_cero' or (${t.conceptSnapshot} is not null and ${t.kind} in ('adaptacion_concepto', 'solo_gancho'))) and ${t.referenceMediaId} is null and ${t.referenceUrl} is null and ${t.referenceStorageKey} is null)`),
     check("videos_reference_status_valid", sql`${t.referenceStatus} in ('none', 'uploading', 'processing', 'ready', 'failed', 'not_required')`),
     check("videos_reference_source_valid", sql`${t.referenceSource} is null or ${t.referenceSource} in ('file', 'link')`),
     check("videos_frame_use_valid", sql`${t.frameUse} in ('start_image', 'contextual_reference')`),
@@ -2139,3 +2140,24 @@ export const videoReviewFindings = pgTable("video_review_findings", {
   reparado: boolean("reparado").notNull().default(false),
   createdAt: instant("created_at").notNull().defaultNow(),
 }, t => [index("video_review_findings_video").on(t.videoId, t.editRunId)]);
+
+/** Versiones inmutables importadas. Las privadas sin dueño quedan en cuarentena. */
+export const conceptTemplates = pgTable("concept_templates", {
+  id: text("id").primaryKey(),
+  family: text("family").notNull(),
+  name: text("name").notNull(),
+  type: text("type", { enum: ["gancho", "cuerpo", "secuencia"] }).notNull(),
+  version: text("version").notNull(),
+  promptHash: text("prompt_hash").notNull(),
+  originalPrompt: text("original_prompt").notNull(),
+  sourceAccount: text("source_account"),
+  ownerId: bigint("owner_id", { mode: "number" }).references(() => users.id),
+  definition: jsonb("definition").$type<import("../server/concept-library/catalog").ConceptVersion>().notNull(),
+  createdAt: instant("created_at").notNull().defaultNow(),
+}, (t) => [
+  index("concept_templates_family_idx").on(t.family),
+  index("concept_templates_owner_idx").on(t.ownerId),
+  check("concept_templates_type_check", sql`${t.type} in ('gancho', 'cuerpo', 'secuencia')`),
+  check("concept_templates_version_check", sql`${t.id} = ${t.version}`),
+  check("concept_templates_owner_check", sql`${t.sourceAccount} is not null or ${t.ownerId} is null`),
+]);

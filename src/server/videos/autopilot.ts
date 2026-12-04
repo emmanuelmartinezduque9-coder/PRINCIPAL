@@ -340,7 +340,7 @@ export async function advanceSoloVideos(now: Date = new Date(), deps: GenDeps = 
         isNotNull(schema.videos.autoSince),
         isNull(schema.videos.autoStop),
         isNull(schema.videos.editStatus),
-        sql`(${schema.videos.referenceStatus} = 'ready' or (${schema.videos.kind} = 'desde_cero' and ${schema.videos.referenceStatus} = 'not_required'))`,
+        sql`(${schema.videos.referenceStatus} = 'ready' or ((${schema.videos.kind} = 'desde_cero' or ${schema.videos.conceptSnapshot} is not null) and ${schema.videos.referenceStatus} = 'not_required'))`,
         gte(sql`greatest(${schema.videos.updatedAt}, ${schema.videos.autoSince})`, new Date(now.getTime() - SWEEP_WINDOW_MS)),
       ),
     )
