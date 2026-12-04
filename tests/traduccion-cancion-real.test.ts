@@ -40,5 +40,5 @@ it("la canción elegida usa voz sola y una comprobación sin separador de músic
   const encima = python.slice(python.indexOf("def encima("), python.indexOf("def main("));
   expect(encima).toContain("sincronizada = sincronizada or elegida");
   expect(encima).toContain("if not sincronizada and w is not None");
-  expect(encima).toContain("12.0 if elegida");
+  expect(encima).toContain("0.0 if elegida");
 });
