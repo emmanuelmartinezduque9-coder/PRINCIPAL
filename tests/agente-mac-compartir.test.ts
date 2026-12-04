@@ -1,5 +1,4 @@
 import { describe, expect, it } from "vitest";
-// @ts-expect-error módulo .mjs del agente sin tipos
 import { resolveShareLink } from "../agente-mac/lib.mjs";
 
 const redirect = (location: string | null) => async () => new Response(null, { status: location ? 302 : 200, headers: location ? { location } : {} });
