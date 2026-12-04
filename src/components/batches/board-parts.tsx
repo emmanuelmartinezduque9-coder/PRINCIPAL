@@ -309,7 +309,6 @@ export function RowTranslation({ batchId, row }: { batchId: number; row: BatchRo
       void client.invalidateQueries({ queryKey: ["video", row.id] });
     }
   }
-  if (row.song) return null;
   return (
     <label htmlFor={id} className="mt-2 flex min-h-10 w-fit max-w-full flex-wrap items-center gap-x-2 gap-y-0.5 rounded-md border bg-muted/30 px-3 py-1.5 text-sm font-medium">
       <Switch id={id} checked={row.dubDialogue} disabled={!row.mine || saving} onCheckedChange={(next) => void change(next)} />
