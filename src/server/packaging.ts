@@ -31,9 +31,11 @@ export async function packagingRequest(user: AuthUser, product: Product, variant
   const variant = variantId === null ? null : await getVariantFor(user, product.id, variantId);
   const articles = variant ? variant.articlePhotoIds : photos.filter((p) => p.role === "articulo").map((p) => p.id);
   if (!articles.length) throw new HttpError(409, "Falta la foto del artículo de esta variante.");
-  const brand = photos.find((p) => p.role === "marca") ?? photos.find((p) => p.role === "logo_web");
+  // Sin foto de marca ni logo web (EisWerk, 04/12/2026), el emblema sale de una caja de la marca que ya existe.
+  const brand = photos.find((p) => p.role === "marca") ?? photos.find((p) => p.role === "logo_web") ?? photos.find((p) => p.role === "embalaje" && p.id !== variant?.packagingPhotoId);
   if (!brand) throw new HttpError(409, "Falta la foto de marca o logo web del producto.");
-  const design = photos.find((p) => p.role === "embalaje" && p.id !== variant?.packagingPhotoId);
+  // El diseño de referencia: la caja más reciente de la marca (la línea vigente), nunca la de esta variante ni la del logo.
+  const design = [...photos].reverse().find((p) => p.role === "embalaje" && p.id !== variant?.packagingPhotoId && p.id !== brand.id);
   const language = ({ de: "German", it: "Italian", en: "English" } as Record<string, string>)[product.language];
   if (!language) throw new HttpError(409, "Idioma del producto no disponible.");
   const refs = [articles[0], brand.id, ...(design ? [design.id] : []), ...articles.slice(1)];

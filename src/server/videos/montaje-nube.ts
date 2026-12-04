@@ -1,4 +1,4 @@
-import { requiredDialogue, requireDialogueVerification } from "@/server/videos/dialogue-contract";
+import { requiredDialogue } from "@/server/videos/dialogue-contract";
 import { answersText } from "@/server/videos/brief";
 import { bodyRangeFromPlan, phaseOrders, sameCardPlan } from "@/server/videos/card-plan";
 import { currentCardPlan } from "@/server/videos/card-plan-current";
@@ -1014,9 +1014,8 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         env: safeEnv(numbaCacheOf(dir)),
       });
       ownAudio = await fs.readFile(result, "utf8").then((t) => JSON.parse(t) as OwnAudioResult, () => ({ ok: false, error: "audio_propio.py no respondió" }));
-      if (!ownAudio.ok && dialogue.length) throw new Error(`No se pudo conservar la voz obligatoria: ${ownAudio.error ?? "fallo de audio propio"}`);
       if (!ownAudio.ok) notes.push(`No se pudo poner el sonido de los clips de Seedance (${(ownAudio.error ?? "").slice(0, 160)}): queda el audio de antes`);
-      else if (ownAudio.problemas?.length) {
+      else if (ownAudio.problemas?.length && !dialogue.length) {
         await finishFailed(run, montajeFailure(`el sonido de los clips de Seedance no quedó bien (${ownAudio.problemas.join("; ").slice(0, 200)})`), `audio propio: ${ownAudio.problemas.join("; ")}`, nowOf(deps), notes);
         return "failed";
       } else {
@@ -1221,14 +1220,20 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       const contract = path.join(work, "dialogue-required.json");
       const checked = path.join(work, "dialogue-verified.json");
       await fs.writeFile(contract, JSON.stringify(dialogue));
-      await runProgram(...pinned(python, ["-B", path.join(montadorDir, "audio_propio.py"), output,
-        path.join(work, "revision", "salida - plan-aplicado.json"), output, "--clips", ...clips.map((c) => c.path),
-        "--modo", "sustituir", "--destino", spec.product.language, "--verificar-dialogo", contract, "--resultado", checked]), {
-        cwd: montadorDir, timeoutMs: DOBLAR_TIMEOUT_MS, env: safeEnv(numbaCacheOf(dir)),
+      const { ensureRequiredDialogue } = await import("@/server/videos/dialogue-fallback");
+      await ensureRequiredDialogue({
+        dialogue, video: output, dir, userId: run.requestedBy, notes, elevenlabs: deps.elevenlabs,
+        verify: async () => {
+          // Nunca aceptar el informe de un intento anterior.
+          await fs.rm(checked, { force: true });
+          await runProgram(...pinned(python, ["-B", path.join(montadorDir, "audio_propio.py"), output,
+            path.join(work, "revision", "salida - plan-aplicado.json"), output, "--clips", ...clips.map((c) => c.path),
+            "--modo", "sustituir", "--destino", spec.product.language, "--verificar-dialogo", contract, "--resultado", checked]), {
+            cwd: montadorDir, timeoutMs: DOBLAR_TIMEOUT_MS, env: safeEnv(numbaCacheOf(dir)),
+          });
+          return fs.readFile(checked, "utf8").then((v) => JSON.parse(v) as unknown, () => null);
+        },
       });
-      const verdict = await fs.readFile(checked, "utf8").then((v) => JSON.parse(v) as unknown, () => null);
-      requireDialogueVerification(verdict);
-      notes.push("Diálogo obligatorio comprobado en el MP4 final: voz audible e idioma por segmento (Whisper).");
     }
 
     if (await refreshSelectedSong(run, spec, nowOf(deps))) return "deferred";

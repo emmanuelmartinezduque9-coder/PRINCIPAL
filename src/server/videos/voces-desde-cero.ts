@@ -1,7 +1,7 @@
 import fs from "node:fs/promises";
 import path from "node:path";
 import { getElevenLabs, type ElevenLabsPort } from "@/connectors/elevenlabs";
-import { runProgram } from "@/server/media/programs";
+import { runProgram, runProgramOutput } from "@/server/media/programs";
 import type { DoblarResult } from "@/server/videos/doblaje";
 
 /**
@@ -80,10 +80,14 @@ async function nativeVoice(part: SpokenPart, i: number, input: { dir: string; la
 /** Mezcla las voces sobre el vídeo montado: la canción baja mientras alguien habla (sidechain) y vuelve después. */
 export async function mixVoices(video: string, voices: string, dir: string): Promise<boolean> {
   const out = path.join(dir, "salida-con-voces.mp4");
+  const audio = await runProgramOutput("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "csv=p=0", video], { timeoutMs: 30_000 });
+  if (audio.code !== 0) return false;
+  const hasAudio = !!audio.stdout.trim();
   const ran = await ffmpeg([
     "-i", video, "-i", voices,
-    "-filter_complex", "[1:a]volume=1.6,asplit=2[sc][vo];[0:a][sc]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=300[duck];[duck][vo]amix=inputs=2:normalize=0[a]",
-    "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", out,
+    ...(!hasAudio ? ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"] : []),
+    "-filter_complex", `[1:a]volume=1.6,asplit=2[sc][vo];[${hasAudio ? "0" : "2"}:a][sc]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=300[duck];[duck][vo]amix=inputs=2:normalize=0[a]`,
+    "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", out,
   ]);
   if (ran.code !== 0) return false;
   await fs.rename(out, video);
