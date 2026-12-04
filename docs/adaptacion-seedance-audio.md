@@ -90,3 +90,14 @@ El conocimiento físico queda separado del estilo, con afirmaciones y tomas traz
 El contrato de voz llega a `EditSpec`, al plan Python y al MP4 final. Topaz conserva el audio mediante remux desde su clip original del mismo vídeo, también antes de empalmar partes y al descargar el clip desde su ruta HTTP. La mezcla recupera la voz y baja la canción. Whisper exige voz en el idioma pedido y frase literal completa; audio vacío, voz ausente o revisión negativa/fallida impiden «hecho».
 
 Se añadieron `tests/adaptacion-seedance-audio.test.ts`, `tests/adaptacion-audio-montaje.test.ts` y `tests/clip-model-explicit.test.ts`; se ampliaron las pruebas existentes de competencia, payload Seedance, adaptación entre cuentas y desglose. No se ejecutó Vitest: lo ejecuta Emmanuel con PostgreSQL. La validación visual de un vídeo real sigue pendiente; el plan histórico 143 no es un vídeo aprobado. El informe de entrega enumera las comprobaciones estáticas, la cobertura de los 24 casos y los límites de reconocimiento de acciones, visión parcial, tiempos y transcripción.
+
+
+## Respaldo de diálogo (04/12/2026)
+
+Orden posterior del dueño, caso PlusterMaler 233 / lote 41: la comprobación final
+de Whisper ya no bloquea el montaje por diálogo ausente, truncado o sin confirmar.
+Si no pasa, se sintetizan las frases literales con ElevenLabs, en el idioma y las
+ventanas del contrato, y se mezclan bajando la canción mientras hablan. Se comprueba
+de nuevo el MP4. Si tampoco pasa o falla la recuperación, se acepta el montaje
+con un aviso interno en notas, sin pregunta ni regeneración. La voz nativa que
+supera la comprobación se conserva sin síntesis. Nunca se usa Higgsfield para voz.
