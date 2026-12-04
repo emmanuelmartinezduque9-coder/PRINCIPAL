@@ -238,7 +238,7 @@ export function BriefPanel({ view }: { view: VideoViewJson }) {
             <span className="text-sm text-muted-foreground">{CLIP_MODEL_LABEL[video.clipModel as ClipModelChoice] ?? view.clipModel}</span>
           )}
         </div>}
-        {view.song ? null : <DubDialogueSwitch view={view} />}
+        <DubDialogueSwitch view={view} />
         {productNotes ? (
           <p className="flex min-w-0 items-start gap-2 text-sm text-muted-foreground" title={productNotes}>
             <Layers className="mt-0.5 size-4 shrink-0" role="img" aria-label="Indicaciones del lote" />

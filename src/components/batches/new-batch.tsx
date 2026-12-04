@@ -484,8 +484,9 @@ function RowCard({
               <input type="checkbox" checked={row.preserveSourceSong === true} disabled={busy} onChange={(event) => onChange({ preserveSourceSong: event.target.checked })} />
               Conservar canción del origen
             </label> : null}
-            {/* Con canción o «desde cero» no suena el diálogo de la referencia: no hay nada que traducir. */}
-            {!row.song && !row.preserveSourceSong && row.kind !== "desde_cero" ? (
+            {/* Con canción elegida, el diálogo doblado suena encima de ella (PR 35, orden del dueño del 04/12/2026: no se
+                esconde al elegir canción). «Desde cero» no tiene diálogo de la referencia. */}
+            {!row.preserveSourceSong && row.kind !== "desde_cero" ? (
               <TranslationSwitch
                 label={`Traducción de ${name}`}
                 checked={row.dubDialogue === true}
