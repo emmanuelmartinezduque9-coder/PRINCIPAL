@@ -345,7 +345,7 @@ describe("pausa por tope", () => {
   });
 
   it("sin saldo, resumePausedJobs no reencola nada", async () => {
-    vi.spyOn(claudeMac, "getMacMode").mockResolvedValue("api");
+    vi.spyOn(claudeMac, "getMacMode").mockResolvedValue("api" as never);
     work = async (data, ctx) => {
       await pay(ctx, "k-sin-saldo");
     };
@@ -360,7 +360,7 @@ describe("pausa por tope", () => {
   });
 
   it("al cambiar de mes, el trabajo en pausa se reanuda una sola vez y el gasto del mes anterior no cuenta", async () => {
-    vi.spyOn(claudeMac, "getMacMode").mockResolvedValue("api");
+    vi.spyOn(claudeMac, "getMacMode").mockResolvedValue("api" as never);
     const now = new Date();
     const lastMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 15));
     await setUserCap(dueno, ana.id, 20_000);
