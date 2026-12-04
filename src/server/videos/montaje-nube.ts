@@ -703,6 +703,7 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
       shopOfLocalization([{ kind: "tienda", original: sceneInfo?.namedPlace ?? "", target: sceneText }]) ??
       shopOfLocalization([{ kind: "tienda", original: indications, target: indications }]) ??
       shopOfLocalization((analysisRow?.result as { localization?: LocalizationItem[] | null } | null)?.localization);
+    const narrativeAnalysis = analysisRow?.result as { conceptLogic?: string; shots?: Array<{ startS: number; endS: number; seen: string; action: string; onScreenText: string }> } | null;
     let edicion: ReferenceEdit | null = null;
     // «Desde cero»: los rótulos copian el ritmo y el estilo de la referencia, pero su texto sale de la idea y de las tomas.
     let fromScratch: { indications: string; scene: string } | null = null;
@@ -718,6 +719,7 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
       try {
         edicion = await referenceEdit({
           place,
+          narrative: narrativeAnalysis?.conceptLogic && Array.isArray(narrativeAnalysis.shots) ? { conceptLogic: narrativeAnalysis.conceptLogic, shots: narrativeAnalysis.shots } : null,
           shop,
           indications: fromScratch
             ? `${fromScratch.indications}\n${indications}`
@@ -761,7 +763,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     // pone tal cual en cualquier tipo de montaje y después se comprueba en el render que están donde se pidió.
     let fixedCues: OwnerCue[] | null = override?.rotulosEnSalida && override.rotulos?.length ? override.rotulos : null;
     if (override?.rotulos && edicion && !fixedCues) {
-      edicion = { ...edicion, cues: override.rotulos.map((r) => ({ startS: r.desde_s, source: "", text: r.texto, es: "", cta: r.cta })) };
+      edicion = { ...edicion, cues: override.rotulos.map((r) => ({ startS: r.desde_s, source: "", text: r.texto, es: "", cta: r.cta, phase: r.fase, reason: r.motivo })) };
     }
     const doblar = async (args: string[]) => {
       const montadorDir = deps.montadorDir ?? path.join(process.cwd(), "montador");
@@ -826,7 +828,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         await defer(run, 0, nowOf(deps));
         return "deferred";
       }
-      if (changed.cuesInOutput) fixedCues = changed.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, plano: c.plano ?? null }));
+      if (changed.cuesInOutput) fixedCues = changed.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, fase: c.phase, motivo: c.reason, plano: c.plano ?? null }));
       else if (edicion) edicion = { ...edicion, cues: changed.cues };
       spec.texts = changed.texts;
       ownerTexts = true;
@@ -934,7 +936,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         referenceAudio,
         referencia: editRef?.breakdown ? { breakdown: editRef.breakdown } : null,
         edicionReferencia: edicion
-          ? { duracion_s: edicion.durationS, cortes_s: edicion.cutsS, rotulos: edicion.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta })) }
+          ? { duracion_s: edicion.durationS, cortes_s: edicion.cutsS, narrativa: edicion.narrative, rotulos: edicion.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, fase: c.phase, motivo: c.reason })) }
           : null,
         // Los rótulos del dueño con tiempos del vídeo montado (`montar_auto.rotulos_fijos`): mandan sobre los demás.
         rotulosFijos: fixedCues,

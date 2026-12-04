@@ -305,7 +305,7 @@ def rotulos_replica(edicion, frames, tramos=None, modo='entero'):
     inicios, usadas = [], []
     for i, r in enumerate(filas):
         f = 0 if i == 0 else max(1, tiempo_en_salida(float(r['desde_s']), tramos, modo, ref, ref_cuts))
-        if i and modo == 'proporcional' and cortes_salida:
+        if i and modo == 'proporcional' and cortes_salida and not r.get('fase'):
             # En la referencia el cambio cae en un corte: aquí, en el corte del montaje más cercano (≤ 0,4 s).
             cerca = min(cortes_salida, key=lambda c: abs(c - f))
             if abs(cerca - f) <= 0.4 * FPS:
@@ -320,7 +320,8 @@ def rotulos_replica(edicion, frames, tramos=None, modo='entero'):
         r = usadas[i]
         texto = str(r['texto'])
         out.append(dict(role='cta' if r.get('cta') else ('main' if i == 0 else 'extra'), text=texto, lines=lineas(r['texto']),
-                        start=round(f / FPS, 4), end=round(fin / FPS, 4)))
+                        start=round(f / FPS, 4), end=round(fin / FPS, 4),
+                        fase=r.get('fase'), motivo_fase=r.get('motivo')))
     return out
 
 
@@ -344,6 +345,7 @@ def rotulos_fijos(spec):
         plano = r.get('plano')
         out.append(dict(role='cta' if r.get('cta') else ('main' if i == 0 else 'extra'), text=str(r['texto']),
                         lines=lineas(r['texto']), fijo=True, start=float(r.get('desde_s') or 0.0),
+                        fase=r.get('fase'), motivo_fase=r.get('motivo'),
                         plano=int(plano) if isinstance(plano, (int, float)) and int(plano) != 0 else None))
     return out
 
@@ -452,13 +454,31 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
     fijos = rotulos_fijos(spec)
     if fijos:
         notas.append(f"{len(fijos)} rótulo(s) fijados por el dueño, cada uno en su plano o su segundo del montaje.")
+    narrativos = None
+    if not copia and edicion and edicion.get('narrativa'):
+        # El cuerpo empieza tras el gancho real; nunca se arrastra el problema sobre él.
+        original_transition = float(edicion['narrativa']['transitionS'])
+        transition = original_transition
+        if tipo == 'gancho+cuerpo':
+            transition = min(transition, (gancho[1] - gancho[0]) / FPS)
+        narrativos = []
+        for i, r in enumerate(edicion.get('rotulos') or []):
+            start = float(r['desde_s'])
+            if r.get('fase') == 'problem' and start >= transition:
+                continue
+            if start >= original_transition:
+                start = transition + (start - original_transition)
+            narrativos.append(dict(role='cta' if r.get('cta') else ('main' if i == 0 else 'extra'),
+                                   text=r['texto'], lines=lineas(r['texto']), start=start,
+                                   fase=r.get('fase'), motivo_fase=r.get('motivo')))
     plan = dict(
         id=f"auto-{spec.get('videoId')}", version=1, tipo=tipo, clips=plan_clips, audio=audio,
-        texts=fijos if fijos else copia['rotulos'] if copia else [
+        texts=fijos if fijos else copia['rotulos'] if copia else narrativos if narrativos else [
             dict(role='main', text=str(main_ref['texto']) if main_ref else (texts.get('main') or (spec.get('product') or {}).get('name') or ' '),
                  lines=lineas(main_ref['texto']) if main_ref else None),
             dict(role='cta', text=str(cta_ref['texto']) if cta_ref else (texts.get('cta') or cta_standard(spec)),
                  lines=lineas(cta_ref['texto']) if cta_ref else None)],
+        narrativa=(edicion or {}).get('narrativa'),
         zoom=dict(enabled=False), ritmo=ritmo, font=font, notas=notas,
         work_dir=str(Path(work) / 'montador'), revision_dir=str(Path(work) / 'revision'),
         output=str(Path(work) / SALIDA))

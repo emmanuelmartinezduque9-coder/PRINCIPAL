@@ -1,3 +1,5 @@
+import { getProductFor } from "@/server/products";
+import { productPhysicsPrompt, physicalFactsFor, checkProductPhysicsPrompt, type PhysicalAnalysis } from "@/server/videos/product-physics";
 import { adaptationCheckOptions } from "@/server/videos/adaptation-validation";
 import { cardPlanOf, phaseOrders } from "@/server/videos/card-plan";
 import { christmasTvLine, lastWasBlocked } from "@/server/videos/tele-navidad";
@@ -237,7 +239,11 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
   // Regla fija (23/11/2026, lote 3): un póster con una persona famosa en la pared hizo que Higgsfield
   // bloqueara los clips. Toda imagen inicial lo prohíbe, escriba lo que escriba el desglose.
   const countdown = video.adaptedFrom ? await (await import("@/server/videos/adaptation-context")).adaptationCountdownRule(video, "frame") : "";
-  const core = `${written}${countdown ? ` ${countdown}` : ""}${tv ? ` ${tv}` : ""} ${ownerRoom ? NO_PEOPLE_PICTURES_OWNER_ROOM : NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}`;
+  const physicalAnalysis = (await latestDoneAnalysis(video))?.result as PhysicalAnalysis | null;
+  const physicalProduct = await getProductFor(user, video.productId);
+  const physicalFacts = physicalFactsFor(physicalProduct, physicalAnalysis);
+  const physics = physicalProduct.kind === "cancion" ? "" : productPhysicsPrompt(physicalFacts, "image");
+  const core = `${written}${physics}${countdown ? ` ${countdown}` : ""}${tv ? ` ${tv}` : ""} ${ownerRoom ? NO_PEOPLE_PICTURES_OWNER_ROOM : NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}`;
   // Después, las correcciones aprendidas de los reportes («Mejoras»), literales, y las órdenes del plan de la tarjeta.
   // Todas sus correcciones a esta imagen, en orden (la última manda si se contradicen), no solo la última.
   const system = await lastSystemReason(video.id, tramoKind("frame", tramo));
@@ -247,6 +253,7 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
   // Lo que añaden las órdenes del dueño manda: ahí solo se comprueban los números.
   const errors = [
     ...checkImagePrompt(prompt, manifest),
+    ...checkProductPhysicsPrompt(prompt, physicalFacts, physicalAnalysis?.installationShots?.filter(shot => shot.startS < 0.25)),
     ...(video.adaptedFrom ? checkAdaptationPrompt(prompt, manifest, await adaptationCheckOptions(video, finalRefs.people)) : []),
     ...checkFramePrompt(core, manifest),
     ...checkFramePrompt(prompt, manifest, { phrases: false }),

@@ -570,7 +570,9 @@ def text_timing(texts, cuts, dur, P, escenas=None):
         last_cut = max([c for c in cuts if dur - c >= P['cta_min_s']] or [0.0])
     starts = []
     for i, t in enumerate(texts):
-        if t.get('role') == 'cta':
+        if t.get('fase') in ('problem', 'solution') and t.get('role') != 'cta':
+            starts.append((min(dur, max(0.0, float(t.get('start') or 0))), t.get('motivo_fase') or 'fase narrativa'))
+        elif t.get('role') == 'cta':
             starts.append((last_cut, 'CTA en el corte del último plano'))
         elif i == 0 or t.get('role') == 'main':
             starts.append((0.0, 'rótulo principal desde el fotograma 0'))
@@ -1049,7 +1051,7 @@ def main():
         # Sin tiempos en los rótulos (p. ej. gancho fijo + cuerpo con tramo fijado: ningún clip «auto»), se
         # calculan como en el modo normal en vez de romper (KeyError 'start', KreuzKapuze 14 y 16).
         escenas = escenas_salida(segs)
-        if v1 or any('start' not in t or t.get('fijo') for t in plan.get('texts', [])):
+        if v1 or any('start' not in t or t.get('fijo') or (t.get('fase') and 'end' not in t) for t in plan.get('texts', [])):
             cues_t = text_timing(plan.get('texts', []), cuts, dur, P, escenas)
         else:
             cues_t = [dict(t, start=r4(t['start']), end=r4(min(float(t['end']), dur) if t.get('end') is not None else dur),
@@ -1121,7 +1123,7 @@ def main():
                     cues=[{k: v for k, v in c.items() if k != 'png'} for c in cues]),
         subtitulos=[{k: v for k, v in c.items() if k != 'png'} for c in subtitles],
         export=EXPORT, comprobaciones=checks, autocomprobacion=chk, contactos=str(sheet), tiras_cortes=str(strips),
-        notas=plan.get('notas', []), avisos=avisos)
+        narrativa=plan.get('narrativa'), notas=plan.get('notas', []), avisos=avisos)
     (rev / f'{out.stem} - plan-aplicado.json').write_text(json.dumps(applied, indent=1, ensure_ascii=False))
     print(json.dumps(dict(output=str(out), duracion=r4(dur), planos=[(s['start_s'], s['dur_s'], s['section']) for s in segs],
                           comprobaciones=checks, autocomprobacion=(chk or {}).get('avisos'), avisos=avisos),

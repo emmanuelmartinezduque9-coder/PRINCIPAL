@@ -277,7 +277,9 @@ describe("la imagen inicial lleva siempre referencias de Pinterest", () => {
     expect(image.prompt).not.toContain("realism reference");
     expect(image.prompt).toContain("NEGATIVE: no source captions");
     expect(image.prompt).not.toContain("{ROOM}");
-    expect(image.prompt.split("\n\n")).toHaveLength(7);
+    // La escala real obligatoria añade un párrafo incluso cuando las medidas son desconocidas.
+    expect(image.prompt).toContain("Real product dimensions: unknown (tamaño desconocido)");
+    expect(image.prompt.split("\n\n")).toHaveLength(8);
     const uploaded = fake.calls.filter((c) => c.method === "uploadMedia").map((c) => (c.args as { filename: string }).filename);
     // Solo se sube la candidata elegida.
     expect(uploaded.filter((name) => name.startsWith("pinterest-"))).toHaveLength(1);

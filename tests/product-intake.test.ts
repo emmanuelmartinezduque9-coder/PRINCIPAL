@@ -45,6 +45,7 @@ const ANSWER: IntakeAnswer = {
   producto: "Mini máquina de helados rosa",
   queHace: "Hace helado en 2 minutos sin hielo",
   mecanismo: "Recipiente que se congela y pala que remueve",
+  physicalFacts: { lengthCm: 12, widthCm: 10, heightCm: 15, comparisonObject: "una taza", mountingPoint: "sobre una mesa", source: "ficha del producto" },
   nicho: "Postres caseros para niños",
   audiencia: "Madres con niños pequeños",
   anguloActual: "Tarde de verano en casa",
@@ -97,6 +98,14 @@ describe("el enlace", () => {
   it("nunca pide direcciones privadas", () => {
     for (const ip of ["10.0.0.1", "127.0.0.1", "192.168.1.5", "172.20.0.1", "169.254.169.254", "::1", "fd00::1", "::ffff:10.0.0.1"]) expect(isPrivateAddress(ip), ip).toBe(true);
     for (const ip of ["8.8.8.8", "151.101.1.1", "2a00:1450::1"]) expect(isPrivateAddress(ip), ip).toBe(false);
+  });
+
+  it("entrega las especificaciones de la ficha, sin scripts ni estilos, para extraer medidas", () => {
+    const facts = shopFacts('<meta name="description" content="Luz"><style>oculto</style><p>Medidas: 24 × 12 × 12 mm. Se enrosca en la válvula.</p><script>secreto</script>', "https://tienda.example/producto");
+    expect(facts.description).toContain("24 × 12 × 12 mm");
+    expect(facts.description).toContain("válvula");
+    expect(facts.description).not.toContain("secreto");
+    expect(facts.description).not.toContain("oculto");
   });
 
   it("saca título e imágenes de una página de AliExpress", () => {
@@ -166,6 +175,7 @@ describe("alta desde un enlace", () => {
     expect(sent).toContain("Mini Ice Cream Maker");
 
     const saved = await getProductFor(dueno, product.id);
+    expect(saved.physicalFacts).toEqual(ANSWER.physicalFacts);
     expect(saved).toMatchObject({ name: "EisZauber", summary: "Hace helado en 2 minutos sin hielo", emoji: "🍦", niche: "Postres caseros para niños", audience: "Madres con niños pequeños" });
 
     let view = await intakeViewFor(dueno, product.id);

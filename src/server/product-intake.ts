@@ -212,7 +212,7 @@ export function shopFacts(html: string, base: string): { title: string | null; d
   const list = html.match(/"imagePathList"\s*:\s*\[([^\]]*)\]/);
   if (list) for (const m of list[1].matchAll(/"([^"]+)"/g)) add(m[1]);
   const title = meta("og:title") ?? html.match(/<title[^>]*>([^<]{1,300})<\/title>/i)?.[1]?.trim() ?? null;
-  return { title: title ? decodeEntities(title) : null, description: meta("og:description") ?? meta("description"), images: images.slice(0, 8) };
+  return { title: title ? decodeEntities(title) : null, description: [meta("og:description") ?? meta("description"), decodeEntities(html.replace(/<script\b[^>]*>[\s\S]*?<\/script>/gi, " ").replace(/<style\b[^>]*>[\s\S]*?<\/style>/gi, " ").replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim()).slice(0, 12000)].filter(Boolean).join(" — ") || null, images: images.slice(0, 8) };
 }
 
 function decodeEntities(text: string): string {
@@ -515,6 +515,10 @@ const intakeSchema = z.object({
   producto: z.string(),
   queHace: z.string(),
   mecanismo: z.string(),
+  physicalFacts: z.object({
+    lengthCm: z.number().positive().nullable(), widthCm: z.number().positive().nullable(), heightCm: z.number().positive().nullable(),
+    comparisonObject: z.string().nullable(), mountingPoint: z.string().nullable(), source: z.string().nullable(),
+  }).optional(),
   nicho: z.string(),
   audiencia: z.string(),
   anguloActual: z.string(),
@@ -678,7 +682,7 @@ export async function shopifyProducts(link: string, deps: IntakeDeps): Promise<S
       return {
         title: typeof p.title === "string" ? p.title.slice(0, 200) : "",
         type: typeof p.product_type === "string" ? p.product_type.slice(0, 100) : "",
-        text: typeof p.body_html === "string" ? p.body_html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 400) : "",
+        text: typeof p.body_html === "string" ? p.body_html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim().slice(0, 6000) : "",
         price: typeof variants[0]?.price === "string" ? variants[0].price : null,
         images: images.flatMap((i) => typeof i.src === "string" ? [new URL(i.src, origin).href] : []),
         image: typeof images[0]?.src === "string" ? (images[0].src as string) : null,
@@ -702,6 +706,7 @@ function intakeInstructions(row: Intake, language: string, brands: string[]): st
     `El enlace es ${kindText[row.kind as IntakeKind]}. Mercado: ${COUNTRY_NAME[row.country] ?? row.country} (idioma ${LANGUAGE_NAME[language] ?? language}).`,
     "Aplica las reglas «Alta de producto desde un enlace» y «Nombres de marca». Identifica el artículo en la cuenta de referencia y sus fotos. No investigues competencia, saturación ni nuevos ángulos: eso sigue en segundo plano. Usa internet solo si falta información para identificarlo.",
     `Marcas que Emmanuel ya usa (no repitas sus raíces salvo que sea la misma familia): ${brands.join(", ") || "ninguna"}.`,
+    "Extrae `physicalFacts` del artículo concreto (no de la caja): `lengthCm`, `widthCm`, `heightCm` en centímetros, `comparisonObject` (objeto cotidiano de escala), `mountingPoint` (punto real exacto de instalación y dónde NO va si se puede confundir) y `source` (URL o foto y evidencia). Busca las medidas en la ficha/tienda y fotos con cotas; convierte mm o pulgadas a cm. No deduzcas cifras de una foto sin cotas ni de otro producto parecido: devuelve null en cada medida desconocida. Usa fotos/funcionamiento para la comparación y montaje solo cuando sean claros; si no, null. Mantén el tamaño real frente a mano, rueda y caja, también en el mockup.",
     "En `fotosTienda` clasifica cada foto numerada de la tienda: `numero` y `role` (`articulo` si muestra el producto limpio, `embalaje` si muestra la caja, `otro` para anuncios, personas o imágenes ajenas). Elige como referencia la foto de artículo más limpia.",
     "Campos: `producto` (qué es, en español, corto), `queHace` (una frase sencilla en español), `mecanismo`, `nicho`, `audiencia` (quién compra y quién usa), `anguloActual` (con qué motivo se vende en la fuente), `emoji` (uno), `marca` (la mejor opción y dos alternativas, en el idioma del mercado, con el porqué en español), `referencia` (la imagen numerada donde mejor se ve el producto entero y limpio para el mockup: `fotograma`, `foto_tienda`, `foto_subida` o `miniatura` con su número empezando en 1, o `ninguna`; mejor una foto limpia de la tienda que un fotograma), `promptMockup` (en inglés, según la regla), `fuentes` (direcciones que de verdad consultaste y qué sacaste de cada una).",
     `Texto impreso en el producto (regla de Emmanuel del 24/11/2026): si el producto lleva texto impreso, bordado o grabado en un idioma que no es el del mercado (${LANGUAGE_NAME[language] ?? language}), adáptalo SIEMPRE, sin preguntar: tradúcelo a un ${LANGUAGE_NAME[language] ?? language} natural y del estilo de la prenda, no palabra por palabra (p. ej. «Child of God / John 1:12» → «Kind Gottes / Johannes 1,12», con las citas como se escriben en ese país). Ponlo en \`textoImpreso\` (original → adaptado) y en \`promptMockup\` pide ese texto ya adaptado, escrito exactamente, con la misma tipografía, tamaño, color y colocación. Los logotipos y nombres de marca no se traducen. Sin texto, \`textoImpreso\` vacío.`,
@@ -816,6 +821,7 @@ async function stepAnalyze(row: Intake, owner: AuthUser, deps: IntakeDeps): Prom
   await setProductFacts(product.id, {
     name: data.marca.nombre || PLACEHOLDER_NAME,
     summary: data.queHace || data.producto,
+    physicalFacts: data.physicalFacts,
     niche: data.nicho,
     audience: data.audiencia,
     angle: data.anguloActual,
