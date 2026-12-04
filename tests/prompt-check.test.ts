@@ -183,3 +183,17 @@ describe("prompt del clip", () => {
     expect(checkVideoPrompt(padTo(GOOD_VIDEO + "\n", 4_000), clip)).toEqual([]);
   });
 });
+
+describe("«of image 1» describe el fotograma original (HaarZauber vídeo 50, 04/12/2026)", () => {
+  it("«the woman of image 1» y «the room of image 1» no son errores", async () => {
+    const { checkFramePrompt } = await import("@/server/videos/prompt-check");
+    const manifest = [
+      { index: 1, tag: "image 1", source: { kind: "reference_frame" }, role: "composicion" },
+      { index: 2, tag: "image 2", source: { kind: "pinterest", sha256: "x" }, role: "pinterest" },
+      { index: 3, tag: "image 3", source: { kind: "library", avatarId: 1 }, role: "avatar" },
+    ] as never;
+    const prompt = "Use image 1 only for the composition. The woman of image 1 is replaced by the woman in image 3. The room of image 1 is replaced by the place in image 2.";
+    const issues = checkFramePrompt(prompt, manifest).filter((i) => i.level === "error" && i.message.includes("image 1"));
+    expect(issues).toEqual([]);
+  });
+});
