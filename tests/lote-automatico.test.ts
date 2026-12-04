@@ -463,6 +463,21 @@ describe("preguntas del lote", () => {
     expect((await getBatchFor(ana, batchId)).pause).toBeNull();
   });
 
+  it("la pregunta de un vídeo no para a los demás: el lote genera la imagen del vídeo listo (lote 41, 04/12/2026)", async () => {
+    const { batchId, videos } = await batchWith(2, { automatic: true });
+    await sendBatch(ana, batchId);
+    const { rows } = await getPool().query("select id, video_id from video_analyses where status = 'queued' and video_id = $1", [videos[1].id]);
+    for (const row of rows as Array<{ id: number }>) {
+      const { client } = fakeMessages([{ text: JSON.stringify(REPLY), usage: { inputTokens: 10, outputTokens: 10 } }]);
+      await runAnalysis(row.id, { gateway: createGateway({ client }) });
+    }
+    // El vídeo 0 sigue con su desglose en cola; el 1 ya está listo.
+    await advanceBatch(batchId, deps);
+    expect(await statusOf(batchId)).toBe("imagenes");
+    await advanceBatch(batchId, deps);
+    expect((await active()).some((g) => g.videoId === videos[1].id && g.kind === "frame")).toBe(true);
+  });
+
   it("un desglose que falla se repite solo (sin preguntar) y, agotados los intentos, espera sin sacar el vídeo", async () => {
     const { batchId, videos } = await batchWith(2, { automatic: true });
     await sendBatch(ana, batchId);
@@ -483,10 +498,11 @@ describe("preguntas del lote", () => {
       await fail();
       await advanceBatch(batchId, deps);
     }
-    // Agotados: sigue en el lote, esperando; nada de preguntas.
+    // Agotados: sigue en el lote, esperando; nada de preguntas. El otro vídeo no lo espera (04/12/2026): el lote
+    // ya genera su imagen.
     expect((await getVideoFor(ana, videos[0].id)).autoSkipped).toBe(false);
     expect(await batchQuestions(ana, batchId)).toEqual([]);
-    expect(await statusOf(batchId)).toBe("preguntas");
+    expect(await statusOf(batchId)).toBe("imagenes");
   });
 });
 
