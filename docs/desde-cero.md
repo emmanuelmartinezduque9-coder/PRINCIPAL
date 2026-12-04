@@ -99,3 +99,24 @@ exacta del plano dentro del clip (Seedance sigue requiriendo al menos 4 s, el mo
 solo ambiente si `speech` está vacío, o hablantes y frase exacta una vez. Nunca rótulos, subtítulos,
 emojis ni interfaz generados; se conservan los detalles exactos del producto y su caja.
 El contrato de segmentos se limita a los que solapan la toma y se expresa en su tiempo local.
+
+## Regla obligatoria del dueño, 04/12/2026
+
+Emmanuel: «cada vez que elija este tipo de vídeos desde cero con vídeo de referencia: solo tiene que desglosar el vídeo de referencia toma por toma con la duración de cada una SIEMPRE, y simplemente en base a lo que yo pida ajustar los mismos segundos y darle un prompt a Seedance con la skill de Seedance, que son los prompts escena por escena, describiendo y adaptándolo a la petición que yo haya pedido. Tiene que funcionar para cualquier persona que use la app.»
+
+Con referencia, antes de repartir la idea, `askDesdeCero` verifica los candidatos de `detectCuts` con Claude:
+extrae fotogramas cada 500 ms y también junto a los candidatos de ffmpeg, todos con su marca temporal.
+Visión confirma, añade y elimina cortes; los tiempos se ajustan al fotograma observado. El análisis guarda
+`referenceTakes`: `desdeS`, `hastaS`, `duracionS`, `queSeVe`, `camara`. Al guardar el análisis, la misma
+transacción actualiza `videos.cuts_ms` con los límites verificados, sin sustituirlos por los tiempos de la idea.
+
+La idea se adapta en orden a esos planos: con N escenas y N planos hay correspondencia uno a uno. Si difieren,
+se agrupan escenas consecutivas o se mantiene una escena en varios planos; se anota en `internalNotes`, sin preguntar.
+`normalizeShots` impone exactamente los límites y duraciones del desglose, aunque Claude devuelva tiempos erróneos.
+Nunca se inventan planos más cortos. Estas reglas sustituyen el ajuste al corte cercano descrito al principio.
+
+Cada toma lleva su propio prompt según `reglas/video-seedance.md`: escena adaptada, sujeto, acción, sitio,
+producto exacto por sus fotos, cámara del plano y ventana local de acción. Se conserva el aislamiento de tomas,
+`No speech` salvo frase pedida y ausencia de texto editorial generado. Seedance pide al menos 4 s;
+`shotsOf` conserva los límites verificados y el montaje (`splicePlan` → `spliceClips`) recorta cada clip
+con su duración real. «Crear desde cero» sin referencia mantiene el flujo anterior.

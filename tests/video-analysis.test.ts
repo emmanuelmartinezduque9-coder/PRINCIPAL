@@ -956,3 +956,40 @@ describe("desglose desde cero sin referencia", () => {
     expect(await autoRequestAnalysis(v.id)).toBe(false);
   });
 });
+
+describe("Desde cero con referencia: persistencia del desglose obligatorio", () => {
+  it("guarda cortes verificados y el montaje recorta con las cinco duraciones", async () => {
+    const ffmpeg = await import("@/server/media/ffmpeg");
+    const { getObjectStore } = await import("@/lib/object-store");
+    const store = getObjectStore()!;
+    const key = `tests/reference-takes-${v.id}.mp4`;
+    // El vídeo y sus fotogramas se simulan; la pasarela y la transacción usan PostgreSQL real.
+    const cutSpy = vi.spyOn(ffmpeg, "detectCuts").mockResolvedValue([2680,6450,10820,13320]);
+    const frameSpy = vi.spyOn(ffmpeg, "extractFrames").mockImplementation(async (_file, times) => times.map(timeMs => ({ timeMs, jpeg })));
+    await store.putBuffer(key, jpeg, { contentType: "video/mp4" });
+    try {
+      await addPhoto("articulo");
+      await readyReference(v.id, 33);
+      await getPool().query("update videos set reference_storage_key=$2, reference_duration_ms=16050, segment_duration_ms=16050, cuts_ms='[6450,13320]'::jsonb where id=$1", [v.id,key]);
+      await updateVideoChoices(ana, v.id, { kind: "desde_cero", avatarMode: "nadie", adaptation: "Cinco tomas: tienda, sacar rotuladores, pingüino, casita, arcoíris." });
+      v = await getVideoFor(ana,v.id);
+      const edges = [0,2.68,6.45,10.82,13.32,16.05];
+      const takes = edges.slice(0,-1).map((desdeS,i) => ({ desdeS, hastaS: edges[i+1], duracionS: edges[i+1]-desdeS, queSeVe: `Escena ${i+1}`, camara: "POV cenital fijo" }));
+      const answer = { conceptLogic: "Mostrar el producto", people: [], angleAudience: null, localization: [], editTexts: { main: "Schau mal", cta: "Entdecke es" },
+        shots: edges.slice(0,-1).map((_,i) => ({ startS: i, endS: i+1, description: `Escena ${i+1}`, place: "table in Germany", action: "Mostrar producto", keepObjects: [], peopleIds: [], productVisible: true, packagingVisible: false, workingVisible: false, search: "mesa alemana", speech: "", speakers: [], imagePrompt: i ? "" : "A photo of {ARTICLE} on {PLACE}.", videoPrompt: "Show {ARTICLE}, realistic hands." })) };
+      const fake = fakeMessages([planReply([{ text: v.adaptation!, phases: ["desglose", "imagen", "clip", "montaje"], verification: "Se ven cinco tomas: tienda, sacar rotuladores, pingüino, casita, arcoíris." }], "generated"), { text: JSON.stringify({ takes }) }, { text: JSON.stringify(answer) }]);
+      const { analysisId } = await requestAnalysis(ana,v.id);
+      await runAnalysis(analysisId, { gateway: createGateway({ client: fake.client }) });
+      const saved = (await getPool().query("select result,status from video_analyses where id=$1", [analysisId])).rows[0];
+      expect(saved.status).toBe("done");
+      expect(saved.result.referenceTakes.map((t: { desdeS: number }) => t.desdeS)).toEqual(edges.slice(0,-1));
+      expect((await getVideoFor(ana,v.id)).cutsMs).toEqual([2680,6450,10820,13320]);
+      const { splicePlan } = await import("@/server/videos/desde-cero");
+      expect((await splicePlan(await getVideoFor(ana,v.id)))?.map(p => p.durationMs)).toEqual([2680,3770,4370,2500,2730]);
+      const vision = fake.calls.find(call => systemText(call).includes("Desglosa SOLO la referencia"))!;
+      expect(texts(vision).join("\n")).toContain("Fotograma 0.5 s");
+    } finally {
+      cutSpy.mockRestore(); frameSpy.mockRestore(); await store.delete(key);
+    }
+  });
+});

@@ -156,3 +156,11 @@ vídeo 24 del lote 12.
 El doblaje del diálogo va con ElevenLabs Dubbing (clave `ELEVENLABS_API_KEY`, autorizada por él). `submitDubbing` de
 Higgsfield está bloqueado en `src/connectors/higgsfield/adapter.ts`. Caso real: vídeo 83 de KreuzKapuze, tres doblajes
 de Higgsfield (198 créditos por 21 s) porque la comprobación final reintentaba sola.
+
+## Regla fija del dueño: desde cero con referencia (Emmanuel, 04/12/2026)
+
+«cada vez que elija este tipo de vídeos desde cero con vídeo de referencia: solo tiene que desglosar el vídeo de referencia toma por toma con la duración de cada una SIEMPRE, y simplemente en base a lo que yo pida ajustar los mismos segundos y darle un prompt a Seedance con la skill de Seedance, que son los prompts escena por escena, describiendo y adaptándolo a la petición que yo haya pedido. Tiene que funcionar para cualquier persona que use la app.»
+
+Aplicación: `src/server/videos/analysis.ts`, `desde-cero.ts`, `tomas.ts`, `src/server/media/ffmpeg.ts`.
+Prompts: `reglas/video-seedance.md`. Flujo y contrato: `docs/desde-cero.md`. Pruebas: `tests/desde-cero.test.ts`.
+Verificación visual previa obligatoria, duraciones deterministas y cortes guardados; sin referencia no cambia el flujo.
