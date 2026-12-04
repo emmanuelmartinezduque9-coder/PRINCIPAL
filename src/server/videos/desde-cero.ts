@@ -95,6 +95,7 @@ const personSchema = z.object({
 });
 
 export const desdeCeroSchema = z.object({
+  internalNotes: z.array(z.string()).optional().describe("Ajustes internos si difieren las escenas de la idea y las tomas de referencia; nunca preguntas."),
   conceptLogic: filled.describe("Por qué funciona la idea, en una frase, en español."),
   shots: z.array(shotSchema).min(1).max(MAX_SHOTS),
   people: z.array(personSchema).max(4),
@@ -112,10 +113,16 @@ export type DesdeCeroAnswer = z.infer<typeof desdeCeroSchema>;
  * Convierte la respuesta de Claude en un desglose con la forma de siempre (`Analysis`): las tomas en `places` y en
  * `shots`, la primera en `imagePrompt` / `videoPrompt`, y las personas con sus apariciones (para `assignPeople`).
  */
-export function toAnalysis(answer: DesdeCeroAnswer, segmentMs: number | null, cutsMs: number[]): Analysis {
+export function toAnalysis(answer: DesdeCeroAnswer, segmentMs: number | null, cutsMs: number[], referenceTakes?: import("./tomas").ReferenceTake[]): Analysis {
   const timeline = segmentMs === null ? ideaTimeline(answer.shots) : null;
   segmentMs = timeline?.segmentDurationMs ?? segmentMs!;
-  const shots = timeline?.shots ?? normalizeShots(answer.shots.map((s) => ({ ...s })), segmentMs, cutsMs);
+  // Si Claude devuelve más escenas que planos, conserva todas sus acciones en grupos consecutivos.
+  const assigned = referenceTakes && answer.shots.length > referenceTakes.length
+    ? referenceTakes.map((_, i) => {
+      const group = answer.shots.slice(Math.floor(i * answer.shots.length / referenceTakes.length), Math.floor((i + 1) * answer.shots.length / referenceTakes.length));
+      return { ...group[0], description: group.map(s => s.description).join("; "), action: group.map(s => s.action).join("; "), videoPrompt: group.map(s => s.videoPrompt).join("\n"), speech: group.map(s => s.speech).filter(Boolean).join(" "), peopleIds: [...new Set(group.flatMap(s => s.peopleIds))], speakers: [...new Set(group.flatMap(s => s.speakers))] };
+    }) : answer.shots;
+  const shots = timeline?.shots ?? normalizeShots(assigned.map((s) => ({ ...s })), segmentMs, cutsMs, referenceTakes);
   const ids = new Set(answer.people.map((p) => p.id));
   const people: ReferencePerson[] = answer.people.map((person) => {
     const appearances = shots
@@ -131,7 +138,7 @@ export function toAnalysis(answer: DesdeCeroAnswer, segmentMs: number | null, cu
       appearances: appearances.length > 0 ? appearances : [{ startS: 0, endS: segmentMs / 1000, shot: 1 }],
     };
   });
-  const places: ShotPlace[] = shots.map((shot) => ({
+  const places: ShotPlace[] = shots.map((shot, i) => ({
     startS: shot.startS,
     endS: shot.endS,
     place: shot.place,
@@ -139,7 +146,7 @@ export function toAnalysis(answer: DesdeCeroAnswer, segmentMs: number | null, cu
     keepObjects: shot.keepObjects,
     ownerEnvironment: false,
     imagePrompt: shot.imagePrompt,
-    videoPrompt: shot.videoPrompt,
+    videoPrompt: referenceTakes ? `${shot.videoPrompt}\nThis scene only, local action window 0–${referenceTakes[i].duracionS} s. Reference shot framing and movement (structure only): ${referenceTakes[i].camara}. Do not import the reference scene or another shot. Keep the exact product from its supplied photos.` : shot.videoPrompt,
     description: shot.description,
     peopleIds: shot.peopleIds.filter((id) => ids.has(id)),
     productVisible: shot.productVisible,
@@ -151,6 +158,8 @@ export function toAnalysis(answer: DesdeCeroAnswer, segmentMs: number | null, cu
   }));
   const main = people[0];
   return {
+    ...(referenceTakes ? { referenceTakes } : {}),
+    ...(referenceTakes ? { internalNotes: [...(answer.internalNotes ?? []), ...(referenceTakes.length !== answer.shots.length ? [`Reparto en orden de ${answer.shots.length} escenas sobre ${referenceTakes.length} tomas reales; se conservan todos los límites y duraciones de referencia.`] : [])] } : {}),
     conceptLogic: answer.conceptLogic,
     shots: shots.map((shot) => ({ startS: shot.startS, endS: shot.endS, seen: shot.description, action: shot.action, onScreenText: "" })),
     adaptation: [],
@@ -188,7 +197,7 @@ export function desdeCeroInstructions(brief: Brief, market: Market, noReference 
     : "El vídeo de referencia NO se copia: solo aporta el ritmo y la edición (cuántos planos, cuánto dura cada uno, dónde caen los cortes y con ellos el drop de la canción, y el estilo de los rótulos). Nada de lo que se ve en sus fotogramas (personas, producto, sitio, objetos, textos) pasa a nuestro vídeo.";
   const timing = noReference
     ? "Decide sus duraciones desde la idea, sin ajustar a ningún corte de referencia. Por defecto 1–2 s por plano y 8–15 s totales; respeta cualquier duración explícita del dueño. Ninguna toma dura menos de 0,8 s."
-    : "Repártelas sobre el ritmo de la referencia: cada toma empieza en un corte de plano de la referencia (los tienes en segundos), la primera en 0 y la última acaba al final del tramo. Si la idea tiene menos tomas que la referencia planos, una toma ocupa varios planos seguidos (elige los cortes que mejor encajen con su duración natural); si tiene más, parte los planos más largos. Ninguna toma dura menos de 0,8 s.";
+    : "Usa el desglose referenceTakes verificado que se entrega: UNA toma de la idea por cada toma real de referencia, en orden, con EXACTAMENTE su desdeS/hastaS y duración. Si ambos números coinciden, correspondencia uno a uno. Si no, reparte las acciones en orden lo más parecido posible sobre esos planos, sin inventar cortes ni duraciones, sin acortar ninguna toma y sin preguntar; anota el ajuste internamente. En cada videoPrompt describe exclusivamente esa escena adaptada, con sujeto, acción física completa, sitio, producto exacto por sus fotos y el tipo de plano y movimiento de cámara de SU toma de referencia. No copies el contenido de referencia. Usa una ventana local 0–duración de esa toma, acción inmediata y estado final visible.";
   return `Tipo de vídeo: DESDE CERO. El dueño ha escrito su idea entera en <adaptacion> (dentro de <indicaciones_del_encargo>): es el guion del vídeo y se cumple TAL CUAL, toma a toma, sin quitar, añadir ni cambiar nada de lo que pide (personas, sitio, acción, orden, número de tomas, momento del día). ${referenceIntro}
 
 Aplica las reglas que se entregan arriba («Imágenes con Nano Banana», «Vídeo con Seedance 2.5» y «Localización por país»), con esta diferencia: aquí NO hay «image 1» de composición ni @Video1. Cada imagen se crea desde cero con fotos reales (personas, producto, Pinterest) y cada clip sale de su imagen aprobada como primer fotograma.
