@@ -374,3 +374,8 @@ Validación local: ocho pruebas TypeScript puras (incluidas dos de la ruta sincr
  tipos y ffprobe sobre los seis m4a (13,632 / 14,096 / 14,514 / 15,025 / 15,025 / 15,768 s).
 El Python del sistema carece de numpy/modelos: sus 38 pruebas se omiten. No se han llamado ElevenLabs, Claude ni
 Whisper reales para esta validación; la prueba de ausencia de separador comprueba el contrato del código.
+
+
+## Canción elegida: sin bajar bajo el diálogo (Emmanuel, 05/12/2026)
+
+Tras escuchar los 5 vídeos remontados (HaarZauber 47 y 49, PlusterMaler 9 y 11, ReifenGlanz 23): «la canción de fondo no baje el volumen. Tiene que tener el volumen siempre igual». En `encima --elegida` la bajada pasa de 12 dB a 0 dB; la voz doblada se suma encima a su volumen. Solo queda el limitador de picos en los tramos con voz. No cambia la ruta sin canción elegida (6 dB).

@@ -982,7 +982,8 @@ def encima(video, voz, salida, tramos, destino, sincronizada=False, elegida=Fals
     acumulada = np.concatenate([[0.0], np.cumsum(np.pad(zona.astype('float64'), (rampa, rampa)))])
     suave = ((acumulada[2 * rampa + 1:] - acumulada[:-(2 * rampa + 1)]) / (2 * rampa + 1))[:n].astype(np.float32)
     suave = np.maximum(suave, zona)
-    bajada = 1 - (1 - 10 ** (-(12.0 if elegida else BAJADA_CANCION_DB) / 20)) * np.clip(suave * 2, 0, 1)
+    # Canción elegida por el dueño (05/12/2026): no baja bajo el diálogo, suena siempre al mismo volumen.
+    bajada = 1 - (1 - 10 ** (-(0.0 if elegida else BAJADA_CANCION_DB) / 20)) * np.clip(suave * 2, 0, 1)
     tocado = suave > 0
     audio = x * bajada[:, None] + pista
     audio = limitar(audio, tocado.astype(np.float32))
