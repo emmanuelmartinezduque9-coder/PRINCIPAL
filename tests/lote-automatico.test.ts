@@ -777,7 +777,7 @@ it.each([false, true])("hija sin foto: Pinterest relajado resuelve; solo pregunt
     if (!exhausted) {
       find.mockImplementation(async ({ relaxationLevel }) => {
         if (relaxationLevel === 0) throw new Error("Sin retrato con los criterios iniciales");
-        return (await avatars.storeRealAvatar(ana.id, Buffer.concat([jpeg, Buffer.from("hija Pinterest relajado")]), { name: "Hija Pinterest", group: "nina", ageYears: 8 })).avatar;
+        return (await avatars.storeRealAvatar(ana.id, Buffer.concat([jpeg, Buffer.from("hija Pinterest relajado")]), { name: "Hija Pinterest", group: "nina", ageYears: 8, tags: ["aleman"] })).avatar;
       });
     }
     const reply = { ...REPLY, people };
@@ -815,7 +815,7 @@ it.each([false, true])("hija sin foto: Pinterest relajado resuelve; solo pregunt
     expect(questions).toHaveLength(1);
     expect(questions[0].kind).toBe("persona");
     expect((await getVideoFor(ana, waiting.id)).ownerAnswers).toEqual([]);
-    const photo = await avatars.storeRealAvatar(ana.id, Buffer.concat([jpeg, Buffer.from("foto real hija")]), { name: "Hija real", group: "nina", ageYears: 8 });
+    const photo = await avatars.storeRealAvatar(ana.id, Buffer.concat([jpeg, Buffer.from("foto real hija")]), { name: "Hija real", group: "nina", ageYears: 8, tags: ["aleman"] });
     const updatedQuestion = (await batchQuestions(ana, batchId))[0];
     expect(updatedQuestion.options.some((o) => o.avatarId === photo.avatar.id)).toBe(true);
     await answerQuestion(ana, batchId, { videoId: waiting.id, key: updatedQuestion.key, value: `bib:${photo.avatar.id}` });
@@ -937,9 +937,9 @@ it("lote 39: agota Pinterest y repara el reparto con biblioteca del mismo grupo,
   const { batchId, videos: [waiting, other] } = await batchWith(2, { automatic: true });
   await sendBatch(ana, batchId);
   await runQueuedAnalyses();
-  const photo = await avatars.storeRealAvatar(ana.id, Buffer.concat([jpeg, Buffer.from("nina real")]), { name: "Niña real", group: "nina", ageYears: 9 });
+  const photo = await avatars.storeRealAvatar(ana.id, Buffer.concat([jpeg, Buffer.from("nina real")]), { name: "Niña real", group: "nina", ageYears: 9, tags: ["aleman"] });
   // El último recurso puede tener otra edad y estar usado en otro vídeo del mismo lote.
-  const fallback = await avatars.storeRealAvatar(ana.id, Buffer.concat([jpeg, Buffer.from("otra nina real biblioteca")]), { name: "Otra niña real", group: "nina", ageYears: 12 });
+  const fallback = await avatars.storeRealAvatar(ana.id, Buffer.concat([jpeg, Buffer.from("otra nina real biblioteca")]), { name: "Otra niña real", group: "nina", ageYears: 12, tags: ["aleman"] });
   await getPool().query("update video_analyses set auto_avatar_id = $2 where video_id = $1", [other.id, fallback.avatar.id]);
   await getPool().query("update videos set owner_answers = $2::jsonb where id = $1", [waiting.id, JSON.stringify([{ key: "persona:nina_pequena", question: "Elige su foto", answer: `bib:${photo.avatar.id}` }])]);
   const people = ["nina_pelirroja", "nina_pequena"].map((id, i) => ({ id, gender: "mujer" as const, approxAge: i ? 3 : 9, notes: "", opening: true, appearances: [{ startS: 0, endS: 6 }], hardRequirements: [], wardrobe: [] }));
