@@ -621,6 +621,8 @@ describe("avatar de la biblioteca y automático en los vídeos", () => {
   });
 
   it("lotes: tarjetas con «Automático», con avatar de la biblioteca y con variante; el tablero enseña el elegido y el duplicado lo conserva", async () => {
+    // Sin Pinterest en la prueba: el último recurso de la biblioteca (alemán del mismo grupo) decide al momento.
+    vi.spyOn(pinterestAvatars, "findRealAvatar").mockRejectedValue(new Error("sin Pinterest en la prueba"));
     const rosa = await createVariant(ana, producto.id, { name: "rosa", articlePhotoIds: [(await addProductPhoto(ana, producto.id, images.h, "articulo")).id] });
     const batch = await createBatch(ana, "Lote", { autoAnalyze: false });
     const auto = await addVideoToBatch(ana, batch.id, { productId: producto.id, avatarPhotoId: null, avatarMode: "automatico", variantId: rosa.id });

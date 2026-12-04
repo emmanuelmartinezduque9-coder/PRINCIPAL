@@ -451,8 +451,8 @@ describe("desglose con Claude", () => {
     const { client, calls } = fakeMessages([reply()]);
     await expect(runAnalysis(analysisId, { gateway: createGateway({ client }) })).rejects.toBeInstanceOf(JobPausedError);
     expect(calls).toHaveLength(0);
-    expect(await analysisRow(analysisId)).toMatchObject({ status: "paused", error: "En pausa: se ha alcanzado el tope de gasto." });
-    await expect(requestAnalysis(ana, v.id)).rejects.toMatchObject({ status: 409, message: "El desglose está en pausa (tope de gasto)." });
+    expect(await analysisRow(analysisId)).toMatchObject({ status: "paused", error: "En pausa: esperando al Mac del dueño (se reanuda solo)." });
+    await expect(requestAnalysis(ana, v.id)).rejects.toMatchObject({ status: 409, message: "El desglose está en pausa: esperando al Mac del dueño." });
     // Con saldo, al reanudarse, termina.
     await setUserCap(dueno, ana.id, 10_000_000);
     await runAnalysis(analysisId, { gateway: createGateway({ client }) });

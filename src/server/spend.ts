@@ -289,6 +289,12 @@ export async function hasRoom(userId: number, now: Date = new Date()): Promise<b
   return (await spentIn(db, range, userId)) < spender.capMicros;
 }
 
+/** La persona puede seguir gastando trabajo (existe y no está desactivada), sin mirar el dinero: para «Solo Mac». */
+export async function activeSpender(userId: number): Promise<boolean> {
+  const spender = await spenderFor(getDb(), userId);
+  return !!spender && !spender.disabled;
+}
+
 export async function getGlobalCap(): Promise<number> {
   const value = await getSetting<unknown>(GLOBAL_CAP_SETTING);
   if (value === null) return DEFAULT_GLOBAL_CAP_MICROS;
