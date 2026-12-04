@@ -7,9 +7,8 @@ import { pipeline } from "node:stream/promises";
 import { createWriteStream } from "node:fs";
 import { z } from "zod";
 import { getDb, getPool, schema } from "@/db/client";
-import { enqueueJob } from "@/jobs/boss";
-import { defineJob } from "@/jobs/registry";
-import { runStep, MAX_ATTEMPTS, type JobContext } from "@/jobs/steps";
+import { queueReview, reviewAttemptsExhausted } from "@/jobs/revisor";
+import { runStep, type JobContext } from "@/jobs/steps";
 import { getGateway, type LlmGateway } from "@/llm/gateway";
 import { imagePart, textPart } from "@/llm/content";
 import { getActiveUser } from "@/server/auth";
@@ -21,8 +20,8 @@ import { requiredDialogue } from "./dialogue-contract";
 import { openEditStream, queueEdit, settleBatch, type EditSpec } from "./edits";
 import type { GenerationKind } from "./generations";
 import { getProductFor } from "@/server/products";
+import { getVariantFor } from "@/server/variants";
 
-export const REVIEW_JOB = "video.revisar";
 export const findingSchema = z.object({
   tipo: z.enum(["duracion", "tomas", "audio", "idioma", "producto", "caja", "texto_en_pantalla", "instruccion_no_cumplida", "otro"]),
   detalle: z.string().min(1), segundo: z.number().nonnegative().nullable(),
@@ -83,7 +82,7 @@ export function decideRepair(issues: Finding[], counts: Counts): Repair | null {
 export async function enqueueReview(videoId: number, editRunId: number): Promise<void> {
   const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
   if (!video || video.editRunId !== editRunId || video.review?.checkedEditRunId !== editRunId || video.review.status !== "pendiente") return;
-  await enqueueJob(REVIEW_JOB, { userId: video.createdBy, productId: video.productId }, { videoId, editRunId });
+  await queueReview(video.createdBy, video.productId, videoId, editRunId);
 }
 
 async function program(cmd: string, args: string[]) {
@@ -155,7 +154,9 @@ export async function reviewVideo(videoId: number, editRunId: number, ctx: JobCo
           if (!sheets.length) throw new Error("Falta la hoja de fotogramas del MP4 final");
           for (const [i, name] of sheets.entries()) content.push(textPart(`Hoja ${i + 1}: segundos ${i * 24} a ${i * 24 + 23}, orden izquierda a derecha y arriba abajo; tiempo rotulado.`), imagePart(await fs.readFile(path.join(work, name)), "image/jpeg"));
           const photos = await getDb().select().from(schema.productPhotos).where(and(eq(schema.productPhotos.productId, video.productId), inArray(schema.productPhotos.role, ["articulo", "embalaje"])));
-          const [variant] = video.variantId ? await getDb().select().from(schema.productVariants).where(eq(schema.productVariants.id, video.variantId)) : [];
+          const user = await getActiveUser(video.createdBy);
+          if (!user) throw new Error("No está activo el creador del vídeo");
+          const variant = video.variantId ? await getVariantFor(user, video.productId, video.variantId) : null;
           const selected = variant ? new Set([...variant.articlePhotoIds, ...(variant.packagingPhotoId ? [variant.packagingPhotoId] : [])]) : null;
           content.push(textPart(`Variante elegida: ${variant?.name ?? "la indicada en la tarjeta"}. Las fotos rotuladas como elegidas mandan sobre otras variantes.`));
           for (const photo of photos.filter(p => !selected || !selected.size || selected.has(p.id) || (p.role === "embalaje" && !variant?.packagingPhotoId))) content.push(textPart(`Foto real del producto: ${photo.role}${selected?.has(photo.id) ? " — variante elegida" : ""}`), imagePart(await makeThumbnail(photo.data, "image", 768), "image/jpeg"));
@@ -258,8 +259,7 @@ export async function recoverPendingReviews(now = new Date()): Promise<void> {
   for (const video of list) {
     try {
       if (!video.review || now.getTime() - new Date(video.review.at).getTime() <= 20 * 60_000) continue;
-      const failed = await getDb().select({ key: schema.jobSteps.key }).from(schema.jobSteps).where(and(sql`${schema.jobSteps.key} like ${`video.revisar:${video.review.checkedEditRunId}:%`}`, eq(schema.jobSteps.status, "failed"), sql`${schema.jobSteps.attempts} >= ${MAX_ATTEMPTS}`)).limit(1);
-      if (failed.length) { await failReviewRepair(video.id, "No se pudo completar la revisión o su reparación tras tres intentos técnicos"); continue; }
+      if (await reviewAttemptsExhausted(video.review.checkedEditRunId)) { await failReviewRepair(video.id, "No se pudo completar la revisión o su reparación tras tres intentos técnicos"); continue; }
       if (video.review.status === "pendiente") await enqueueReview(video.id, video.review.checkedEditRunId);
       else if (video.review.action && !video.ownerRedo) {
         if (video.editStatus === "fallido") { await failReviewRepair(video.id, "Falló el montaje de reparación"); continue; }
@@ -270,16 +270,23 @@ export async function recoverPendingReviews(now = new Date()): Promise<void> {
           if (analysis?.status === "failed") { await failReviewRepair(video.id, "Falló el desglose de reparación"); continue; }
         }
         if (video.editRunId !== video.review.checkedEditRunId) continue;
-        await enqueueJob(REVIEW_JOB, { userId: video.createdBy, productId: video.productId }, { videoId: video.id, editRunId: video.review.checkedEditRunId });
+        await queueReview(video.createdBy, video.productId, video.id, video.review.checkedEditRunId);
       }
     } catch (error) { console.warn(`[revisor] No se pudo recuperar el vídeo ${video.id}`, error); }
   }
 }
 
-defineJob<{ videoId: number; editRunId: number }>(REVIEW_JOB, async ({ videoId, editRunId }, ctx) => {
-  if (!Number.isSafeInteger(videoId) || !Number.isSafeInteger(editRunId)) throw new Error("Revisión sin vídeo o montaje válido");
-  await reviewVideo(videoId, editRunId, ctx);
-}, "Revisar el vídeo terminado");
+/** Tras el desglose, el revisor puede hacerse cargo del siguiente paso. */
+export async function afterReviewAnalysisJob(analysisId: number): Promise<boolean> {
+  const [analysis] = await getDb().select().from(schema.videoAnalyses).where(eq(schema.videoAnalyses.id, analysisId));
+  return analysis?.status === "done" ? afterReviewAnalysis(analysis.videoId) : false;
+}
+
+/** Una generación finalizada puede desbloquear la reparación de su vídeo. */
+export async function advanceReviewGeneration(generationId: number): Promise<void> {
+  const [generation] = await getDb().select().from(schema.generations).where(eq(schema.generations.id, generationId));
+  if (generation) await advanceReviewClip(generation.videoId);
+}
 
 /** El nuevo desglose conserva la imagen aprobada y pasa directamente al montaje. */
 export async function afterReviewAnalysis(videoId: number): Promise<boolean> {

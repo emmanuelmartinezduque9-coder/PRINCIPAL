@@ -1,4 +1,4 @@
-import { afterReviewAnalysis, advanceReviewClip } from "@/server/videos/revisor";
+import { afterReviewAnalysisJob, advanceReviewGeneration } from "@/server/videos/revisor";
 import { queuePendingSongs } from "@/jobs/canciones";
 import { CANCION_JOB, ensurePersonalizedSong } from "@/server/videos/canciones";
 import { defineJob, defineSchedule } from "@/jobs/registry";
@@ -48,10 +48,7 @@ defineJob<{ analysisId: number }>(
     if (typeof analysisId !== "number") throw new StepFailedError("Datos del trabajo no válidos.");
     await runAnalysis(analysisId);
     // Con el desglose hecho, la imagen se pide sola (vídeo suelto) o el lote sigue.
-    const { getDb, schema } = await import("@/db/client");
-    const { eq } = await import("drizzle-orm");
-    const [analysis] = await getDb().select().from(schema.videoAnalyses).where(eq(schema.videoAnalyses.id, analysisId));
-    if (analysis?.status === "done" && await afterReviewAnalysis(analysis.videoId)) return;
+    if (await afterReviewAnalysisJob(analysisId)) return;
     await kickVideoOfAnalysis(analysisId);
   },
   "Desglosar el vídeo de referencia",
@@ -76,10 +73,7 @@ defineJob<{ generationId: number }>(
   async ({ generationId }) => {
     if (typeof generationId !== "number") throw new StepFailedError("Datos del trabajo no válidos.");
     await finalizeGeneration(generationId);
-    const { getDb, schema } = await import("@/db/client");
-    const { eq } = await import("drizzle-orm");
-    const [generation] = await getDb().select().from(schema.generations).where(eq(schema.generations.id, generationId));
-    if (generation) await advanceReviewClip(generation.videoId);
+    await advanceReviewGeneration(generationId);
     // Paso del efecto del producto (si hace falta), antes de que siga el vídeo. Nada más: la imagen
     // inicial se le enseña SIEMPRE al dueño, sin rechazos ni regeneraciones automáticas por calidad
     // (orden de Emmanuel, 29/11/2026). Solo los fallos técnicos de Higgsfield se reintentan.
