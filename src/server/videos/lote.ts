@@ -831,7 +831,7 @@ export async function sendBatch(user: AuthUser, batchId: number): Promise<Batch>
     if ((await missingForAnalysis(user, row.video, briefOf(notes))) !== null) continue;
     // Adaptación con Seedance: antes del desglose, el análisis de la competencia del producto (obligatorio, una sola vez).
     if ((row.video.kind === "adaptacion_concepto" || row.video.kind === "desde_cero")
-      && !(await (await import("@/server/videos/estilo-competencia")).competitorStyleReady({ jobName: "video.desglose", userId: user.id, productId: row.video.productId }, { variantId: row.video.variantId, corrections: [notes.note, notes.adaptation, notes.answers, notes.productNotes].filter(Boolean).join("\n") }))) continue;
+      && !(await (await import("@/server/videos/estilo-competencia")).competitorStyleReady({ jobName: "video.desglose", userId: user.id, productId: row.video.productId }, { variantId: row.video.variantId }))) continue;
     try {
       await requestAnalysis(user, row.video.id);
     } catch (error) {
@@ -1343,7 +1343,7 @@ async function requestMissingAnalyses(user: AuthUser, rows: Row[], asks: Awaited
     if ((await missingForAnalysis(user, row.video, briefOf(notes))) !== null) continue;
     // Adaptación con Seedance: antes del desglose, el análisis de la competencia del producto (obligatorio, una sola vez).
     if ((row.video.kind === "adaptacion_concepto" || row.video.kind === "desde_cero")
-      && !(await (await import("@/server/videos/estilo-competencia")).competitorStyleReady({ jobName: "video.desglose", userId: user.id, productId: row.video.productId }, { variantId: row.video.variantId, corrections: [notes.note, notes.adaptation, notes.answers, notes.productNotes].filter(Boolean).join("\n") }))) continue;
+      && !(await (await import("@/server/videos/estilo-competencia")).competitorStyleReady({ jobName: "video.desglose", userId: user.id, productId: row.video.productId }, { variantId: row.video.variantId }))) continue;
     try {
       await requestAnalysis(user, row.video.id);
     } catch (error) {

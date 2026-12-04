@@ -1158,8 +1158,8 @@ export const agentTasks = pgTable(
     /** Veces que se ha reservado. */
     attempts: integer("attempts").notNull().default(0),
     /**
-     * Reintento automático de un enlace que falló (`link_download`): 0 la tarea original, 1..3 cada
-     * reintento que el servidor puso en cola solo (`MAX_LINK_RETRIES`).
+     * Reintento automático: `link_download`, 0..3 (`MAX_LINK_RETRIES`); `claude_code`,
+     * 0..2 cortes de ejecución recuperados conservando el mensaje (`MAX_MAC_RETRIES`).
      */
     autoRetry: integer("auto_retry").notNull().default(0),
     /** Un reintento automático no se reserva antes de esta hora (`null`: en cuanto haya un Mac). */

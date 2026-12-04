@@ -753,6 +753,10 @@ export async function expireLeases(now: Date = new Date()): Promise<void> {
   const db = getDb();
   const waitLimit = new Date(now.getTime() - QUEUE_WAIT_MS);
   const expired = and(eq(agentTasks.status, "leased"), lt(agentTasks.leaseExpiresAt, now));
+  // Claude conserva el mensaje y su propio contador de dos reintentos. El barrido y la
+  // pasarela usan el mismo cierre condicional: un corte no puede gastar dos reintentos a la vez.
+  const claudeExpired = await db.select({ id: agentTasks.id }).from(agentTasks).where(and(expired, eq(agentTasks.kind, CLAUDE_CODE_TASK)));
+  for (const task of claudeExpired) await failClaudeCodeTask(task, expired, NO_HEARTBEAT, now);
   const phoneExpired = await db.select({ id: agentTasks.id }).from(agentTasks).where(and(expired, eq(agentTasks.kind, "phone_publish")));
   for (const task of phoneExpired) await failPhoneTask(task.id, expired, "Se perdió la conexión durante la publicación; comprueba la cuenta antes de repetir.", now);
   const recentMacs = await db.select({ ownerId: agents.createdBy }).from(agents)
@@ -771,5 +775,5 @@ export async function expireLeases(now: Date = new Date()): Promise<void> {
   await db
     .update(agentTasks)
     .set({ status: "queued", leaseExpiresAt: null, updatedAt: now })
-    .where(and(expired, lt(agentTasks.attempts, MAX_TASK_ATTEMPTS)));
+    .where(and(expired, ne(agentTasks.kind, CLAUDE_CODE_TASK), lt(agentTasks.attempts, MAX_TASK_ATTEMPTS)));
 }
