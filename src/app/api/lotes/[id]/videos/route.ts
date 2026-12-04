@@ -20,17 +20,19 @@ const isId = (value: unknown): value is number => Number.isSafeInteger(value) &&
  * preparada): reutiliza su referencia y, si sigue valiendo, su desglose.
  * `adaptFrom`, `adaptationTramos`, `adaptationSnapshotSha256` y `adaptationOperation`: adapta un origen propio
  * de cualquier producto con su instantánea aprobada, comprobando que no cambió desde la selección.
+ * `adaptationShots`: ids shot:N de los planos del montaje; congela sus rangos y prepara solo esos planos.
+ * Sin este campo se mantiene la ruta de las adaptaciones anteriores.
  * Solo quien creó el lote.
  */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   return handle(async (user) => {
     const { id } = await params;
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-    const { productId, avatarPhotoId, avatarLibraryId, avatarMode, variantId, kind, adaptation, hookSeconds, bodyClipIds, bodyClipTrims, note, linkUrl, songId, editReferenceUrl, clipModel, references, regenerateFrom, adaptFrom, adaptationTramos, adaptationSnapshotSha256, adaptationOperation, preserveSourceSong, dubDialogue } = body ?? {};
+    const { productId, avatarPhotoId, avatarLibraryId, avatarMode, variantId, kind, adaptation, hookSeconds, bodyClipIds, bodyClipTrims, note, linkUrl, songId, editReferenceUrl, clipModel, references, regenerateFrom, adaptFrom, adaptationTramos, adaptationShots, adaptationSnapshotSha256, adaptationOperation, preserveSourceSong, dubDialogue } = body ?? {};
     if (!isId(productId)) return badRequest("Elige el producto.");
     if (avatarPhotoId !== null && !isId(avatarPhotoId)) return badRequest("Elige una foto con papel «Avatar» de este producto.");
     // El tipo, la adaptación, el gancho, los cuerpos, los cambios, quién sale y el enlace los comprueba `addVideoToBatch` (400).
-    const video = await addVideoToBatch(user!, parseId(id), { productId, avatarPhotoId, avatarLibraryId, avatarMode, variantId, kind, adaptation, hookSeconds, bodyClipIds, bodyClipTrims, note, linkUrl, songId, editReferenceUrl, clipModel, references, regenerateFrom, adaptFrom, adaptationTramos, adaptationSnapshotSha256, adaptationOperation, preserveSourceSong, dubDialogue });
+    const video = await addVideoToBatch(user!, parseId(id), { productId, avatarPhotoId, avatarLibraryId, avatarMode, variantId, kind, adaptation, hookSeconds, bodyClipIds, bodyClipTrims, note, linkUrl, songId, editReferenceUrl, clipModel, references, regenerateFrom, adaptFrom, adaptationTramos, adaptationShots, adaptationSnapshotSha256, adaptationOperation, preserveSourceSong, dubDialogue });
     return Response.json({ video }, { status: 201 });
   });
 }

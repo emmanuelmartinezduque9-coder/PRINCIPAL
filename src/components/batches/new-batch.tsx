@@ -831,9 +831,13 @@ export function NewBatch() {
     });
   }
 
-  /** «Regenerar un vídeo»: una tarjeta con la referencia de ese vídeo y su tipo (y su gancho). */
+  /** El mismo cambio de producto desde la cabecera y desde los dos selectores. */
+  const groupWithProduct = (group: Group, productId: number): Group => group.productId === productId ? group : ({ ...group, productId, variant: null, rows: group.rows.map((row) => ({ ...row, avatar: null, variant: null, bodies: [], bodyClipTrims: {} })) });
+
+  /** «Regenerar un vídeo»: reutiliza la referencia y el tipo del vídeo elegido. */
   function addRegeneration(groupKey: string, choice: RegenerateChoice) {
     updateGroup(groupKey, (group) => {
+      group = groupWithProduct(group, choice.productId);
       const row = newRow({ type: "video", videoId: choice.videoId, title: choice.title, version: choice.version }, group);
       return { ...group, rows: [...group.rows, { ...row, kind: choice.kind, hookSeconds: choice.hookSeconds }] };
     });
@@ -841,7 +845,8 @@ export function NewBatch() {
 
   function addAdaptation(groupKey: string, choice: AdaptationChoice) {
     updateGroup(groupKey, (group) => {
-      const row = newRow({ type: "adaptation", videoId: choice.videoId, title: choice.title, version: choice.version, productId: choice.productId, variantId: choice.variantId, account: choice.account, tramos: choice.tramos, snapshotSha256: choice.snapshotSha256, sourceSongId: choice.sourceSongId, mechanics: choice.mechanics }, group);
+      group = groupWithProduct(group, choice.targetProductId);
+      const row = newRow({ type: "adaptation", videoId: choice.videoId, title: choice.title, version: choice.version, productId: choice.productId, variantId: choice.variantId, account: choice.account, tramos: choice.tramos, shots: choice.shots, snapshotSha256: choice.snapshotSha256, sourceSongId: choice.sourceSongId, mechanics: choice.mechanics }, group);
       return { ...group, rows: [...group.rows, { ...row, kind: "adaptacion_concepto", clipModel: row.clipModel }] };
     });
   }
@@ -948,7 +953,7 @@ export function NewBatch() {
                 ...(row.source.type === "link" ? { linkUrl: row.source.url } : {}),
                 // «Regenerar un vídeo»: reutiliza la referencia preparada (y el desglose) de ese vídeo.
                 ...(row.source.type === "video" ? { regenerateFrom: row.source.videoId } : {}),
-                ...(row.source.type === "adaptation" ? { adaptFrom: row.source.videoId, adaptationTramos: row.source.tramos, adaptationSnapshotSha256: row.source.snapshotSha256, preserveSourceSong: row.preserveSourceSong === true, ...(row.adaptationOperation ? { adaptationOperation: row.adaptationOperation } : {}) } : {}),
+                ...(row.source.type === "adaptation" ? { adaptFrom: row.source.videoId, ...(row.source.shots ? { adaptationShots: row.source.shots } : { adaptationTramos: row.source.tramos }), adaptationSnapshotSha256: row.source.snapshotSha256, preserveSourceSong: row.preserveSourceSong === true, ...(row.adaptationOperation ? { adaptationOperation: row.adaptationOperation } : {}) } : {}),
               }),
             });
             if (row.source.type === "file") enqueue(video.id, row.source.file);
@@ -1010,7 +1015,7 @@ export function NewBatch() {
               busy={busy}
               // Otro producto: su avatar habitual, sus variantes y sus propios cuerpos.
               onProduct={(productId) =>
-                updateGroup(group.key, (g) => ({ ...g, productId, variant: null, rows: g.rows.map((row) => ({ ...row, avatar: null, variant: null, bodies: [], bodyClipTrims: {} })) }))
+                updateGroup(group.key, (g) => groupWithProduct(g, productId))
               }
               onChange={(change) => updateGroup(group.key, (g) => ({ ...g, ...change }))}
               onRemove={() => removeGroup(group)}
@@ -1050,7 +1055,7 @@ export function NewBatch() {
                 offline={!mac.online}
                 onFiles={(files) => addFiles(group.key, files)}
                 onLinks={(links) => addLinks(group.key, links)}
-                extra={<><RegeneratePicker productId={group.productId} disabled={busy} onPick={(choice) => addRegeneration(group.key, choice)} /><AdaptationPicker disabled={busy || group.productId === null} onPick={(choice) => addAdaptation(group.key, choice)} /></>}
+                extra={<><RegeneratePicker products={productList.filter((p) => !used.has(p.id))} productId={group.productId} disabled={busy} onPick={(choice) => addRegeneration(group.key, choice)} /><AdaptationPicker productId={group.productId} products={productList.filter((p) => !used.has(p.id))} disabled={busy} onPick={(choice) => addAdaptation(group.key, choice)} /></>}
               />
             </div>
           </section>

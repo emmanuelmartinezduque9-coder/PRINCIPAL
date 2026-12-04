@@ -28,7 +28,7 @@ export type Source =
   /** «Regenerar un vídeo»: un vídeo anterior del producto cuya referencia preparada se reutiliza. */
   | { type: "video"; videoId: number; title: string; version: string }
   /** Adaptación: selección aprobada de cualquier cuenta propia; el hash impide cambiar el origen al enviar. */
-  | { type: "adaptation"; videoId: number; title: string; version: string; productId: number; variantId: number | null; account: string; tramos: string[]; snapshotSha256: string; sourceSongId: number | null; mechanics?: { atencion?: string; expectativa?: string; ordenImprescindible?: string | string[] } | null };
+  | { type: "adaptation"; videoId: number; title: string; version: string; productId: number; variantId: number | null; account: string; tramos: string[]; shots?: string[]; snapshotSha256: string; sourceSongId: number | null; mechanics?: { atencion?: string; expectativa?: string; ordenImprescindible?: string | string[] } | null };
 
 export interface Row {
   key: string;
@@ -173,12 +173,14 @@ function parseSource(value: unknown): Source | null {
     return { type: "video", videoId: value.videoId, title: value.title, version: typeof value.version === "string" ? value.version : "" };
   }
   if (value.type === "adaptation" && isId(value.videoId) && isId(value.productId) && typeof value.title === "string" && typeof value.snapshotSha256 === "string" && /^[a-f0-9]{64}$/.test(value.snapshotSha256) && Array.isArray(value.tramos) && value.tramos.length > 0 && value.tramos.every((kind) => typeof kind === "string" && /^(?:clip(?::[0-9]+)?|toma:[0-9]+)$/.test(kind))) {
+    // Un borrador dañado nunca amplía silenciosamente la selección a todos los clips.
+    if (value.shots !== undefined && (!Array.isArray(value.shots) || value.shots.length === 0 || new Set(value.shots).size !== value.shots.length || !value.shots.every((shot) => typeof shot === "string" && /^shot:\d+$/.test(shot)))) return null;
     const mechanics = isRecord(value.mechanics) ? {
       ...(typeof value.mechanics.atencion === "string" ? { atencion: value.mechanics.atencion } : {}),
       ...(typeof value.mechanics.expectativa === "string" ? { expectativa: value.mechanics.expectativa } : {}),
       ...(typeof value.mechanics.ordenImprescindible === "string" || (Array.isArray(value.mechanics.ordenImprescindible) && value.mechanics.ordenImprescindible.every((item) => typeof item === "string")) ? { ordenImprescindible: value.mechanics.ordenImprescindible as string | string[] } : {}),
     } : null;
-    return { type: "adaptation", videoId: value.videoId, productId: value.productId, variantId: isId(value.variantId) ? value.variantId : null, title: value.title, version: text(value.version), account: text(value.account), tramos: value.tramos as string[], snapshotSha256: value.snapshotSha256, sourceSongId: isId(value.sourceSongId) ? value.sourceSongId : null, mechanics };
+    return { type: "adaptation", videoId: value.videoId, productId: value.productId, variantId: isId(value.variantId) ? value.variantId : null, title: value.title, version: text(value.version), account: text(value.account), tramos: value.tramos as string[], ...(value.shots !== undefined ? { shots: value.shots as string[] } : {}), snapshotSha256: value.snapshotSha256, sourceSongId: isId(value.sourceSongId) ? value.sourceSongId : null, mechanics };
   }
   return null;
 }

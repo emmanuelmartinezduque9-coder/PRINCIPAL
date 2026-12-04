@@ -504,3 +504,20 @@ export async function makePreviewVideo(filePath: string, outPath: string, maxSid
     throw error;
   }
 }
+
+/** Recorta planos y los concatena en orden, también el audio; nunca copia fotogramas excluidos. */
+export async function spliceVideoRanges(filePath: string, outPath: string, ranges: Array<{ startMs: number; endMs: number }>): Promise<void> {
+  if (!ranges.length || ranges.some((r) => !Number.isSafeInteger(r.startMs) || !Number.isSafeInteger(r.endMs) || r.startMs < 0 || r.endMs <= r.startMs)) throw new MediaError(UNREADABLE);
+  assertSafePath(outPath);
+  const demuxer = await fileDemuxer(filePath);
+  const { stdout } = await run("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "csv=p=0", ...inputArgs(demuxer, filePath)]);
+  const audio = stdout.toString().trim().length > 0;
+  const chains = ranges.flatMap((r, i) => [
+    `[0:v:0]trim=start=${toSeconds(r.startMs)}:end=${toSeconds(r.endMs)},setpts=PTS-STARTPTS,${scaleFilter(1280)},fps=30,setsar=1,format=yuv420p[v${i}]`,
+    ...(audio ? [`[0:a:0]atrim=start=${toSeconds(r.startMs)}:end=${toSeconds(r.endMs)},asetpts=PTS-STARTPTS,apad,atrim=duration=${toSeconds(r.endMs - r.startMs)}[a${i}]`] : []),
+  ]);
+  const inputs = ranges.map((_, i) => `[v${i}]${audio ? `[a${i}]` : ""}`).join("");
+  const filter = `${chains.join(";")};${inputs}concat=n=${ranges.length}:v=1:a=${audio ? 1 : 0}[v]${audio ? "[a]" : ""}`;
+  await run("ffmpeg", ["-v", "error", "-nostdin", "-y", "-threads", "2", ...inputArgs(demuxer, filePath), "-filter_complex", filter,
+    "-map", "[v]", ...(audio ? ["-map", "[a]", "-c:a", "aac"] : ["-an"]), "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-movflags", "+faststart", "-f", "mp4", `file:${outPath}`], UNREADABLE);
+}

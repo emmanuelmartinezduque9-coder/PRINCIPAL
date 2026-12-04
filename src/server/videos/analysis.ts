@@ -124,7 +124,7 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
     if (video.bodyClipIds.length) answer.data.generatedBody = null;
     if (video.adaptedFrom) {
       const { validateAdaptationMechanics } = await import("@/server/videos/adaptation-rules");
-      const errors = validateAdaptationMechanics(answer.data.mecanica, video.adaptedFrom.tramos.map((t) => t.kind), [brief.note, brief.adaptation, brief.answers, brief.productNotes].filter(Boolean).join("\n"));
+      const errors = validateAdaptationMechanics(answer.data.mecanica, (video.adaptedFrom.shots ?? video.adaptedFrom.tramos).map((t) => t.kind), [brief.note, brief.adaptation, brief.answers, brief.productNotes].filter(Boolean).join("\n"));
       if (errors.length) throw new StepFailedError(errors.join(" "));
     }
     const normalized = normalizeReplicaLimit(answer.data, video, brief);

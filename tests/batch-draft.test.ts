@@ -154,3 +154,10 @@ describe("tarjetas de adaptación entre cuentas", () => {
     expect(adaptationSummary("otra_variante").adapted).toContain("en todo el vídeo");
   });
 });
+
+
+it("conserva la selección de planos al recargar sin convertirla en tramos del proveedor", () => {
+  const source = { type: "adaptation" as const, videoId: 4, title: "Montaje", version: "2026-12-04", productId: 1, variantId: null, account: "@origen", snapshotSha256: "a".repeat(64), sourceSongId: null, tramos: ["clip"], shots: ["shot:0", "shot:2"], mechanics: null };
+  const draft = { ...emptyDraft(), groups: [{ ...newGroup(9), rows: [row({ source, kind: "adaptacion_concepto" })] }] };
+  expect(roundTrip(draft)?.groups[0].rows[0].source).toEqual(source);
+});
