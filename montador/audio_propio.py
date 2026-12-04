@@ -140,17 +140,15 @@ def poner(video, plan, salida, clips, modo, destino):
     return dict(ok=True, cambiado=True, tramos=tramos, problemas=problemas, salida=str(salida))
 
 
-NUMEROS = {}
-for _cifra, _formas in {'0': 'null zero cero', '1': 'eins ein eine one uno una un', '2': 'zwei two dos due deux', '3': 'drei three tres tre trois',
-                        '4': 'vier four cuatro quattro quatre', '5': 'funf five cinco cinque cinq', '6': 'sechs six seis sei',
-                        '7': 'sieben seven siete sette sept', '8': 'acht eight ocho otto huit', '9': 'neun nine nueve nove neuf',
-                        '10': 'zehn ten diez dieci dix'}.items():
-    for _forma in _formas.split():
-        NUMEROS[_forma] = _cifra
-
-
 def verificar_dialogo(video, requisitos):
     """Pista y voz real por ventana, idioma por frase; música o una pista vacía no satisfacen diálogo."""
+    NUMEROS = {}
+    for _cifra, _formas in {'0': 'null zero cero', '1': 'eins ein eine one uno una un', '2': 'zwei two dos due deux', '3': 'drei three tres tre trois',
+                            '4': 'vier four cuatro quattro quatre', '5': 'funf five cinco cinque cinq', '6': 'sechs six seis sei',
+                            '7': 'sieben seven siete sette sept', '8': 'acht eight ocho otto huit', '9': 'neun nine nueve nove neuf',
+                            '10': 'zehn ten diez dieci dix'}.items():
+        for _forma in _formas.split():
+            NUMEROS[_forma] = _cifra
     if not doblar.tiene_audio(video):
         return dict(ok=True, bien=False, problemas=['El MP4 final no tiene pista de audio'])
     w = doblar.whisper()
