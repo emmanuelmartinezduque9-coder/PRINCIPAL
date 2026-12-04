@@ -698,7 +698,8 @@ export async function answerQuestion(user: AuthUser, batchId: number, input: { v
   const ask = row ? (await askRows(user, [row])).get(video.id) : undefined;
   const question = ask?.state === "questions" ? ask.questions.find((q) => q.key === input.key) : undefined;
   if (!question) throw new HttpError(409, NO_QUESTION);
-  if (batch.status !== "preguntas" && !pendsOnOwner(question)) throw new HttpError(409, NOT_ASKING);
+  // Con el lote ya generando, un vídeo que aún no tiene imagen sigue en su fase de preguntas (entró tarde).
+  if (batch.status !== "preguntas" && !pendsOnOwner(question) && (row?.frames.length ?? 0) > 0) throw new HttpError(409, NOT_ASKING);
   const value = cleanAnswer(input.value);
 
   if (value === SKIP) {
@@ -1307,13 +1308,18 @@ async function advanceQuestions(user: AuthUser, batch: Batch, rows: Row[], deps:
     asks = await askRows(user, rows);
   }
   const ready = rows.filter((row) => asks.get(row.video.id)?.state === "ready");
-  const onlyOwnerPending = rows.every((row) => {
-    const ask = asks.get(row.video.id);
-    return ask?.state === "ready" || ask?.state === "waitingDependency" || (ask?.state === "questions" && ask.questions.every(pendsOnOwner));
-  });
-  if (ready.length > 0 && onlyOwnerPending) {
+  // Orden del dueño (04/12/2026, lote 41): la pregunta o el desglose de un vídeo nunca paran a los demás. En cuanto
+  // un vídeo está listo, el lote empieza a generar; los que siguen con su desglose o su pregunta se incorporan solos
+  // después (`advanceGenerations` pide su desglose y su imagen cuando estén).
+  if (ready.length > 0) {
+    // Antes, se piden los desgloses que falten para no esperar a la siguiente pasada.
+    await requestMissingAnalyses(user, rows, asks);
     return autoConfirmBatch(user, batch, ready, deps);
   }
+  await requestMissingAnalyses(user, rows, asks);
+}
+
+async function requestMissingAnalyses(user: AuthUser, rows: Row[], asks: Awaited<ReturnType<typeof askRows>>): Promise<void> {
   for (const row of rows) {
     if (asks.get(row.video.id)?.state !== "needsAnalysis") continue;
     const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(row.video);
@@ -1336,6 +1342,12 @@ async function advanceQuestions(user: AuthUser, batch: Batch, rows: Row[], deps:
 async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): Promise<void> {
   let batch = start;
   let rows = await rowsOf(user, batch);
+  // Los vídeos que entran tarde (su desglose acabó con el lote ya generando) también resuelven solos sus preguntas
+  // automáticas (variante, canción, avatar), como en «Preguntas».
+  if (rows.some((row) => !row.frames.length)) {
+    const asks = await askRows(user, rows.filter((row) => !row.frames.length));
+    if (await autoAnswer(user, batch, rows, asks)) rows = await rowsOf(user, batch);
+  }
   const frames = () => rows.map((row) => frameStage(row, batch));
   if (batch.status === "imagenes" && (frames().some((s) => s === "done") || frames().every((s) => s === "approved"))) {
     batch = (await moveBatch(batch, "revision_imagenes")) ?? batch;
