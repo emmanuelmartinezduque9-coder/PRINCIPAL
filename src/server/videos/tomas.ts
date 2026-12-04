@@ -43,7 +43,11 @@ export interface ShotPlace extends AnalysisPlace {
  * referencia más cercano (si está a menos de `SNAP_MS`), la primera empieza en 0, la última acaba al final y lo que
  * quede por debajo de `MIN_SHOT_MS` se junta con la anterior.
  */
-export function normalizeShots<T extends { startS: number; endS: number }>(shots: T[], segmentMs: number, cutsMs: number[] = []): T[] {
+export function normalizeShots<T extends { startS: number; endS: number }>(shots: T[], segmentMs: number, cutsMs: number[] = [], referenceTakes?: ReferenceTake[]): T[] {
+  if (referenceTakes?.length && shots.length) {
+    // Orden de la idea, nunca sus tiempos alucinados. Una escena por plano real.
+    return referenceTakes.map((take, i) => ({ ...shots[Math.min(shots.length - 1, Math.floor(i * shots.length / referenceTakes.length))], startS: take.desdeS, endS: take.hastaS }));
+  }
   const sorted = shots.filter((s) => Number.isFinite(s.startS)).toSorted((a, b) => a.startS - b.startS).slice(0, MAX_SHOTS);
   const out: T[] = [];
   for (const shot of sorted) {
@@ -73,11 +77,31 @@ export function normalizeShots<T extends { startS: number; endS: number }>(shots
   });
 }
 
+export interface ReferenceTake {
+  desdeS: number;
+  hastaS: number;
+  duracionS: number;
+  queSeVe: string;
+  camara: string;
+}
+
+/** La verificación visual es la autoridad: puede añadir y quitar candidatos de ffmpeg. */
+export function referenceTimeline(takes: ReferenceTake[], segmentMs: number, frameTimesMs: number[]): ReferenceTake[] {
+  const snap = (s: number) => frameTimesMs.reduce((best, ms) => Math.abs(ms - s * 1000) < Math.abs(best - s * 1000) ? ms : best, frameTimesMs[0] ?? 0);
+  const ordered = takes.toSorted((a, b) => a.desdeS - b.desdeS);
+  const starts = [...new Set([0, ...ordered.slice(1).map(t => snap(t.desdeS)).filter(ms => ms > 0 && ms < segmentMs)])].sort((a,b) => a-b);
+  return starts.map((ms, i) => {
+    const end = starts[i+1] ?? segmentMs;
+    const source = ordered.reduce((best, t) => Math.abs(t.desdeS * 1000-ms) < Math.abs(best.desdeS * 1000-ms) ? t : best, ordered[0]);
+    return { desdeS: ms/1000, hastaS: end/1000, duracionS: (end-ms)/1000, queSeVe: source.queSeVe, camara: source.camara };
+  });
+}
+
 /** Las tomas guardadas en un desglose de «Desde cero» (sus `places`), o `null`. */
 export function shotsOf(result: Record<string, unknown> | null | undefined, segmentMs: number | null): ShotPlace[] | null {
   const places = result?.places as ShotPlace[] | null | undefined;
   if (!Array.isArray(places) || places.length === 0 || !segmentMs) return null;
-  return normalizeShots(places.map((p) => ({ ...p })), segmentMs);
+  return normalizeShots(places.map((p) => ({ ...p })), segmentMs, [], result?.referenceTakes as ReferenceTake[] | undefined);
 }
 
 /** Segundos que se piden a Seedance para una toma (lo que sobra se corta al empalmar). */
