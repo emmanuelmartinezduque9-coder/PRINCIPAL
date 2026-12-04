@@ -40,21 +40,16 @@ beforeEach(() => {
   state.batch = { id: 21, createdBy: 1, status: "clips" } as Batch;
   state.analyses = Array.from({ length: MAX_PROMPT_REDOS + 1 }, (_, i) => ({ id: i, videoId: 171, createdAt: new Date(), status: "done", result: {} }));
 });
-it.each(["preguntas", "imagenes", "revision_imagenes", "clips"])("el error persistente conserva el vídeo y UNA pregunta respondible en %s", async (status) => {
+it.each(["preguntas", "imagenes", "revision_imagenes", "clips"])("el error persistente nunca pregunta al dueño: espera y se rehace solo (04/12/2026) en %s", async (status) => {
   state.batch.status = status;
   const error = new HttpError(400, "Falta decir para qué sirve @Image3.", PROMPT_ERROR);
   await onRequestError(user, state.batch, row(), "clip", error);
   await onRequestError(user, state.batch, row(), "clip", error);
   expect(state.video.autoSkipped).toBe(false);
-  expect(state.requestAnalysis).not.toHaveBeenCalled();
-  const questions = await batchQuestions(user, 21);
-  expect(questions).toHaveLength(1);
-  expect(questions[0]).toMatchObject({ kind: "cumplimiento", freeText: true, options: [], videoId: 171 });
-  expect(questions[0].text).toContain("Falta decir para qué sirve la foto 3");
-  await answerQuestion(user, 21, { videoId: 171, key: questions[0].key, value: "La foto 3 es el hombre de la apertura" });
   expect(state.video.autoStop).toBeNull();
-  expect(state.video.ownerAnswers).toContainEqual(expect.objectContaining({ answer: "La foto 3 es el hombre de la apertura", inBrief: true }));
-  expect(state.requestAnalysis).toHaveBeenCalledExactlyOnceWith(user, 171);
+  // Agotados los intentos del día y con un desglose reciente, espera (como mucho uno cada media hora).
+  expect(state.requestAnalysis).not.toHaveBeenCalled();
+  expect((await batchQuestions(user, 21)).filter((q) => q.key === "sys:comprobacion-interna")).toEqual([]);
 });
 it("rehace el desglose primero dentro del límite sin preguntar ni sacar el vídeo", async () => {
   state.analyses = state.analyses.slice(0, 1);
@@ -62,8 +57,8 @@ it("rehace el desglose primero dentro del límite sin preguntar ni sacar el víd
   expect(state.requestAnalysis).toHaveBeenCalledExactlyOnceWith(user, 171);
   expect(state.video).toMatchObject({ autoSkipped: false, autoStop: null });
 });
-it.each([new HttpError(409, "Ningún avatar encaja: elige uno antes de generar."), new Error("Falta un avatar real para la persona hombre1; no se copia la cara de la referencia."), new HttpError(400, "@Image7 no existe: este clip lleva 4 imágenes.")])("los fallos de avatar y referencias también preguntan al agotar la reparación: %s", async (error) => {
+it.each([new HttpError(409, "Ningún avatar encaja: elige uno antes de generar."), new Error("Falta un avatar real para la persona hombre1; no se copia la cara de la referencia."), new HttpError(400, "@Image7 no existe: este clip lleva 4 imágenes.")])("los fallos de avatar y referencias tampoco preguntan al agotar la reparación: %s", async (error) => {
   await onRequestError(user, state.batch, row(), "clip", error);
   expect(state.video.autoSkipped).toBe(false);
-  expect(await batchQuestions(user, 21)).toHaveLength(1);
+  expect((await batchQuestions(user, 21)).filter((q) => q.key === "sys:comprobacion-interna")).toEqual([]);
 });
