@@ -2128,3 +2128,24 @@ export const videoAdaptationSources = pgTable("video_adaptation_sources", {
   snapshotSha256: text("snapshot_sha256").notNull(),
   createdAt: instant("created_at").notNull().defaultNow(),
 }, (t) => [uniqueIndex("video_adaptation_sources_video").on(t.videoId), check("video_adaptation_sources_operation", sql`${t.operation} in ('misma_cuenta_otro_mercado', 'otra_variante', 'otro_producto', 'idea_nueva')`)]);
+
+/** Versiones inmutables importadas. Las privadas sin dueño quedan en cuarentena. */
+export const conceptTemplates = pgTable("concept_templates", {
+  id: text("id").primaryKey(),
+  family: text("family").notNull(),
+  name: text("name").notNull(),
+  type: text("type", { enum: ["gancho", "cuerpo", "secuencia"] }).notNull(),
+  version: text("version").notNull(),
+  promptHash: text("prompt_hash").notNull(),
+  originalPrompt: text("original_prompt").notNull(),
+  sourceAccount: text("source_account"),
+  ownerId: bigint("owner_id", { mode: "number" }).references(() => users.id),
+  definition: jsonb("definition").$type<import("../server/concept-library/catalog").ConceptVersion>().notNull(),
+  createdAt: instant("created_at").notNull().defaultNow(),
+}, (t) => [
+  index("concept_templates_family_idx").on(t.family),
+  index("concept_templates_owner_idx").on(t.ownerId),
+  check("concept_templates_type_check", sql`${t.type} in ('gancho', 'cuerpo', 'secuencia')`),
+  check("concept_templates_version_check", sql`${t.id} = ${t.version}`),
+  check("concept_templates_owner_check", sql`${t.sourceAccount} is not null or ${t.ownerId} is null`),
+]);
