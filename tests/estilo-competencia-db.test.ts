@@ -69,7 +69,7 @@ describe("dependencia funcional PostgreSQL", () => {
 });
 
 
-it("11–12: sin evidencia funcional el vídeo espera incluso después del timeout del estilo", async () => {
+it("11–12: sin evidencia funcional el vídeo espera al análisis y, agotado el plazo, sigue sin él (orden del dueño, 04/12/2026)", async () => {
   await truncateAll();
   const db = getDb();
   const owner = await makeUser("dueno");
@@ -85,6 +85,6 @@ it("11–12: sin evidencia funcional el vídeo espera incluso después del timeo
   await db.update(schema.competitorStyleCache).set({ updatedAt: new Date(Date.now() - STYLE_MAX_WAIT_MS - 60_000) })
     .where(eq(schema.competitorStyleCache.key, `pendiente:${competitorCacheKey(context, scope)}`));
   expect(await competitorStyleReady(context, scope)).toBe(true);
-  expect(await functionalKnowledgeDependency(context, "instalar en la válvula", scope)).toMatchObject({ready:false,missing:["installation"]});
+  expect(await functionalKnowledgeDependency(context, "instalar en la válvula", scope)).toMatchObject({ready:true,missing:["installation"]});
   expect(await db.select().from(schema.generations)).toEqual([]);
 });
