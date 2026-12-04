@@ -155,6 +155,36 @@ function withCardPlan(result: Analysis, cardPlan: CardPlan): Analysis {
  * «Desde cero» (`desde-cero.ts`): la idea del dueño repartida en tomas sobre el ritmo de la referencia, con su propia
  * forma de respuesta; se guarda con la forma de siempre (`toAnalysis`).
  */
+/** Antes de adaptar la idea, Claude verifica TODOS los planos sobre fotogramas fechados. */
+async function verifyDesdeCeroReference(deps: { gateway?: LlmGateway }, ctx: JobContext, callKey: string, video: Video) {
+  const [{ default: fs }, { default: os }, { default: path }, { getObjectStore }, { extractFrames, detectCuts }, { referenceTimeline }] = await Promise.all([
+    import("node:fs/promises"), import("node:os"), import("node:path"), import("@/lib/object-store"), import("@/server/media/ffmpeg"), import("./tomas"),
+  ]);
+  const store = getObjectStore();
+  if (!store || !video.referenceStorageKey || !video.segmentDurationMs) throw new Error("Falta el archivo de referencia para verificar sus tomas.");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "reference-takes-"));
+  try {
+    const file = path.join(dir, "reference.mp4");
+    await store.download(video.referenceStorageKey, file);
+    const duration = video.segmentDurationMs;
+    const cuts = await detectCuts(file, duration);
+    // 2 fps y muestras junto a cada candidato: conservan la precisión del corte de ffmpeg.
+    const times = [...new Set([0, ...Array.from({ length: Math.ceil(duration / 500) }, (_, i) => i * 500), ...cuts.flatMap(ms => [ms - 40, ms, ms + 40])])].filter(ms => ms >= 0 && ms < duration).sort((a,b) => a-b);
+    const frames = await extractFrames(file, times);
+    const content: Exclude<LlmContent, string> = [textPart(`Duración ${duration / 1000} s. Candidatos ffmpeg (no exhaustivos): ${JSON.stringify(cuts.map(ms => ms/1000))}.`)];
+    for (const frame of frames) content.push(textPart(`Fotograma ${frame.timeMs / 1000} s`), imagePart(frame.jpeg, "image/jpeg"));
+    const result = await (deps.gateway ?? getGateway()).call({
+      rules: [], tier: "medium", stepKey: `${callKey}:reference-takes`, userId: ctx.userId, productId: ctx.productId,
+      instructions: "Desglosa SOLO la referencia, antes de cualquier adaptación. Inspecciona todos los fotogramas cronológicos: confirma, añade o quita cortes de ffmpeg. Un cambio de dibujo/acción/encuadre puede ser un corte aunque ffmpeg no lo vea. Devuelve TODAS las tomas consecutivas desde 0 hasta el final, con desdeS, hastaS, duracionS, queSeVe y camara (tipo de plano, altura, ángulo y movimiento). Para un corte añadido usa la marca del primer fotograma de la nueva toma. Para candidatos confirmados usa su fotograma exacto. No confundas movimiento continuo con corte.",
+      content, maxTokens: MAX_TOKENS,
+      schema: z.object({ takes: z.array(z.object({ desdeS: z.number().nonnegative(), hastaS: z.number().positive(), duracionS: z.number().positive(), queSeVe: z.string().min(1), camara: z.string().min(1) })).min(1) }),
+    });
+    return referenceTimeline(result.data!.takes, duration, times);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
 async function askDesdeCero(
   deps: { gateway?: LlmGateway },
   ctx: JobContext,
@@ -170,7 +200,9 @@ async function askDesdeCero(
     .from(schema.videoFrames)
     .where(eq(schema.videoFrames.videoId, video.id))
     .orderBy(asc(schema.videoFrames.index));
-  const content = await desdeCeroContent(user, video, input.brief, input.product, input.refs, input.variants, frames.map((f) => ({ ...f, data: Buffer.from(f.data) })), ownerNotes(input.brief));
+  const referenceTakes = withoutReference(video) ? undefined : await verifyDesdeCeroReference(deps, ctx, callKey, video);
+  const verifiedVideo = referenceTakes ? { ...video, cutsMs: referenceTakes.slice(1).map(t => Math.round(t.desdeS * 1000)) } : video;
+  const content = await desdeCeroContent(user, verifiedVideo, input.brief, input.product, input.refs, input.variants, frames.map((f) => ({ ...f, data: Buffer.from(f.data) })), ownerNotes(input.brief));
   const examples = await examplesFor(video.id);
   const answer = await (deps.gateway ?? getGateway()).call({
     tier: "medium",
@@ -178,12 +210,12 @@ async function askDesdeCero(
     userId: ctx.userId,
     productId: ctx.productId,
     rules: await loadRules([RULE_SLUGS.imagen, RULE_SLUGS.video, RULE_SLUGS.localizacion]),
-    instructions: desdeCeroInstructions(input.brief, marketOf(input.product), withoutReference(video)) + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text,
+    instructions: desdeCeroInstructions(input.brief, marketOf(input.product), withoutReference(video)) + (referenceTakes ? `\nreferenceTakes verificado, obligatorio: ${JSON.stringify(referenceTakes)}` : "") + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text,
     content: Array.isArray(extra) && extra.length > 0 ? [...(content as Exclude<LlmContent, string>), ...(extra as Exclude<LlmContent, string>)] : content,
     maxTokens: MAX_TOKENS,
-    schema: desdeCeroSchema,
+    schema: referenceTakes ? desdeCeroSchema.extend({ shots: z.array(desdeCeroSchema.shape.shots.element).min(1) }) : desdeCeroSchema,
   });
-  const data = toAnalysis(answer.data!, withoutReference(video) ? null : video.segmentDurationMs ?? 0, video.cutsMs ?? []);
+  const data = toAnalysis(answer.data!, withoutReference(video) ? null : video.segmentDurationMs ?? 0, verifiedVideo.cutsMs ?? [], referenceTakes);
   return { ...answer, data, brief: input.brief, exampleIds: examples.ids };
 }
 
@@ -320,6 +352,8 @@ export function normalizeReplicaLimit(result: Analysis, video: Pick<Video, "cuts
 
 
 export interface Analysis extends PhysicalAnalysis {
+  referenceTakes?: import("./tomas").ReferenceTake[];
+  internalNotes?: string[];
   mecanica?: AdaptationMechanics;
   cardPlan?: CardPlan;
   functionalRevision?: string | null;
@@ -1410,7 +1444,7 @@ export async function runAnalysis(analysisId: number, deps: { gateway?: LlmGatew
       .set({ ...(withoutReference(video) ? {
         segmentDurationMs: Math.round(step.result.places!.at(-1)!.endS * 1000),
         cutsMs: step.result.places!.slice(1).map((shot) => Math.round(shot.startS * 1000)),
-      } : {}), imagePrompt: step.result.imagePrompt, videoPrompt: step.result.videoPrompt, frameUse: step.result.frameUse, editOverride, updatedAt: new Date() })
+      } : step.result.referenceTakes ? { cutsMs: step.result.referenceTakes.slice(1).map(t => Math.round(t.desdeS * 1000)) } : {}), imagePrompt: step.result.imagePrompt, videoPrompt: step.result.videoPrompt, frameUse: step.result.frameUse, editOverride, updatedAt: new Date() })
       .where(eq(schema.videos.id, saved.videoId));
     // Los rótulos del montaje que propone, solo si el vídeo aún no tiene (no pisan los que se cambiaron a mano).
     const texts = step.result.editTexts;

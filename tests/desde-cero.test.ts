@@ -341,3 +341,35 @@ describe("Desde cero: aislamiento de tomas (PlusterMaler 233)", () => {
     expect(shotOpeningReference(opening, opening, 0)[0].role).toBe("imagen_aprobada");
   });
 });
+
+describe("Regla del dueño: referencia verificada antes del reparto (04/12/2026)", () => {
+  const edges = [0, 2.68, 6.45, 10.82, 13.32, 16.05];
+  const takes = edges.slice(0, -1).map((desdeS, i) => ({ desdeS, hastaS: edges[i+1], duracionS: edges[i+1]-desdeS, queSeVe: ["tienda", "sacar rotuladores", "pingüino", "casita", "arcoíris"][i], camara: "POV cenital, móvil fijo" }));
+  const answer = desdeCeroSchema.parse({ conceptLogic: "Cinco escenas", shots: [0, 6.45, 8.2, 9.95, 13.32].map(s => shot(s)), people: [], angleAudience: null, localization: [], editTexts: { main: "Mira", cta: "Prueba" } });
+
+  for (const cuts of [[2680, 6450, 10820, 13320], [6450, 13320]]) {
+    it(`con candidatos ${cuts.join("/")} usa los cinco planos confirmados por visión`, async () => {
+      const { referenceTimeline } = await import("@/server/videos/tomas");
+      const verified = referenceTimeline(takes, 16050, [0, 2680, 6450, 10820, 13320]);
+      const result = toAnalysis(answer, 16050, cuts, verified);
+      expect(result.referenceTakes).toEqual(verified);
+      const shots = shotsOf(result as unknown as Record<string, unknown>, 16050)!;
+      expect(shots.map(s => [s.startS, s.endS])).toEqual(edges.slice(0,-1).map((s,i) => [s, edges[i+1]]));
+      expect(shots.map(s => Math.round((s.endS-s.startS)*1000))).toEqual([2680,3770,4370,2500,2730]);
+      expect(result.shots.map(s => s.seen)).toEqual(answer.shots.map(s => s.description));
+    });
+  }
+
+  it("corrige determinísticamente tiempos inválidos y no crea cortes al faltar o sobrar escenas", () => {
+    for (const count of [2, 5, 7]) {
+      const shots = normalizeShots(Array.from({ length: count }, (_, i) => shot(100-i)), 16050, [6450,13320], takes);
+      expect(shots.map(s => [s.startS,s.endS])).toEqual(edges.slice(0,-1).map((s,i) => [s,edges[i+1]]));
+    }
+  });
+
+  it("visión quita falsos cortes y ajusta los añadidos al fotograma observado", async () => {
+    const { referenceTimeline } = await import("@/server/videos/tomas");
+    const verified = referenceTimeline([{ ...takes[0] }, { ...takes[1], desdeS: 2.7 }], 16050, [0, 2680, 3000, 6450]);
+    expect(verified.map(t => [t.desdeS,t.hastaS])).toEqual([[0,2.68],[2.68,16.05]]);
+  });
+});
