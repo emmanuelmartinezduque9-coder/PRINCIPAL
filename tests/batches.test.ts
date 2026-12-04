@@ -286,3 +286,40 @@ describe("lotes", () => {
     expect((await (await listRoute()).json()).batches).toEqual([]);
   });
 });
+
+describe("crear desde cero sin referencia", () => {
+  it("POST acepta scratch, no crea trabajo para el Mac y mantiene none para Cero con futura subida", async () => {
+    const lote = await createBatch(ana, "Ideas");
+    await as(ana);
+    const input = { productId: deAna.id, avatarPhotoId: null, avatarMode: "nadie", kind: "desde_cero", adaptation: "Cinco planos del producto, 10 segundos.", source: { type: "scratch" } };
+    const response = await addRoute(post(input), ctx(lote.id));
+    expect(response.status).toBe(201);
+    const { video } = await response.json();
+    expect(video).toMatchObject({ kind: "desde_cero", referenceStatus: "not_required", referenceMediaId: null, referenceUrl: null, segmentDurationMs: null });
+    expect((await batchView(ana, lote.id)).rows[0].link).toBeNull();
+    const { batchQuestions, sendBatch } = await import("@/server/videos/lote");
+    await addProductPhoto(ana, deAna.id, JPEG, "articulo");
+    await sendBatch(ana, lote.id);
+    const questions = await batchQuestions(ana, lote.id);
+    expect(questions.some((q) => q.kind === "referencia")).toBe(false);
+    expect(questions.some((q) => q.kind === "cancion" && q.text === "¿Qué canción?")).toBe(true);
+    const { source: _, ...withUpload } = input;
+    const legacy = await addVideoToBatch(ana, lote.id, withUpload);
+    expect(legacy.referenceStatus).toBe("none");
+    const { missingForAnalysis } = await import("@/server/videos/analysis");
+    const { briefOf } = await import("@/server/videos/brief");
+    await addProductPhoto(ana, deAna.id, JPEG, "articulo");
+    expect(await missingForAnalysis(ana, await getVideoFor(ana, video.id), briefOf(video))).toBeNull();
+    expect(await missingForAnalysis(ana, legacy, briefOf({ ...legacy, productNotes: null, answers: null }))).toBeTruthy();
+  });
+
+  it("rechaza idea vacía, otro tipo y fuentes contradictorias", async () => {
+    const lote = await createBatch(ana, "Ideas");
+    const input = { productId: deAna.id, avatarPhotoId: null, avatarMode: "nadie", kind: "desde_cero", adaptation: "Idea completa", source: { type: "scratch" } };
+    for (const change of [{ adaptation: " " }, { kind: "replicar" }, { linkUrl: "https://www.instagram.com/reel/abc/" }, { regenerateFrom: 1 }, { adaptFrom: 1 }, { editReferenceUrl: "https://www.instagram.com/reel/abc/" }]) {
+      await expect(addVideoToBatch(ana, lote.id, { ...input, ...change })).rejects.toMatchObject({ status: 400 });
+    }
+    const video = await addVideoToBatch(ana, lote.id, input);
+    await expect(getPool().query("update videos set kind = 'replicar' where id = $1", [video.id])).rejects.toMatchObject({ code: "23514" });
+  });
+});

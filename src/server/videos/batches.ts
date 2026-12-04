@@ -1,9 +1,11 @@
+import { referenceReady } from "./reference-state";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { getObjectStore } from "@/lib/object-store";
 import { ensureMedia } from "@/server/higgsfield";
 import { normalizeClip } from "@/server/media/ffmpeg";
+import { adaptationShotSource, selectAdaptationShotSnapshot, prepareAdaptationReference, saveAdaptationReference } from "./adaptation-reference";
 import { adaptationSource, adaptationProvenance, operacionDeAdaptacion, resolveAdaptationProductPhotos } from "@/server/videos/adaptacion-cuentas";
 import { captureBatchSignals, captureVideoSignals } from "@/server/videos/aprendizaje/senales";
 import { pinterestView, type PinterestView } from "@/server/videos/pinterest";
@@ -343,6 +345,7 @@ export async function addVideoToBatch(
   batchId: number,
   input: {
     productId: number;
+    source?: unknown;
     avatarPhotoId: number | null;
     /** Con `biblioteca`: el avatar de la biblioteca (no retirado). */
     avatarLibraryId?: unknown;
@@ -373,6 +376,7 @@ export async function addVideoToBatch(
     regenerateFrom?: unknown;
     adaptFrom?: unknown;
     adaptationTramos?: unknown;
+    adaptationShots?: unknown;
     adaptationOperation?: unknown;
     adaptationSnapshotSha256?: unknown;
     preserveSourceSong?: unknown;
@@ -380,15 +384,25 @@ export async function addVideoToBatch(
 ): Promise<Video> {
   const batch = await ownBatch(user, batchId, NOT_CREATOR);
   requireOpen(batch);
+  const scratch = input.source != null && typeof input.source === "object" && (input.source as { type?: unknown }).type === "scratch";
+  if (input.source != null && !scratch) throw new HttpError(400, "Fuente no válida.");
+  if (scratch && (input.kind !== "desde_cero" || input.linkUrl != null || input.regenerateFrom != null || input.adaptFrom != null || input.editReferenceUrl)) throw new HttpError(400, "Crear desde cero no lleva referencia.");
+  if (scratch && (typeof input.adaptation !== "string" || !input.adaptation.trim())) throw new HttpError(400, "Escribe tu idea de principio a fin.");
   const adapting = input.adaptFrom !== undefined && input.adaptFrom !== null;
+  if (!adapting && input.adaptationShots !== undefined) throw new HttpError(400, "Elige un vídeo de origen para seleccionar sus clips.");
   if (adapting && input.regenerateFrom != null) throw new HttpError(400, "Elige adaptar o regenerar.");
-  const snapshot = adapting ? await adaptationSource(user, input.adaptFrom as number, input.adaptationTramos) : null;
-  const completeSnapshot = snapshot && input.adaptationTramos !== undefined ? await adaptationSource(user, input.adaptFrom as number) : snapshot;
+  if (input.adaptationShots !== undefined && input.adaptationTramos !== undefined) throw new HttpError(400, "Elige clips del montaje o tramos antiguos, no ambos.");
+  const shotSnapshot = adapting && input.adaptationShots !== undefined ? await adaptationShotSource(user, input.adaptFrom as number) : null;
+  const snapshot = adapting ? shotSnapshot
+    ? selectAdaptationShotSnapshot(shotSnapshot, input.adaptationShots)
+    : await adaptationSource(user, input.adaptFrom as number, input.adaptationTramos) : null;
+  const completeSnapshot = shotSnapshot ?? (snapshot && input.adaptationTramos !== undefined ? await adaptationSource(user, input.adaptFrom as number) : snapshot);
   if (snapshot && input.adaptationSnapshotSha256 !== undefined && input.adaptationSnapshotSha256 !== completeSnapshot!.snapshotSha256) throw new HttpError(409, "El origen ha cambiado desde que lo elegiste. Vuelve a seleccionar su versión aprobada.");
+  if (snapshot?.shots && snapshot.sourceVideo.productId === input.productId) throw new HttpError(400, "Elige un producto de destino de otra cuenta.");
   const selectedOnly = snapshot && completeSnapshot && snapshot.tramos.length !== completeSnapshot.tramos.length;
   const source = snapshot?.sourceVideo ?? (input.regenerateFrom === undefined || input.regenerateFrom === null ? null : await regenerationSource(user, input.productId, input.regenerateFrom));
   // Se resuelve antes de crear el destino: un creador distinto necesita su propia subida.
-  const referenceMediaId = source ? await reusableReferenceMedia(user, source) : null;
+  const referenceMediaId = source && !snapshot?.shots ? await reusableReferenceMedia(user, source) : null;
   if (source && input.linkUrl != null) throw new HttpError(400, "Un vídeo que se regenera no lleva enlace.");
 
   const note = cleanNote(input.note);
@@ -421,7 +435,7 @@ export async function addVideoToBatch(
     throw new HttpError(400, BAD_AVATAR);
   }
   let bodyClipIds = input.bodyClipIds === undefined ? undefined : await checkVideoBodies(input.productId, input.bodyClipIds);
-  if (snapshot && snapshot.bodyClipIds.length > 0 && !bodyClipIds?.length) bodyClipIds = await productBodyIds(input.productId);
+  if (snapshot && !snapshot.shots && snapshot.bodyClipIds.length > 0 && !bodyClipIds?.length) bodyClipIds = await productBodyIds(input.productId);
   const songId = (await checkSongChoice(input.songId == null && snapshot && input.preserveSourceSong === true ? snapshot.songId : input.songId)) ?? null;
   let variantId = input.variantId === undefined || input.variantId === null ? null : await checkVariantChoice(user, input.productId, input.variantId);
   const targetPhotos = snapshot ? await resolveAdaptationProductPhotos(user, input.productId, variantId) : null;
@@ -430,6 +444,7 @@ export async function addVideoToBatch(
   const adaptedFrom = snapshot ? adaptationProvenance(snapshot, operacionDeAdaptacion({ productId: snapshot.sourceVideo.productId, variantId: snapshot.sourceVariantId }, { productId: input.productId, variantId, operation: input.adaptationOperation }), targetPhotos!) : null;
   const extras = {
     ...(adaptedFrom ? { adaptedFrom } : {}),
+    ...(scratch ? { referenceStatus: "not_required" } : {}),
     bodyClipTrims,
     batchId: batch.id,
     note,
@@ -446,11 +461,13 @@ export async function addVideoToBatch(
     ...(clipModel !== null || kind === "adaptacion_concepto" ? { clipModel } : {}),
     ...(input.dubDialogue === true ? { dubDialogue: true } : {}),
   };
+  const preparedReference = snapshot?.shots ? await prepareAdaptationReference(user, snapshot) : null;
   let video = input.linkUrl == null ? await createVideo(user, input.productId, extras, snapshot && adaptedFrom ? async (tx, created) => {
     await tx.insert(schema.videoAdaptationSources).values({ videoId: created.id, sourceVideoId: snapshot.sourceVideo.id, operation: adaptedFrom.operation, snapshot, snapshotSha256: snapshot.snapshotSha256 });
   } : undefined) : await createVideoFromLink(user, input.productId, input.linkUrl, extras);
   if (references.length > 0) await getDb().transaction((tx) => writeReferences(tx, video.id, references));
-  if (source) video = await reuseReference(user, source, video, { copyAnalysis: !snapshot, referenceMediaId: referenceMediaId!, ...(selectedOnly && snapshot ? { selectedDurationMs: snapshot.tramos.reduce((total, tramo) => {
+  if (preparedReference) video = await saveAdaptationReference(video.id, preparedReference);
+  else if (source) video = await reuseReference(user, source, video, { copyAnalysis: !snapshot, referenceMediaId: referenceMediaId!, ...(selectedOnly && snapshot ? { selectedDurationMs: snapshot.tramos.reduce((total, tramo) => {
     const start = Number(tramo.scene?.startS);
     const end = Number(tramo.scene?.endS);
     const seconds = Number.isFinite(start) && Number.isFinite(end) && end > start ? end - start : Number(tramo.params.duration);
@@ -833,7 +850,7 @@ async function ownBatchVideo(user: AuthUser, batchId: number, videoId: number): 
 export async function duplicateBatchVideo(user: AuthUser, batchId: number, videoId: number): Promise<Video> {
   const { batch, video } = await ownBatchVideo(user, batchId, videoId);
   requireOpen(batch);
-  const ready = video.referenceStatus === "ready";
+  const ready = referenceReady(video);
   const db = getDb();
   const [latest] = ready
     ? await db
@@ -868,7 +885,7 @@ export async function duplicateBatchVideo(user: AuthUser, batchId: number, video
       ownerAnswers: video.ownerAnswers,
       ...(ready
         ? {
-            referenceStatus: "ready",
+            referenceStatus: video.referenceStatus,
             referenceSource: video.referenceSource,
             referenceUrl: video.referenceUrl,
             referenceDurationMs: video.referenceDurationMs,

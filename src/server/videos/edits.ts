@@ -1,3 +1,4 @@
+import { withoutReference } from "./reference-state";
 import { requiredDialogue, type RequiredDialogue } from "@/server/videos/dialogue-contract";
 import { replicaLimitMs } from "@/lib/clip-models";
 import { allowsLibraryBody, type CardPlan } from "@/server/videos/card-plan";
@@ -283,7 +284,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   // «Desde cero» (orden de Emmanuel, 29/11/2026): nunca suena el audio de la referencia; la canción la elige él.
   if (video.kind === "desde_cero" && !song) throw new HttpError(409, NO_SONG_FROM_SCRATCH);
   const original = personalized || video.kind === "desde_cero" ? null : await referenceAudioSource(video);
-  const editReference = await effectiveEditReferenceUrl(video);
+  const editReference = withoutReference(video) ? null : await effectiveEditReferenceUrl(video);
   const variant = video.variantId ? await variantName(video.variantId) : null;
   const texts = editTextsFor(video, product, replicaAnalysis);
   await requireAdaptedEditTexts(video.id, [texts.main, texts.cta]);

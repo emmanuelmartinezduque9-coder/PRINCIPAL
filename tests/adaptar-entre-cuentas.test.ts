@@ -1,4 +1,4 @@
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { and, eq, ne } from "drizzle-orm";
 import { getDb, getPool, schema } from "@/db/client";
 import { resolveVideoClipModel } from "@/lib/clip-models";
@@ -268,5 +268,56 @@ describe("adaptación: cuerpos de destino", () => {
     const manual = await createAdaptationVideo(f.user, batch.id, { sourceVideoId: video.id, productId: f.target.id, avatarPhotoId: null, avatarMode: "nadie", bodyClipIds: [manualBody] });
     expect(manual.bodyClipIds).toEqual([manualBody]);
     await expect(createAdaptationVideo(f.user, batch.id, { sourceVideoId: video.id, productId: f.target.id, avatarPhotoId: null, avatarMode: "nadie", bodyClipIds: [originBody] })).rejects.toMatchObject({ status: 400 });
+  });
+});
+
+
+describe("selección de planos del montaje (Postgres)", () => {
+  it("congela rangos en la inserción, usa la referencia recortada y no crea generaciones al seleccionar", async () => {
+    const f = await fixture();
+    const source = await approvedSource(f.user, f.origin.id, "tres planos en un solo clip");
+    const media = await import("@/server/media/ffmpeg");
+    const references = await import("@/server/videos/adaptation-reference");
+    const cuts = vi.spyOn(media, "detectCuts").mockResolvedValue([2000, 4000]);
+    try {
+      const [edit] = await getDb().insert(schema.edits).values({ videoId: source.id, version: 1, size: 5, data: Buffer.from("video"), durationMs: 6000 }).returning();
+      const before = await getDb().select().from(schema.generations);
+      const full = await references.adaptationShotSource(f.user, source.id);
+      expect(full.tramos).toHaveLength(1);
+      expect(full.shots).toHaveLength(3);
+      expect(full.sourceEdit?.id).toBe(edit.id);
+      const selected = await references.adaptationShotSource(f.user, source.id, ["shot:2", "shot:0"]);
+      expect(selected.shots?.map((shot) => shot.startMs)).toEqual([0, 4000]);
+      expect(selected.snapshotSha256).not.toBe(full.snapshotSha256);
+      expect(await getDb().select().from(schema.generations)).toEqual(before);
+      expect(f.fake.calls).toEqual([]);
+      await expect(references.adaptationShotSource(f.user, source.id, [])).rejects.toMatchObject({ status: 400 });
+      const prepare = vi.spyOn(references, "prepareAdaptationReference").mockResolvedValue({
+        durationMs: 4000, cutsMs: [2000], width: 64, height: 64,
+        frames: [{ timeMs: 0, jpeg: JPEG }], audio: Buffer.from("audio"),
+        mediaId: "selected-media", storageKey: "adaptaciones/test/selected.mp4",
+      });
+      const batch = await createBatch(f.user, "Planos", { autoAnalyze: false });
+      const target = await addVideoToBatch(f.user, batch.id, { productId: f.target.id, avatarMode: "nadie", avatarPhotoId: null,
+        adaptFrom: source.id, adaptationShots: ["shot:2", "shot:0"], adaptationSnapshotSha256: full.snapshotSha256 });
+      expect(prepare).toHaveBeenCalledOnce();
+      expect(target).toMatchObject({ segmentDurationMs: 4000, cutsMs: [2000], referenceMediaId: "selected-media", referenceStorageKey: "adaptaciones/test/selected.mp4", bodyClipIds: [] });
+      expect(target.adaptedFrom?.shots).toEqual(selected.shots);
+      const saved = await getAdaptationSnapshot(target.id);
+      expect(saved?.shots).toEqual(selected.shots);
+      expect(saved?.sourceEdit?.id).toBe(edit.id);
+      const [audio] = await getDb().select().from(schema.videoReferenceAudio).where(eq(schema.videoReferenceAudio.videoId, target.id));
+      expect(audio.durationMs).toBe(4000);
+      expect(audio.data).toEqual(Buffer.from("audio"));
+      await expect(getDb().update(schema.videoAdaptationSources).set({ snapshot: { ...saved!, shots: full.shots } }).where(eq(schema.videoAdaptationSources.videoId, target.id))).rejects.toThrow();
+      // Otra versión invalida la selección abierta, antes de preparar o crear otro destino.
+      await getDb().insert(schema.edits).values({ videoId: source.id, version: 2, size: 5, data: Buffer.from("video"), durationMs: 6000 });
+      await expect(addVideoToBatch(f.user, batch.id, { productId: f.target.id, avatarMode: "nadie", avatarPhotoId: null,
+        adaptFrom: source.id, adaptationShots: ["shot:0"], adaptationSnapshotSha256: full.snapshotSha256 })).rejects.toMatchObject({ status: 409 });
+      expect(prepare).toHaveBeenCalledOnce();
+    } finally {
+      cuts.mockRestore();
+      vi.restoreAllMocks();
+    }
   });
 });

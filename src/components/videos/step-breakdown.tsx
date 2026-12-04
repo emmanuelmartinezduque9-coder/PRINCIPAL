@@ -1,5 +1,6 @@
 "use client";
 
+import { referenceReady } from "@/server/videos/reference-state";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowRight,
@@ -118,7 +119,7 @@ function StartPanel({ view, onGoToReference }: { view: VideoViewJson; onGoToRefe
   const request = useRequestAnalysis(video.id);
   const automatic = view.auto.state !== "lote";
   // Preparada con otro gancho no cuenta: hay que volver a subirla.
-  const reference = video.referenceStatus === "ready" && !view.referenceOutdated;
+  const reference = referenceReady(video) && !view.referenceOutdated;
   const person = !["elegido", "biblioteca"].includes(video.avatarMode) || imageManifest.some((item) => item.role === "avatar");
   const article = imageManifest.some((item) => item.role === "articulo");
   const adapting = video.kind === "adaptacion_concepto" || video.kind === "desde_cero";

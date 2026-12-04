@@ -25,6 +25,9 @@ export interface AdaptationTramo {
   scene?: Record<string, unknown>;
 }
 export interface AdaptationSnapshot {
+  /** Solo las nuevas selecciones de planos; ausente en instantáneas anteriores. */
+  shots?: import("@/lib/adaptation-shots").AdaptationShot[];
+  sourceEdit?: { id: number; version: number; durationMs: number; storageKey: string | null };
   sourceVideo: Video;
   sourceVariantId: number | null;
   sourceProduct: Pick<Product, "id" | "name" | "summary" | "instagramAccount" | "facebookAccount" | "language" | "countries">;
@@ -35,6 +38,7 @@ export interface AdaptationSnapshot {
   createdAt: string; snapshotSha256: string;
 }
 export interface AdaptedFrom {
+  shots?: import("@/lib/adaptation-shots").AdaptationShot[];
   sourceVideoId: number; sourceProductId: number; sourceVariantId: number | null;
   operation: AdaptationOperation; tramos: Array<Pick<AdaptationTramo, "kind" | "generationId" | "resultId" | "promptSha256" | "model" | "params">>;
   analysisId: number; frameResultId: number | null; clipResultId: number | null;
@@ -179,7 +183,7 @@ export async function resolveAdaptationProductPhotos(user: AuthUser, productId: 
 }
 
 export function adaptationProvenance(source: AdaptationSnapshot, operation: AdaptationOperation, targetPhotos: AdaptedFrom["targetPhotos"]): AdaptedFrom {
-  return { sourceVideoId: source.sourceVideo.id, sourceProductId: source.sourceVideo.productId, sourceVariantId: source.sourceVariantId, operation,
+  return { ...(source.shots ? { shots: source.shots } : {}), sourceVideoId: source.sourceVideo.id, sourceProductId: source.sourceVideo.productId, sourceVariantId: source.sourceVariantId, operation,
     tramos: source.tramos.map(({ kind, generationId, resultId, promptSha256, model, params }) => ({ kind, generationId, resultId, promptSha256, model, params })),
     analysisId: source.analysis.id, frameResultId: source.frame?.id ?? null, clipResultId: source.clip?.id ?? null, editRunId: source.editRun?.id ?? null,
     songId: source.songId, bodyClipIds: source.bodyClipIds, snapshotSha256: source.snapshotSha256, createdAt: source.createdAt, targetPhotos };
@@ -200,8 +204,8 @@ export async function listAdaptationVideos(user: AuthUser) {
 }
 
 /** Entrada pública; reutiliza exactamente la validación y el ejecutor de los lotes existentes. */
-export async function createAdaptationVideo(user: AuthUser, batchId: number, input: Omit<Parameters<typeof import("@/server/videos/batches").addVideoToBatch>[2], "adaptFrom"> & { sourceVideoId: number; tramos?: string[]; operation?: AdaptationOperation }) {
+export async function createAdaptationVideo(user: AuthUser, batchId: number, input: Omit<Parameters<typeof import("@/server/videos/batches").addVideoToBatch>[2], "adaptFrom"> & { sourceVideoId: number; tramos?: string[]; shots?: string[]; operation?: AdaptationOperation }) {
   const { addVideoToBatch } = await import("@/server/videos/batches");
-  const { sourceVideoId, tramos, operation, ...rest } = input;
-  return addVideoToBatch(user, batchId, { ...rest, adaptFrom: sourceVideoId, adaptationTramos: tramos, adaptationOperation: operation });
+  const { sourceVideoId, tramos, shots, operation, ...rest } = input;
+  return addVideoToBatch(user, batchId, { ...rest, adaptFrom: sourceVideoId, adaptationTramos: tramos, adaptationShots: shots, adaptationOperation: operation });
 }

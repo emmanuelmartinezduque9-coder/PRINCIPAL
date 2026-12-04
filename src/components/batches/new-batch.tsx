@@ -70,6 +70,7 @@ const tooBig = (row: Row) => row.source.type === "file" && row.source.file.size 
 const isMissing = (row: Row) => row.source.type === "missing";
 /** Cómo se llama la tarjeta: el archivo, o el sitio y el código del enlace. */
 const rowName = (row: Row) => {
+  if (row.source.type === "scratch") return "Desde cero";
   if (row.source.type === "file") return row.source.file.name;
   if (row.source.type === "missing") return row.source.name;
   if (row.source.type === "video") return `Regenerar · ${row.source.title}`;
@@ -84,7 +85,7 @@ function RowPreview({ row }: { row: Row }) {
     <div className="relative grid h-[6.25rem] w-14 shrink-0 place-items-center overflow-hidden rounded-lg bg-muted text-muted-foreground ring-1 ring-foreground/[0.06] max-sm:hidden">
       {row.source.type === "file" ? (
         <video src={`${row.source.preview}#t=0.1`} muted playsInline preload="metadata" className="absolute inset-0 size-full object-cover" />
-      ) : row.source.type === "missing" ? (
+      ) : row.source.type === "missing" || row.source.type === "scratch" ? (
         <FileVideo className="size-5" aria-hidden />
       ) : row.source.type === "video" || row.source.type === "adaptation" ? (
         // eslint-disable-next-line @next/next/no-img-element
@@ -499,7 +500,7 @@ function RowCard({
             </span>}
             <span className="mx-1 h-5 w-px bg-border" aria-hidden />
             <ReferenceImagesButton count={row.refs?.length ?? 0} inherited={groupRefs.length} open={imagesOpen} onOpenChange={setImagesOpen} />
-            {editReference ? <EditReferenceButton value={row.editReference} inherited={groupEditReference} open={refOpen} onOpenChange={setRefOpen} /> : null}
+            {editReference && row.source.type !== "scratch" ? <EditReferenceButton value={row.editReference} inherited={groupEditReference} open={refOpen} onOpenChange={setRefOpen} /> : null}
             <Tooltip>
               <TooltipTrigger asChild>
                 <Button variant="ghost" size="icon" className="size-8 text-muted-foreground" aria-label={`Duplicar ${name}`} disabled={busy} onClick={onDuplicate}>
@@ -524,7 +525,7 @@ function RowCard({
               <option value="auto">{inferredOperation ? ADAPTATION_OPERATION_LABELS[inferredOperation] : "Según el destino"} · automático</option>
               {ADAPTATION_OPERATIONS.map((value) => <option key={value} value={value}>{ADAPTATION_OPERATION_LABELS[value]}</option>)}
             </select>
-          ) : <KindSegmented value={row.kind} onChange={(kind) => onChange({ kind })} className="max-w-full overflow-x-auto" />}
+          ) : row.source.type === "scratch" ? <span className="text-sm font-medium">Desde cero</span> : <KindSegmented value={row.kind} onChange={(kind) => onChange({ kind })} className="max-w-full overflow-x-auto" />}
           <div className="relative min-w-60 flex-1">
             <Textarea
               aria-label="Cambios específicos"
@@ -553,7 +554,7 @@ function RowCard({
               onChange={(event) => onChange({ adaptation: event.target.value })}
               className={cn("min-h-16 resize-y", row.adaptation.trim() === "" && row.note.trim() === "" && (row.kind === "desde_cero" ? "border-brand/40" : "border-kind-adapt/40"))}
             />
-            {row.kind === "desde_cero" ? <p className="text-xs text-muted-foreground">El vídeo de referencia solo marca el ritmo y la edición (planos, cortes, canción y rótulos).</p> : null}
+            {row.kind === "desde_cero" ? <p className="text-xs text-muted-foreground">{row.source.type === "scratch" ? "Claude decide las tomas y su duración a partir de tu idea. Elige la canción de la biblioteca." : "La referencia solo marca el ritmo y la edición (planos, cortes y rótulos)."}</p> : null}
           </div>
         ) : null}
         {(row.kind === "solo_gancho" || row.kind === "adaptacion_concepto") && productId !== null ? (
@@ -565,7 +566,7 @@ function RowCard({
         {imagesOpen || (row.refs?.length ?? 0) > 0 ? (
           <ReferenceImagesField value={row.refs ?? []} inherited={groupRefs} onChange={(refs) => onChange({ refs })} disabled={busy} compact />
         ) : null}
-        {editReference && refOpen ? (
+        {editReference && row.source.type !== "scratch" && refOpen ? (
           <EditReferenceField value={row.editReference} onSave={(url) => onChange({ editReference: url ?? "" })} onClose={() => setRefOpen(false)} />
         ) : null}
         {row.error ? (
@@ -832,9 +833,13 @@ export function NewBatch() {
     });
   }
 
-  /** «Regenerar un vídeo»: una tarjeta con la referencia de ese vídeo y su tipo (y su gancho). */
+  /** El mismo cambio de producto desde la cabecera y desde los dos selectores. */
+  const groupWithProduct = (group: Group, productId: number): Group => group.productId === productId ? group : ({ ...group, productId, variant: null, rows: group.rows.map((row) => ({ ...row, avatar: null, variant: null, bodies: [], bodyClipTrims: {} })) });
+
+  /** «Regenerar un vídeo»: reutiliza la referencia y el tipo del vídeo elegido. */
   function addRegeneration(groupKey: string, choice: RegenerateChoice) {
     updateGroup(groupKey, (group) => {
+      group = groupWithProduct(group, choice.productId);
       const row = newRow({ type: "video", videoId: choice.videoId, title: choice.title, version: choice.version }, group);
       return { ...group, rows: [...group.rows, { ...row, kind: choice.kind, hookSeconds: choice.hookSeconds }] };
     });
@@ -842,7 +847,8 @@ export function NewBatch() {
 
   function addAdaptation(groupKey: string, choice: AdaptationChoice) {
     updateGroup(groupKey, (group) => {
-      const row = newRow({ type: "adaptation", videoId: choice.videoId, title: choice.title, version: choice.version, productId: choice.productId, variantId: choice.variantId, account: choice.account, tramos: choice.tramos, snapshotSha256: choice.snapshotSha256, sourceSongId: choice.sourceSongId, mechanics: choice.mechanics }, group);
+      group = groupWithProduct(group, choice.targetProductId);
+      const row = newRow({ type: "adaptation", videoId: choice.videoId, title: choice.title, version: choice.version, productId: choice.productId, variantId: choice.variantId, account: choice.account, tramos: choice.tramos, shots: choice.shots, snapshotSha256: choice.snapshotSha256, sourceSongId: choice.sourceSongId, mechanics: choice.mechanics }, group);
       return { ...group, rows: [...group.rows, { ...row, kind: "adaptacion_concepto", clipModel: row.clipModel }] };
     });
   }
@@ -887,7 +893,7 @@ export function NewBatch() {
   const complete = filled.every(
     (group) =>
       group.productId !== null &&
-      group.rows.every((row) => avatarOf(group, row) !== null && (!["adaptacion_concepto", "desde_cero"].includes(row.kind) || row.adaptation.trim() !== "" || row.note.trim() !== "" || row.source.type === "adaptation")),
+      group.rows.every((row) => avatarOf(group, row) !== null && (!["adaptacion_concepto", "desde_cero"].includes(row.kind) || row.adaptation.trim() !== "" || (row.source.type !== "scratch" && row.note.trim() !== "") || row.source.type === "adaptation")),
   );
   const automaticName = autoBatchName(new Date(), filled.map((group) => productOf(group.productId)?.name ?? ""));
   const canCreate = rowCount > 0 && complete && !anyTooBig && !anyMissing && !busy;
@@ -944,12 +950,13 @@ export function NewBatch() {
                 // Las imágenes de referencia subidas a mano: las de la tarjeta o, si no tiene, las de su grupo.
                 references: effectiveRefs(group, row),
                 // La «Edición de referencia»: la de la tarjeta o, si no tiene, la de su grupo.
-                ...(editReference ? { editReferenceUrl: effectiveEditReference(group, row) || null } : {}),
+                ...(editReference && row.source.type !== "scratch" ? { editReferenceUrl: effectiveEditReference(group, row) || null } : {}),
                 // Con enlace, el vídeo nace esperando al Mac; con archivo, se sube después.
+                ...(row.source.type === "scratch" ? { source: { type: "scratch" } } : {}),
                 ...(row.source.type === "link" ? { linkUrl: row.source.url } : {}),
                 // «Regenerar un vídeo»: reutiliza la referencia preparada (y el desglose) de ese vídeo.
                 ...(row.source.type === "video" ? { regenerateFrom: row.source.videoId } : {}),
-                ...(row.source.type === "adaptation" ? { adaptFrom: row.source.videoId, adaptationTramos: row.source.tramos, adaptationSnapshotSha256: row.source.snapshotSha256, preserveSourceSong: row.preserveSourceSong === true, ...(row.adaptationOperation ? { adaptationOperation: row.adaptationOperation } : {}) } : {}),
+                ...(row.source.type === "adaptation" ? { adaptFrom: row.source.videoId, ...(row.source.shots ? { adaptationShots: row.source.shots } : { adaptationTramos: row.source.tramos }), adaptationSnapshotSha256: row.source.snapshotSha256, preserveSourceSong: row.preserveSourceSong === true, ...(row.adaptationOperation ? { adaptationOperation: row.adaptationOperation } : {}) } : {}),
               }),
             });
             if (row.source.type === "file") enqueue(video.id, row.source.file);
@@ -1011,7 +1018,7 @@ export function NewBatch() {
               busy={busy}
               // Otro producto: su avatar habitual, sus variantes y sus propios cuerpos.
               onProduct={(productId) =>
-                updateGroup(group.key, (g) => ({ ...g, productId, variant: null, rows: g.rows.map((row) => ({ ...row, avatar: null, variant: null, bodies: [], bodyClipTrims: {} })) }))
+                updateGroup(group.key, (g) => groupWithProduct(g, productId))
               }
               onChange={(change) => updateGroup(group.key, (g) => ({ ...g, ...change }))}
               onRemove={() => removeGroup(group)}
@@ -1051,7 +1058,7 @@ export function NewBatch() {
                 offline={!mac.online}
                 onFiles={(files) => addFiles(group.key, files)}
                 onLinks={(links) => addLinks(group.key, links)}
-                extra={<><RegeneratePicker productId={group.productId} disabled={busy} onPick={(choice) => addRegeneration(group.key, choice)} /><AdaptationPicker disabled={busy || group.productId === null} onPick={(choice) => addAdaptation(group.key, choice)} /></>}
+                extra={<><Button type="button" variant="outline" disabled={busy} onClick={() => updateGroup(group.key, (g) => ({ ...g, rows: [...g.rows, { ...newRow({ type: "scratch" }, g), kind: "desde_cero", open: true }] }))}><Plus className="size-4" />Crear desde cero</Button><RegeneratePicker products={productList.filter((p) => !used.has(p.id))} productId={group.productId} disabled={busy} onPick={(choice) => addRegeneration(group.key, choice)} /><AdaptationPicker productId={group.productId} products={productList.filter((p) => !used.has(p.id))} disabled={busy} onPick={(choice) => addAdaptation(group.key, choice)} /></>}
               />
             </div>
           </section>

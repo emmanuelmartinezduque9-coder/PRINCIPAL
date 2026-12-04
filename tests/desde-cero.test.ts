@@ -265,3 +265,48 @@ describe("La tarjeta es sagrada (Emmanuel, 29/11/2026): réplica recortada, siti
     expect(VIDEO_PHONE_LOOK).toContain("iPhone 17 Pro Max");
   });
 });
+
+
+describe("Desde cero sin referencia", () => {
+  it("solo el estado explícito libera la referencia; una subida pendiente no lo hace", async () => {
+    const { referenceReady, withoutReference } = await import("@/server/videos/reference-state");
+    expect(referenceReady({ kind: "desde_cero", referenceStatus: "not_required" })).toBe(true);
+    for (const referenceStatus of ["none", "uploading", "processing", "failed"]) expect(referenceReady({ kind: "desde_cero", referenceStatus })).toBe(false);
+    expect(referenceReady({ kind: "replicar", referenceStatus: "not_required" })).toBe(false);
+    expect(withoutReference({ kind: "desde_cero", referenceStatus: "ready" })).toBe(false);
+  });
+
+  it("conserva los tiempos elegidos por Claude, cierra huecos y permite duración explícita larga", async () => {
+    const { ideaTimeline } = await import("@/server/videos/tomas");
+    const timeline = ideaTimeline([shot(0, { endS: 1.4 }), shot(2, { endS: 3.8 }), shot(7, { endS: 8.2 })]);
+    expect(timeline.segmentDurationMs).toBe(4400);
+    expect(timeline.cutsMs).toEqual([1400, 3200]);
+    expect(timeline.shots.map((s) => [s.startS, s.endS])).toEqual([[0, 1.4], [1.4, 3.2], [3.2, 4.4]]);
+    const long = ideaTimeline([shot(0, { endS: 40 })]);
+    expect(long.segmentDurationMs).toBe(40000);
+    expect(long.shots.every((s) => s.endS - s.startS <= 15)).toBe(true);
+    expect(() => ideaTimeline([shot(2, { endS: 1 })])).toThrow();
+  });
+
+  it("el desglose sin referencia no encaja las tomas en cortes ni en una duración anterior", () => {
+    const answer = desdeCeroSchema.parse({ conceptLogic: "Demostración", shots: [shot(0, { endS: 2 }), shot(2, { endS: 4 })], people: [], angleAudience: null, localization: [], editTexts: { main: "Mira", cta: "Prueba" } });
+    const analysis = toAnalysis(answer, null, [1800]);
+    expect(analysis.places?.map((s) => [s.startS, s.endS])).toEqual([[0, 2], [2, 4]]);
+    const prompt = desdeCeroInstructions(briefOf(baseVideo), MARKETS.DE, true);
+    expect(prompt).toContain("NO HAY vídeo de referencia");
+    expect(prompt).toContain("8–15 s");
+    expect(prompt).not.toContain("Repártelas sobre el ritmo de la referencia");
+  });
+});
+
+it("sin referencia no anuncia imágenes ni vídeos de referencia inexistentes en los manifiestos", async () => {
+  const { imageManifest, clipManifest } = await import("@/server/videos/manifest");
+  const video = { ...baseVideo, referenceStatus: "not_required", avatarPhotoId: null, avatarLibraryId: null, environmentPhotoId: null } as unknown as import("@/server/videos/videos").Video;
+  expect(imageManifest(video, []).some((item) => item.source.kind === "reference_frame")).toBe(false);
+  expect(clipManifest(video, [], true, SEEDANCE).some((item) => item.source.kind === "reference_video")).toBe(false);
+});
+
+it("la canción que falta es una pregunta visible para el dueño", async () => {
+  const { isOwnerQuestion } = await import("@/server/videos/lote");
+  expect(isOwnerQuestion({ kind: "cancion" })).toBe(true);
+});

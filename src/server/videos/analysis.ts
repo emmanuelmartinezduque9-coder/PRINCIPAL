@@ -1,3 +1,4 @@
+import { referenceReady, withoutReference } from "./reference-state";
 import { analysisPhysicalFactsSchema, installationShotSchema, productPhysicsPrompt, type PhysicalAnalysis } from "@/server/videos/product-physics";
 import { modelForPart } from "@/server/videos/segment-plan";
 import { adaptationMechanicsSchema, type AdaptationMechanics } from "@/server/videos/adaptation-rules";
@@ -124,7 +125,7 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
     if (video.bodyClipIds.length) answer.data.generatedBody = null;
     if (video.adaptedFrom) {
       const { validateAdaptationMechanics } = await import("@/server/videos/adaptation-rules");
-      const errors = validateAdaptationMechanics(answer.data.mecanica, video.adaptedFrom.tramos.map((t) => t.kind), [brief.note, brief.adaptation, brief.answers, brief.productNotes].filter(Boolean).join("\n"));
+      const errors = validateAdaptationMechanics(answer.data.mecanica, (video.adaptedFrom.shots ?? video.adaptedFrom.tramos).map((t) => t.kind), [brief.note, brief.adaptation, brief.answers, brief.productNotes].filter(Boolean).join("\n"));
       if (errors.length) throw new StepFailedError(errors.join(" "));
     }
     const normalized = normalizeReplicaLimit(answer.data, video, brief);
@@ -164,7 +165,7 @@ async function askDesdeCero(
   input: { product: Product; brief: Brief; variants: VariantInfo[]; refs: ManifestRefs },
 ) {
   const { desdeCeroContent, desdeCeroInstructions, desdeCeroSchema, toAnalysis } = await import("@/server/videos/desde-cero");
-  const frames = await getDb()
+  const frames = withoutReference(video) ? [] : await getDb()
     .select({ timeMs: schema.videoFrames.timeMs, mime: schema.videoFrames.mime, data: schema.videoFrames.data })
     .from(schema.videoFrames)
     .where(eq(schema.videoFrames.videoId, video.id))
@@ -177,12 +178,12 @@ async function askDesdeCero(
     userId: ctx.userId,
     productId: ctx.productId,
     rules: await loadRules([RULE_SLUGS.imagen, RULE_SLUGS.video, RULE_SLUGS.localizacion]),
-    instructions: desdeCeroInstructions(input.brief, marketOf(input.product)) + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text,
+    instructions: desdeCeroInstructions(input.brief, marketOf(input.product), withoutReference(video)) + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text,
     content: Array.isArray(extra) && extra.length > 0 ? [...(content as Exclude<LlmContent, string>), ...(extra as Exclude<LlmContent, string>)] : content,
     maxTokens: MAX_TOKENS,
     schema: desdeCeroSchema,
   });
-  const data = toAnalysis(answer.data!, video.segmentDurationMs ?? 0, video.cutsMs ?? []);
+  const data = toAnalysis(answer.data!, withoutReference(video) ? null : video.segmentDurationMs ?? 0, video.cutsMs ?? []);
   return { ...answer, data, brief: input.brief, exampleIds: examples.ids };
 }
 
@@ -868,7 +869,7 @@ async function buildContent(
     const composition = await readAdaptationComposition(video);
     content.push(textPart("image 1 — imagen APROBADA del origen, SOLO composición; ninguna identidad viene de ella."), imagePart(await makeThumbnail(composition.data, "image", PHOTO_MAX_SIDE), "image/jpeg"));
   }
-  const frames = await getDb()
+  const frames = withoutReference(video) ? [] : await getDb()
     .select({ timeMs: schema.videoFrames.timeMs, mime: schema.videoFrames.mime, data: schema.videoFrames.data })
     .from(schema.videoFrames)
     .where(eq(schema.videoFrames.videoId, video.id))
@@ -977,7 +978,7 @@ const isGatewayFailure = (error: unknown): error is Error =>
  * y, si es una adaptación, «Qué adaptación quieres».
  */
 export async function missingForAnalysis(user: AuthUser, video: Video, brief: Brief): Promise<string | null> {
-  if (video.referenceStatus !== "ready") return NO_REFERENCE;
+  if (!referenceReady(video)) return NO_REFERENCE;
   if (referenceOutdated(video)) return REFERENCE_OUTDATED;
   const manifest = imageManifest(video, await manifestRefsFor(user, video, { forAnalysis: true }));
   const needsAvatar = video.avatarMode === "elegido" || video.avatarMode === "biblioteca";
@@ -1015,7 +1016,7 @@ async function insertAnalysis(
       const [same] = await tx
         .select({ id: analyses.id })
         .from(analyses)
-        .where(and(eq(analyses.videoId, video.id), eq(analyses.referenceMediaId, video.referenceMediaId!)))
+        .where(and(eq(analyses.videoId, video.id), sql`${analyses.referenceMediaId} is not distinct from ${video.referenceMediaId}`))
         .limit(1);
       if (same || active) return null;
     }
@@ -1100,16 +1101,16 @@ export async function autoAnalyzePending(): Promise<number> {
     .where(
       and(
         eq(schema.batches.autoAnalyze, true),
-        eq(schema.videos.referenceStatus, "ready"),
+        sql`(${schema.videos.referenceStatus} = 'ready' or (${schema.videos.kind} = 'desde_cero' and ${schema.videos.referenceStatus} = 'not_required'))`,
         eq(schema.videos.skipAutoAnalysis, false),
-        sql`not exists (select 1 from video_analyses a where a.video_id = ${schema.videos.id} and a.reference_media_id = ${schema.videos.referenceMediaId})`,
+        sql`not exists (select 1 from video_analyses a where a.video_id = ${schema.videos.id} and a.reference_media_id is not distinct from ${schema.videos.referenceMediaId})`,
         // Los requisitos de `missingForAnalysis`, en SQL.
         sql`(exists (select 1 from products p where p.id = ${schema.videos.productId} and p.kind = 'cancion') or exists (select 1 from product_photos p where p.product_id = ${schema.videos.productId} and p.role = 'articulo'))`,
         sql`(${schema.videos.avatarMode} <> 'elegido' or exists (select 1 from product_photos p where p.id = ${schema.videos.avatarPhotoId} and p.product_id = ${schema.videos.productId} and p.role = 'avatar'))`,
         sql`(${schema.videos.avatarMode} <> 'biblioteca' or ${schema.videos.avatarLibraryId} is not null)`,
         sql`(${schema.videos.kind} not in ('adaptacion_concepto', 'desde_cero') or nullif(trim(${schema.videos.adaptation}), '') is not null)`,
         // `referenceOutdated`: la referencia se preparó con el tramo que el vídeo usa ahora.
-        sql`${schema.videos.segmentDurationMs} = least(${schema.videos.referenceDurationMs}, case when ${schema.videos.kind} = 'solo_gancho' then ${schema.videos.hookSeconds} * 1000 else ${MAX_SEGMENT_MS} end)`,
+        sql`(${schema.videos.kind} = 'desde_cero' and ${schema.videos.referenceStatus} = 'not_required') or ${schema.videos.segmentDurationMs} = least(${schema.videos.referenceDurationMs}, case when ${schema.videos.kind} = 'solo_gancho' then ${schema.videos.hookSeconds} * 1000 else ${MAX_SEGMENT_MS} end)`,
       ),
     )
     .orderBy(asc(schema.videos.updatedAt), asc(schema.videos.id))
@@ -1342,6 +1343,7 @@ export async function runAnalysis(analysisId: number, deps: { gateway?: LlmGatew
     const [video] = await tx
       .select({
         referenceMediaId: schema.videos.referenceMediaId,
+        referenceStatus: schema.videos.referenceStatus,
         editOverride: schema.videos.editOverride,
         kind: schema.videos.kind,
         avatarMode: schema.videos.avatarMode,
@@ -1405,7 +1407,10 @@ export async function runAnalysis(analysisId: number, deps: { gateway?: LlmGatew
     if (!saved || superseded) return;
     await tx
       .update(schema.videos)
-      .set({ imagePrompt: step.result.imagePrompt, videoPrompt: step.result.videoPrompt, frameUse: step.result.frameUse, editOverride, updatedAt: new Date() })
+      .set({ ...(withoutReference(video) ? {
+        segmentDurationMs: Math.round(step.result.places!.at(-1)!.endS * 1000),
+        cutsMs: step.result.places!.slice(1).map((shot) => Math.round(shot.startS * 1000)),
+      } : {}), imagePrompt: step.result.imagePrompt, videoPrompt: step.result.videoPrompt, frameUse: step.result.frameUse, editOverride, updatedAt: new Date() })
       .where(eq(schema.videos.id, saved.videoId));
     // Los rótulos del montaje que propone, solo si el vídeo aún no tiene (no pisan los que se cambiaron a mano).
     const texts = step.result.editTexts;
