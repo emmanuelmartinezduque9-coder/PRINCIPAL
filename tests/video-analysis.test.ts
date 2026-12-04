@@ -944,8 +944,9 @@ describe("desglose desde cero sin referencia", () => {
         productVisible: true, packagingVisible: false, workingVisible: false, search: "mesa alemana", speech: "", speakers: [],
         imagePrompt: i === 0 ? "A photo of {ARTICLE} on {PLACE}." : "", videoPrompt: "Show {ARTICLE} on the table." })),
     };
-    const fake = fakeMessages([planReply([], "generated"), { text: JSON.stringify(answer) }]);
+    const fake = fakeMessages([planReply([{ text: v.adaptation!, phases: ["desglose", "imagen", "clip", "montaje"], verification: "Se ven seis planos del producto sobre una mesa, sin personas." }], "generated"), { text: JSON.stringify(answer) }]);
     await runAnalysis(requested.analysisId!, { gateway: createGateway({ client: fake.client }) });
+    expect(texts(fake.calls[0]).join("\n")).toContain(v.adaptation);
     const saved = await getVideoFor(ana, v.id);
     expect(saved).toMatchObject({ referenceStatus: "not_required", referenceMediaId: null, segmentDurationMs: 9000, cutsMs: [1500, 3000, 4500, 6000, 7500] });
     expect((await analysisRow(requested.analysisId!)).status).toBe("done");
