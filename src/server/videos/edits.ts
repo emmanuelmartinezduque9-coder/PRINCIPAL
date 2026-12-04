@@ -95,6 +95,8 @@ export interface EditSpec {
   /** Voz obligatoria por segmento; música siempre por debajo. */
   dialogueRequired?: RequiredDialogue[];
   preserveClipAudio?: boolean;
+  /** Biblioteca sin vídeo fuente: el sonido procede del clip generado, nunca de una referencia inexistente. */
+  conceptVersion?: string;
   /** Con «Solo gancho», lo que dura de verdad el gancho (el clip generado puede ser más largo). */
   hookMs: number | null;
   /** El gancho entra entero de 0 a `hookMs` (el tramo replicado de un vídeo con tomas generadas). */
@@ -290,7 +292,8 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   await requireAdaptedEditTexts(video.id, [texts.main, texts.cta]);
   return {
     version: 2,
-    ...(cardPlan ? { cardPlan, dialogueRequired: requiredDialogue(cardPlan), preserveClipAudio: requiredDialogue(cardPlan).length > 0 } : {}),
+    ...(video.conceptSnapshot ? { conceptVersion: video.conceptSnapshot.template.version, preserveClipAudio: true } : {}),
+    ...(cardPlan ? { cardPlan, dialogueRequired: requiredDialogue(cardPlan), preserveClipAudio: !!video.conceptSnapshot || requiredDialogue(cardPlan).length > 0 } : {}),
     videoId: video.id,
     title: video.title,
     kind: video.kind,

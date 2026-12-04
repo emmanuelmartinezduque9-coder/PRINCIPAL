@@ -26,6 +26,7 @@ import { useMac } from "@/components/videos/use-mac";
 import { api, ApiError } from "@/lib/api";
 import { LinkThumb } from "@/components/videos/link-thumb";
 import { frameUrl } from "@/components/videos/labels";
+import { ConceptPicker, type ConceptChoice } from "./concept-picker";
 import { AdaptationPicker, type AdaptationChoice, RegeneratePicker, type RegenerateChoice } from "./regenerate-picker";
 import { linkLabel, parsePastedLinks } from "@/lib/links";
 import { cn } from "@/lib/utils";
@@ -47,7 +48,7 @@ import { ReferenceImagesButton, ReferenceImagesField } from "@/components/videos
 import type { ReferenceImage } from "@/lib/reference-images";
 import { ownClipModel, submittedClipModel, effectiveEditReference, effectiveRefs, newGroup, nextKey, type Group, type Row, type Source } from "./draft";
 import { ClipModelSelect } from "@/components/videos/clip-model-picker";
-import { CLIP_MODEL_HINT, DEFAULT_CLIP_MODEL_CHOICE } from "@/lib/clip-models";
+import { CLIP_MODEL_HINT, DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE } from "@/lib/clip-models";
 import { useNewBatchDraft } from "./draft-provider";
 import { checkLink, EditReferenceButton, EditReferenceField } from "./edit-reference";
 import { Indications } from "./indications";
@@ -70,6 +71,7 @@ const tooBig = (row: Row) => row.source.type === "file" && row.source.file.size 
 const isMissing = (row: Row) => row.source.type === "missing";
 /** Cómo se llama la tarjeta: el archivo, o el sitio y el código del enlace. */
 const rowName = (row: Row) => {
+  if (row.source.type === "library") return `Biblioteca · ${row.source.snapshot.family} · ${row.source.snapshot.version.slice(0, 8)}`;
   if (row.source.type === "scratch") return "Desde cero";
   if (row.source.type === "file") return row.source.file.name;
   if (row.source.type === "missing") return row.source.name;
@@ -85,7 +87,7 @@ function RowPreview({ row }: { row: Row }) {
     <div className="relative grid h-[6.25rem] w-14 shrink-0 place-items-center overflow-hidden rounded-lg bg-muted text-muted-foreground ring-1 ring-foreground/[0.06] max-sm:hidden">
       {row.source.type === "file" ? (
         <video src={`${row.source.preview}#t=0.1`} muted playsInline preload="metadata" className="absolute inset-0 size-full object-cover" />
-      ) : row.source.type === "missing" || row.source.type === "scratch" ? (
+      ) : row.source.type === "missing" || row.source.type === "scratch" || row.source.type === "library" ? (
         <FileVideo className="size-5" aria-hidden />
       ) : row.source.type === "video" || row.source.type === "adaptation" ? (
         // eslint-disable-next-line @next/next/no-img-element
@@ -417,6 +419,7 @@ function SourceName({ row, index, disabled, onLink }: { row: Row; index: number;
 function RowCard({
   row,
   productId,
+  product,
   coverPhotoId,
   index,
   avatars,
@@ -436,6 +439,7 @@ function RowCard({
 }: {
   row: Row;
   productId: number | null;
+  product?: ProductView;
   coverPhotoId: number | null;
   index: number;
   avatars: ProductPhoto[];
@@ -458,6 +462,7 @@ function RowCard({
   onRedrop: (file: File) => void;
 }) {
   const name = rowName(row);
+  const referenceInput = useRef<HTMLInputElement>(null);
   const inferredOperation = row.source.type === "adaptation" ? inferredAdaptationOperation({ productId: row.source.productId, variantId: row.source.variantId }, { productId, variantId: row.variant }) : null;
   const operation = row.adaptationOperation ?? inferredOperation;
   const summary = operation && row.source.type === "adaptation" ? adaptationSummary(operation, row.source.mechanics) : null;
@@ -496,7 +501,7 @@ function RowCard({
               />
             ) : null}
             {row.kind === "desde_cero" ? <span className="text-sm text-muted-foreground">Clips con Seedance 2.5</span> : <span title={CLIP_MODEL_HINT[ownClipModel(row)]}>
-              <ClipModelSelect compact label={`Modelo de ${name}`} value={ownClipModel(row)} onChange={(clipModel) => clipModel && onChange({ clipModel, clipModelExplicit: true })} />
+              <ClipModelSelect compact allowedChoices={row.source.type === "library" ? [SEEDANCE] : undefined} label={`Modelo de ${name}`} value={ownClipModel(row)} onChange={(clipModel) => clipModel && onChange({ clipModel, clipModelExplicit: true })} />
             </span>}
             <span className="mx-1 h-5 w-px bg-border" aria-hidden />
             <ReferenceImagesButton count={row.refs?.length ?? 0} inherited={groupRefs.length} open={imagesOpen} onOpenChange={setImagesOpen} />
@@ -520,7 +525,7 @@ function RowCard({
           </div>
         </div>
         <div className="flex flex-wrap items-start gap-2.5">
-          {row.source.type === "adaptation" ? (
+          {row.source.type === "library" ? <select aria-label="Alcance del concepto" className="h-9 rounded-md border bg-background px-2 text-sm" disabled={busy} value={row.source.scope} onChange={(event) => { const scope = event.target.value as "solo_gancho" | "completo"; if (row.source.type === "library") onChange({ source: { ...row.source, scope }, kind: scope === "solo_gancho" ? "solo_gancho" : "adaptacion_concepto" }); }}><option value="completo">Concepto completo</option><option value="solo_gancho" disabled={row.source.snapshot.type === "cuerpo"}>Solo gancho</option></select> : row.source.type === "adaptation" ? (
             <select aria-label="Operación de adaptación" className="h-9 rounded-md border bg-background px-2 text-sm" disabled={busy} value={row.adaptationOperation ?? "auto"} onChange={(event) => onChange({ adaptationOperation: event.target.value === "auto" ? undefined : event.target.value as AdaptationOperation })}>
               <option value="auto">{inferredOperation ? ADAPTATION_OPERATION_LABELS[inferredOperation] : "Según el destino"} · automático</option>
               {ADAPTATION_OPERATIONS.map((value) => <option key={value} value={value}>{ADAPTATION_OPERATION_LABELS[value]}</option>)}
@@ -534,11 +539,17 @@ function RowCard({
               maxLength={MAX_NOTE}
               rows={1}
               onChange={(event) => onChange({ note: event.target.value })}
-              className="field-sizing-content max-h-48 min-h-9 resize-none py-1.5 pr-9"
+              className="field-sizing-content max-h-96 min-h-16 resize-y py-1.5 pr-9"
             />
             <DictateButton iconOnly className="absolute top-1 right-1" onText={(text) => onChange({ note: appendDictation(row.note, text).slice(0, MAX_NOTE) })} />
           </div>
         </div>
+        {row.kind === "solo_gancho" && productId !== null ? <div className="flex flex-wrap items-center gap-2">
+          <input ref={referenceInput} type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" className="hidden" aria-label="Vídeo de referencia del gancho" onChange={(event) => { const file = event.target.files?.[0]; if (file) onRedrop(file); event.target.value = ""; }} />
+          <Button type="button" variant={row.source.type === "library" ? "ghost" : "secondary"} className="h-9" disabled={busy} onClick={() => { if (row.source.type === "library" && row.referenceSource) onChange({ source: row.referenceSource }); else referenceInput.current?.click(); }}>Desde referencia</Button>
+          <ConceptPicker productId={productId} products={product ? [product] : []} disabled={busy} hookOnly initialVariant={row.variant} onPick={(choice) => onChange({ ...(row.source.type !== "library" ? { referenceSource: row.source } : {}), source: { type: "library", snapshot: choice.snapshot, scope: "solo_gancho" }, kind: "solo_gancho", variant: choice.variantId, hookSeconds: choice.snapshot.family === "1,2,3" ? 6 : row.hookSeconds, clipModel: SEEDANCE, clipModelExplicit: true })} />
+        </div> : null}
+        {row.source.type === "library" ? <div className="space-y-1 text-xs text-muted-foreground"><p>{row.source.snapshot.fixedMechanic.description} · Adaptación nueva pendiente de aprobación.</p><p>Seedance disponible. Genjutsu y Wan requieren un vídeo fuente reproducible, que esta versión histórica no tiene adjunto.</p></div> : null}
         {summary ? <div className="flex flex-col gap-1 text-xs text-muted-foreground"><p>Se conserva: {summary.preserved}.</p><p>Se adapta: {summary.adapted}.</p></div> : null}
         {row.source.type === "missing" ? <RedropZone name={name} onFile={onRedrop} disabled={busy} /> : null}
         {(row.kind === "adaptacion_concepto" || row.kind === "desde_cero") ? (
@@ -845,6 +856,14 @@ export function NewBatch() {
     });
   }
 
+  function addConcept(groupKey: string, choice: ConceptChoice) {
+    updateGroup(groupKey, (group) => {
+      group = groupWithProduct(group, choice.productId);
+      const row = newRow({ type: "library", snapshot: choice.snapshot, scope: choice.scope }, group);
+      return { ...group, rows: [...group.rows, { ...row, kind: choice.scope === "solo_gancho" ? "solo_gancho" : "adaptacion_concepto", variant: choice.variantId, hookSeconds: choice.snapshot.family === "1,2,3" ? 6 : row.hookSeconds, clipModel: SEEDANCE, clipModelExplicit: true, open: true }] };
+    });
+  }
+
   function addAdaptation(groupKey: string, choice: AdaptationChoice) {
     updateGroup(groupKey, (group) => {
       group = groupWithProduct(group, choice.targetProductId);
@@ -857,7 +876,7 @@ export function NewBatch() {
     updateGroup(groupKey, (group) => {
       const at = group.rows.findIndex((r) => r.key === row.key);
       const source: Source = row.source.type === "file" ? { ...row.source, preview: preview(row.source.file) } : row.source;
-      const copy: Row = { ...row, key: nextKey("fila"), source, error: tooBig(row) ? row.error : null };
+      const copy: Row = { ...row, key: nextKey("fila"), source, ...(row.referenceSource?.type === "file" ? { referenceSource: { ...row.referenceSource, preview: preview(row.referenceSource.file) } } : {}), error: tooBig(row) ? row.error : null };
       return { ...group, rows: [...group.rows.slice(0, at + 1), copy, ...group.rows.slice(at + 1)] };
     });
   }
@@ -893,7 +912,7 @@ export function NewBatch() {
   const complete = filled.every(
     (group) =>
       group.productId !== null &&
-      group.rows.every((row) => avatarOf(group, row) !== null && (!["adaptacion_concepto", "desde_cero"].includes(row.kind) || row.adaptation.trim() !== "" || (row.source.type !== "scratch" && row.note.trim() !== "") || row.source.type === "adaptation")),
+      group.rows.every((row) => avatarOf(group, row) !== null && (!["adaptacion_concepto", "desde_cero"].includes(row.kind) || row.adaptation.trim() !== "" || (row.source.type !== "scratch" && row.note.trim() !== "") || row.source.type === "adaptation" || row.source.type === "library")),
   );
   const automaticName = autoBatchName(new Date(), filled.map((group) => productOf(group.productId)?.name ?? ""));
   const canCreate = rowCount > 0 && complete && !anyTooBig && !anyMissing && !busy;
@@ -953,6 +972,7 @@ export function NewBatch() {
                 ...(editReference && row.source.type !== "scratch" ? { editReferenceUrl: effectiveEditReference(group, row) || null } : {}),
                 // Con enlace, el vídeo nace esperando al Mac; con archivo, se sube después.
                 ...(row.source.type === "scratch" ? { source: { type: "scratch" } } : {}),
+                ...(row.source.type === "library" ? { conceptVersion: row.source.snapshot.version, conceptScope: row.source.scope } : {}),
                 ...(row.source.type === "link" ? { linkUrl: row.source.url } : {}),
                 // «Regenerar un vídeo»: reutiliza la referencia preparada (y el desglose) de ese vídeo.
                 ...(row.source.type === "video" ? { regenerateFrom: row.source.videoId } : {}),
@@ -1027,6 +1047,7 @@ export function NewBatch() {
               <ul className="flex flex-col divide-y border-t">
                 {group.rows.map((row, index) => (
                   <RowCard
+                    product={productOf(group.productId)}
                     key={row.key}
                     row={row}
                     productId={group.productId}
@@ -1058,7 +1079,7 @@ export function NewBatch() {
                 offline={!mac.online}
                 onFiles={(files) => addFiles(group.key, files)}
                 onLinks={(links) => addLinks(group.key, links)}
-                extra={<><Button type="button" variant="outline" disabled={busy} onClick={() => updateGroup(group.key, (g) => ({ ...g, rows: [...g.rows, { ...newRow({ type: "scratch" }, g), kind: "desde_cero", open: true }] }))}><Plus className="size-4" />Crear desde cero</Button><RegeneratePicker products={productList.filter((p) => !used.has(p.id))} productId={group.productId} disabled={busy} onPick={(choice) => addRegeneration(group.key, choice)} /><AdaptationPicker productId={group.productId} products={productList.filter((p) => !used.has(p.id))} disabled={busy} onPick={(choice) => addAdaptation(group.key, choice)} /></>}
+                extra={<><Button type="button" variant="outline" disabled={busy} onClick={() => updateGroup(group.key, (g) => ({ ...g, rows: [...g.rows, { ...newRow({ type: "scratch" }, g), kind: "desde_cero", open: true }] }))}><Plus className="size-4" />Crear desde cero</Button><ConceptPicker productId={group.productId} products={productList.filter((p) => !used.has(p.id))} disabled={busy} onPick={(choice) => addConcept(group.key, choice)} /><RegeneratePicker products={productList.filter((p) => !used.has(p.id))} productId={group.productId} disabled={busy} onPick={(choice) => addRegeneration(group.key, choice)} /><AdaptationPicker productId={group.productId} products={productList.filter((p) => !used.has(p.id))} disabled={busy} onPick={(choice) => addAdaptation(group.key, choice)} /></>}
               />
             </div>
           </section>

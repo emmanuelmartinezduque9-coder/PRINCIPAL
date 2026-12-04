@@ -1,3 +1,4 @@
+import { selectConceptSnapshot } from "@/server/concept-library/selection";
 import { referenceReady } from "./reference-state";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -346,6 +347,8 @@ export async function addVideoToBatch(
   input: {
     productId: number;
     source?: unknown;
+    conceptVersion?: unknown;
+    conceptScope?: unknown;
     avatarPhotoId: number | null;
     /** Con `biblioteca`: el avatar de la biblioteca (no retirado). */
     avatarLibraryId?: unknown;
@@ -384,6 +387,10 @@ export async function addVideoToBatch(
 ): Promise<Video> {
   const batch = await ownBatch(user, batchId, NOT_CREATOR);
   requireOpen(batch);
+  const concept = input.conceptVersion != null ? await selectConceptSnapshot(user, input.productId, input.conceptVersion, input.conceptScope) : null;
+  if (!concept && input.conceptScope != null) throw new HttpError(400, "Elige una plantilla para ese alcance.");
+  if (concept && (input.source != null || input.linkUrl != null || input.regenerateFrom != null || input.adaptFrom != null)) throw new HttpError(400, "Una plantilla no lleva otra referencia de vídeo.");
+  if (concept && input.kind !== (concept.scope === "solo_gancho" ? "solo_gancho" : "adaptacion_concepto")) throw new HttpError(400, "El tipo no corresponde al alcance de la plantilla.");
   const scratch = input.source != null && typeof input.source === "object" && (input.source as { type?: unknown }).type === "scratch";
   if (input.source != null && !scratch) throw new HttpError(400, "Fuente no válida.");
   if (scratch && (input.kind !== "desde_cero" || input.linkUrl != null || input.regenerateFrom != null || input.adaptFrom != null || input.editReferenceUrl)) throw new HttpError(400, "Crear desde cero no lleva referencia.");
@@ -410,12 +417,13 @@ export async function addVideoToBatch(
   const [groupModel] = await getDb().select({ clipModel: schema.batchProducts.clipModel }).from(schema.batchProducts)
     .where(and(eq(schema.batchProducts.batchId, batch.id), eq(schema.batchProducts.productId, input.productId)));
   const clipModel = input.clipModel === undefined || input.clipModel === null
-    ? (snapshot || input.kind === "adaptacion_concepto") && groupModel?.clipModel != null ? checkClipModel(groupModel.clipModel) : null
+    ? concept ? "seedance_2_5" : (snapshot || input.kind === "adaptacion_concepto") && groupModel?.clipModel != null ? checkClipModel(groupModel.clipModel) : null
     : checkClipModel(input.clipModel);
+  if (concept && clipModel !== "seedance_2_5") throw new HttpError(400, "Esta plantilla no tiene un vídeo de movimiento accesible: elige Seedance. Genjutsu y Wan necesitan una referencia real.");
   if (selectedOnly && snapshot && resolveVideoClipModel({ kind: "adaptacion_concepto", clipModel, segmentDurationMs: snapshot.sourceVideo.segmentDurationMs }) !== "seedance_2_5") throw new HttpError(409, "Para adaptar solo algunos tramos elige Seedance. Este modelo usa el vídeo fuente entero y aún no hay un recorte seguro de su referencia, audio y montaje; no se enviarán tomas que no has elegido.");
   const references = await checkReferences(input.references);
   if (input.dubDialogue !== undefined && input.dubDialogue !== null && typeof input.dubDialogue !== "boolean") throw new HttpError(400, "Elige si se traduce el diálogo.");
-  const { kind, adaptation, hookSeconds } = checkKindInput(snapshot ? { ...input, kind: "adaptacion_concepto", adaptation: input.adaptation || input.note || "Adaptar la mecánica del vídeo de origen al producto, variante y mercado de destino." } : input);
+  const { kind, adaptation, hookSeconds } = checkKindInput(concept?.scope === "completo" ? { ...input, adaptation: input.adaptation || "Adaptar el prompt literal seleccionado conservando su mecánica al producto, variante y mercado de destino." } : snapshot ? { ...input, kind: "adaptacion_concepto", adaptation: input.adaptation || input.note || "Adaptar la mecánica del vídeo de origen al producto, variante y mercado de destino." } : input);
   if (!isAvatarMode(input.avatarMode)) throw new HttpError(400, "Valor no válido.");
   const avatarMode = input.avatarMode;
   if (avatarMode !== "elegido" && input.avatarPhotoId !== null) {
@@ -444,7 +452,8 @@ export async function addVideoToBatch(
   const adaptedFrom = snapshot ? adaptationProvenance(snapshot, operacionDeAdaptacion({ productId: snapshot.sourceVideo.productId, variantId: snapshot.sourceVariantId }, { productId: input.productId, variantId, operation: input.adaptationOperation }), targetPhotos!) : null;
   const extras = {
     ...(adaptedFrom ? { adaptedFrom } : {}),
-    ...(scratch ? { referenceStatus: "not_required" } : {}),
+    ...(scratch || concept ? { referenceStatus: "not_required" } : {}),
+    ...(concept ? { conceptSnapshot: concept, segmentDurationMs: concept.scope === "solo_gancho" ? (hookSeconds ?? (concept.template.family === "1,2,3" ? 6 : 4)) * 1000 : 15000 } : {}),
     bodyClipTrims,
     batchId: batch.id,
     note,
@@ -454,7 +463,7 @@ export async function addVideoToBatch(
     variantId,
     kind: kind ?? "replicar",
     adaptation: adaptation ?? null,
-    ...(hookSeconds === undefined ? {} : { hookSeconds }),
+    ...(hookSeconds === undefined ? concept?.scope === "solo_gancho" && concept.template.family === "1,2,3" ? { hookSeconds: 6 } : {} : { hookSeconds }),
     ...(bodyClipIds === undefined ? {} : { bodyClipIds }),
     ...audioColumns(songId),
     editReferenceUrl,
@@ -872,6 +881,7 @@ export async function duplicateBatchVideo(user: AuthUser, batchId: number, video
       avatarMode: video.avatarMode,
       variantId: video.variantId,
       kind: video.kind,
+      conceptSnapshot: video.conceptSnapshot,
       adaptation: video.adaptation,
       hookSeconds: video.hookSeconds,
       bodyClipIds: video.bodyClipIds,

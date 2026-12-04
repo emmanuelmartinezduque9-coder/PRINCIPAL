@@ -1,3 +1,6 @@
+import { withoutReference } from "./reference-state";
+import { isCountdownTemplate } from "./concept-execution";
+import { countdownOpeningConstraint } from "./adaptation-rules";
 import { getProductFor } from "@/server/products";
 import { productPhysicsPrompt, physicalFactsFor, checkProductPhysicsPrompt, type PhysicalAnalysis } from "@/server/videos/product-physics";
 import { adaptationCheckOptions } from "@/server/videos/adaptation-validation";
@@ -110,7 +113,7 @@ const EXTENSIONS: Record<string, string> = { "image/jpeg": "jpg", "image/png": "
  */
 async function requireAnalysisDone(video: Video): Promise<void> {
   if (referenceOutdated(video)) throw new HttpError(400, REFERENCE_OUTDATED);
-  if (video.imagePrompt === null || video.referenceMediaId === null) throw new HttpError(400, ANALYSIS_FIRST);
+  if (video.imagePrompt === null || (video.referenceMediaId === null && !withoutReference(video))) throw new HttpError(400, ANALYSIS_FIRST);
   const done = await latestDoneAnalysis(video);
   if (!done || done.staleReason === "reference") throw new HttpError(400, ANALYSIS_FIRST);
   if (done.staleReason === "brief") throw new HttpError(400, BRIEF_CHANGED);
@@ -162,6 +165,7 @@ async function mediaOf(user: AuthUser, video: Video, item: ManifestItem, deps: G
  * apunta nada.
  */
 const FRAME_SNAPSHOT = [
+  "conceptSnapshot",
   "referenceStatus",
   "referenceMediaId",
   "imagePrompt",
@@ -238,7 +242,7 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
   });
   // Regla fija (23/11/2026, lote 3): un póster con una persona famosa en la pared hizo que Higgsfield
   // bloqueara los clips. Toda imagen inicial lo prohíbe, escriba lo que escriba el desglose.
-  const countdown = video.adaptedFrom ? await (await import("@/server/videos/adaptation-context")).adaptationCountdownRule(video, "frame") : "";
+  const countdown = isCountdownTemplate(video.conceptSnapshot) ? countdownOpeningConstraint() : video.adaptedFrom ? await (await import("@/server/videos/adaptation-context")).adaptationCountdownRule(video, "frame") : "";
   const physicalAnalysis = (await latestDoneAnalysis(video))?.result as PhysicalAnalysis | null;
   const physicalProduct = await getProductFor(user, video.productId);
   const physicalFacts = physicalFactsFor(physicalProduct, physicalAnalysis);

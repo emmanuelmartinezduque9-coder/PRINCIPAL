@@ -2,6 +2,7 @@ import path from "node:path";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { migrate } from "drizzle-orm/node-postgres/migrator";
 import { Pool } from "pg";
+import { seedConceptLibrary } from "../server/concept-library/store";
 
 /** Tablas que solo existen en la base de datos de Finanzas. */
 const FINANZAS_MARKERS = ["supplier_orders", "stores", "balance_transactions"];
@@ -22,6 +23,7 @@ export async function runMigrations(url: string): Promise<void> {
       throw new Error("Esta base de datos es la de Finanzas: PRINCIPAL necesita la suya propia.");
     }
     await migrate(drizzle(pool), { migrationsFolder: path.resolve(process.cwd(), "drizzle") });
+    await seedConceptLibrary(drizzle(pool, { schema: await import("./schema") }));
   } finally {
     await pool.end();
   }

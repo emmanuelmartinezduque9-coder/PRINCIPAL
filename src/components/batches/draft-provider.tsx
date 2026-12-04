@@ -75,9 +75,11 @@ export function NewBatchDraftProvider({ children }: { children: React.ReactNode 
   }, []);
 
   const release = useCallback((row: Row) => {
-    if (row.source.type !== "file") return;
-    URL.revokeObjectURL(row.source.preview);
-    previews.current.delete(row.source.preview);
+    for (const source of [row.source, row.referenceSource]) {
+      if (source?.type !== "file") continue;
+      URL.revokeObjectURL(source.preview);
+      previews.current.delete(source.preview);
+    }
   }, []);
 
   const clear = useCallback(() => {
