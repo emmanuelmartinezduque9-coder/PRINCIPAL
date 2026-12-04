@@ -1,6 +1,7 @@
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import { avatarTarget, pickAvatar, meetsAvatarRequirements, type AvatarTarget, type AvatarUsage, type ChoosableAvatar } from "@/lib/avatar-choice";
+import { countryTraits } from "@/lib/avatar-groups";
 import type { AutoPersonAvatar, ReferencePerson } from "@/lib/video-people";
 import { classifyAvatarRequirements, activeAvatarSummaries, readAvatarImage } from "@/server/avatars";
 import { findRealAvatar } from "@/server/videos/pinterest";
@@ -14,6 +15,11 @@ export class MissingPersonAvatarError extends Error {
     super(`No hay ningún avatar de ${person.id} en la biblioteca ni en Pinterest.`);
     this.name = "MissingPersonAvatarError";
   }
+}
+
+/** Persona de la que no se ve la cara (solo manos, POV, de espaldas): su foto no tiene que ser del país ni de su edad. */
+export function facelessPerson(person: Pick<ReferencePerson, "id" | "notes">): boolean {
+  return /\b(manos?|hands?|pov|espaldas?|brazos?|piernas?|pies)\b|sin cara|no se ve (la|su) cara/i.test(`${person.id.replace(/_/g, " ")} ${person.notes ?? ""}`);
 }
 
 /** Compute/search outside the transaction; recheck current reservations under a waiting lock. */
@@ -72,7 +78,17 @@ export async function assignPeople(context: AssignmentContext, people: Reference
       const exhausted = (levels.get(person.id) ?? 0) >= 4;
       const excluded = exhausted ? assignments.map((a) => a.avatarId) : [...assignments.map((a) => a.avatarId), ...last, ...usage.filter((u) => context.batchId !== null && u.batchId === context.batchId).map((u) => u.avatarId)];
       const selectionTarget = exhausted ? { ...target, age: null, style: undefined } : (levels.get(person.id) ?? 0) > 0 ? { ...target, style: undefined } : target;
-      const chosen = pickAvatar(selectionTarget, library.filter((a) => !assignments.some((assigned) => assigned.avatarId === a.id)), countries, { usage, productId: context.productId, batchId: context.batchId, exclude: excluded });
+      let chosen = pickAvatar(selectionTarget, library.filter((a) => !assignments.some((assigned) => assigned.avatarId === a.id)), countries, { usage, productId: context.productId, batchId: context.batchId, exclude: excluded });
+      // Orden del dueño (04/12/2026, lote 41: «usa cualquier manos con tal de que sean de mujer»): agotado Pinterest,
+      // nunca se pregunta por una persona. Vale cualquier persona real del mismo grupo (mujer, hombre, niña, niño) de la
+      // biblioteca, primero las del país; solo se respetan los requisitos del cuerpo pedidos por el dueño.
+      if (!chosen && exhausted) {
+        const traits = countryTraits(countries);
+        const any = library.filter((a) => a.group === target.group && !assignments.some((assigned) => assigned.avatarId === a.id) && meetsAvatarRequirements(a, person.hardRequirements ?? []));
+        // Con cara visible, en un producto con país (Alemania…) solo personas de ese país (orden del 04/12/2026); sin cara
+        // (solo manos, POV, de espaldas) vale cualquiera del grupo.
+        chosen = any.find((a) => a.tags.some((t) => traits.includes(t))) ?? (!traits.length || facelessPerson(person) ? any[0] : undefined) ?? null;
+      }
       if (!chosen) {
         return { missing: { person, target, excluded } };
       }
