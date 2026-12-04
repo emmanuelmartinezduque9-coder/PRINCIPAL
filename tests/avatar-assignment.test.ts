@@ -188,3 +188,14 @@ it.each([true, false])("DE: nieto de 22 con alemanes ya usados disponibles=%s nu
   expect(mock.find.mock.calls.map(([input]) => input.relaxationLevel)).toEqual([0, 1, 2, 3]);
   expect(mock.find.mock.calls.every(([input]) => input.countries.join() === "DE" && input.target.group === "hombre" && input.target.age === 22)).toBe(true);
 });
+
+describe("personas sin cara (orden del dueño, 04/12/2026)", () => {
+  it("reconoce manos, POV y de espaldas", async () => {
+    const { facelessPerson } = await import("@/server/videos/avatar-assignment");
+    expect(facelessPerson({ id: "manos", notes: "" })).toBe(true);
+    expect(facelessPerson({ id: "nino_manos", notes: "" })).toBe(true);
+    expect(facelessPerson({ id: "pov_mujer", notes: "" })).toBe(true);
+    expect(facelessPerson({ id: "madre", notes: "Se la ve de espaldas en la cocina" })).toBe(true);
+    expect(facelessPerson({ id: "nieto", notes: "Joven delgado, conductor" })).toBe(false);
+  });
+});
