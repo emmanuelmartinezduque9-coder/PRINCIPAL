@@ -83,11 +83,16 @@ export async function mixVoices(video: string, voices: string, dir: string): Pro
   const audio = await runProgramOutput("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "csv=p=0", video], { timeoutMs: 30_000 });
   if (audio.code !== 0) return false;
   const hasAudio = !!audio.stdout.trim();
+  const probed = await runProgramOutput("ffprobe", ["-v", "error", "-select_streams", "v:0", "-show_entries", "format=duration", "-of", "csv=p=0", video], { timeoutMs: 30_000 });
+  const duration = Number(probed.stdout.trim().split("\n")[0]);
+  if (probed.code !== 0 || !Number.isFinite(duration) || duration <= 0) return false;
   const ran = await ffmpeg([
     "-i", video, "-i", voices,
     ...(!hasAudio ? ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"] : []),
-    "-filter_complex", `[1:a]volume=1.6,asplit=2[sc][vo];[${hasAudio ? "0" : "2"}:a][sc]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=300[duck];[duck][vo]amix=inputs=2:normalize=0[a]`,
-    "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-shortest", "-movflags", "+faststart", out,
+    // La pista de voces se alarga con silencio hasta el final del vídeo: con «-shortest» y una pista de voces corta el
+    // vídeo entero se cortaba ahí (PlusterMaler vídeo 8, 04/12/2026: 16 s montados se quedaron en 6,5 s).
+    "-filter_complex", `[1:a]volume=1.6,apad=whole_dur=${duration},asplit=2[sc][vo];[${hasAudio ? "0" : "2"}:a]apad=whole_dur=${duration}[base];[base][sc]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=300[duck];[duck][vo]amix=inputs=2:normalize=0:duration=first[a]`,
+    "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", String(duration), "-movflags", "+faststart", out,
   ]);
   if (ran.code !== 0) return false;
   await fs.rename(out, video);
