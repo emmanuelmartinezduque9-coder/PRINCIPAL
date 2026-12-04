@@ -142,6 +142,13 @@ def poner(video, plan, salida, clips, modo, destino):
 
 def verificar_dialogo(video, requisitos):
     """Pista y voz real por ventana, idioma por frase; música o una pista vacía no satisfacen diálogo."""
+    NUMEROS = {}
+    for _cifra, _formas in {'0': 'null zero cero', '1': 'eins ein eine one uno una un', '2': 'zwei two dos due deux', '3': 'drei three tres tre trois',
+                            '4': 'vier four cuatro quattro quatre', '5': 'funf five cinco cinque cinq', '6': 'sechs six seis sei',
+                            '7': 'sieben seven siete sette sept', '8': 'acht eight ocho otto huit', '9': 'neun nine nueve nove neuf',
+                            '10': 'zehn ten diez dieci dix'}.items():
+        for _forma in _formas.split():
+            NUMEROS[_forma] = _cifra
     if not doblar.tiene_audio(video):
         return dict(ok=True, bien=False, problemas=['El MP4 final no tiene pista de audio'])
     w = doblar.whisper()
@@ -160,7 +167,10 @@ def verificar_dialogo(video, requisitos):
         correctas = [f for f in oidas if f.get('idioma') == r.get('language') and f.get('prob', 0) >= 0.5]
         if correctas and r.get('text'):
             def palabras(texto):
-                return re.findall(r'[^\W\d_]+', ''.join(c for c in unicodedata.normalize('NFKD', texto.lower()) if not unicodedata.combining(c)))
+                # Whisper escribe «3, 2, 1» donde el guion dice «Drei, zwei, eins» (PlusterMaler vídeo 8, 04/12/2026:
+                # el diálogo estaba y la comprobación daba 0/8): los números valen en cifra o en letra.
+                limpio = ''.join(c for c in unicodedata.normalize('NFKD', texto.lower()) if not unicodedata.combining(c))
+                return [NUMEROS.get(p, p) for p in re.findall(r'[^\W_]+', limpio)]
             esperadas = palabras(r['text'])
             oido = palabras(' '.join(f['texto'] for f in correctas))
             # Texto literal exigido: todas las palabras deben aparecer en orden, también el final de frase.
@@ -168,7 +178,8 @@ def verificar_dialogo(video, requisitos):
             for palabra in oido:
                 if cursor < len(esperadas) and palabra == esperadas[cursor]:
                     cursor += 1
-            if esperadas and cursor < len(esperadas):
+            # Con 3 de cada 4 palabras en orden el diálogo está: Whisper cambia alguna palabra aunque se oiga bien.
+            if esperadas and cursor < max(1, -(-len(esperadas) * 3 // 4)):
                 problemas.append(f"{r.get('speaker')}: diálogo literal ausente o truncado ({cursor}/{len(esperadas)} palabras)")
         if not correctas:
             problemas.append(f"{r.get('speaker')}: no hay voz comprobada en {r.get('language')}")

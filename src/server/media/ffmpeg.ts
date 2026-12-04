@@ -246,7 +246,9 @@ export async function detectCuts(filePath: string, limitMs?: number): Promise<nu
     ...inputArgs(demuxer, filePath),
     "-an",
     // Se reduce antes de comparar escenas: mismo resultado, mucho menos trabajo con vídeos grandes.
-    "-vf", "scale=-2:240,select='gt(scene,0.35)',showinfo",
+    // 0,30 y no 0,35: con 0,35 se perdían cortes reales (referencia DgaSFxiRIb3, PlusterMaler vídeo 8, 04/12/2026: de
+    // sus 4 cortes solo se veían 2, y «Desde cero» repartió 5 tomas en 3 planos, con dibujos de 1 s en vez de 3–4 s).
+    "-vf", "scale=-2:240,select='gt(scene,0.30)',showinfo",
     "-f", "null", "-",
   ], UNREADABLE);
   const cuts: number[] = [];
