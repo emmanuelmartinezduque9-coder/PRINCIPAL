@@ -1316,7 +1316,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
 async function remountIfTranslationChanged(spec: EditSpec, now: Date): Promise<void> {
   try {
     const fresh = await currentSpec(spec.videoId);
-    if (fresh.song || (fresh.dubDialogue === true) === (spec.dubDialogue === true)) return;
+    if ((fresh.dubDialogue === true) === (spec.dubDialogue === true)) return;
     const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, spec.videoId));
     const creator = video ? await getActiveUser(video.createdBy) : null;
     if (!video || !creator) return;

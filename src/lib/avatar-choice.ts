@@ -140,8 +140,9 @@ export function pickAvatar(target: AvatarTarget | null, avatars: ChoosableAvatar
   const traits = countryTraits(countries);
   let valid = avatars.filter((a) => a.group === target.group && !options.exclude?.includes(a.id) &&
     (target.age === null || (a.ageYears === null ? target.age >= ADULT_MIN && target.age <= ADULT_MAX : Math.abs(a.ageYears - target.age) <= AGE_TOLERANCE)));
-  // An explicitly incompatible country is not a valid alternative. Untagged legacy portraits remain usable.
-  valid = valid.filter((a) => !traits.length || !a.tags.some((t) => ["aleman", "italiano"].includes(t)) || a.tags.some((t) => traits.includes(t)));
+  // Orden del dueño (04/12/2026, KlangVonDir vídeo 223: el nieto salió con «hombre 2», un retrato antiguo sin país):
+  // con un país que tiene rasgos (Alemania…), solo valen avatares marcados con ese país, nunca uno sin etiquetar.
+  valid = valid.filter((a) => !traits.length || a.tags.some((t) => traits.includes(t)));
   valid = valid.filter((a) => meetsAvatarRequirements(a, target.hardRequirements ?? []));
   const wanted = styleCategories(target.style ?? "");
   const fit = (a: ChoosableAvatar) => styleCategories([...a.tags, a.description ?? ""].join(" ")).filter((term) => wanted.includes(term)).length;

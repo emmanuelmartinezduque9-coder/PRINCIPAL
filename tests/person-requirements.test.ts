@@ -5,13 +5,13 @@ import type { LlmGateway } from "@/llm/gateway";
 import type { ReferencePerson } from "@/lib/video-people";
 const context = { analysisId: 12, videoId: 122, userId: 1, productId: 1, batchId: null };
 const person = (id: string): ReferencePerson => ({ id, gender: "hombre", approxAge: 35, notes: id, opening: true, appearances: [{ startS: 0, endS: 4 }] });
-const avatar = (id: number, requirements: string[]): ChoosableAvatar => ({ id, name: String(id), group: "mujer", ageYears: 30, number: id, tags: requirements.map((r) => requirementTag(r)) });
+const avatar = (id: number, requirements: string[]): ChoosableAvatar => ({ id, name: String(id), group: "mujer", ageYears: 30, number: id, tags: ["aleman", ...requirements.map((r) => requirementTag(r))] });
 const target: AvatarTarget = { group: "mujer", age: 30, source: "indicaciones", label: null };
 describe("requisitos duros de personas", () => {
   it.each(["piel oscura", "vestimenta musulmana visible"])("no elige sin evidencia positiva de %s, aunque el estilo y edad encajen", (requirement) => {
     expect(pickAvatar({ ...target, hardRequirements: [requirement] }, [avatar(21, [])], ["DE"])).toBeNull();
     expect(pickAvatar({ ...target, hardRequirements: [requirement] }, [avatar(21, []), avatar(32, [requirement])], ["DE"])?.id).toBe(32);
-    expect(pickAvatar({ ...target, hardRequirements: [requirement] }, [{ ...avatar(21, []), tags: [requirementTag(requirement, false)] }], ["DE"])).toBeNull();
+    expect(pickAvatar({ ...target, hardRequirements: [requirement] }, [{ ...avatar(21, []), tags: ["aleman", requirementTag(requirement, false)] }], ["DE"])).toBeNull();
   });
   it("negra: extrae requisito de la nota de HaarZauber, separado del estilo libre", async () => {
     const call = vi.fn().mockResolvedValue({ data: { complete: true, people: [{ personId: "mujer", requirements: ["piel oscura"] }] } });

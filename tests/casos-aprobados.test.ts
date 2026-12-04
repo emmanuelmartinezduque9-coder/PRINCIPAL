@@ -158,8 +158,8 @@ const verificar: Record<Tipo, (c: Comprobacion, caso: Caso) => Promise<void> | v
       expect(p.hardRequirements).toEqual(esperado.requisitos);
       expect(p.wardrobe).toEqual(esperado.ropa);
       const target = { group: p.gender as "mujer" | "hombre", age: p.approxAge, source: "referencia" as const, label: null, hardRequirements: p.hardRequirements };
-      const cualquiera: ChoosableAvatar = { id: 1, name: "sin etiquetas", group: target.group, number: 1, ageYears: p.approxAge, tags: [] };
-      const conEvidencia: ChoosableAvatar = { ...cualquiera, id: 2, name: "con evidencia", number: 2, tags: esperado.requisitos.map((r) => requirementTag(r)) };
+      const cualquiera: ChoosableAvatar = { id: 1, name: "sin etiquetas", group: target.group, number: 1, ageYears: p.approxAge, tags: ["aleman"] };
+      const conEvidencia: ChoosableAvatar = { ...cualquiera, id: 2, name: "con evidencia", number: 2, tags: ["aleman", ...esperado.requisitos.map((r) => requirementTag(r))] };
       if (esperado.requisitos.length) {
         expect(pickAvatar(target, [cualquiera], ["DE"])).toBeNull();
         expect(pickAvatar(target, [cualquiera, conEvidencia], ["DE"])?.id).toBe(2);

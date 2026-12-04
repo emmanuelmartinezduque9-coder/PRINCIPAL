@@ -417,7 +417,7 @@ describe("avatar de la biblioteca y automático en los vídeos", () => {
     await addProductPhoto(ana, producto.id, images.a, "articulo");
     mujer30 = await addAvatar("b", { name: "mujer 1", group: "mujer", ageYears: 30 });
     mujer33Aleman = await addAvatar("c", { name: "mujer 7", group: "mujer", ageYears: 33, tags: ["aleman"] });
-    mujer70 = await addAvatar("d", { name: "mujer 9", group: "mujer", ageYears: 70 });
+    mujer70 = await addAvatar("d", { name: "mujer 9", group: "mujer", ageYears: 70, tags: ["aleman"] });
     hombre40 = await addAvatar("e", { name: "hombre 2", group: "hombre", ageYears: 40, tags: ["aleman"] });
     v = await createVideo(ana, producto.id);
     await readyReference(v.id);
@@ -507,6 +507,7 @@ describe("avatar de la biblioteca y automático en los vídeos", () => {
   });
 
   it("apertura importada: generations.request.importada preserva la conductora y solo adjunta la persona posterior", async () => {
+    await updateAvatar(dueno, mujer30.id, { tags: ["aleman"] });
     await updateVideoChoices(ana, v.id, { avatarMode: "automatico" });
     await analyse(v.id, {
       personaRef: { present: true, gender: "mujer", approxAge: 30, notes: "conductora" },

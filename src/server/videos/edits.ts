@@ -346,7 +346,7 @@ export async function currentSpec(videoId: number): Promise<EditSpec> {
 export async function remountForTranslation(before: Video, after: Video, now: Date = new Date()): Promise<boolean> {
   if ((before.dubDialogue === true) === (after.dubDialogue === true)) return false;
   // Con canción o «desde cero» el diálogo de la referencia no suena: la traducción no cambia el montaje.
-  if (after.songId !== null || after.kind === "desde_cero") return false;
+  if (after.kind === "desde_cero") return false;
   const [queued] = await getDb()
     .select({ id: schema.editRuns.id })
     .from(schema.editRuns)
