@@ -63,19 +63,19 @@ describe("qué avatar", () => {
   const mujer38Aleman = avatar({ group: "mujer", ageYears: 38, tags: ["aleman"] });
   const mujer70 = avatar({ group: "mujer", ageYears: 70, tags: ["aleman"] });
   const hombre30 = avatar({ group: "hombre", ageYears: 30 });
-  const hombreSinEdad = avatar({ group: "hombre" });
+  const hombreSinEdad = avatar({ group: "hombre", tags: ["aleman"] });
   const all = [mujer25, mujer34, mujer38Aleman, mujer70, hombre30, hombreSinEdad];
 
   it("el mismo sexo y la edad más cercana", () => {
-    expect(pickAvatar({ group: "mujer", age: 33, source: "referencia", label: null }, all, ["IT"])).toBe(mujer34);
-    expect(pickAvatar({ group: "hombre", age: 33, source: "referencia", label: null }, all, ["IT"])).toBe(hombre30);
+    expect(pickAvatar({ group: "mujer", age: 33, source: "referencia", label: null }, all, ["ES"])).toBe(mujer34);
+    expect(pickAvatar({ group: "hombre", age: 33, source: "referencia", label: null }, all, ["ES"])).toBe(hombre30);
   });
 
-  it("prefiere los rasgos del país (DE/AT/CH → aleman) dentro del margen de edad", () => {
+  it("exige los rasgos del país (DE/AT/CH → aleman) dentro del margen de edad", () => {
     expect(countryTraits(["DE", "AT"])).toEqual(["aleman"]);
     expect(pickAvatar({ group: "mujer", age: 33, source: "referencia", label: null }, all, ["DE"])).toBe(mujer38Aleman);
     // Fuera del margen (±12 años) el rasgo no basta.
-    expect(pickAvatar({ group: "mujer", age: 22, source: "referencia", label: null }, all, ["DE"])).toBe(mujer25);
+    expect(pickAvatar({ group: "mujer", age: 22, source: "referencia", label: null }, all, ["DE"])).toBeNull();
   });
 
   it("una abuela es la de 70, nunca una de 30 aunque la referencia fuera joven", () => {
@@ -96,8 +96,8 @@ describe("qué avatar", () => {
   });
 
   it("siempre igual: a igualdad, el número más bajo", () => {
-    const a = avatar({ group: "mujer", ageYears: 30, number: 5 });
-    const b = avatar({ group: "mujer", ageYears: 30, number: 2 });
+    const a = avatar({ group: "mujer", ageYears: 30, number: 5, tags: ["aleman"] });
+    const b = avatar({ group: "mujer", ageYears: 30, number: 2, tags: ["aleman"] });
     const t = { group: "mujer" as const, age: 30, source: "referencia" as const, label: null };
     expect(pickAvatar(t, [a, b], ["DE"])).toBe(b);
     expect(pickAvatar(t, [b, a], ["DE"])).toBe(b);
@@ -118,8 +118,27 @@ it("los rasgos se guardan en minúsculas y sin tildes", () => {
 
 it("prefiere etiquetas o descripción del público deportivo antes que el menor uso", () => {
   const target = avatarTarget({ texts: [], personaRef: { present: true, gender: "hombre", approxAge: 30, notes: "", style: "atlético, maillot de ciclismo" }, angleAudience: null, audienceStyle: "ciclistas" });
-  const casual = avatar({ group: "hombre", ageYears: 30 });
-  const athlete = avatar({ group: "hombre", ageYears: 30, tags: ["deportista"] });
+  const casual = avatar({ group: "hombre", ageYears: 30, tags: ["aleman"] });
+  const athlete = avatar({ group: "hombre", ageYears: 30, tags: ["aleman", "deportista"] });
   expect(pickAvatar(target, [casual, athlete], ["DE"], { usage: [{ avatarId: athlete.id, productId: 1, batchId: null, usedAt: 1 }] })?.id).toBe(athlete.id);
-  expect(pickAvatar(target, [casual, { ...athlete, tags: [], description: "sportlicher Radfahrer Rennradtrikot" }], ["DE"])?.id).toBe(athlete.id);
+  expect(pickAvatar(target, [casual, { ...athlete, tags: ["aleman"], description: "sportlicher Radfahrer Rennradtrikot" }], ["DE"])?.id).toBe(athlete.id);
+});
+
+it.each(["DE", "AT", "CH", "IT"])("%s exige su etiqueta: ni retratos sin país ni de otro país", (country) => {
+  const t = target(ref("hombre", 22));
+  const untagged = avatar({ group: "hombre", name: "hombre 2" });
+  const other = avatar({ group: "hombre", ageYears: 22, tags: [country === "IT" ? "aleman" : "italiano"] });
+  const matching = avatar({ group: "hombre", ageYears: 28, tags: countryTraits([country]) });
+  expect(pickAvatar(t, [untagged, other, matching], [country])).toBe(matching);
+  expect(pickAvatar(t, [untagged, other], [country])).toBeNull();
+  expect(pickAvatar(t, [untagged], ["ES"])).toBe(untagged);
+});
+
+it("DE: el nieto de 22 usa un alemán de 22–28 ya usado antes que «hombre 2» sin edad ni etiquetas", () => {
+  const t = avatarTarget({ texts: [], personaRef: ref("hombre", 22), angleAudience: { gender: "hombre", approxAge: 22, label: "nieto" } });
+  const untagged = avatar({ group: "hombre", name: "hombre 2", number: 2 });
+  const germans = [22, 28].map((ageYears) => avatar({ group: "hombre", ageYears, tags: ["aleman"] }));
+  const options = { productId: 3, batchId: 5, usage: germans.map((a) => ({ avatarId: a.id, productId: 3, batchId: 5, usedAt: 1 })) };
+  expect(pickAvatar(t, [untagged, ...germans], ["DE"], options)).toBe(germans[0]);
+  expect(pickAvatar(t, [untagged, avatar({ group: "mujer", ageYears: 22, tags: ["aleman"] })], ["DE"], options)).toBeNull();
 });
