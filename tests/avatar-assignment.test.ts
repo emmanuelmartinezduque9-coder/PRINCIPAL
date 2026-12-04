@@ -10,7 +10,7 @@ import { assignPeople } from "@/server/videos/avatar-assignment";
 const people = ["a", "b"].map((id, i) => ({ id, gender: "mujer" as const, approxAge: 30, notes: "", opening: i === 0, appearances: [{ startS: i * 2, endS: i * 2 + 2 }] }));
 const target = { group: "mujer", age: 30, source: "referencia", label: null } as const;
 const context = { videoId: 1, analysisId: 2, productId: 3, userId: 4, batchId: 5 };
-const portrait = (id: number) => ({ id, group: "mujer", ageYears: 30, tags: ["aleman"], name: `mujer ${id}`, number: id });
+const portrait = (id: number) => ({ id, group: "mujer" as const, ageYears: 30, tags: ["aleman"], name: `mujer ${id}`, number: id });
 beforeEach(() => {
   vi.resetAllMocks();
   mock.execute.mockResolvedValue({ rows: [] });
@@ -210,4 +210,49 @@ describe("requisitos que no son del cuerpo (lote 41, 04/12/2026)", () => {
     expect(bodyTrait("Ropa deportiva técnica")).toBe(false);
     expect(facelessPerson({ id: "mujer", notes: "", hardRequirements: ["Solo manos y piernas, sin cara"] })).toBe(true);
   });
+});
+
+it("visión filtra grupo, edad y país antes de ordenar por menos usados", async () => {
+  const { avatarVisionCandidates } = await import("@/server/videos/avatar-assignment");
+  const library = [portrait(1), portrait(2), { ...portrait(3), ageYears: 60 }, { ...portrait(4), group: "hombre" as const }, { ...portrait(5), tags: ["italiano"] }, { ...portrait(6), ageYears: null }];
+  expect(avatarVisionCandidates(library, target, ["DE"], [{ avatarId: 1, productId: 3, batchId: null, usedAt: 1 }]).map(a => a.id)).toEqual([2, 1]);
+  expect(avatarVisionCandidates(library, { ...target, age: null }, ["DE"], []).map(a => a.id)).toEqual([1, 2]);
+  expect(avatarVisionCandidates(library, target, ["DE"], [], true).map(a => a.id)).toEqual([1, 2, 3, 5, 6]);
+});
+
+it("visión queda acotada a tres tandas de ocho por persona incluso al reintentar", async () => {
+  const { classifyPersonCandidates } = await import("@/server/videos/avatar-assignment");
+  const { requirementTag } = await import("@/lib/avatar-choice");
+  const library = Array.from({ length: 104 }, (_, i) => ({ ...portrait(i + 1), description: null, retired: false }));
+  const classify = vi.fn(async <T extends import("@/server/avatars").AvatarSummary>(rows: T[]) => rows.map(a => ({ ...a, tags: [...a.tags, requirementTag("piel oscura", false)] })));
+  const budget = { calls: 0 };
+  const first = await classifyPersonCandidates(library, library, ["piel oscura"], context, budget, classify);
+  await classifyPersonCandidates(first, first, ["piel oscura"], context, budget, classify);
+  expect(classify.mock.calls.map(([rows]) => rows.length)).toEqual([8, 8, 8]);
+  expect(budget.calls).toBe(3);
+});
+
+it("visión se detiene en cuanto una tanda cumple y reutiliza etiquetas negativas", async () => {
+  const { classifyPersonCandidates } = await import("@/server/videos/avatar-assignment");
+  const { requirementTag } = await import("@/lib/avatar-choice");
+  const library = Array.from({ length: 24 }, (_, i) => ({ ...portrait(i + 1), description: null, retired: false, tags: i === 0 ? [requirementTag("piel oscura", false)] : [] }));
+  const classify = vi.fn(async <T extends import("@/server/avatars").AvatarSummary>(rows: T[]) => rows.map(a => ({ ...a, tags: [...a.tags, requirementTag("piel oscura")] })));
+  const budget = { calls: 0 };
+  const first = await classifyPersonCandidates(library, library, ["piel oscura"], context, budget, classify);
+  await classifyPersonCandidates(first, first, ["piel oscura"], context, budget, classify);
+  expect(classify).toHaveBeenCalledOnce();
+  expect(classify.mock.calls[0][0].map(a => a.id)).toEqual([2, 3, 4, 5, 6, 7, 8, 9]);
+});
+
+it("sin cara indicada solo en requisitos no exige país, edad ni cuerpo desde el primer intento", async () => {
+  mock.library.mockResolvedValue([{ ...portrait(1), ageYears: 70, tags: ["italiano"] }]);
+  const hands = { ...people[0], hardRequirements: ["Solo manos, sin cara", "piel oscura"] };
+  expect(await assignPeople(context, [hands], target, ["DE"])).toEqual([{ personId: "a", avatarId: 1 }]);
+  expect(mock.find).not.toHaveBeenCalled();
+});
+
+it("acciones y vestuario se usan en la escena y no bloquean la elección de retrato", async () => {
+  const person = { ...people[0], hardRequirements: ["Sostiene siempre la máquina", "Ropa deportiva técnica"] };
+  expect(await assignPeople(context, [person], target, ["DE"])).toEqual([{ personId: "a", avatarId: 1 }]);
+  expect(mock.find).not.toHaveBeenCalled();
 });

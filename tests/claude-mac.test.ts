@@ -1,12 +1,16 @@
 import { eq } from "drizzle-orm";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { z } from "zod";
-import { getDb, getPool, getSetting, schema } from "@/db/client";
+import { getDb, getPool, getSetting, schema, setSetting } from "@/db/client";
 import { createGateway, LlmCapReachedError, type LlmCall, type MacBridge } from "@/llm/gateway";
-import { agentHeartbeat, claimTask, createAgentToken } from "@/server/agent";
+import { agentHeartbeat, claimTask, createAgentToken, expireLeases, finishTask, LEASE_MS } from "@/server/agent";
 import { login, type AuthUser } from "@/server/auth";
 import {
   CLAUDE_CODE_TASK,
+  MAC_ENGINES_SETTING,
+  getMacEngines,
+  setMacEngines,
+  UNCLAIMED_MS,
   MAC_LIMIT_SETTING,
   macClaudeSummary,
   macRoute,
@@ -285,20 +289,20 @@ describe("cuando el Mac no puede", () => {
     expect(await ledger()).toHaveLength(0);
   });
 
-  it("el Mac se apaga con la llamada en cola: se retira y pausa", async () => {
-    const api = fakeMessages([{ text: '{"angulo":"API"}' }]);
-    const gateway = createGateway({ client: api.client, mac: fastBridge });
-    const pending = gateway.call(req(dueno));
-    for (let i = 0; i < 50; i++) {
-      const rows = await getDb().select().from(schema.agentTasks);
-      if (rows.length > 0) break;
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
-    await getDb().update(schema.agents).set({ lastSeenAt: new Date(Date.now() - 5 * 60_000) }).where(eq(schema.agents.id, agentId));
-    await expect(pending).rejects.toBeInstanceOf(LlmCapReachedError);
+  it("el Mac se apaga con la llamada en cola: agota dos reintentos antes de pausar", async () => {
+    const api = fakeMessages([]);
+    let current = new Date();
+    const gateway = createGateway({ client: api.client, mac: {
+      route: fastBridge.route,
+      run: (input) => runOnMac(input, { now: () => current, sleep: async () => {
+        current = new Date(current.getTime() + UNCLAIMED_MS + 1);
+        await getDb().update(schema.agents).set({ lastSeenAt: new Date(current.getTime() - 5 * 60_000) }).where(eq(schema.agents.id, agentId));
+      } }),
+    } });
+    await expect(gateway.call(req(dueno))).rejects.toBeInstanceOf(LlmCapReachedError);
     expect(api.calls).toHaveLength(0);
     const [task] = await getDb().select().from(schema.agentTasks);
-    expect(task).toMatchObject({ status: "failed", payload: null });
+    expect(task).toMatchObject({ status: "failed", payload: null, autoRetry: 2 });
     // Un Mac que vuelve tarde ya no la puede entregar.
     expect((await claimAsMac()).status).toBe(204);
   });
@@ -357,6 +361,7 @@ describe("motor por paso y comparación", () => {
 
   it("Codex con sesión puede trabajar sin Claude y sin quedar bloqueado por su límite", async () => {
     await agentHeartbeat(agentId, { version: "1.9.0", ytDlp: null, claude: null, codex: "ChatGPT" });
+    await setMacEngines(dueno, { ...await getMacEngines(), desglose: "codex" });
     const { MAC_LIMIT_SETTING } = await import("@/server/claude-mac");
     const { setSetting } = await import("@/db/client");
     await setSetting(MAC_LIMIT_SETTING, new Date(Date.now() + 60_000).toISOString());
@@ -365,6 +370,7 @@ describe("motor por paso y comparación", () => {
   });
 
   it("manda engine comparar y el endpoint guarda el resultado validado con el Zod original", async () => {
+    await setMacEngines(dueno, { ...await getMacEngines(), desglose: "comparar" });
     const { POST: comparisonRoute } = await import("@/app/api/agente/comparaciones/route");
     const gateway = createGateway({ client: fakeMessages([]).client, mac: fastBridge });
     const key = "video.desglose:1:desglose:hash";
@@ -448,5 +454,79 @@ describe("aviso de sesión y gasto reciente del dueño", () => {
     await entry(new Date(now.getTime() - 30_000), { macFallback: "apagado" });
     await agentHeartbeat(agentId, { version: "1.8.0", ytDlp: null, claude: "2.1" }, now);
     expect(await macSessionWarning(dueno, now)).toBeNull();
+  });
+});
+
+describe("recuperación de llamadas cortadas sin fallar el desglose", () => {
+  const job = { engine: "claude" as const, system: "Reglas", content: "Desglosa", jsonSchema: null, model: "sonnet", effort: "medium", maxTokens: 2000, web: null };
+  async function enqueue(now: Date) {
+    const [row] = await getDb().insert(schema.agentTasks).values({ kind: CLAUDE_CODE_TASK, url: "claude-code:video.desglose:1:desglose:h", createdBy: dueno.id, payload: { job }, createdAt: now, updatedAt: now }).returning();
+    return row.id;
+  }
+  async function read(id: number) {
+    return (await getDb().select().from(schema.agentTasks).where(eq(schema.agentTasks.id, id)))[0];
+  }
+  it("caducar una reserva conserva el mensaje; dos cortes se reencolan y el tercero falla", async () => {
+    let now = new Date();
+    const id = await enqueue(now);
+    let oldUpload = "";
+    for (let attempt = 0; attempt < 3; attempt++) {
+      const task = await claimTask(agentId, now, { solo: CLAUDE_CODE_TASK });
+      expect(task?.taskId).toBe(id);
+      expect(task!.uploadId).not.toBe(oldUpload);
+      oldUpload = task!.uploadId;
+      now = new Date(now.getTime() + LEASE_MS + 1);
+      await expireLeases(now);
+      const row = await read(id);
+      expect(row.status).toBe(attempt < 2 ? "queued" : "failed");
+      expect(row.autoRetry).toBe(Math.min(attempt + 1, 2));
+      expect(row.payload).toEqual(attempt < 2 ? { job } : null);
+      expect(row.uploadId).toBeNull();
+      await expect(finishTask(agentId, id, { ok: true, uploadId: oldUpload, resultado: goodAnswer.resultado }, now)).rejects.toMatchObject({ status: 409 });
+    }
+  });
+  it("finishTask reencola una ejecución cortada y permite terminar con una reserva nueva", async () => {
+    const now = new Date();
+    const id = await enqueue(now);
+    const first = await claimTask(agentId, now, { solo: CLAUDE_CODE_TASK });
+    await finishTask(agentId, id, { ok: false, uploadId: first!.uploadId, error: "Claude Code terminó sin respuesta." }, now);
+    expect(await read(id)).toMatchObject({ status: "queued", autoRetry: 1, payload: { job } });
+    const second = await claimTask(agentId, now, { solo: CLAUDE_CODE_TASK });
+    expect(second!.uploadId).not.toBe(first!.uploadId);
+    await finishTask(agentId, id, { ...goodAnswer, ok: true, uploadId: second!.uploadId }, now);
+    expect(await read(id)).toMatchObject({ status: "done", autoRetry: 1 });
+  });
+  it("la pasarela espera al nuevo intento tras perder la reserva y devuelve su resultado", async () => {
+    let now = new Date();
+    let sleeps = 0;
+    let id = 0;
+    let oldUpload = "";
+    const outcome = await runOnMac({ userId: dueno.id, stepKey: "video.desglose:1:desglose:h", job }, {
+      now: () => now,
+      sleep: async () => {
+        if (sleeps++ === 0) {
+          const first = await claimTask(agentId, now, { solo: CLAUDE_CODE_TASK });
+          id = first!.taskId;
+          oldUpload = first!.uploadId;
+          now = new Date(now.getTime() + LEASE_MS + 1);
+        } else {
+          expect(await read(id)).toMatchObject({ status: "queued", autoRetry: 1, payload: { job } });
+          await agentHeartbeat(agentId, { version: "1.13.0", ytDlp: null, claude: "2.1" }, now);
+          const next = await claimTask(agentId, now, { solo: CLAUDE_CODE_TASK });
+          expect(next!.taskId).toBe(id);
+          expect(next!.uploadId).not.toBe(oldUpload);
+          await finishTask(agentId, id, { ...goodAnswer, ok: true, uploadId: next!.uploadId }, now);
+        }
+      },
+    });
+    expect(outcome).toMatchObject({ ok: true, taskId: id, answer: { structured: { angulo: "Ahorra tiempo" } } });
+    expect(sleeps).toBe(2);
+  });
+  it("apaga configuraciones antiguas de comparación y permite reactivarlas expresamente", async () => {
+    const old = { desglose: "comparar", pinterest: "comparar", sala: "comparar", rotulos: "comparar", voz: "comparar", otros: "claude" } as const;
+    await setSetting(MAC_ENGINES_SETTING, old);
+    expect(Object.values(await getMacEngines()).every((engine) => engine === "claude")).toBe(true);
+    await setMacEngines(dueno, old);
+    expect(await getMacEngines()).toEqual(old);
   });
 });
