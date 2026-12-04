@@ -72,7 +72,7 @@ export async function assignPeople(context: AssignmentContext, people: Reference
       const exhausted = (levels.get(person.id) ?? 0) >= 4;
       const excluded = exhausted ? assignments.map((a) => a.avatarId) : [...assignments.map((a) => a.avatarId), ...last, ...usage.filter((u) => context.batchId !== null && u.batchId === context.batchId).map((u) => u.avatarId)];
       const selectionTarget = exhausted ? { ...target, age: null, style: undefined } : (levels.get(person.id) ?? 0) > 0 ? { ...target, style: undefined } : target;
-      const chosen = pickAvatar(selectionTarget, library.filter((a) => !assignments.some((assigned) => assigned.avatarId === a.id)), exhausted || (levels.get(person.id) ?? 0) >= 2 ? [] : countries, { usage, productId: context.productId, batchId: context.batchId, exclude: excluded });
+      const chosen = pickAvatar(selectionTarget, library.filter((a) => !assignments.some((assigned) => assigned.avatarId === a.id)), countries, { usage, productId: context.productId, batchId: context.batchId, exclude: excluded });
       if (!chosen) {
         return { missing: { person, target, excluded } };
       }

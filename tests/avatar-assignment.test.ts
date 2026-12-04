@@ -163,10 +163,28 @@ it("nivel 0 sin foto y nivel 1 con foto: completa el reparto sin preguntar", asy
   expect(mock.find.mock.calls.map(([input]) => input.relaxationLevel)).toEqual([0, 1]);
 });
 
-it("último recurso: mismo grupo aunque la edad y el país difieran y esté usado en otro vídeo", async () => {
-  mock.library.mockResolvedValue([{ ...portrait(1), ageYears: 70, tags: ["italiano"] }]);
+it("último recurso: mismo grupo y país aunque la edad difiera y esté usado en otro vídeo", async () => {
+  mock.library.mockResolvedValue([{ ...portrait(1), ageYears: 70 }, { ...portrait(2), tags: ["italiano"] }, { ...portrait(3), tags: [] }, { ...portrait(4), group: "hombre" }]);
   mock.execute.mockResolvedValue({ rows: [{ product_id: 3, batch_id: 5, used_at: new Date(), ids: [1] }] });
   mock.find.mockRejectedValue(new Error("n=0"));
   expect(await assignPeople(context, [people[0]], target, ["DE"])).toEqual([{ personId: "a", avatarId: 1 }]);
   expect(mock.find.mock.calls.map(([input]) => input.relaxationLevel)).toEqual([0, 1, 2, 3]);
+});
+
+it.each([true, false])("DE: nieto de 22 con alemanes ya usados disponibles=%s nunca usa «hombre 2»", async (available) => {
+  const grandson = { ...people[0], id: "nieto", gender: "hombre" as const, approxAge: 22 };
+  const untagged = { ...portrait(2), group: "hombre", name: "hombre 2", ageYears: null, tags: [] };
+  const germans = [22, 28].map((ageYears, i) => ({ ...portrait(i + 10), group: "hombre", ageYears }));
+  mock.library.mockResolvedValue([untagged, ...(available ? germans : []), { ...portrait(20), ageYears: 22 }]);
+  mock.execute.mockResolvedValue({ rows: [{ product_id: 3, batch_id: 5, used_at: new Date(), ids: [10, 11] }] });
+  mock.find.mockRejectedValue(new Error("Sin retrato real"));
+  if (available) {
+    expect(await assignPeople(context, [grandson], null, ["DE"])).toEqual([{ personId: "nieto", avatarId: 10 }]);
+  } else {
+    await expect(assignPeople(context, [grandson], null, ["DE"])).rejects.toThrow("No hay ningún avatar de nieto");
+    const queries = mock.execute.mock.calls.map(([query]) => new PgDialect().sqlToQuery(query).sql);
+    expect(queries.some((q) => q.startsWith("update video_analyses"))).toBe(false);
+  }
+  expect(mock.find.mock.calls.map(([input]) => input.relaxationLevel)).toEqual([0, 1, 2, 3]);
+  expect(mock.find.mock.calls.every(([input]) => input.countries.join() === "DE" && input.target.group === "hombre" && input.target.age === 22)).toBe(true);
 });

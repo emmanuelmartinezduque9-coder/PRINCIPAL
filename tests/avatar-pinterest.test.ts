@@ -92,7 +92,10 @@ it.each([1, 2, 3] as const)("nivel %i conserva requisitos duros sin estilo; bús
   await expect(findRealAvatar({ ...input, relaxationLevel, target: { group: "nina", age: 9, source: "referencia", label: null, style: "ciclismo", hardRequirements: ["piel oscura"] } }, { search, fetchImage: async () => photo, gateway: { call } as unknown as LlmGateway })).rejects.toThrow("Ningún retrato real");
   expect(search.mock.calls.every(([q]) => q.includes("piel oscura") && !q.includes("ciclismo"))).toBe(true);
   expect(JSON.stringify(call.mock.calls[0][0].content)).not.toContain("ciclismo");
-  if (relaxationLevel >= 2) expect(JSON.stringify(call.mock.calls[0][0].content)).not.toContain("German");
+  expect(search.mock.calls.every(([q]) => q.includes("deutsche German"))).toBe(true);
+  expect(JSON.stringify(call.mock.calls[0][0].content)).toContain("German");
+  expect(JSON.stringify(call.mock.calls[0][0].content)).toContain("Países del producto: DE");
+  expect(call.mock.calls[0][0].instructions).not.toContain("No exijas país ni mercado");
   expect(mock.store).not.toHaveBeenCalled();
 });
 
@@ -101,7 +104,7 @@ it("nivel 3 acepta una foto horizontal recortable y comprueba ±4 para niñas", 
   const call = vi.fn().mockResolvedValue({ data: { n: 1, age: 13, description: "Foto real" } });
   const child = { ...input, relaxationLevel: 3 as const, target: { ...input.target, group: "nina" as const, age: 9 } };
   await findRealAvatar(child, { search, fetchImage: async () => photo, gateway: { call } as unknown as LlmGateway });
-  expect(mock.store).toHaveBeenCalled();
+  expect(mock.store).toHaveBeenCalledWith(1, photo, expect.objectContaining({ tags: expect.arrayContaining(["aleman", "de"]), ageYears: 13 }));
   mock.store.mockClear();
   call.mockResolvedValue({ data: { n: 1, age: 14, description: "Demasiado mayor" } });
   await expect(findRealAvatar(child, { search, fetchImage: async () => photo, gateway: { call } as unknown as LlmGateway })).rejects.toThrow("Ningún retrato real");
