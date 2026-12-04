@@ -785,6 +785,7 @@ describe("tareas programadas", () => {
     await stopWorker();
     await start();
     expect(schedules.map((schedule) => schedule.name).sort()).toEqual([
+      "lote.vigilante",
       "prueba-programada",
       "reanudar-pausados",
       "recuperar-pasos",

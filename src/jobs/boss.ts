@@ -242,6 +242,10 @@ export async function startWorker(): Promise<void> {
   const current = await openAs(true);
   const { boss } = current;
 
+  defineSchedule("lote.vigilante", "*/5 * * * *", async () => {
+    const { runVigilante } = await import("@/server/videos/vigilante");
+    await runVigilante();
+  });
   defineSchedule(RESUME_TASK, "*/5 * * * *", async () => {
     await resumePausedJobs();
   });
