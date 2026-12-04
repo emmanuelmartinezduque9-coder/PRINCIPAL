@@ -24,12 +24,13 @@ export interface Placed {
 const FPS_DEFAULT = 30;
 
 /** Dónde suena cada frase de la referencia en el vídeo montado (por los planos del gancho, con su velocidad). */
-export function placeOnEdit(phrases: Array<{ desde_s: number; hasta_s: number; texto: string }>, applied: AppliedPlan, synchronized = false): Placed {
+export function placeOnEdit(phrases: Array<{ desde_s: number; hasta_s: number; texto: string }>, applied: AppliedPlan, synchronized = false, selectedSong = false): Placed {
   const fps = applied.frames && applied.duration_s ? applied.frames / applied.duration_s : FPS_DEFAULT;
-  const hooks = (applied.planos ?? []).filter((p) => p.role === "hook" || (synchronized && p.role === "replica"));
+  const hooks = (applied.planos ?? []).filter((p) => p.role === "hook" || ((synchronized || selectedSong) && p.role === "replica"));
   const placed: Placed = { tramos: [], fuera: [] };
   for (const f of phrases) {
-    if (synchronized) {
+    if (synchronized || selectedSong) {
+      const before = placed.tramos.length;
       for (const p of hooks) {
         const desde = Math.max(f.desde_s, p.in_frame / fps);
         const hasta = Math.min(f.hasta_s, p.out_frame / fps);
@@ -37,6 +38,7 @@ export function placeOnEdit(phrases: Array<{ desde_s: number; hasta_s: number; t
         const speed = p.speed || 1;
         placed.tramos.push({ desde, hasta, en: p.start_s + (desde - p.in_frame / fps) / speed, speed, texto: f.texto });
       }
+      if (selectedSong && placed.tramos.length === before) placed.fuera.push({ desde: f.desde_s, hasta: f.hasta_s, texto: f.texto });
       // Una frase recortada fuera de la referencia no pertenece al vídeo final.
       continue;
     }
@@ -66,4 +68,30 @@ export interface OverSongResult {
 export function describeOverSong(r: OverSongResult): string {
   const heard = (r.tramos ?? []).filter((t) => t.colocado).map((t) => `${t.oir?.[0]}–${t.oir?.[1]} s: «${t.oido || "nada"}» (${(t.idiomas ?? []).join(", ") || "?"})`);
   return `${heard.join(" · ")}; fuera de la voz, la canción igual (correlación ${r.fuera_igual ?? "?"}); pico ${r.pico ?? "?"}`;
+}
+
+/** Ruta automática: un único intento de mezcla; nunca publica una voz sin confirmar. */
+export async function selectedSongOverlay(
+  placed: Placed,
+  render: () => Promise<OverSongResult>,
+  publish: () => Promise<void>,
+  notes: string[],
+  language: string,
+): Promise<void> {
+  if (placed.fuera.length) notes.push(`Traducción con canción elegida: se omiten frases fuera de lo montado: ${placed.fuera.map(f => `«${f.texto}» (${f.desde}–${f.hasta} s)`).join(", ")}`);
+  try {
+    const over = placed.tramos.length ? await render() : null;
+    if (over?.ok && over.bien && placed.tramos.length) {
+      await publish();
+      notes.push(`Traducción con canción elegida: voz comprobada: ${describeOverSong(over)}`);
+      return;
+    }
+    notes.push(`Traducción con canción elegida: no se confirmó habla en ${language} en ninguna ventana; queda la canción. ${over?.error ?? over?.problemas?.join("; ") ?? "Sin ventanas montadas"}`);
+  } catch {
+    notes.push(`Traducción con canción elegida: no se confirmó habla en ${language}; queda la canción (falló la mezcla o su comprobación)`);
+  }
+}
+
+export function reuseSpeechSkip(selectedSong: boolean, decision: number | undefined, current: number): boolean {
+  return !selectedSong && decision === current;
 }

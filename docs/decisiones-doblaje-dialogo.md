@@ -353,3 +353,24 @@ otro doblaje. Las medidas quedan en `dubs.raw.limpieza[].letra`.
 `MIX_VERSION = 3`: al siguiente montaje se reutiliza la voz guardada y se rehace la mezcla sin pagar otra voz.
 Pruebas sintéticas sin red: canto de 500 Hz inmediatamente después del habla con alemán de 1200 Hz aún sonando,
 separación normal y fuerte, y detección de palabras perdidas («of the year»). No se han llamado servicios de pago.
+
+
+## 04/12/2026: Traducción sobre otra canción de biblioteca (lote 41)
+
+La ruta automática (sin frases manuales y sin coincidencia de canción) transcribe de nuevo la referencia completa y
+clasifica con Claude: ante duda habla; una frase conversacional cuenta como habla. No reutiliza decisiones de canto
+ni skips anteriores. Las ventanas resultantes mandan al preparar el audio original para ElevenLabs Dubbing,
+con `drop_background_audio=true`. Devuelve únicamente la voz: no mezcla con música original ni comprueba su limpieza.
+Recupera primero una voz ElevenLabs ya guardada, incluso de una mezcla fallida, sin pagar de nuevo.
+
+La colocación incluye planos `hook` y `replica`, con recortes, reordenación y velocidad del plan aplicado.
+Una frase fuera del montaje se omite con nota. `encima --elegida` usa ventanas estrictas y baja la canción 12 dB;
+Whisper debe oír palabras en el idioma de destino en al menos una ventana. Sin confirmación se conserva el MP4 con
+la canción sola y una nota; el revisor lo marca sin relanzar el montaje. No hay reparaciones ni reenvíos automáticos
+por comprobación fallida; si el historial ya agotó sus envíos y no hay voz recuperable, se conserva la canción con nota.
+La espera de un trabajo ElevenLabs ya enviado conserva el mecanismo persistente existente.
+
+Validación local: ocho pruebas TypeScript puras (incluidas dos de la ruta sincronizada anterior), comprobación de
+ tipos y ffprobe sobre los seis m4a (13,632 / 14,096 / 14,514 / 15,025 / 15,025 / 15,768 s).
+El Python del sistema carece de numpy/modelos: sus 38 pruebas se omiten. No se han llamado ElevenLabs, Claude ni
+Whisper reales para esta validación; la prueba de ausencia de separador comprueba el contrato del código.
