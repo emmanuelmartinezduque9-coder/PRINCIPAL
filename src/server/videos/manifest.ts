@@ -110,6 +110,24 @@ export function implicitVariant<T extends { id: number }>(variants: T[], approve
   return variants.find((variant) => variant.id === approvedVariantId) ?? variants[0] ?? null;
 }
 
+/**
+ * Orden de Emmanuel (05/12/2026, HaarZauber lote 41: sin variante elegida salía el rizador blanco, la primera
+ * variante, y tenía que salir el rosa, el de la foto principal): sin variante elegida manda el producto
+ * principal, es decir, las fotos de artículo que no son de ninguna variante, con la primera caja. Solo si el
+ * producto no tiene foto principal (todas sus fotos de artículo son de variantes) se usa `implicitVariant`.
+ * La variante de una imagen ya aprobada se conserva para que imagen y clip coincidan. `id` 0 = producto principal.
+ */
+export function defaultVariant<T extends { id: number; articlePhotoIds: number[]; packagingPhotoId: number | null }>(
+  variants: T[], photos: Array<{ id: number; role: string }>, approvedVariantId: number | null | undefined,
+): T | { id: 0; name: string; articlePhotoIds: number[]; packagingPhotoId: number | null } | null {
+  const approved = variants.find((variant) => variant.id === approvedVariantId);
+  if (approved || variants.length === 0) return approved ?? null;
+  const taken = new Set(variants.flatMap((variant) => variant.articlePhotoIds));
+  const base = photos.filter((photo) => photo.role === "articulo" && !taken.has(photo.id)).map((photo) => photo.id);
+  if (base.length === 0) return implicitVariant(variants, approvedVariantId);
+  return { id: 0, name: "principal", articlePhotoIds: base.slice(0, 4), packagingPhotoId: photos.find((photo) => photo.role === "embalaje")?.id ?? null };
+}
+
 /** Solo fotos (sin variante ni avatar de la biblioteca) o todo. */
 const refsOf = (refs: ManifestRefs | PhotoInfo[]): ManifestRefs => (Array.isArray(refs) ? { photos: refs, variant: null, avatar: null } : refs);
 

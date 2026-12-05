@@ -30,3 +30,14 @@ tapa transparente, parte superior blanca) y 4 diseños nuevos con la misma forma
 
 Lo que no se pudo comprobar: Amazon.de bloqueó los rankings de más vendidos y Meta Ad Library no cargó, así que no hay
 datos de qué color vende más ni de qué colores se repiten en anuncios. Son señales de oferta y tendencia, no de ventas.
+
+## Sin variante elegida manda el producto principal (Emmanuel, 05/12/2026)
+
+Caso: HaarZauber, lote 41 (vídeos 229–232). El producto tiene la foto principal (rizador rosa, artículo sin variante) y
+dos variantes («Mini rizador blanco» y «Mini rizador negro»). Sin variante elegida, `implicitVariant` cogía la primera
+variante y salía el blanco. Orden suya: sin elegir variante sale el rosa, el de por defecto.
+
+`defaultVariant` (`src/server/videos/manifest.ts`): sin variante elegida se usan las fotos de artículo que no son de
+ninguna variante y la primera caja; solo si no hay ninguna (todas son de variantes, caso EisWerk 111) se usa la primera
+variante. La variante de una imagen ya aprobada se conserva. Con foto principal ya no se pregunta «¿Qué variante sale?».
+Lo usan la imagen, el clip, Pinterest y la adaptación a otra cuenta. Prueba: `tests/variante-por-defecto.test.ts`.

@@ -5,7 +5,7 @@ import type { AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
 import { getProductFor, listProductsFor, productDisplayName, productPhotosWithRoles, type Product } from "@/server/products";
 import { listProductPhotos } from "@/server/photos";
-import { implicitVariant } from "@/server/videos/manifest";
+import { defaultVariant, implicitVariant } from "@/server/videos/manifest";
 import { getVariantFor, listVariants } from "@/server/variants";
 import { multiShotsOf } from "@/server/videos/tomas";
 import { getVideoFor, type Video } from "@/server/videos/videos";
@@ -171,7 +171,7 @@ export async function getAdaptationSnapshot(videoId: number): Promise<Adaptation
 /** Resuelve archivos concretos antes de preparar prompts; una variante nunca cae a fotos genéricas. */
 export async function resolveAdaptationProductPhotos(user: AuthUser, productId: number, variantId: number | null) {
   const photos = await listProductPhotos(user, productId);
-  const variant = variantId === null ? implicitVariant(await listVariants(user, productId), null) : await getVariantFor(user, productId, variantId);
+  const variant = variantId === null ? defaultVariant(await listVariants(user, productId), photos, null) : await getVariantFor(user, productId, variantId);
   const rolePhotos = variant ? [] : await productPhotosWithRoles(productId, ["articulo", "embalaje", "funcionamiento"], 80);
   const articlePhotoIds = variant ? variant.articlePhotoIds : rolePhotos.filter((p) => p.role === "articulo").slice(0, 4).map((p) => p.id);
   const packagingPhotoId = variant ? variant.packagingPhotoId : rolePhotos.find((p) => p.role === "embalaje")?.id ?? null;

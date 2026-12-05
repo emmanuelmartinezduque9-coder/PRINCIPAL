@@ -19,12 +19,12 @@ import { getActiveUser, type AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
 import { makeThumbnail } from "@/server/media/ffmpeg";
 import type { PinCandidate, searchPins } from "@/server/pinterest-searches";
-import { readProductPhoto } from "@/server/photos";
+import { listProductPhotos, readProductPhoto } from "@/server/photos";
 import { getProductFor } from "@/server/products";
 import { getVariantFor, listVariants } from "@/server/variants";
 import { MAX_VARIANT_REWRITES, variantMismatch } from "@/server/videos/variante-check";
 import { loadRules, RULE_SLUGS } from "@/server/rules";
-import { implicitVariant, type ManifestItem } from "@/server/videos/manifest";
+import { defaultVariant, type ManifestItem } from "@/server/videos/manifest";
 import { ownerEnvironmentParagraph, PHONE_LOOK, PLACE_IS_REFERENCE } from "@/server/videos/frame-manifest";
 
 export { ownerEnvironmentParagraph, PHONE_LOOK, PLACE_IS_REFERENCE };
@@ -855,7 +855,7 @@ async function videoVariant(videoId: number): Promise<{ id: number; name: string
   } catch {
     // La elegida ya no existe: como `manifestRefsFor`, la implícita.
   }
-  return implicitVariant(await listVariants(user, video.productId), null);
+  return defaultVariant(await listVariants(user, video.productId), await listProductPhotos(user, video.productId), null);
 }
 
 /**

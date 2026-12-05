@@ -16,7 +16,7 @@ import { linkOf } from "@/lib/links";
 import { analysisStaleness, answersText, checkKindInput, cleanNote, isAvatarMode, type AvatarMode, type VideoKind } from "@/server/videos/brief";
 import { bodiesOfVideo, checkVideoBodies, checkVideoBodyTrims, type VideoBody } from "@/server/videos/bodies";
 import { analysisCostMicros, costsOfVideo, type VideoCosts } from "@/server/videos/costs";
-import { clipManifest, imageManifest, implicitVariant, type ManifestItem, type ManifestRefs, clipPromptFor } from "@/server/videos/manifest";
+import { clipManifest, imageManifest, defaultVariant, type ManifestItem, type ManifestRefs, clipPromptFor } from "@/server/videos/manifest";
 import { listReferences, referencesView } from "@/server/videos/referencias";
 import { pinterestView, readyPinterest, withPinterestRoles, type PinterestView } from "@/server/videos/pinterest";
 import { getVariantFor, listVariants } from "@/server/variants";
@@ -720,10 +720,10 @@ export async function manifestRefsFor(user: AuthUser, video: Video, options: { f
   }
   // Sin variante elegida: UNA sola (la de la imagen aprobada o la primera), nunca todas (vídeo 111).
   if (product.kind !== "cancion" && variant === null) {
-    const found = implicitVariant(await listVariants(user, video.productId), approvedVariantId);
+    const found = defaultVariant(await listVariants(user, video.productId), photos, approvedVariantId);
     if (found) {
       variant = { articlePhotoIds: found.articlePhotoIds, packagingPhotoId: found.packagingPhotoId };
-      variantId = found.id;
+      if (found.id > 0) variantId = found.id;
     }
   }
   if (video.adaptedFrom && product.kind !== "cancion") {
