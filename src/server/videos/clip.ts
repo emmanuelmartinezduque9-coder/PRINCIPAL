@@ -32,6 +32,9 @@ import { listReferences } from "@/server/videos/referencias";
 import { fileSlug } from "@/server/videos/filename";
 import { registerRequestBuilder, type GenDeps, type RequestBuilder } from "@/server/videos/generations";
 import { clipManifest, clipPromptFor, genjutsuToSeedanceTags, remapPeopleReferences, importedPeoplePrompt, MAX_IMAGE_REFS, genjutsuImageTag, type ManifestItem } from "@/server/videos/manifest";
+
+/** Fotogramas de funcionamiento verificados que se adjuntan como mucho a un clip. */
+const MAX_FUNCTIONAL_FRAMES = 4;
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { NO_FLOATING_LOGOS } from "@/server/videos/localization";
 import { checkAdaptationPrompt, checkClipPrompt, checkVideoPrompt, PROMPT_ERROR, withoutBlacklist } from "@/server/videos/prompt-check";
@@ -295,7 +298,9 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   }
   // Se anexan al manifiesto final: los índices anteriores no se desplazan.
   if (functional.knowledge) {
-    const evidence = (await import("@/server/videos/estilo-competencia")).functionalEvidenceFrames(functional.knowledge);
+    // Unos pocos fotogramas bastan para la geometría y el contacto; con todos se pasaba del límite de medios (22 en
+    // ReifenGlanz 22, 05/12/2026).
+    const evidence = (await import("@/server/videos/estilo-competencia")).functionalEvidenceFrames(functional.knowledge).slice(0, MAX_FUNCTIONAL_FRAMES);
     for (const frame of evidence) {
       const index = manifest.filter(item => item.tag.startsWith("@Image") || item.tag.startsWith("image")).length + 1;
       if (index > MAX_IMAGE_REFS[model]) break;

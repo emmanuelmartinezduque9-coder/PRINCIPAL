@@ -297,7 +297,9 @@ export function clipManifest(
 /** Máximo de imágenes de referencia que admite cada modelo (catálogo de Higgsfield, 23/11/2026). */
 export const MAX_IMAGE_REFS: Record<ClipModel, number> = {
   // Catálogo MCP contrastado en docs/research_notes/Superpoderes marketing y vídeo/seedance_fidelidad_y_superpoderes_video.md, A2.
-  [SEEDANCE]: 30,
+  // Higgsfield acepta como mucho 20 medios por petición, contando el vídeo de referencia (ReifenGlanz 22, 05/12/2026:
+  // «Too many media references: got 31, at most 20»).
+  [SEEDANCE]: 19,
   hf_mult_motion_control: 49,
   hf_mult_replace_object: 30,
   wan3_0_prime: 10,
