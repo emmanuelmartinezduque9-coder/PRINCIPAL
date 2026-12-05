@@ -283,15 +283,15 @@ describe("variantes del producto", () => {
     await updateVideoChoices(ana, v.id, { avatarPhotoId: avatar });
 
     const sources = (view: Awaited<ReturnType<typeof videoView>>) => view.imageManifest.map((item) => [item.role, item.source]);
-    // Sin variante elegida, UNA sola: la primera del producto (vídeo 111, 29/11/2026), nunca todas las fotos.
+    // Sin variante elegida manda el producto principal (sus fotos de artículo sin variante y la primera caja),
+    // nunca la primera variante ni todas las fotos (Emmanuel, 05/12/2026: HaarZauber salía blanco en vez de rosa).
     expect(sources(await videoView(ana, v.id))).toEqual([
       ["composicion", { kind: "reference_frame" }],
       ["avatar", { kind: "photo", photoId: avatar }],
-      ["articulo", { kind: "photo", photoId: rosaB }],
-      ["articulo", { kind: "photo", photoId: rosaA }],
-      ["embalaje", { kind: "photo", photoId: rosaCaja }],
+      ["articulo", { kind: "photo", photoId: articulo1 }],
+      ["articulo", { kind: "photo", photoId: articulo2 }],
+      ["embalaje", { kind: "photo", photoId: embalaje1 }],
     ]);
-    void articulo1; void articulo2; void embalaje1;
 
     await as(ana);
     expect((await putVideo(json("PUT", { variantId: rosa.id }), videoParams(v.id))).status).toBe(200);
@@ -607,10 +607,18 @@ describe("avatar de la biblioteca y automático en los vídeos", () => {
     const azulVariant = await createVariant(ana, producto.id, { name: "azul turquesa", articlePhotoIds: [azul] });
     await updateVideoChoices(ana, v.id, { avatarLibraryId: mujer30.id });
 
+    // Con foto principal (artículo sin variante) no se pregunta: manda el producto principal (Emmanuel, 05/12/2026).
+    await analyse(v.id, { variantMatch: null });
+    expect((await videoView(ana, v.id)).analysis!.questions).toEqual([]);
+    // Si todas las fotos de artículo son de variantes, sí hay duda.
+    const { listProductPhotos } = await import("@/server/photos");
+    const principal = (await listProductPhotos(ana, producto.id)).find((photo) => photo.role === "articulo" && photo.id !== rosa && photo.id !== azul)!.id;
+    await createVariant(ana, producto.id, { name: "clásico", articlePhotoIds: [principal] });
+
     const call = await analyse(v.id, { variantMatch: null });
-    expect(texts(call).join("\n")).toContain("Variantes: rosa, azul turquesa");
+    expect(texts(call).join("\n")).toContain("Variantes: rosa, azul turquesa, clásico");
     expect((call.system as Array<{ text: string }>).map((b) => b.text).join("\n")).toContain("variantMatch");
-    expect((await videoView(ana, v.id)).analysis!.questions).toEqual([{ id: "variante", text: "¿Qué variante sale?", options: ["rosa", "azul turquesa"] }]);
+    expect((await videoView(ana, v.id)).analysis!.questions).toEqual([{ id: "variante", text: "¿Qué variante sale?", options: ["rosa", "azul turquesa", "clásico"] }]);
 
     await analyse(v.id, { variantMatch: "Azul Turquesa" });
     expect((await videoView(ana, v.id)).analysis!.questions).toEqual([]);
@@ -662,8 +670,11 @@ describe("avatar de la biblioteca y automático en los vídeos", () => {
     await expect(updateVideoChoices(luis, v.id, { avatarLibraryId: mujer30.id })).rejects.toMatchObject({ status: 403 });
   });
   it("las elecciones de avatar y variante del desglose no se enseñan: el lote las resuelve solo", async () => {
+    // Producto sin foto principal: todas sus fotos de artículo son de alguna variante (si la hubiera, mandaría ella).
+    const { listProductPhotos } = await import("@/server/photos");
+    const principal = (await listProductPhotos(ana, producto.id)).find((photo) => photo.role === "articulo")!.id;
     const rosaFoto = (await addProductPhoto(ana, producto.id, images.h, "articulo")).id;
-    await createVariant(ana, producto.id, { name: "rosa", articlePhotoIds: [rosaFoto] });
+    await createVariant(ana, producto.id, { name: "rosa", articlePhotoIds: [rosaFoto, principal] });
     await createVariant(ana, producto.id, { name: "azul", articlePhotoIds: [(await addProductPhoto(ana, producto.id, images.j, "articulo")).id] });
     await updateAvatar(dueno, mujer70.id, { retired: true });
     const search = vi.spyOn(pinterestAvatars, "findRealAvatar").mockImplementation(async () => addAvatar("i", { name: "Pinterest abuela lote", group: "mujer", ageYears: 70, tags: ["aleman"] }));

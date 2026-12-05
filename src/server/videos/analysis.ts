@@ -1384,7 +1384,10 @@ export async function runAnalysis(analysisId: number, deps: { gateway?: LlmGatew
   if (!step.result.personaRef && step.result.people?.[0]) step.result.personaRef = { ...step.result.people[0], present: true };
   const owner = await getActiveUser(row.createdBy);
   const product = owner ? await getProductFor(owner, row.productId) : null;
-  const variants = owner && product?.kind !== "cancion" ? await listVariants(owner, row.productId) : [];
+  const allVariants = owner && product?.kind !== "cancion" ? await listVariants(owner, row.productId) : [];
+  // Sin variante elegida manda el producto principal (su foto de artículo sin variante): no se pregunta «¿Qué variante sale?».
+  const { defaultVariant } = await import("@/server/videos/manifest");
+  const variants = owner && allVariants.length > 0 && defaultVariant(allVariants, await (await import("@/server/photos")).listProductPhotos(owner, row.productId), null)?.id === 0 ? [] : allVariants;
   const { extras, autoAvatarId } = product
     ? await analysisExtras(step.result, step.brief, product, variants, {
       videoId: row.videoId, analysisId, productId: row.productId, userId: row.createdBy,
