@@ -652,9 +652,8 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const segments = (cardPlan?.segments ?? []).filter((segment) => !segment.reuse && (isDesdeCero(video) ? segment.startS < shot.endS && segment.endS > shot.startS : segment.part === "body" || segment.part === "whole"));
   const audioProblem = segmentAudioProblem(segments);
   if (audioProblem) throw new HttpError(409, audioProblem, "SEGMENT_AUDIO_CONFLICT");
-  if (segments.some((segment) => segment.effectiveModel && segment.effectiveModel !== SEEDANCE)) {
-    throw new HttpError(409, "El cuerpo nuevo pide un modelo distinto del generador de escenas Seedance. ¿Qué modelo debe usarse?", "SEGMENT_MODEL_CONFLICT");
-  }
+  // «Desde cero» genera siempre con Seedance: un plan guardado con otro modelo (de antes del 05/12/2026) ya no aparta
+  // el vídeo del lote (lote 45 vídeo 26 y lote 47 vídeo 16 quedaron en «Volver a incluir»).
   const bodyOrderIds = new Set(segments.flatMap((segment) => segment.requirementIds));
   const scopedPlan = cardPlan ? { ...cardPlan, segments: [], orders: cardPlan.orders.filter((order) => !segments.length || bodyOrderIds.has(order.id)) } : undefined;
   const baseTime = isDesdeCero(video) ? shot.startS : !opening && segments.length ? Math.min(...segments.map((segment) => segment.startS)) : 0;

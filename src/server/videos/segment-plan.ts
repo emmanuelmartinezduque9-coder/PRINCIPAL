@@ -20,10 +20,11 @@ export type NarrativeSegment = z.infer<typeof narrativeSegmentSchema>;
 
 /** Decisión del motor, nunca del redactor del prompt. Un cuerpo manual no se envía al proveedor. */
 export function segmentModel(input: { kind: string; choice?: string | null; requestedModel?: string | null; part: string; bodySource: string; manualBody?: boolean; durationMs?: number }): { model: ClipModel | null; reason: string } {
+  // «Desde cero» va siempre con Seedance: ni el selector ni lo que escriba el plan pueden pedir otro modelo, así que no
+  // hay contradicción posible (lote 47, vídeo 13: seis desgloses fallidos por «la selección y el segmento se contradicen»).
+  if (input.kind === "desde_cero") return { model: SEEDANCE, reason: "Desde cero: siempre Seedance" };
   if (input.part === "body" && input.manualBody) return { model: null, reason: "Cuerpo elegido a mano: reutilizar sin regenerar" };
-  // «Desde cero» va siempre con Seedance (brief.ts): el selector de la tarjeta (Genjutsu por defecto) no cuenta y no
-  // puede contradecir unas indicaciones que piden Seedance (lote 45, vídeos 25 y 27, 05/12/2026).
-  const scopedChoice = input.kind === "desde_cero" ? SEEDANCE : input.kind === "solo_gancho" && input.part === "body" ? null : input.choice;
+  const scopedChoice = input.kind === "solo_gancho" && input.part === "body" ? null : input.choice;
   if (scopedChoice && scopedChoice !== "auto" && input.requestedModel && scopedChoice !== input.requestedModel) {
     throw new HttpError(409, "La selección de modelo y la instrucción del segmento se contradicen. ¿Qué modelo debe usarse?", "SEGMENT_MODEL_CONFLICT");
   }

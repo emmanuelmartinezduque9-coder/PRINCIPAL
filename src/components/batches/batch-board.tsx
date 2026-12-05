@@ -212,6 +212,9 @@ function RowModel({ row, onDone }: { row: BatchRowJson; onDone: () => void }) {
       setSaving(false);
     }
   }
+  if (row.kind === "desde_cero") {
+    return <span className="inline-flex h-5 shrink-0 items-center rounded-md bg-muted px-1.5 text-[11px] font-medium text-muted-foreground">Seedance</span>;
+  }
   if (!row.mine) {
     return (
       <span title={title} className="inline-flex h-5 shrink-0 items-center rounded-md bg-muted px-1.5 text-[11px] font-medium text-muted-foreground">
