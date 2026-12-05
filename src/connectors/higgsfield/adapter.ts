@@ -140,11 +140,26 @@ export function readUploadTarget(data: unknown): { mediaId: string; uploadUrl: s
 
 // ───────────────────────── Generaciones: argumentos ─────────────────────────
 
+/**
+ * El texto que se envía, sin párrafos repetidos (el primero se queda). ReifenGlanz 22 (05/12/2026): las órdenes de la
+ * tarjeta y los tramos salían dos y tres veces, el texto pasó de 32.768 caracteres y Higgsfield lo rechazó tres veces.
+ */
+export function compactPrompt(prompt: string): string {
+  const seen = new Set<string>();
+  return prompt.split(/\n{2,}/).filter((paragraph) => {
+    const key = paragraph.trim().replace(/\s+/g, " ");
+    if (!key) return false;
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  }).join("\n\n");
+}
+
 /** Parámetros de `estimate_image_cost` / `generate_image_batch` (siempre con créditos, nunca ilimitadas). */
 function imageParams(request: HfImageRequest, count: number): Record<string, unknown> {
   return {
     model: request.model,
-    prompt: request.prompt,
+    prompt: compactPrompt(request.prompt),
     aspect_ratio: request.aspectRatio,
     resolution: request.resolution,
     count,
@@ -160,7 +175,7 @@ export function videoParams(request: HfVideoRequest): Record<string, unknown> {
     return {
       model: request.model,
       mode: request.mode,
-      prompt: request.prompt,
+      prompt: compactPrompt(request.prompt),
       aspect_ratio: request.aspectRatio,
       duration: request.duration,
       resolution: request.resolution,
@@ -186,7 +201,7 @@ export function videoParams(request: HfVideoRequest): Record<string, unknown> {
     // Los mismos parámetros que Codex (`genjutsu.parametros`, rama Wan).
     return {
       model: request.model,
-      prompt: request.prompt,
+      prompt: compactPrompt(request.prompt),
       resolution: request.resolution,
       duration: request.duration,
       aspect_ratio: request.aspectRatio,
@@ -197,7 +212,7 @@ export function videoParams(request: HfVideoRequest): Record<string, unknown> {
     };
   }
   // Genjutsu: modelo, prompt, resolución y entradas; nada más (Codex).
-  return { model: request.model, prompt: request.prompt, resolution: request.resolution, use_unlim: false, medias };
+  return { model: request.model, prompt: compactPrompt(request.prompt), resolution: request.resolution, use_unlim: false, medias };
 }
 
 /** Parámetros de `estimate_video_cost` / `generate_video_batch` para el modelo `dubbing`. */
@@ -266,7 +281,7 @@ export function readCreditsSpent(data: unknown): number | undefined {
   return value !== null && value >= 0 ? Math.ceil(value) : undefined;
 }
 
-const CERTAIN_REJECTION = /failed validation|validation error|request failed \((400|402|422)\)|insufficient (credits|balance)|not enough credits|unlim_choice/i;
+const CERTAIN_REJECTION = /failed validation|validation error|exceeds the \d+ character limit|request failed \((400|402|422)\)|insufficient (credits|balance)|not enough credits|unlim_choice/i;
 
 /** ¿Higgsfield pregunta si pagar con generaciones ilimitadas? Entonces no ha enviado nada. */
 function isUnlimChoice(data: unknown): boolean {
