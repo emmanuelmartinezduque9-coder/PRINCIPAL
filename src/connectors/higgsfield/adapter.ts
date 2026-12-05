@@ -281,7 +281,7 @@ export function readCreditsSpent(data: unknown): number | undefined {
   return value !== null && value >= 0 ? Math.ceil(value) : undefined;
 }
 
-const CERTAIN_REJECTION = /failed validation|validation error|exceeds the \d+ character limit|request failed \((400|402|422)\)|insufficient (credits|balance)|not enough credits|unlim_choice/i;
+const CERTAIN_REJECTION = /failed validation|validation error|exceeds the \d+ character limit|too many media references|request failed \((400|402|422)\)|insufficient (credits|balance)|not enough credits|unlim_choice/i;
 
 /** ¿Higgsfield pregunta si pagar con generaciones ilimitadas? Entonces no ha enviado nada. */
 function isUnlimChoice(data: unknown): boolean {
