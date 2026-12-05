@@ -588,7 +588,10 @@ describe("presupuesto y dinero", () => {
       await failFirst();
       await advanceBatch(batchId, deps);
     }
-    expect((await getVideoFor(ana, videos[0].id)).autoSkipped).toBe(true);
+    // Sin rondas ya no se aparta en silencio (05/12/2026, paradas.ts): queda una pregunta visible de fallo con coste.
+    const stopped = await getVideoFor(ana, videos[0].id);
+    expect(stopped.autoSkipped).toBe(false);
+    expect((await import("@/server/videos/paradas")).readStop(stopped.autoStop)?.type).toBe("fallo_con_coste");
     expect((await getBatchFor(ana, batchId)).pause).toBeNull();
     await sendAndFinish();
     await advanceBatch(batchId, deps);

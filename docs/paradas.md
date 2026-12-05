@@ -96,3 +96,9 @@ Sin PostgreSQL: **109 pruebas pasadas en 8 archivos** (`paradas`, `paradas-recup
 `desde-cero-escenas`, `desde-cero-ventanas`). La ejecución normal que incluía
 `flujo-automatico`, `lote-automatico` y `generations` no llegó a ejecutar pruebas por el EPERM
 indicado; no se consideran verificadas esas suites de integración.
+
+## Montaje con un cambio en parte no aplicable (05/12/2026)
+
+Lote 45 vídeo 26 y HaarZauber 48: el cambio pedido en «Edición» tenía una parte que el montaje no sabe aplicar (estilo
+de los rótulos, texto de una frase doblada) y el montaje entero fallaba. Ahora se monta con lo aplicable y lo que no se
+pudo queda en las notas del montaje (`montaje-nube.ts`).
