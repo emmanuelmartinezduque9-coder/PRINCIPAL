@@ -32,6 +32,29 @@ export const PROMPT_BLACKLIST = [
   "glowing skin",
 ] as const;
 
+/** Sustituto neutro de cada palabra vetada (vacío: se quita). */
+const BLACKLIST_REPLACEMENT: Record<(typeof PROMPT_BLACKLIST)[number], string> = {
+  "cinematic": "", "studio lighting": "natural light", "softbox": "", "golden hour": "soft natural daylight",
+  "color grading": "", "moody": "calm", "dramatic lighting": "natural light", "professional photograph": "phone photo",
+  "editorial": "", "hyperrealistic": "realistic", "8K": "", "masterpiece": "", "octane render": "", "subsurface scattering": "",
+  "bokeh": "slightly soft background", "shallow depth of field": "slightly soft background", "flawless skin": "natural skin",
+  "dewy": "natural", "airbrushed": "natural", "glowing skin": "natural skin",
+};
+
+/**
+ * Cambia cada palabra vetada por su equivalente permitido antes de comprobar y enviar. Rehacer el desglose no sirve
+ * cuando la palabra viene de un texto literal que se conserva (plantillas de la biblioteca de conceptos: ReifenGlanz 22
+ * y PlusterMaler 12 rehicieron el desglose 40 veces por «golden hour» y «shallow depth of field», 05/12/2026).
+ */
+export function withoutBlacklist(text: string): string {
+  let out = text;
+  for (const term of PROMPT_BLACKLIST) {
+    const pattern = wholeWord(term);
+    out = out.replace(new RegExp(pattern.source, pattern.flags.includes("g") ? pattern.flags : pattern.flags + "g"), BLACKLIST_REPLACEMENT[term]);
+  }
+  return out.replace(/[ \t]{2,}/g, " ").replace(/ ([,.;:])/g, "$1").replace(/,\s*,/g, ",");
+}
+
 /** Código del 400 de un prompt con errores (`HttpError.code`): lo arregla el propio flujo, nunca se le pregunta al dueño. */
 export const PROMPT_ERROR = "prompt";
 
