@@ -8,6 +8,7 @@ import { getVideoFor, requireVideoOwner } from "@/server/videos/videos";
 import { NO_CREDITS, rejectRound, requestGeneration, SYSTEM_REJECT_PREFIX, type GenDeps, type GenerationKind } from "@/server/videos/generations";
 import { ALREADY_RUNNING, queueEdit } from "@/server/videos/edits";
 import { MAX_UPSCALE_ATTEMPTS } from "@/server/videos/lote";
+import { PROMPT_ERROR } from "@/server/videos/prompt-check";
 import { getBatchFor } from "@/server/videos/batches";
 
 /**
@@ -133,6 +134,16 @@ export async function advanceOwnerRedo(videoId: number, deps: GenDeps = {}) {
         await requestAnalysis(user, videoId).catch((e) => { if (!(e instanceof HttpError)) throw e; });
       }
       return;
+    }
+    // Un texto que no pasa una comprobación interna (prompt-check) se vuelve a escribir en el siguiente barrido: cada
+    // intento lo escribe Claude de nuevo. La corrección del dueño sigue pendiente; solo tras 3 textos rechazados se para
+    // con el motivo a la vista (PlusterMaler 14, lote 47, 05/12/2026: se borraba la corrección de la mano).
+    if (error instanceof HttpError && error.code === PROMPT_ERROR) {
+      const tries = (pending.promptTries ?? 0) + 1;
+      if (tries < 3) {
+        await getDb().update(schema.videos).set({ ownerRedo: { ...pending, promptTries: tries } }).where(eq(schema.videos.id, videoId));
+        return;
+      }
     }
     await getDb().update(schema.videos).set({ ownerRedo: null, autoStop: error instanceof Error ? error.message : "No se pudo rehacer." }).where(eq(schema.videos.id, videoId));
     throw error;
