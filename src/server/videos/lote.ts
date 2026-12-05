@@ -655,7 +655,13 @@ async function askRows(user: AuthUser, rows: Row[]): Promise<Map<number, RowAsk>
  * Preguntas que esperan solo a él y no frenan a los demás vídeos del lote: una persona sin foto real, una referencia que no
  * llegó o ya no vale, o una comprobación interna que no se arregló sola. Se ven también con el lote en imágenes o clips.
  */
-const pendsOnOwner = (q: Pick<BatchQuestion, "kind" | "key">) => q.key === "sys:embalaje" || q.kind === "persona" || q.kind === "cancion" || q.kind === "referencia" || q.key === "sys:comprobacion-interna";
+const pendsOnOwner = (q: Pick<BatchQuestion, "kind" | "key">) => q.key === "sys:embalaje" || q.kind === "persona" || q.kind === "cancion" || q.kind === "referencia" || q.kind === "cumplimiento";
+
+/**
+ * Las preguntas que se enseñan en «Preguntas del lote». El botón cuenta exactamente estas: si contara una que la
+ * página no enseña, la página vuelve sola al lote y el botón «no hace nada» (lote 45, 05/12/2026).
+ */
+const shownQuestion = (status: string, q: BatchQuestion) => isOwnerQuestion(q) && (status === "preguntas" || pendsOnOwner(q));
 
 const referenceMissing = (video: Video) => !referenceReady(video) || referenceOutdated(video);
 
@@ -665,7 +671,7 @@ export async function batchQuestions(user: AuthUser, batchId: number): Promise<B
   if (!["preguntas", "imagenes", "revision_imagenes", "clips"].includes(batch.status)) return [];
   const rows = await rowsOf(user, batch);
   const asks = await askRows(user, rows);
-  return [...asks.values()].flatMap((ask) => (ask.state === "questions" ? ask.questions.filter((q) => isOwnerQuestion(q) && (batch.status === "preguntas" || pendsOnOwner(q))) : []));
+  return [...asks.values()].flatMap((ask) => (ask.state === "questions" ? ask.questions.filter((q) => shownQuestion(batch.status, q)) : []));
 }
 
 /**
@@ -1741,7 +1747,9 @@ export async function autoView(user: AuthUser, batch: Batch): Promise<AutoView> 
       clips: countIf((row) => clipStage(row, batch) === "done"),
       montaje: countIf((row) => row.video.editStatus === "hecho" && (!row.video.review || row.video.review.status === "ok")),
     },
-    questions: asked.reduce((n, a) => n + (a.state === "questions" ? a.questions.filter(isOwnerQuestion).length : 0), 0),
+    questions: ["preguntas", "imagenes", "revision_imagenes", "clips"].includes(batch.status)
+      ? asked.reduce((n, a) => n + (a.state === "questions" ? a.questions.filter((q) => shownQuestion(batch.status, q)).length : 0), 0)
+      : 0,
     readyToConfirm: false,
     autoConfirm: true,
   };

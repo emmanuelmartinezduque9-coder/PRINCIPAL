@@ -189,3 +189,14 @@ contrato anterior de sus clips. No se infieren escenas por texto de análisis an
 sus imágenes. No hace falta migración: los campos de escena y de corrección viven en JSON existente.
 Pruebas: `tests/desde-cero-escenas.test.ts`, además de las de desde cero, ventanas, límites y tramos.
 La validación visual final requiere todavía un vídeo real revisado contra la tarjeta.
+
+## «Desde cero» no pregunta por el modelo ni esconde preguntas (05/12/2026, lote 45)
+
+Caso: lote 45 (ReifenGlanz), vídeos 25 y 27. El selector de la tarjeta decía Genjutsu (el de por defecto) y las
+indicaciones pedían Seedance; el plan de la tarjeta lo tomó por contradicción y paró con «¿Qué modelo debe usarse?».
+Esa pregunta contaba en el botón «Preguntas del lote (2)», pero la página no la enseñaba con el lote ya generando y
+volvía sola al lote: el botón «no hacía nada».
+
+- `segmentModel` (`segment-plan.ts`): «desde cero» usa siempre Seedance; el selector no puede contradecirlo.
+- `lote.ts`: el botón cuenta exactamente las preguntas que enseña la página (`shownQuestion`), y las de cumplimiento
+  se enseñan también con el lote generando.
