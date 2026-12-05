@@ -102,3 +102,9 @@ indicado; no se consideran verificadas esas suites de integración.
 Lote 45 vídeo 26 y HaarZauber 48: el cambio pedido en «Edición» tenía una parte que el montaje no sabe aplicar (estilo
 de los rótulos, texto de una frase doblada) y el montaje entero fallaba. Ahora se monta con lo aplicable y lo que no se
 pudo queda en las notas del montaje (`montaje-nube.ts`).
+
+## Cambio que pide mover cortes (05/12/2026, HaarZauber 48)
+
+Pedir en «Edición» mover o quitar un corte hacía fallar el montaje entero («requiere modificar los cortes»). Ahora se
+monta con el resto del cambio y lo de los cortes queda anotado como no aplicado (`applyEditChange`). Al pedirlo desde la
+web se sigue avisando en el momento.

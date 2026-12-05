@@ -245,7 +245,14 @@ export interface EditChangeResult {
 
 /** Claude aplica el cambio a la ficha. Lanza si no puede (sin Claude: `LlmCapReachedError`). */
 export async function applyEditChange(input: EditChangeInput): Promise<EditChangeResult> {
-  assertSupportedEditChange(input.instruction);
+  // Mover o quitar cortes no se puede aplicar aquí, pero ya no tumba el montaje (HaarZauber 48, 05/12/2026): se aplica
+  // el resto del cambio y lo de los cortes queda anotado como no aplicado.
+  const cutsNote = supportsEditChange(input.instruction) ? null : "Mover o quitar cortes del montaje todavía no se puede aplicar; se ha montado con los cortes de siempre.";
+  const result = await applyEditChangeInner(input);
+  return cutsNote ? { ...result, notApplied: [cutsNote, result.notApplied].filter(Boolean).join(" ") } : result;
+}
+
+async function applyEditChangeInner(input: EditChangeInput): Promise<EditChangeResult> {
   const songs = (await listSongs()).slice(0, 80);
   const ficha = {
     producto: input.product.name,
@@ -307,6 +314,10 @@ export async function applyEditChange(input: EditChangeInput): Promise<EditChang
 }
 
 /** El esquema de edición no ejecuta cortes: rechazarlos antes de pedir una ficha que fingiría aplicarlos. */
+export function supportsEditChange(instruction: string): boolean {
+  try { assertSupportedEditChange(instruction); return true; } catch { return false; }
+}
+
 export function assertSupportedEditChange(instruction: string): void {
   if (/(?:quita|elimina|borra|suprime|recorta|corta|reordena|mueve|intercambia|remove|delete|trim|reorder)\b[^.\n]{0,70}\b(?:clips?|planos?|tomas?|segmentos?|segundos?|frames?)\b/i.test(instruction)) {
     throw new HttpError(409, "Este cambio requiere modificar los cortes del montaje y aún no se puede ejecutar aquí. No se ha aplicado.");
