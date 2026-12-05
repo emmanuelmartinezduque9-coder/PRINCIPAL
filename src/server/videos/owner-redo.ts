@@ -79,6 +79,8 @@ export async function redoFromCard(user: AuthUser, batchId: number | null, video
 }
 
 /** Peticiones persistidas: Pinterest → imagen → revisión normal; clip → Topaz → montaje. */
+const STALE_FOR_REDO = ["Las indicaciones del vídeo cambiaron; repite el desglose.", "Haz primero el desglose.", "La referencia cambió; vuelve a pedir el desglose."];
+
 export async function advanceOwnerRedo(videoId: number, deps: GenDeps = {}) {
   const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
   if (!video?.ownerRedo || video.autoStop === NO_CREDITS || await batchPaused(video.id, true)) return;
@@ -120,6 +122,18 @@ export async function advanceOwnerRedo(videoId: number, deps: GenDeps = {}) {
   } catch (error) {
     if (error instanceof HttpError && error.message === ALREADY_RUNNING) return;
     if (error instanceof HttpError && /Buscando referencias de Pinterest|No se encontraron referencias de Pinterest|Ya hay/.test(error.message)) return;
+    // El desglose está desfasado (cambió la tarjeta o falta): se rehace y la corrección del dueño SIGUE pendiente; el
+    // barrido la pide en cuanto el desglose esté listo. Antes se borraba la petición y el vídeo quedaba parado con
+    // «repite el desglose» (EisWerk 61 del lote 43 y PlusterMaler 14 del lote 47, 05/12/2026).
+    if (error instanceof HttpError && STALE_FOR_REDO.includes(error.message)) {
+      const { requestAnalysis } = await import("@/server/videos/analysis");
+      const [latest] = await getDb().select({ status: schema.videoAnalyses.status }).from(schema.videoAnalyses)
+        .where(eq(schema.videoAnalyses.videoId, videoId)).orderBy(desc(schema.videoAnalyses.id)).limit(1);
+      if (!["queued", "running", "paused"].includes(latest?.status ?? "")) {
+        await requestAnalysis(user, videoId).catch((e) => { if (!(e instanceof HttpError)) throw e; });
+      }
+      return;
+    }
     await getDb().update(schema.videos).set({ ownerRedo: null, autoStop: error instanceof Error ? error.message : "No se pudo rehacer." }).where(eq(schema.videos.id, videoId));
     throw error;
   }

@@ -220,3 +220,10 @@ La tarjeta pedía dibujos de Elsa y Anna, Paw Patrol y Peppa Wutz. Higgsfield bl
 personajes con derechos y el lote la repitió tres veces con el mismo prompt hasta dejar el vídeo fuera. Como ya se hacía
 con los clips (Hello Kitty, 04/12/2026): tras un bloqueo de la imagen se rehace el desglose con la indicación de describir
 cada personaje solo por su aspecto, sin nombres ni marcas (`sanitizeFrameAfterBlock` en `lote.ts`), y se pide otra vez.
+
+## La corrección del dueño ya no se pierde (05/12/2026, EisWerk 61 y PlusterMaler 14)
+
+«Corregir y volver a generar» rechazaba la imagen y pedía el intento nuevo; si el desglose estaba desfasado, la
+petición se borraba y el vídeo quedaba parado con «Las indicaciones del vídeo cambiaron; repite el desglose». La caja
+volvía a pedirle la corrección. Ahora (`advanceOwnerRedo`) se rehace el desglose y la corrección sigue pendiente: el
+barrido pide la imagen nueva en cuanto el desglose está listo.
