@@ -108,3 +108,10 @@ pudo queda en las notas del montaje (`montaje-nube.ts`).
 Pedir en «Edición» mover o quitar un corte hacía fallar el montaje entero («requiere modificar los cortes»). Ahora se
 monta con el resto del cambio y lo de los cortes queda anotado como no aplicado (`applyEditChange`). Al pedirlo desde la
 web se sigue avisando en el momento.
+
+## Palabras vetadas: se cambian solas (05/12/2026, ReifenGlanz 22 y PlusterMaler 12)
+
+Las plantillas de la biblioteca de conceptos traen literalmente «golden hour» o «shallow depth of field». El texto del
+clip no pasaba la comprobación, el desglose se rehacía con la corrección y la plantilla las volvía a traer: 40 desgloses
+en un día sin generar nada. Ahora `withoutBlacklist` (`prompt-check.ts`) cambia cada palabra vetada por un equivalente
+permitido antes de comprobar y enviar, en la imagen y en el clip.

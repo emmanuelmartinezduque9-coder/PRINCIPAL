@@ -30,7 +30,7 @@ import { imageManifest, type ManifestItem } from "@/server/videos/manifest";
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { addApprovedToBank, approvedFramePrompt, christmasTvSeen, correctionsPrompt, hasManualEnvironment, lastSystemReason, ownerCorrections, readPinterestImage, requirePinterestRefs } from "@/server/videos/pinterest";
 import { NO_FLOATING_LOGOS } from "@/server/videos/localization";
-import { checkAdaptationPrompt, checkFramePrompt, checkImagePrompt, PROMPT_ERROR } from "@/server/videos/prompt-check";
+import { checkAdaptationPrompt, checkFramePrompt, checkImagePrompt, PROMPT_ERROR, withoutBlacklist } from "@/server/videos/prompt-check";
 import {
   BRIEF_CHANGED,
   DEFAULT_FRAME_COUNT,
@@ -247,12 +247,12 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
   const physicalProduct = await getProductFor(user, video.productId);
   const physicalFacts = physicalFactsFor(physicalProduct, physicalAnalysis);
   const physics = physicalProduct.kind === "cancion" ? "" : productPhysicsPrompt(physicalFacts, "image");
-  const core = `${written}${physics}${countdown ? ` ${countdown}` : ""}${tv ? ` ${tv}` : ""} ${ownerRoom ? NO_PEOPLE_PICTURES_OWNER_ROOM : NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}`;
+  const core = withoutBlacklist(`${written}${physics}${countdown ? ` ${countdown}` : ""}${tv ? ` ${tv}` : ""} ${ownerRoom ? NO_PEOPLE_PICTURES_OWNER_ROOM : NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}`);
   // Después, las correcciones aprendidas de los reportes («Mejoras»), literales, y las órdenes del plan de la tarjeta.
   // Todas sus correcciones a esta imagen, en orden (la última manda si se contradicen), no solo la última.
   const system = await lastSystemReason(video.id, tramoKind("frame", tramo));
   const correction = [correctionsPrompt(await ownerCorrections(video.id, tramoKind("frame", tramo)), "image"), system ? `Correction for this new image: ${system}` : ""].filter(Boolean).join("\n\n");
-  let prompt = `${core}${await learnedSuffix("frame", video.productId)}${(await preferencesFor("imagen", { videoId: video.id, tramo })).text}${phaseOrders(cardPlanOf((await latestDoneAnalysis(video))?.result), "imagen")}${correction ? `\n\n${correction}` : ""}`;
+  let prompt = withoutBlacklist(`${core}${await learnedSuffix("frame", video.productId)}${(await preferencesFor("imagen", { videoId: video.id, tramo })).text}${phaseOrders(cardPlanOf((await latestDoneAnalysis(video))?.result), "imagen")}${correction ? `\n\n${correction}` : ""}`);
   // Antes de gastar: vocabulario, y el prompt contra el manifiesto (números, papeles, frases incompatibles).
   // Lo que añaden las órdenes del dueño manda: ahí solo se comprueban los números.
   const errors = [

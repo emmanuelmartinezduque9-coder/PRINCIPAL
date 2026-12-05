@@ -236,13 +236,9 @@ describe("petición de la imagen inicial", () => {
     expect(request.medias.map((m) => m.value)).toEqual(["media-1", "media-2", "media-3", "media-4"]);
   });
 
-  it("un prompt con errores no deja pedir precio ni sube nada", async () => {
+  it("una palabra vetada ya no para la imagen: se cambia sola (05/12/2026)", async () => {
     await getPool().query("update videos set image_prompt = $2 where id = $1", [v.id, `${PROMPT} Soft bokeh behind her.`]);
-    await expect(quoteGeneration(ana, v.id, "frame", deps)).rejects.toMatchObject({
-      status: 400,
-      message: "Quita «bokeh»: es una palabra vetada.",
-    });
-    expect(fake.calls).toHaveLength(0);
+    await expect(quoteGeneration(ana, v.id, "frame", deps)).resolves.toBeTruthy();
   });
 
   it("sin desglose hecho no hay imagen", async () => {

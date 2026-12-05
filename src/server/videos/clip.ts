@@ -34,7 +34,7 @@ import { registerRequestBuilder, type GenDeps, type RequestBuilder } from "@/ser
 import { clipManifest, clipPromptFor, genjutsuToSeedanceTags, remapPeopleReferences, importedPeoplePrompt, MAX_IMAGE_REFS, genjutsuImageTag, type ManifestItem } from "@/server/videos/manifest";
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { NO_FLOATING_LOGOS } from "@/server/videos/localization";
-import { checkAdaptationPrompt, checkClipPrompt, checkVideoPrompt, PROMPT_ERROR } from "@/server/videos/prompt-check";
+import { checkAdaptationPrompt, checkClipPrompt, checkVideoPrompt, PROMPT_ERROR, withoutBlacklist } from "@/server/videos/prompt-check";
 import { clipPromptFromAnalysis } from "@/server/videos/clip-manifest";
 import { tramosOf, shortPlacePrompt } from "@/server/videos/tramos";
 import {
@@ -338,7 +338,7 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   // los 4 intentos con @Video1 bloqueados, los que no lo llevaban pasaron): el reintento va SIN el vídeo de
   // referencia; los [Planos] ya describen cada toma, sus tiempos, la cámara y la acción.
   const withoutSourceVideo = model === SEEDANCE && limit == null && (await lastWasBlocked(video.id, "clip"));
-  const prompt = withoutSourceVideo ? withoutVideoReference(`${generated}${ownerOrders}`) : `${generated}${ownerOrders}`;
+  const prompt = withoutBlacklist(withoutSourceVideo ? withoutVideoReference(`${generated}${ownerOrders}`) : `${generated}${ownerOrders}`);
   const physicalErrors = checkProductPhysicsPrompt(prompt, physicalFacts, physicalAnalysis?.installationShots);
   if (physicalErrors.length) throw new HttpError(400, physicalErrors.map(issue => issue.message).join(" "), PROMPT_ERROR);
   if (withoutSourceVideo) manifest.splice(0, manifest.length, ...manifest.filter((item) => item.source.kind !== "reference_video"));
@@ -350,7 +350,7 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
     const options = { people: refs.people, importedOpening: refs.importedOpening };
     const errors = [
       ...checkClipPrompt(prompt, manifest, { ...options, phrases: false }),
-      ...checkClipPrompt(correction ? generated.replace(correction, "") : generated, manifest, options).filter((issue) => issue.message.startsWith("Frase incompatible")),
+      ...checkClipPrompt(withoutBlacklist(correction ? generated.replace(correction, "") : generated), manifest, options).filter((issue) => issue.message.startsWith("Frase incompatible")),
     ].filter((issue) => issue.level === "error");
     if (errors.length) throw new HttpError(400, [...new Set(errors.map((issue) => issue.message))].join(" "), PROMPT_ERROR);
   }
