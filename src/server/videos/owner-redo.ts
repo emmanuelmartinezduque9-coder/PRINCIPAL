@@ -1,11 +1,11 @@
 import { batchPaused } from "@/server/videos/batch-pause";
-import { and, asc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { getActiveUser, type AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
 import { getProductFor } from "@/server/products";
 import { getVideoFor, requireVideoOwner } from "@/server/videos/videos";
-import { NO_CREDITS, rejectRound, requestGeneration, SYSTEM_REJECT_PREFIX, type GenDeps } from "@/server/videos/generations";
+import { NO_CREDITS, rejectRound, requestGeneration, SYSTEM_REJECT_PREFIX, type GenDeps, type GenerationKind } from "@/server/videos/generations";
 import { ALREADY_RUNNING, queueEdit } from "@/server/videos/edits";
 import { MAX_UPSCALE_ATTEMPTS } from "@/server/videos/lote";
 import { getBatchFor } from "@/server/videos/batches";
@@ -16,6 +16,28 @@ import { getBatchFor } from "@/server/videos/batches";
  * 29/11/2026), el intento nuevo lleva el motivo con el que la rechazó.
  */
 export async function redoFromCard(user: AuthUser, batchId: number | null, videoId: number, kind: unknown, reason: unknown, deps: GenDeps = {}) {
+  if (kind === "frame" && typeof reason === "object" && reason !== null && "sceneIndex" in reason) {
+    const correction = reason as { sceneIndex: number; text: string };
+    const video = await getVideoFor(user, videoId);
+    requireVideoOwner(user, video);
+    if (video.kind !== "desde_cero" || video.batchId !== batchId) throw new HttpError(400, "Escena no válida.");
+    const { currentShots, shotKind } = await import("./desde-cero");
+    const shots = await currentShots(video);
+    if (!shots?.some(s => s.sceneIndex === correction.sceneIndex)) throw new HttpError(400, "Escena no válida.");
+    const frameKind = shotKind("frame", correction.sceneIndex);
+    const { rejectFrame } = await import("./frame");
+    const [last] = await getDb().select().from(schema.generations).where(and(eq(schema.generations.videoId, videoId), eq(schema.generations.kind, frameKind))).orderBy(desc(schema.generations.id)).limit(1);
+    if (!last) throw new HttpError(409, "Todavía no hay imagen que corregir.");
+    await rejectFrame(user, videoId, correction.text, frameKind, async (tx) => {
+      const [current] = await tx.select().from(schema.videos).where(eq(schema.videos.id, videoId));
+      if (current.ownerRedo) throw new HttpError(409, "Ya hay una corrección en marcha.");
+      const active = await tx.select().from(schema.generations).where(eq(schema.generations.videoId, videoId));
+      if (active.some(g => ["intent", "submitting", "submitted", "unknown"].includes(g.status))) throw new HttpError(409, "Ya hay una generación en marcha.");
+      await tx.update(schema.videos).set({ ownerRedo: { kind: "frame", sceneIndex: correction.sceneIndex, afterId: last.id }, autoSkipped: false, autoStop: null }).where(eq(schema.videos.id, videoId));
+    });
+    await advanceOwnerRedo(videoId, deps);
+    return;
+  }
   if (user.role !== "dueno") throw new HttpError(403, "Solo el dueño puede rehacer a mano.");
   const video = await getVideoFor(user, videoId);
   requireVideoOwner(user, video);
@@ -61,13 +83,14 @@ export async function advanceOwnerRedo(videoId: number, deps: GenDeps = {}) {
   const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
   if (!video?.ownerRedo || video.autoStop === NO_CREDITS || await batchPaused(video.id, true)) return;
   const user = await getActiveUser(video.createdBy);
-  if (!user || user.role !== "dueno") return;
+  if (!user || (user.role !== "dueno" && video.ownerRedo.sceneIndex === undefined)) return;
   const pending = video.ownerRedo;
   const rows = await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, videoId)).orderBy(asc(schema.generations.id));
-  const generation = rows.find((g) => g.id > pending.afterId && g.kind === pending.kind);
+  const pendingKind = (pending.sceneIndex ? `frame:${pending.sceneIndex}` : pending.kind) as GenerationKind;
+  const generation = rows.find((g) => g.id > pending.afterId && g.kind === pendingKind);
   try {
     if (!generation) {
-      await requestGeneration(user, videoId, pending.kind, { ownerOverride: true }, deps);
+      await requestGeneration(user, videoId, pendingKind, { ownerOverride: user.role === "dueno", sceneCorrection: pending.sceneIndex !== undefined }, deps);
       return;
     }
     if (["failed", "not_sent"].includes(generation.status)) {

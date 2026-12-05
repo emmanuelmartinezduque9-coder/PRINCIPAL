@@ -42,6 +42,7 @@ Emmanuel no lee análisis ni avisos: para eso están las reglas del motor (`regl
    nunca otro frame. Las tomas cortas de un sitio propio (1 s sacando algo de la nevera) no llevan referencia: el
    prompt del clip pide cambiar su diseño o lo de dentro y conserva la acción y el sitio. Más candidatas de frame
    solo si él lo pide en la tarjeta (`videos.frame_count`) o en el lote (`batches.frame_count`).
+   Excepción con consentimiento expreso de Emmanuel, 05/12/2026: «desde cero» lleva una imagen de inicio por escena; ver docs/desde-cero.md.
 5. **Solo preguntas obligatorias.** Se para únicamente con **una** pregunta concreta que solo él puede
    decidir (avatar obligatorio sin elegir, variante, canción, falta la foto del artículo, no hay
    saldo al enviar, Higgsfield sin conectar, un fallo que no se repite solo porque cuesta)

@@ -227,6 +227,7 @@ async function askDesdeCero(
     instructions: desdeCeroInstructions(input.brief, marketOf(input.product), withoutReference(video)) + (referenceTakes ? `\nreferenceTakes verificado, obligatorio: ${JSON.stringify(referenceTakes)}` : "") + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text,
     content: Array.isArray(extra) && extra.length > 0 ? [...(content as Exclude<LlmContent, string>), ...(extra as Exclude<LlmContent, string>)] : content,
     maxTokens: MAX_TOKENS,
+    // sceneIndex se pide como obligatorio en el texto; si falta, cada toma cuenta como escena (desde-cero.ts), sin fallar el desglose.
     schema: referenceTakes ? desdeCeroSchema.extend({ shots: z.array(desdeCeroSchema.shape.shots.element).min(1) }) : desdeCeroSchema,
   });
   const data = toAnalysis(answer.data!, withoutReference(video) ? null : video.segmentDurationMs ?? 0, verifiedVideo.cutsMs ?? [], referenceTakes);

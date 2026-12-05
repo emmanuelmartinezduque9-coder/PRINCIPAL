@@ -214,7 +214,7 @@ export function StepFrame({ view, onGoToClip }: { view: VideoViewJson; onGoToCli
   return (
     <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,600px)_340px] lg:gap-8">
       <div className="flex min-w-0 flex-col gap-4">
-        {hasResults ? <Candidates view={view} generation={frame} canAct={canAct} /> : <Placeholder running={running} count={view.frameCount} />}
+        {view.places?.[0]?.tramo === 0 ? null : hasResults ? <Candidates view={view} generation={frame} canAct={canAct} /> : <Placeholder running={running} count={view.frameCount} />}
         {/* Con varios sitios en la referencia, la apertura de cada sitio se revisa aquí mismo (regla del 24/11/2026). */}
         <PlaceFrames
           kind={video.kind}

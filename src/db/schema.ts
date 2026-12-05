@@ -743,7 +743,7 @@ export const videos = pgTable(
     /** Por qué el flujo automático se ha parado en este vídeo (p. ej. sin saldo), apto para la persona; `null` si sigue. */
     autoStop: text("auto_stop"),
     /** Petición explícita del dueño; persiste mientras Pinterest prepara la nueva apertura. */
-    ownerRedo: jsonb("owner_redo").$type<{ kind: "frame" | "clip"; afterId: number }>(),
+    ownerRedo: jsonb("owner_redo").$type<{ kind: "frame" | "clip"; afterId: number; sceneIndex?: number }>(),
     createdAt: instant("created_at").notNull().defaultNow(),
     updatedAt: instant("updated_at").notNull().defaultNow(),
   },

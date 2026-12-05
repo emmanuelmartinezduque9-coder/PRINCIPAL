@@ -99,7 +99,7 @@ function ReviewItem({
         {locked ? <p className="text-xs text-muted-foreground">Ya tiene clip.</p> : null}
       </div>
 
-      <div className="flex gap-3 overflow-x-auto pb-1">
+      {row.places?.[0]?.tramo === 0 ? null : <div className="flex gap-3 overflow-x-auto pb-1">
         <figure className="flex w-48 shrink-0 flex-col gap-1.5">
           <div className="relative aspect-[9/16] overflow-hidden rounded-lg bg-muted ring-1 ring-foreground/10">
             {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -160,7 +160,7 @@ function ReviewItem({
             </div>
           );
         })}
-      </div>
+      </div>}
       <PlaceFrames
         kind={row.kind}
         videoId={row.id}

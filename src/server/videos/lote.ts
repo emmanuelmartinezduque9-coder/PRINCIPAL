@@ -22,7 +22,7 @@ import { PINTEREST_PENDING } from "@/server/videos/pinterest";
 // Registra el constructor de la imagen inicial (`frame`) en las generaciones.
 import { approveFrame, rejectFrame } from "@/server/videos/frame";
 import { tramoKind } from "@/server/videos/tramos";
-import { shotSourceIndex, multiShotsOf } from "@/server/videos/tomas";
+import { sceneIndexOf, shotSourceIndex, multiShotsOf } from "@/server/videos/tomas";
 import { baseKindOf, type BaseGenerationKind, BLOCKED, JOB_NOT_FOUND, MAX_REGENERATIONS, NO_CREDITS, TIMED_OUT, rejectRound, SYSTEM_REJECT_PREFIX, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
 import { BRIEF_CHANGED, clipModelProblem, getVideoFor, NO_AUTO_AVATAR, setVideoSong, referenceOutdated, REFERENCE_OUTDATED, staleness, updateVideoChoices, withProductNotes, type Video } from "@/server/videos/videos";
 import { CLIP_MODEL_LABEL, CLIP_MODELS, resolveVideoClipModel, SEEDANCE, sourceProblem } from "@/lib/clip-models";
@@ -88,6 +88,7 @@ interface Row {
   parts?: Row[];
   /** La toma de esta fila (0 en la del vídeo). */
   tramo?: number;
+  frameIndex?: number;
   frames: Generation[];
   clips: Generation[];
   /** La subida a 1080p con Topaz del clip hecho. */
@@ -138,7 +139,8 @@ async function rowsOf(user: AuthUser, batch: Batch, options: { withSkipped?: boo
       row.parts = shots.map((_, index) => index).filter(index => video.kind !== "desde_cero" || shotSourceIndex(shots, index) === index).map((index) => ({
         video: index === 0 && video.kind !== "desde_cero" ? video : shotVideo(video, shots, index),
         tramo: index,
-        frames: ofKind(tramoKind("frame", index)),
+        frameIndex: sceneIndexOf(shots, index),
+        frames: ofKind(tramoKind("frame", sceneIndexOf(shots, index))),
         clips: ofKind(tramoKind("clip", index)),
         upscales: ofKind(tramoKind("upscale", index)),
         analyses: own,
@@ -226,8 +228,8 @@ function retryable(list: readonly Generation[]): boolean {
 }
 
 const partFrameStage = (row: Row, batch: Batch) => stageOf(row.frames, row.video.approvedFrameResultId !== null, retryAfterOf(batch));
-// Una sola imagen por vídeo (también «Desde cero»): la de la fila del vídeo.
-const frameStage = (row: Row, batch: Batch): Stage => partFrameStage(row, batch);
+// Todas las escenas explícitas deben estar aprobadas antes de pedir clips.
+const frameStage = (row: Row, batch: Batch): Stage => worstStage(partsOf(row).map(part => partFrameStage(part, batch)));
 
 /** Intentos de Topaz por clip antes de montar con el de 480p (con aviso). */
 export const MAX_UPSCALE_ATTEMPTS = 3;
@@ -1413,8 +1415,8 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
   let skipped = false;
   for (const row of rows) {
     for (const part of partsOf(row)) {
-      // Las tomas siguientes de «Desde cero» no tienen imagen propia: cuelgan de la de apertura.
-      const frame = (part.tramo ?? 0) > 0 ? partFrameStage(row, batch) : partFrameStage(part, batch);
+      // Cada toma ve la aprobación y las generaciones de su escena.
+      const frame = partFrameStage(part, batch);
       if (await skipFor(part, "frame", frame)) skipped = true;
       else if (frame === "approved" && (await skipFor(part, "clip", partClipStage(part, batch)))) skipped = true;
       if (skipped) break;
@@ -1485,14 +1487,14 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
         // Al rehacer el desglose (también tras responder), el clip espera al texto nuevo.
         if (kind === "clip" && row.analyses[0] && ACTIVE_ANALYSIS.includes(row.analyses[0].status)) continue;
         const wants = (s: Stage, list: Generation[]) => s === "need" || (s === "failed" && retryable(list));
-        // Una sola imagen por vídeo: en «Desde cero» solo la primera toma la pide.
-        if (kind === "frame" && ((part.tramo ?? 0) > 0 || !wants(partFrameStage(part, batch), part.frames) || waitingAnalysis.has(row.video.id))) continue;
+        // Solo la primera toma de cada escena solicita su imagen, sin esperar aprobaciones previas.
+        if (kind === "frame" && (partsOf(row).find(p => (p.frameIndex ?? 0) === (part.frameIndex ?? 0)) !== part || !wants(partFrameStage(part, batch), part.frames) || waitingAnalysis.has(row.video.id))) continue;
         if (kind === "clip" && (frameStage(row, batch) !== "approved" || !wants(partClipStage(part, batch), part.clips))) continue;
         if (kind === "upscale" && partUpscaleStage(part, batch) !== "need") continue;
         if (all(row).some((g) => BUSY_GENERATION.includes(g.status))) break;
         // Un clip bloqueado por el filtro se repite con el prompt reescrito (cuando el desglose esté listo).
         if (kind === "clip" && (await sanitizeAfterBlock(user, part))) continue;
-        if (await requestFor(user, batch, rows, part, tramoKind(kind, part.tramo ?? 0), deps)) {
+        if (await requestFor(user, batch, rows, part, tramoKind(kind, kind === "frame" ? part.frameIndex ?? 0 : part.tramo ?? 0), deps)) {
           slots -= 1;
           // Lo recién apuntado ocupa los huecos de la siguiente fila.
           rows = await rowsOf(user, batch);
@@ -1512,8 +1514,7 @@ export async function approveAllFrames(user: AuthUser, batchId: number): Promise
   const batch = await ownBatch(user, batchId);
   const rows = await rowsOf(user, batch);
   let approved = 0;
-  for (const part of rows) {
-    const row = part;
+  for (const row of rows.flatMap(partsOf).filter((part, i, all) => all.findIndex(p => p.video.id === part.video.id && (p.frameIndex ?? 0) === (part.frameIndex ?? 0)) === i)) {
     if (partFrameStage(row, batch) !== "done") continue;
     const last = row.frames.at(-1)!;
     const [result] = await getDb()
@@ -1524,7 +1525,7 @@ export async function approveAllFrames(user: AuthUser, batchId: number): Promise
       .limit(1);
     if (!result) continue;
     try {
-      await approveFrame(user, row.video.id, result.id, "frame");
+      await approveFrame(user, row.video.id, result.id, tramoKind("frame", row.frameIndex ?? 0));
       approved += 1;
     } catch (error) {
       if (!(error instanceof HttpError)) throw error;

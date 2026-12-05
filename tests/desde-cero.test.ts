@@ -162,7 +162,7 @@ describe("Imagen con aspecto de iPhone 17 Pro Max (29/11/2026)", () => {
   });
 });
 
-describe("Desde cero: UNA sola imagen por vídeo (orden de Emmanuel, 29/11/2026)", () => {
+describe("Desde cero: apertura antigua y escenas explícitas (05/12/2026)", () => {
   it("todas las tomas cuelgan de la imagen de apertura aprobada; ninguna tiene imagen propia", async () => {
     const { shotVideo } = await import("@/server/videos/desde-cero");
     const video = { id: 1, kind: "desde_cero", approvedFrameResultId: 77, approvedClipResultId: null, tramoApprovals: { "frame:2": 99 } } as unknown as Parameters<typeof shotVideo>[0];
@@ -170,10 +170,11 @@ describe("Desde cero: UNA sola imagen por vídeo (orden de Emmanuel, 29/11/2026)
     expect([0, 1, 2].map((i) => shotVideo(video, shots, i).approvedFrameResultId)).toEqual([77, 77, 77]);
   });
 
-  it("el desglose escribe un solo prompt de imagen y describe las demás tomas en su clip", () => {
+  it("el desglose escribe un prompt de imagen por escena y un prompt de clip por toma", () => {
     const text = desdeCeroInstructions(briefOf(baseVideo), MARKETS.DE);
     expect(text).toContain("SOLO en la primera toma");
-    expect(text).toContain("NO tienen imagen propia");
+    expect(text).toContain("una imagen de inicio por escena");
+    expect(text).toContain("sceneIndex: obligatorio por toma");
   });
 });
 

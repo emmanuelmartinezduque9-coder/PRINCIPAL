@@ -16,6 +16,15 @@ export async function POST(request: Request, { params }: { params: Promise<{ vid
     // Con varios sitios en la referencia, `tramo` dice de qué sitio es la apertura (0 o nada: la inicial).
     const tramo = tramoParam(body?.tramo);
     if (Number.isNaN(tramo)) throw new HttpError(400, "Sitio no válido.");
+    const current = await getVideoFor(user!, parseId(videoId));
+    if (current.kind === "desde_cero") {
+      const { currentShots } = await import("@/server/videos/desde-cero");
+      if ((await currentShots(current))?.some(s => s.sceneIndex !== undefined)) {
+        await redoFromCard(user!, current.batchId, current.id, "frame", { sceneIndex: tramo, text: body?.reason });
+        await kickVideo(current.id);
+        return Response.json({ ok: true });
+      }
+    }
     if (body?.redo === true && tramo === 0) {
       const video = await getVideoFor(user!, parseId(videoId));
       await redoFromCard(user!, video.batchId, video.id, "frame", body.reason);
