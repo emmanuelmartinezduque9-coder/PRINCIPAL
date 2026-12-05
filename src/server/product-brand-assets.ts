@@ -245,6 +245,13 @@ async function poll(row: Row, owner: AuthUser, product: Product, hf: HiggsfieldP
   }
   // La caja de una variante queda como su embalaje (la usan las imágenes de unboxing).
   if (row.kind === "caja" && !row.packagingReview && row.variantId !== null) await updateVariant(owner, product.id, row.variantId, { packagingPhotoId: photo.id });
+  // Una caja rehecha con una corrección del dueño queda asignada sola (Emmanuel, 05/12/2026: la caja nueva de EisWerk
+  // esperaba una aprobación en la ficha y el lote siguiente volvió a usar la de cartón). Puede corregirla otra vez.
+  if (row.kind === "caja" && row.packagingReview?.correction.trim()) {
+    const actor = await getActiveUser(row.packagingReview.userId) ?? owner;
+    const { approveVariantPackaging } = await import("@/server/packaging");
+    await approveVariantPackaging(actor, product.id, row.variantId, row.id, photo.id);
+  }
 }
 
 /**
