@@ -2,7 +2,7 @@
 
 import { avatarImageUrl } from "@/components/avatars/labels";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, Check, CornerDownLeft, Loader2, PartyPopper, SearchX } from "lucide-react";
+import { ArrowUpRight, Check, CornerDownLeft, Loader2, PartyPopper, Search, SearchX } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
@@ -18,6 +18,9 @@ import { videoHref, type BatchQuestionJson, type BatchRowJson, type BatchViewJso
 import { RowThumb } from "./row-thumb";
 
 const SKIP = "__saltar__";
+/** Con más opciones que estas (la biblioteca de canciones), la pregunta lleva buscador y solo enseña lo que encaja. */
+const SEARCH_FROM = 8;
+const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const message = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
 
 /** Una pregunta: la miniatura del vídeo, la pregunta y sus respuestas (botones, fotos o texto). */
@@ -25,6 +28,7 @@ function QuestionItem({ batchId, question, row }: { batchId: number; question: B
   const client = useQueryClient();
   const [text, setText] = useState("");
   const [saving, setSaving] = useState<string | null>(null);
+  const [search, setSearch] = useState("");
 
   async function answer(value: string) {
     if (saving) return;
@@ -40,7 +44,13 @@ function QuestionItem({ batchId, question, row }: { batchId: number; question: B
     }
   }
 
-  const choices = question.options.filter((option) => option.value !== SKIP);
+  const allChoices = question.options.filter((option) => option.value !== SKIP);
+  // Muchas opciones (la pregunta «¿Qué canción?» con toda la biblioteca): buscador y lista corta (Emmanuel, 06/12/2026:
+  // «no encuentro la canción»). Sin escribir se ven las primeras; escribiendo, las que contienen lo buscado.
+  const searchable = allChoices.length > SEARCH_FROM;
+  const words = fold(search).split(/\s+/).filter(Boolean);
+  const matching = words.length ? allChoices.filter((option) => words.every((word) => fold(option.label).includes(word))) : allChoices;
+  const choices = searchable ? matching.slice(0, words.length ? 24 : SEARCH_FROM) : allChoices;
   const skip = question.options.find((option) => option.value === SKIP);
   return (
     <li className="panel grid grid-cols-[4.5rem_minmax(0,1fr)] gap-5 p-5 transition-shadow duration-200 hover:shadow-raised">
@@ -58,6 +68,25 @@ function QuestionItem({ batchId, question, row }: { batchId: number; question: B
           </span>
           <p className="font-medium text-pretty">{question.text}</p>
         </div>
+        {searchable ? (
+          <div className="relative max-w-sm">
+            <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+            <Input
+              value={search}
+              onChange={(event) => setSearch(event.target.value)}
+              placeholder={question.kind === "cancion" ? "Buscar canción" : "Buscar"}
+              aria-label={question.kind === "cancion" ? "Buscar canción" : "Buscar respuesta"}
+              className="h-10 pl-9"
+              autoFocus
+            />
+          </div>
+        ) : null}
+        {searchable && words.length > 0 && matching.length === 0 ? (
+          <p className="text-sm text-muted-foreground">Ninguna coincide con «{search.trim()}».</p>
+        ) : null}
+        {searchable && matching.length > choices.length ? (
+          <p className="text-xs text-muted-foreground tabular-nums">{choices.length} de {matching.length}{words.length ? "" : " · escribe para buscar"}</p>
+        ) : null}
         {choices.length > 0 ? (
           <div className="flex flex-wrap gap-2" role="group" aria-label="Respuestas">
             {choices.map((option) =>
