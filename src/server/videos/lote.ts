@@ -314,6 +314,33 @@ const BLOCKED_NOTES = [
   "Higgsfield volvió a bloquear el clip por su filtro de contenido o de marcas. Además de lo anterior: ninguna marca, logotipo, texto de marca ni uniforme reconocible de ninguna empresa ajena en ninguna toma (sustitúyelos por equivalentes genéricos sin marca), ropa neutra y discreta, ningún parecido con personajes ni personas conocidas. Conserva la acción, los cortes y nuestro producto.",
 ];
 
+/** La indicación para el desglose cuando Higgsfield bloquea la IMAGEN (personajes o marcas en el prompt). */
+const BLOCKED_IMAGE_NOTE =
+  "Higgsfield bloqueó la imagen por su filtro de marcas y personajes con derechos (ip_detected). Reescribe el prompt de la imagen sin ningún nombre de personaje, película, serie, juego ni marca (ni en alemán ni en otro idioma): describe cada personaje o dibujo pedido solo por su aspecto, de forma genérica y reconocible por el estilo (p. ej. «una princesa de dibujos con vestido azul hielo y trenza rubia», «un cachorro de dibujos con uniforme de policía», «una cerdita rosa de dibujos con vestido rojo»), sin logotipos ni textos de marca. Conserva todo lo demás de la escena.";
+
+/**
+ * Orden de Emmanuel (Hello Kitty, 04/12/2026; lote 47 vídeo 15, 05/12/2026): una imagen bloqueada por el filtro de
+ * Higgsfield no se repite con el mismo prompt hasta quedar fuera del lote. Se rehace el desglose con la indicación de
+ * no nombrar personajes ni marcas y la imagen se pide con el prompt nuevo. `true` mientras el desglose nuevo no esté listo.
+ */
+async function sanitizeFrameAfterBlock(user: AuthUser, row: Row): Promise<boolean> {
+  const last = row.frames.at(-1);
+  if (!last || last.status !== "failed" || last.error !== BLOCKED) return false;
+  const [latest] = row.analyses;
+  if (latest && ACTIVE_ANALYSIS.includes(latest.status)) return true;
+  const blocked = row.frames.filter((g) => g.status === "failed" && g.error === BLOCKED).length;
+  const key = `sys:bloqueo-imagen-${blocked}`;
+  if (row.video.ownerAnswers.some((answer) => answer.key === key)) return false;
+  await saveAnswer(row.video.id, { key, question: "Higgsfield bloqueó la imagen", answer: BLOCKED_IMAGE_NOTE, inBrief: true });
+  try {
+    await requestAnalysis(user, row.video.id);
+    console.warn(`[lotes] Vídeo ${row.video.id}: imagen bloqueada por el filtro de Higgsfield (${blocked}); se reescribe el prompt sin personajes ni marcas.`);
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error;
+  }
+  return true;
+}
+
 /**
  * Antes de volver a pedir un clip bloqueado: guarda la indicación de este reintento (llega al
  * desglose) y rehace el desglose. `true` mientras el prompt saneado no esté listo (se espera).
@@ -1500,6 +1527,7 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
         if (all(row).some((g) => BUSY_GENERATION.includes(g.status))) break;
         // Un clip bloqueado por el filtro se repite con el prompt reescrito (cuando el desglose esté listo).
         if (kind === "clip" && (await sanitizeAfterBlock(user, part))) continue;
+        if (kind === "frame" && (await sanitizeFrameAfterBlock(user, part))) continue;
         if (await requestFor(user, batch, rows, part, tramoKind(kind, kind === "frame" ? part.frameIndex ?? 0 : part.tramo ?? 0), deps)) {
           slots -= 1;
           // Lo recién apuntado ocupa los huecos de la siguiente fila.

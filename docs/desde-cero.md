@@ -200,3 +200,30 @@ volvía sola al lote: el botón «no hacía nada».
 - `segmentModel` (`segment-plan.ts`): «desde cero» usa siempre Seedance; el selector no puede contradecirlo.
 - `lote.ts`: el botón cuenta exactamente las preguntas que enseña la página (`shownQuestion`), y las de cumplimiento
   se enseñan también con el lote generando.
+
+## «Desde cero» es siempre Seedance, de punta a punta (05/12/2026, lotes 45 y 47)
+
+Al crear la fila se veía «Clips con Seedance 2.5», pero el envío no mandaba modelo y el vídeo se guardaba con el de por
+defecto (Genjutsu). El tablero enseñaba Genjutsu, el plan de la tarjeta guardaba Genjutsu en sus tramos y luego el clip
+apartaba el vídeo («Volver a incluir») o el desglose fallaba una y otra vez («se contradicen»).
+
+- `batches.ts`: un vídeo «desde cero» se guarda con `seedance_2_5`.
+- `segmentModel`: en «desde cero» el modelo es Seedance sin mirar el selector ni lo que pida el plan.
+- `desde-cero.ts`: un plan antiguo con otro modelo ya no para ni aparta el vídeo.
+- Tablero: en «Cero» se ve «Seedance» fijo, sin selector.
+
+Prueba: `tests/cero-siempre-seedance.test.ts`.
+
+## Imagen bloqueada por personajes o marcas: se reescribe, no se repite igual (05/12/2026, lote 47 vídeo 15)
+
+La tarjeta pedía dibujos de Elsa y Anna, Paw Patrol y Peppa Wutz. Higgsfield bloqueó la imagen por su filtro de
+personajes con derechos y el lote la repitió tres veces con el mismo prompt hasta dejar el vídeo fuera. Como ya se hacía
+con los clips (Hello Kitty, 04/12/2026): tras un bloqueo de la imagen se rehace el desglose con la indicación de describir
+cada personaje solo por su aspecto, sin nombres ni marcas (`sanitizeFrameAfterBlock` en `lote.ts`), y se pide otra vez.
+
+## La corrección del dueño ya no se pierde (05/12/2026, EisWerk 61 y PlusterMaler 14)
+
+«Corregir y volver a generar» rechazaba la imagen y pedía el intento nuevo; si el desglose estaba desfasado, la
+petición se borraba y el vídeo quedaba parado con «Las indicaciones del vídeo cambiaron; repite el desglose». La caja
+volvía a pedirle la corrección. Ahora (`advanceOwnerRedo`) se rehace el desglose y la corrección sigue pendiente: el
+barrido pide la imagen nueva en cuanto el desglose está listo.
