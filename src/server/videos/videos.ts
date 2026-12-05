@@ -1,3 +1,4 @@
+import { releaseStopPatch } from "./paradas";
 import { captureVideoSignals } from "@/server/videos/aprendizaje/senales";
 import { isClipModelChoice, resolveVideoClipModel, SEEDANCE, sourceProblem, type ClipModel, type ClipModelChoice } from "@/lib/clip-models";
 import { and, asc, count, desc, eq, sql, lte } from "drizzle-orm";
@@ -452,7 +453,7 @@ export async function updateVideoChoices(user: AuthUser, videoId: number, input:
     .update(schema.videos)
     // Un duplicado que esperaba a que lo cambiaran ya puede tener su desglose automático.
     // Un cambio de quien lo creó responde a la pregunta con la que se paró el flujo automático: sigue solo.
-    .set({ ...changes, ...(briefChanged ? { skipAutoAnalysis: false } : {}), autoStop: null, updatedAt: new Date() })
+    .set({ ...changes, ...(briefChanged ? { skipAutoAnalysis: false } : {}), ...releaseStopPatch(), updatedAt: new Date() })
     .where(and(eq(schema.videos.id, video.id), eq(schema.videos.createdBy, user.id)))
     .returning();
   if (!updated) throw new HttpError(404, NOT_FOUND);

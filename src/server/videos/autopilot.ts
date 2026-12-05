@@ -1,5 +1,6 @@
+import { releaseStopPatch, stopPatch, readStop, classifyRecovery, repairAnalysis, BLOCK_REWRITE } from "./paradas";
 import { referenceReady } from "./reference-state";
-import { and, asc, desc, eq, gte, isNotNull, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { enqueueJob } from "@/jobs/boss";
 import { getActiveUser, type AuthUser } from "@/server/auth";
@@ -9,8 +10,7 @@ import { briefOf } from "@/server/videos/brief";
 // Registra los constructores de la imagen (`frame`) y del clip en las generaciones.
 import "@/server/videos/frame";
 import "@/server/videos/clip";
-import { NO_CREDITS, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
-import { PROMPT_ERROR } from "@/server/videos/prompt-check";
+import { BLOCKED, NO_CREDITS, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
 import { kickBatchOfVideo, stageOf, type Stage } from "@/server/videos/lote";
 import { getVideoFor, latestDoneAnalysis, referenceOutdated, requireVideoOwner, withProductNotes, type Video } from "@/server/videos/videos";
 
@@ -94,7 +94,7 @@ const frameStageOf = (video: Video, frames: Generation[]): Stage => stageOf(fram
 const clipStageOf = (clips: Generation[]): Stage => stageOf(clips, false, NEVER);
 
 async function stop(videoId: number, reason: string): Promise<void> {
-  await getDb().update(schema.videos).set({ autoStop: reason.slice(0, 500) }).where(eq(schema.videos.id, videoId));
+  await getDb().update(schema.videos).set({ ...stopPatch(reason.startsWith("No tienes créditos suficientes") ? "saldo" : "fallo_con_coste", `${reason} ¿Quieres repetirlo? El nuevo intento cuesta créditos.`) }).where(eq(schema.videos.id, videoId));
 }
 
 /** Respuestas del núcleo que solo dicen «aún no»: se vuelve a mirar en la siguiente pasada. */
@@ -117,32 +117,20 @@ async function requestAuto(user: AuthUser, video: Video, kind: GenerationKind, d
   } catch (error) {
     if (!(error instanceof HttpError)) throw error;
     if (isWait(error)) return;
-    // Un prompt interno con errores no se pregunta (regla fija): se rehace el desglose, como mucho dos veces al día.
-    if (error.code === PROMPT_ERROR && (await redoPrompt(user, video))) return;
-    await stop(video.id, error.message);
+    // Un prompt interno con errores se repara con el error como corrección y espera entre intentos.
+    if (error.code === "higgsfield_connect") {
+      await getDb().update(schema.videos).set(stopPatch("conexion", error.message)).where(eq(schema.videos.id, video.id));
+      return;
+    }
+    if (["analysis", "model"].includes(classifyRecovery(error.message, error.code))) await repairAnalysis(user, video.id, error.message);
   }
-}
-
-/** Rehace el desglose de un vídeo cuyo prompt no pasa la comprobación; `false` si ya se rehízo dos veces hoy. */
-async function redoPrompt(user: AuthUser, video: Video): Promise<boolean> {
-  const since = new Date(Date.now() - 24 * 60 * 60 * 1000);
-  const [{ n }] = await getDb()
-    .select({ n: sql<number>`count(*)::int` })
-    .from(schema.videoAnalyses)
-    .where(and(eq(schema.videoAnalyses.videoId, video.id), gte(schema.videoAnalyses.createdAt, since)));
-  if (n > 2) return false;
-  try {
-    await requestAnalysis(user, video.id);
-  } catch (error) {
-    if (!(error instanceof HttpError)) throw error;
-  }
-  return true;
 }
 
 /** El vídeo suelto y quien lo creó (activo), si el flujo automático lo lleva; si no, `null`. */
 async function autoVideo(videoId: number): Promise<{ user: AuthUser; video: Video } | null> {
   const [row] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
-  if (!row || row.ownerRedo || row.batchId !== null || row.autoSince === null || row.autoStop !== null) return null;
+  if (!row || row.ownerRedo || row.batchId !== null || row.autoSince === null || readStop(row.autoStop)) return null;
+  if (row.autoStop) await getDb().update(schema.videos).set(releaseStopPatch()).where(and(eq(schema.videos.id, row.id), eq(schema.videos.autoStop, row.autoStop)));
   const user = await getActiveUser(row.createdBy);
   if (!user) return null;
   try {
@@ -182,13 +170,16 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
   if (latest && ACTIVE_ANALYSIS.includes(latest.status)) return;
   const done = await latestDoneAnalysis(video);
   if (!done || done.staleReason !== null) {
-    // Un desglose que falló no se repite solo (cuesta): la pantalla lo enseña con «Repetir desglose».
-    if (latest?.status === "failed") return;
+    // El desglose fallido se repara con espera; nunca se le pide resolverlo al dueño.
+    if (latest?.status === "failed") {
+      await repairAnalysis(user, video.id, "Rehacer el desglose fallido con el error anterior como corrección.");
+      return;
+    }
     try {
       await requestAnalysis(user, video.id);
     } catch (error) {
       if (!(error instanceof HttpError)) throw error;
-      if (error.status !== 409) await stop(video.id, error.message);
+      console.warn(`[videos] Desglose ${video.id}: espera y reintento`, error.message);
     }
     return;
   }
@@ -204,6 +195,16 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
   for (const place of places.filter((place, i) => places.findIndex(p => (p.frameIndex ?? 0) === (place.frameIndex ?? 0)) === i)) {
     const frame = frameStageOf(place.video, place.frames);
     if (frame === "need") return busy ? undefined : requestAuto(user, video, kindAt("frame", place.frameIndex ?? 0), deps);
+    if (frame === "failed" && place.frames.at(-1)?.status === "not_sent") {
+      const last = place.frames.at(-1)!;
+      if (last.recheckUntil && last.recheckUntil > new Date()) return;
+      if (Date.now() - (last.finishedAt ?? last.intentAt).getTime() >= 30_000) await requestAuto(user, video, kindAt("frame", place.frameIndex ?? 0), deps);
+      return;
+    }
+    if (frame === "failed" && place.frames.at(-1)?.error === BLOCKED) {
+      if (!await repairAnalysis(user, video.id, BLOCK_REWRITE, `sys:bloqueo-${place.frames.at(-1)!.id}`)) await requestAuto(user, video, kindAt("frame", place.frameIndex ?? 0), deps);
+      return;
+    }
     if (frame === "failed" || frame === "maxed") return stop(video.id, frameStopReason(frame, place.frames));
   }
   if (places.some(p => frameStageOf(p.video, p.frames) !== "approved")) return;
@@ -212,6 +213,16 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
   for (const place of places) {
     const clip = clipStageOf(place.clips);
     if (clip === "need") return busy ? undefined : requestAuto(user, video, kindAt("clip", place.index), deps);
+    if (clip === "failed" && place.clips.at(-1)?.status === "not_sent") {
+      const last = place.clips.at(-1)!;
+      if (last.recheckUntil && last.recheckUntil > new Date()) return;
+      if (Date.now() - (last.finishedAt ?? last.intentAt).getTime() >= 30_000) await requestAuto(user, video, kindAt("clip", place.index), deps);
+      return;
+    }
+    if (clip === "failed" && place.clips.at(-1)?.error === BLOCKED) {
+      if (!await repairAnalysis(user, video.id, BLOCK_REWRITE, `sys:bloqueo-${place.clips.at(-1)!.id}`)) await requestAuto(user, video, kindAt("clip", place.index), deps);
+      return;
+    }
     if (clip === "failed" || clip === "maxed") return stop(video.id, clipStopReason(clip, place.clips));
   }
   if (places.some((place) => clipStageOf(place.clips) !== "done")) return;
@@ -232,17 +243,17 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
     await startEdit(user, video.id);
   } catch (error) {
     if (!(error instanceof HttpError)) throw error;
-    if (error.message !== ALREADY_RUNNING) await stop(video.id, error.message);
+    if (error.message !== ALREADY_RUNNING && ["analysis", "model"].includes(classifyRecovery(error.message, error.code))) await repairAnalysis(user, video.id, error.message);
   }
 }
 
 function frameStopReason(stage: Stage, frames: Generation[]): string {
-  if (stage === "maxed") return "La imagen ha llegado al máximo de regeneraciones. Empieza un vídeo nuevo para probar otra.";
+  if (stage === "maxed") return "La imagen ha agotado sus intentos automáticos.";
   return frames.at(-1)?.error ?? "Higgsfield no ha podido generar la imagen.";
 }
 
 function clipStopReason(stage: Stage, clips: Generation[]): string {
-  if (stage === "maxed") return "El clip ha llegado al máximo de regeneraciones. Empieza un vídeo nuevo para probar otro.";
+  if (stage === "maxed") return "El clip ha agotado sus intentos automáticos.";
   return clips.at(-1)?.error ?? "Higgsfield no ha podido generar el clip.";
 }
 
@@ -311,7 +322,7 @@ export async function resumeVideo(user: AuthUser, videoId: number, deps: GenDeps
   if (video.batchId !== null) return kickBatchOfVideo(video.id);
   await getDb().update(schema.generations).set({ error: null })
     .where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.status, "not_sent"), eq(schema.generations.error, NO_CREDITS)));
-  await getDb().update(schema.videos).set({ autoStop: null, autoSince: video.autoSince ?? new Date() }).where(eq(schema.videos.id, video.id));
+  await getDb().update(schema.videos).set({ ...releaseStopPatch(), autoSince: video.autoSince ?? new Date() }).where(eq(schema.videos.id, video.id));
   const found = await autoVideo(video.id);
   if (!found) return;
   // Un fallo que ya se dio por visto: se pide otra ronda directamente (el núcleo pone el máximo de rondas).
@@ -326,7 +337,7 @@ export async function resumeVideo(user: AuthUser, videoId: number, deps: GenDeps
 
 /** Cualquier cambio de quien creó el vídeo responde a la pregunta con la que se paró: sigue solo. */
 export async function clearStop(videoId: number): Promise<void> {
-  await getDb().update(schema.videos).set({ autoStop: null }).where(and(eq(schema.videos.id, videoId), isNotNull(schema.videos.autoStop)));
+  await getDb().update(schema.videos).set({ ...releaseStopPatch() }).where(and(eq(schema.videos.id, videoId), isNotNull(schema.videos.autoStop)));
 }
 
 /** Para el seguimiento de cada minuto: un paso de cada vídeo suelto que va solo y no ha terminado. */
@@ -338,8 +349,7 @@ export async function advanceSoloVideos(now: Date = new Date(), deps: GenDeps = 
       and(
         isNull(schema.videos.batchId),
         isNotNull(schema.videos.autoSince),
-        isNull(schema.videos.autoStop),
-        isNull(schema.videos.editStatus),
+        or(isNull(schema.videos.editStatus), eq(schema.videos.editStatus, "fallido")),
         sql`(${schema.videos.referenceStatus} = 'ready' or ((${schema.videos.kind} = 'desde_cero' or ${schema.videos.conceptSnapshot} is not null) and ${schema.videos.referenceStatus} = 'not_required'))`,
         gte(sql`greatest(${schema.videos.updatedAt}, ${schema.videos.autoSince})`, new Date(now.getTime() - SWEEP_WINDOW_MS)),
       ),
@@ -361,11 +371,11 @@ export async function advanceSoloVideos(now: Date = new Date(), deps: GenDeps = 
 export async function autoStatusOf(user: AuthUser, video: Video): Promise<AutoStatus> {
   if (video.batchId !== null) return { state: "lote" };
   if (video.autoSince === null) return { state: "off" };
-  if (video.autoStop !== null) return { state: "question", text: video.autoStop, retry: true };
+  if (video.autoStop !== null) return { state: "question", text: readStop(video.autoStop)?.text ?? video.autoStop, retry: true };
   if (video.review && ["pendiente", "reparando"].includes(video.review.status)) return { state: "working", step: "montaje" };
   if (video.editStatus === "hecho") return { state: "done" };
   // Un montaje fallido no se queda como «montando»: se ve el motivo y se puede repetir.
-  if (video.editStatus === "fallido") return { state: "question", text: video.editError ?? "El montaje falló.", retry: true };
+  if (video.editStatus === "fallido") return { state: "working", step: "montaje" };
   if (video.editStatus !== null) return { state: "working", step: "montaje" };
   if (!referenceReady(video) || referenceOutdated(video)) return { state: "working", step: "desglose" };
   const missing = await missingForAnalysis(user, video, briefOf(await withProductNotes(video)));
@@ -379,7 +389,7 @@ export async function autoStatusOf(user: AuthUser, video: Video): Promise<AutoSt
       .orderBy(desc(schema.videoAnalyses.version))
       .limit(1);
     // Se resuelve con «Repetir desglose», en el propio paso.
-    if (latest?.status === "failed") return { state: "question", text: latest.error ?? "El desglose falló.", retry: false };
+    if (latest?.status === "failed") return { state: "working", step: "desglose" };
     return { state: "working", step: "desglose" };
   }
   const places = await placesOf(video);

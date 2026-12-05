@@ -1,3 +1,4 @@
+import { releaseStopPatch, repairAnalysis } from "./paradas";
 import { conceptPreflight, conceptAnalysisInstructions, conceptLiteralContent, withConceptPlan, conceptOutputProblems, conceptTimelineProblems } from "./concept-execution";
 import { referenceReady, withoutReference } from "./reference-state";
 import { analysisPhysicalFactsSchema, installationShotSchema, productPhysicsPrompt, type PhysicalAnalysis } from "@/server/videos/product-physics";
@@ -1345,8 +1346,10 @@ export async function runAnalysis(analysisId: number, deps: { gateway?: LlmGatew
   } catch (error) {
     // Sin tapar el error del paso: es el que decide si la cola reanuda (pausa) o no repite (fallo definitivo).
     if (error instanceof HttpError && ["SEGMENT_MODEL_CONFLICT", "SEGMENT_AUDIO_CONFLICT"].includes(error.code ?? "")) {
-      await getDb().update(schema.videos).set({ autoStop: `Plan de la tarjeta: ${error.message}`, updatedAt: new Date() }).where(eq(schema.videos.id, row.videoId));
+      await getDb().update(schema.videos).set({ ...releaseStopPatch(), updatedAt: new Date() }).where(eq(schema.videos.id, row.videoId));
       await trySetStatus(analysisId, "failed", error.message);
+      const user = await getActiveUser(row.createdBy);
+      if (user) await repairAnalysis(user, row.videoId, error.message);
       throw new StepFailedError(error.message);
     }
     if (error instanceof JobPausedError) await trySetStatus(analysisId, "paused", PAUSED);
@@ -1534,7 +1537,7 @@ export async function updatePrompts(
     const [updated] = await getDb()
       .update(schema.videos)
       // Corregir un prompt responde a la pregunta con la que se paró el flujo automático.
-      .set({ ...changes, autoStop: null, updatedAt: new Date() })
+      .set({ ...changes, ...releaseStopPatch(), updatedAt: new Date() })
       .where(and(eq(schema.videos.id, video.id), eq(schema.videos.createdBy, user.id)))
       .returning();
     if (!updated) throw new HttpError(404, "Vídeo no encontrado.");

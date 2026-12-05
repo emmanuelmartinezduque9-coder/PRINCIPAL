@@ -50,7 +50,7 @@ export function segmentPrompt(segments: NarrativeSegment[], part?: "opening" | "
 export function resolveSegments(segments: NarrativeSegment[], input: {kind: string; choice?: string | null; bodySource: string; manualBody?: boolean; variantId?: number | null}): NarrativeSegment[] {
   return segments.map(s => {
     if (s.endS <= s.startS) throw new HttpError(409, "Plan de segmento con duración inválida");
-    const effective = segmentModel({ ...input, part: s.part, requestedModel: s.requestedModel, durationMs: (s.endS-s.startS)*1000 });
+    const effective = segmentModel({ ...input, choice: s.requestedModel || input.choice, part: s.part, requestedModel: s.requestedModel, durationMs: (s.endS-s.startS)*1000 });
     return { ...s, effectiveModel: effective.model ?? undefined, modelReason: effective.reason, reuse: effective.model === null, variantId: input.variantId ?? null };
   });
 }

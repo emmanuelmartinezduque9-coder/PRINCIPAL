@@ -1,3 +1,4 @@
+import { releaseStopPatch, readStop, repairAnalysis, classifyRecovery, BLOCK_REWRITE } from "./paradas";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, getPool, getSetting, schema, setSetting } from "@/db/client";
 import { getActiveUser } from "@/server/auth";
@@ -81,7 +82,7 @@ export async function runVigilante(now = new Date()): Promise<VigilanteSummary |
             const key = `vigilante.video.${video.id}`;
             const log = await getSetting<RetryLog>(key) ?? {};
             const edits = (log.edits ?? []).filter(d => d.slice(0, 10) === now.toISOString().slice(0, 10));
-            const remedy = decideRemedy({ idleMinutes, reviewing: !!video.review && ["pendiente", "reparando", "no_cumple"].includes(video.review.status), ownerWaiting, analysisStatus: analysis?.status, analysisIdleMinutes: minutes(now, analysis?.updatedAt), analysisRetryMinutes: minutes(now, log.analysis), internalCheck: video.autoStop?.startsWith("Comprobación interna:"), persona: !!persona, failedLink: video.referenceStatus === "failed" && (!!video.referenceUrl || video.linkTaskId !== null), downloadRetryMinutes: minutes(now, log.download), failedEdit: edit?.status === "failed", editRetriesToday: edits.length });
+            const remedy = decideRemedy({ idleMinutes, reviewing: (!video.autoStop || !!readStop(video.autoStop)) && !!video.review && ["pendiente", "reparando", "no_cumple"].includes(video.review.status), ownerWaiting: !!readStop(video.autoStop) || (ownerWaiting && !video.autoStop), analysisStatus: analysis?.status, analysisIdleMinutes: minutes(now, analysis?.updatedAt), analysisRetryMinutes: minutes(now, log.analysis), internalCheck: !!video.autoStop && !readStop(video.autoStop), persona: !!persona, failedLink: video.referenceStatus === "failed" && (!!video.referenceUrl || video.linkTaskId !== null), downloadRetryMinutes: minutes(now, log.download), failedEdit: edit?.status === "failed", editRetriesToday: edits.length });
             if (remedy === "wait") continue;
             shouldKick = true;
             entry = { videoId: video.id, minutesStopped: Math.floor(idleMinutes), remedy };
@@ -100,7 +101,9 @@ export async function runVigilante(now = new Date()): Promise<VigilanteSummary |
               }
               await requestAnalysis(user, video.id);
             } else if (remedy === "clear_check") {
-              await getDb().update(schema.videos).set({ autoStop: null, updatedAt: now }).where(and(eq(schema.videos.id, video.id), eq(schema.videos.autoStop, video.autoStop!)));
+              await getDb().update(schema.videos).set({ ...releaseStopPatch(), updatedAt: now }).where(and(eq(schema.videos.id, video.id), eq(schema.videos.autoStop, video.autoStop!)));
+              const recovery = classifyRecovery(video.autoStop!);
+              if (recovery !== "retry") await repairAnalysis(user, video.id, recovery === "rewrite_block" ? BLOCK_REWRITE : video.autoStop!);
             } else if (remedy === "persona" && persona) {
               await answerQuestion(user, batch.id, { videoId: video.id, key: persona.key, value: persona.options.find(o => o.value.startsWith("bib:"))!.value });
             } else if (remedy === "download") {

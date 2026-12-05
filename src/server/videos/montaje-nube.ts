@@ -826,7 +826,12 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         await finishFailed(run, "No se pudo aplicar el cambio pedido: vuelve a montar para intentarlo otra vez.", messageOf(error), nowOf(deps), notes);
         return "failed";
       }
-      if (changed.notApplied) throw new Error(`No se pudo aplicar el cambio pedido: ${changed.notApplied}`);
+      // Lo que no se puede aplicar ya no tumba el montaje entero (lote 45 vídeo 26 y HaarZauber 48, 05/12/2026): se monta
+      // con todo lo demás y queda anotado para el dueño.
+      if (changed.notApplied) {
+        notes.push(`No se pudo aplicar parte del cambio pedido: ${changed.notApplied}`);
+        console.warn(`[montaje] Vídeo ${spec.videoId}: parte del cambio no aplicable, se monta con el resto: ${changed.notApplied}`);
+      }
       await saveEditChange(spec.videoId, override, changed, edicion !== null, nowOf(deps));
       console.log(`[montaje] Vídeo ${spec.videoId}: cambio pedido aplicado (montaje ${run.id}): ${changeSummary(changed)}`);
       if (changed.songId !== undefined || changed.dub !== undefined || changed.voice !== undefined || changed.strongSeparation || changed.onlyPhrases !== undefined) {

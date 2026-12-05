@@ -1,3 +1,4 @@
+import { releaseStopPatch } from "./paradas";
 import { and, desc, eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { getActiveUser } from "@/server/auth";
@@ -179,7 +180,7 @@ export async function bringBackBlocked(videoId: number, marker: string): Promise
   const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
   if (!video || !video.autoSkipped || !video.autoStop?.includes("filtro") || video.autoStop.includes(marker)) return;
   await getDb().delete(schema.videoPinterestRefs).where(eq(schema.videoPinterestRefs.videoId, videoId));
-  await getDb().update(schema.videos).set({ autoSkipped: false, autoStop: null, updatedAt: new Date() }).where(eq(schema.videos.id, videoId));
+  await getDb().update(schema.videos).set({ autoSkipped: false, ...releaseStopPatch(), updatedAt: new Date() }).where(eq(schema.videos.id, videoId));
   console.log(`[imagen] Vídeo ${videoId}: vuelve al lote; su prompt con sala se rehace sin nombres de marca (${marker}).`);
 }
 

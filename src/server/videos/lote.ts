@@ -1,3 +1,4 @@
+import { releaseStopPatch, stopPatch, readStop, classifyRecovery, stopQuestion, batchStopPatch, repairAnalysis, BLOCK_REWRITE } from "./paradas";
 import { referenceReady } from "./reference-state";
 import { generateVariantPackaging, packagingOf, videoMissingPackaging } from "@/server/packaging";
 import { PERSON_AVATAR_PENDING } from "@/server/videos/avatar-assignment";
@@ -218,11 +219,8 @@ function retryable(list: readonly Generation[]): boolean {
   // Vencido o «no encontrado» todavía puede llegar (se sigue mirando): regenerarlo sería pagarlo dos veces.
   if (stillMayArrive(last)) return false;
   if (last.error === BLOCKED) {
-    // Una imagen bloqueada por el filtro se repite sola (sin coste) hasta `MAX_BLOCKED_RETRIES`
-    // veces: su prompt con sala se rehace sin nombres de marca (24/11/2026, Sephora). El clip lo
-    // repite `sanitizeAfterBlock` con el prompt reescrito.
-    if (baseKindOf(last.kind) !== "frame") return false;
-    return list.filter((g) => g.status === "failed" && g.error === BLOCKED).length <= MAX_BLOCKED_RETRIES;
+    // Los bloqueos no agotan rondas: los saneadores rehacen el prompt antes de repetir.
+    return true;
   }
   return list.filter((g) => SPENT.includes(g.status) && !g.ownerOverride).length < 1 + MAX_REGENERATIONS;
 }
@@ -390,7 +388,7 @@ async function sanitizeAfterBlock(user: AuthUser, row: Row): Promise<boolean> {
     console.warn(`[lotes] Vídeo ${row.video.id}: clip bloqueado también con el prompt reescrito; se rehace la imagen inicial sin cuadros ni pósteres con personas.`);
     return true;
   }
-  return false;
+  return repairAnalysis(user, row.video.id, BLOCK_REWRITE, `sys:bloqueo-clip-${last.id}`);
 }
 
 // ───────────────────────── Preguntas ─────────────────────────
@@ -533,13 +531,8 @@ async function askRow(user: AuthUser, row: Row, photos: PhotoInfo[], linkFailed:
   const { video } = row;
   const ask = (q: Omit<BatchQuestion, "videoId">[]): RowAsk => ({ state: "questions", questions: q.map((x) => ({ ...x, videoId: video.id })) });
 
-  if (video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX)) {
-    return ask([{ key: "sys:comprobacion-interna", kind: "cumplimiento", text: video.autoStop.slice(INTERNAL_CHECK_PREFIX.length), options: [], freeText: true, href: null }]);
-  }
-  if (video.autoStop?.startsWith("Plan de la tarjeta: ")) {
-    return ask([{ key: "sys:cumplimiento", kind: "cumplimiento", text: video.autoStop.slice("Plan de la tarjeta: ".length), options: [], freeText: true, href: null }]);
-  }
-
+  const stopped = readStop(video.autoStop);
+  if (stopped) return ask([stopQuestion(stopped)]);
   // La referencia: mientras se sube, se prepara o el Mac trae un enlace, se espera.
   const uploadingNow = video.referenceStatus === "uploading" && video.updatedAt.getTime() > Date.now() - UPLOAD_WAIT_MS;
   if (linkPending || video.referenceStatus === "processing" || uploadingNow) return { state: "waiting" };
@@ -695,7 +688,7 @@ const referenceMissing = (video: Video) => !referenceReady(video) || referenceOu
 /** Las preguntas abiertas del lote; las personas siguen visibles durante la generación. */
 export async function batchQuestions(user: AuthUser, batchId: number): Promise<BatchQuestion[]> {
   const batch = await ownBatch(user, batchId);
-  if (!["preguntas", "imagenes", "revision_imagenes", "clips"].includes(batch.status)) return [];
+  if (!["preguntas", "imagenes", "revision_imagenes", "clips", "pausado"].includes(batch.status)) return [];
   const rows = await rowsOf(user, batch);
   const asks = await askRows(user, rows);
   return [...asks.values()].flatMap((ask) => (ask.state === "questions" ? ask.questions.filter((q) => shownQuestion(batch.status, q)) : []));
@@ -725,7 +718,7 @@ function cleanAnswer(value: unknown): string {
  */
 export async function answerQuestion(user: AuthUser, batchId: number, input: { videoId: unknown; key: unknown; value: unknown }): Promise<void> {
   const batch = await ownBatch(user, batchId);
-  if (!["preguntas", "imagenes", "revision_imagenes", "clips"].includes(batch.status)) throw new HttpError(409, NOT_ASKING);
+  if (!["preguntas", "imagenes", "revision_imagenes", "clips", "pausado"].includes(batch.status)) throw new HttpError(409, NOT_ASKING);
   const videoId = typeof input.videoId === "number" ? input.videoId : Number.NaN;
   const video = await getVideoFor(user, videoId);
   if (video.batchId !== batch.id || video.createdBy !== user.id || video.autoSkipped) throw new HttpError(404, VIDEO_NOT_IN_BATCH);
@@ -739,7 +732,20 @@ export async function answerQuestion(user: AuthUser, batchId: number, input: { v
 
   if (value === SKIP) {
     if (!question.options.some((o) => o.value === SKIP)) throw new HttpError(400, BAD_ANSWER);
-    await getDb().update(schema.videos).set({ autoSkipped: true, updatedAt: new Date() }).where(eq(schema.videos.id, video.id));
+    await getDb().update(schema.videos).set({ ...stopPatch("salto_dueno", "Saltar este vídeo") }).where(eq(schema.videos.id, video.id));
+  } else if (question.key === "sys:parada") {
+    if (value !== "continuar") throw new HttpError(400, BAD_ANSWER);
+    if (readStop(video.autoStop)?.type === "fallo_con_coste") {
+      const generations = await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, video.id)).orderBy(desc(schema.generations.id));
+      const last = generations.find(g => baseKindOf(g.kind) !== "upscale");
+      if (last) {
+        if (last.status === "done" && !last.rejectReason) await rejectRound(user, video.id, last.kind as GenerationKind, readStop(video.autoStop)!.text.slice(0, 300));
+        await requestGeneration(user, video.id, last.kind as GenerationKind, { ownerOverride: user.role === "dueno" });
+      }
+    }
+    await getDb().update(schema.videos).set({ ...releaseStopPatch(), updatedAt: new Date() }).where(eq(schema.videos.id, video.id));
+    await getDb().update(schema.generations).set({ error: null }).where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.status, "not_sent"), eq(schema.generations.error, NO_CREDITS)));
+    if (batch.status === "pausado") await resumeBatch(user, batchId, {});
   } else if (question.key === "sys:embalaje") {
     if (value !== "generar" || !question.options.some((o) => o.value === value)) throw new HttpError(400, BAD_ANSWER);
     const missing = await videoMissingPackaging(user, video);
@@ -750,7 +756,7 @@ export async function answerQuestion(user: AuthUser, batchId: number, input: { v
       if (selected) await updateVideoChoices(user, video.id, { clipModel: selected });
     }
     await saveAnswer(video.id, { key: `${question.key}:${Date.now()}`, question: question.text, answer: value, inBrief: true });
-    await getDb().update(schema.videos).set({ autoStop: null, editStatus: null, editError: null, updatedAt: new Date() }).where(eq(schema.videos.id, video.id));
+    await getDb().update(schema.videos).set({ ...releaseStopPatch(), editStatus: null, editError: null, updatedAt: new Date() }).where(eq(schema.videos.id, video.id));
     await requestAnalysis(user, video.id);
   } else if (question.kind === "persona") {
     if (!question.options.some((o) => o.value === value)) throw new HttpError(400, BAD_ANSWER);
@@ -943,8 +949,9 @@ export async function resumeBatch(user: AuthUser, batchId: number, input: { extr
   // Una pausa por un prompt interno no saca el vídeo del lote: eso se corrige solo (regla fija, 23/11/2026).
   const skip = input.skip === true && pause.videoId !== null && !isPromptProblem(pause.reason);
   if (skip) {
-    await getDb().update(schema.videos).set({ autoSkipped: true, updatedAt: new Date() }).where(eq(schema.videos.id, pause.videoId!));
+    await getDb().update(schema.videos).set({ ...stopPatch("salto_dueno", "Saltar este vídeo") }).where(eq(schema.videos.id, pause.videoId!));
   }
+  if (!skip && pause.videoId !== null) await getDb().update(schema.videos).set(releaseStopPatch()).where(eq(schema.videos.id, pause.videoId));
   const [updated] = await getDb()
     .update(schema.batches)
     .set({ status: pause.from, pause: null, budgetCredits: null, estimates: null, resumedAt: new Date() })
@@ -963,7 +970,7 @@ export async function includeBatchVideo(user: AuthUser, batchId: number, videoId
   let batch = await ownBatch(user, batchId);
   const video = await getVideoFor(user, videoId);
   if (video.batchId !== batch.id || video.createdBy !== user.id) throw new HttpError(404, VIDEO_NOT_IN_BATCH);
-  await getDb().update(schema.videos).set({ autoSkipped: false, updatedAt: new Date() }).where(eq(schema.videos.id, video.id));
+  await getDb().update(schema.videos).set({ autoSkipped: false, ...releaseStopPatch(), updatedAt: new Date() }).where(eq(schema.videos.id, video.id));
   // Los bloqueos del filtro de antes no cuentan para los reintentos de ahora (si no, vuelve a salir al instante).
   const [lastClip] = await getDb().select({ id: schema.generations.id }).from(schema.generations)
     .where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.kind, "clip"))).orderBy(desc(schema.generations.id)).limit(1);
@@ -1034,9 +1041,9 @@ async function moveBatch(batch: Batch, to: BatchStatus, extra: Partial<typeof sc
 class Paused extends Error {}
 
 async function pauseBatch(batch: Batch, pause: Omit<BatchPause, "from" | "extraCredits" | "videoId" | "kindOf" | "quoted"> & Partial<BatchPause>): Promise<never> {
-  await moveBatch(batch, "pausado", {
-    pause: { extraCredits: 0, videoId: null, kindOf: null, quoted: null, ...pause, from: batch.status },
-  });
+  const type = pause.kind === "saldo" ? "saldo" : "conexion";
+  if (pause.videoId != null) await getDb().update(schema.videos).set(stopPatch(type, pause.reason)).where(eq(schema.videos.id, pause.videoId));
+  await moveBatch(batch, "pausado", batchStopPatch(batch, { extraCredits: 0, videoId: null, kindOf: null, quoted: null, ...pause, from: batch.status }, type));
   throw new Paused(pause.reason);
 }
 
@@ -1051,16 +1058,6 @@ const isPinterestWait = (message: string) =>
 /** Desgloses que se rehacen solos por un prompt con errores antes de parar (cada uno cuesta en Claude). */
 export const MAX_PROMPT_REDOS = 2;
 const INTERNAL_CHECK_PREFIX = "Comprobación interna: ";
-
-function internalCheckQuestion(message: string): string {
-  const detail = message.replace(/@Image(\d+)/g, "la foto $1").replace(/@Video(\d+)/g, "el vídeo de referencia $1").replace(/prompt/gi, "texto de generación").replace(/manifiesto/gi, "lista de fotos");
-  const reason = /avatar|cara de la referencia/i.test(message)
-    ? "No he podido asignar una foto real a cada persona que aparece. Indica qué persona debe salir y qué foto o avatar quieres usar."
-    : /@Image|image|imágenes|referencias|papeles/i.test(message)
-      ? `Las instrucciones del vídeo no coinciden con las fotos adjuntas: ${detail} Indica qué persona o producto debe aparecer y qué foto quieres usar para cada uno.`
-      : `No he podido preparar las instrucciones del vídeo: ${detail} Indica cómo quieres corregirlo.`;
-  return `${reason} Con tu respuesta rehago el desglose y sigo con este vídeo.`;
-}
 
 /**
  * Rehace el desglose de un vídeo cuyo prompt no pasa la comprobación. `false` si ya se rehízo
@@ -1180,11 +1177,9 @@ export async function onRequestError(user: AuthUser, batch: Batch, row: Row, kin
   if (isInternalCheckError(error)) {
     if (row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX)) {
       // Paradas de antes de esta orden: se quitan y el vídeo sigue rehaciendo su texto solo.
-      await getDb().update(schema.videos).set({ autoStop: null, updatedAt: new Date() }).where(eq(schema.videos.id, row.video.id));
+      await getDb().update(schema.videos).set({ ...releaseStopPatch(), updatedAt: new Date() }).where(eq(schema.videos.id, row.video.id));
     }
-    if (await redoPrompt(user, row, message)) return "skip";
-    const reason = internalCheckQuestion(message);
-    await getDb().update(schema.videos).set({ autoSkipped: false, autoStop: INTERNAL_CHECK_PREFIX + reason, updatedAt: new Date() }).where(eq(schema.videos.id, row.video.id));
+    await redoPrompt(user, row, message);
     return "skip";
   }
   if (!(error instanceof HttpError)) throw error;
@@ -1202,10 +1197,11 @@ export async function onRequestError(user: AuthUser, batch: Batch, row: Row, kin
     return "skip";
   }
   // Higgsfield sin conectar o caído: eso sí lo tiene que arreglar él (para todo el lote).
-  const general = error.code === HIGGSFIELD_CONNECT || status === 503;
-  if (general) return pauseBatch(batch, { kind: "fallo", reason: message, videoId: null, kindOf: pauseKind(kind) });
+  const general = error.code === HIGGSFIELD_CONNECT;
+  if (general) return pauseBatch(batch, { kind: "fallo", reason: message, videoId: row.video.id, kindOf: pauseKind(kind) });
   // Lo de un solo vídeo no para el lote: ese vídeo queda fuera con su motivo.
-  await skipVideo(row.video, message);
+  if (["analysis", "model"].includes(classifyRecovery(message, error.code))) await redoPrompt(user, row, message);
+  else console.warn(`[lotes] Vídeo ${row.video.id}: espera al siguiente reintento: ${message}`);
   return "skip";
 }
 
@@ -1277,10 +1273,10 @@ function analysisRetryDue(row: Row, now: Date = new Date()): boolean {
   return !last || now.getTime() - last.updatedAt.getTime() >= ANALYSIS_BACKOFF_MS;
 }
 
-/** Deja un vídeo fuera del envío con su motivo (lo enseñan el tablero y el registro), sin parar el lote. */
-async function skipVideo(video: Video, reason: string): Promise<void> {
-  await getDb().update(schema.videos).set({ autoSkipped: true, autoStop: reason.slice(0, 500), updatedAt: new Date() }).where(eq(schema.videos.id, video.id));
-  console.warn(`[lotes] Vídeo ${video.id} fuera del lote ${video.batchId}: ${reason}`);
+/** Un fallo de generación agotado requiere autorizar otro intento de pago; el vídeo sigue incluido. */
+async function stopForPaidFailure(video: Video, reason: string): Promise<void> {
+  await getDb().update(schema.videos).set({ ...stopPatch("fallo_con_coste", `${reason} ¿Quieres volver a intentarlo? El nuevo intento cuesta créditos.`) }).where(eq(schema.videos.id, video.id));
+  console.warn(`[lotes] Vídeo ${video.id} espera una decisión de pago en el lote ${video.batchId}: ${reason}`);
 }
 
 /**
@@ -1290,8 +1286,8 @@ async function skipVideo(video: Video, reason: string): Promise<void> {
  * - las elecciones del desglose (avatar de la biblioteca, variante, canción) → la primera sugerida /
  *   las fotos de siempre / el audio original;
  * - un modelo que no admite el tramo → el primero que sí;
- * - un desglose fallido → se repite solo (hasta 2 veces) y, si sigue fallando, el vídeo queda fuera;
- * - una referencia que no se pudo preparar (enlace fallido, subida a medias) → el vídeo queda fuera.
+ * - un desglose fallido → se repite con espera entre intentos;
+ * - una referencia pendiente o fallida → se espera y el vigilante recupera el enlace.
  * Solo quedan las que de verdad decide él: falta la foto del artículo, la adaptación o el tope de gasto.
  * Devuelve si cambió algo.
  */
@@ -1322,8 +1318,10 @@ export async function autoAnswer(user: AuthUser, batch: Batch, rows: Row[], asks
         const failedHere = row.analyses.filter((a) => a.status === "failed" && a.referenceMediaId === row.video.referenceMediaId);
         const failed = failedHere.filter((a) => !isClaudeSideFailure(a.error)).length;
         if (failed > MAX_ANALYSIS_RETRIES || failedHere.length > MAX_CLAUDE_SIDE_RETRIES) {
-          await skipVideo(row.video, `El desglose falló ${failed} veces: ${question.text}`);
-          changed = true;
+          if (analysisRetryDue(row)) {
+            await requestAnalysis(user, row.video.id);
+            changed = true;
+          }
           break;
         }
         value = RETRY;
@@ -1417,21 +1415,20 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
 
   // Cada vídeo avanza por su cuenta (petición de Emmanuel, 23/11/2026): con su imagen aprobada se
   // pide su clip sin esperar a las demás, y con su clip hecho se monta sin esperar al lote entero.
-  // Sin pausas por un vídeo (regla fija del dueño, 24/11/2026): lo que falla se repite solo dentro de
-  // sus rondas; sin rondas, o bloqueado por el filtro también con el prompt reescrito, ese vídeo queda
-  // fuera con su motivo y los demás siguen.
+  // Lo recuperable se reintenta dentro de sus rondas; un intento adicional de pago se pregunta.
+  // Los bloqueos se reescriben y ningún error interno aparta vídeos del lote.
   const noCredits = rows.flatMap((row) => partsOf(row).flatMap((part) => part.frames.concat(part.clips, part.upscales)))
     .find((g) => g.status === "not_sent" && g.error?.startsWith("No tienes créditos suficientes"));
   if (noCredits) await pauseBatch(batch, { kind: "saldo", reason: noCredits.error!, videoId: noCredits.videoId });
 
   const skipFor = async (row: Row, kind: BaseGenerationKind, s: Stage) => {
-    if (row.video.ownerRedo || row.video.review?.status === "reparando" || row.video.review?.status === "no_cumple") return false;
+    if (readStop(row.video.autoStop) || row.video.ownerRedo || row.video.review?.status === "reparando" || row.video.review?.status === "no_cumple") return false;
     const list = kind === "frame" ? row.frames : row.clips;
     // Un trabajo vencido que Higgsfield aún puede entregar se espera (ni se repite ni se saca el vídeo).
     if (s === "failed" && list.at(-1) && stillMayArrive(list.at(-1)!)) return false;
-    if (s === "failed" && !retryable(list)) {
+    if (s === "failed" && !retryable(list) && list.at(-1)?.error !== BLOCKED) {
       const blockedAgain = kind === "clip" && list.at(-1)?.error === BLOCKED;
-      await skipVideo(
+      await stopForPaidFailure(
         row.video,
         blockedAgain
           ? `Higgsfield bloquea el clip por su filtro de contenido o de marcas también con el prompt reescrito (${MAX_BLOCKED_RETRIES} reintentos, sin coste).`
@@ -1440,7 +1437,7 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
       return true;
     }
     if (s === "maxed") {
-      await skipVideo(row.video, `${KIND_WORD[kind]} ha llegado al máximo de ${MAX_REGENERATIONS} regeneraciones.`);
+      await stopForPaidFailure(row.video, `${KIND_WORD[kind]} ha llegado al máximo de ${MAX_REGENERATIONS} regeneraciones.`);
       return true;
     }
     return false;
@@ -1462,19 +1459,19 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
   // Claude): se rehace aquí, sin preguntar, y su imagen se pide cuando esté.
   const waitingAnalysis = new Set<number>();
   // Paradas «Comprobación interna» de antes del 04/12/2026: ya no se pregunta; se quitan y el texto se rehace solo.
-  for (const row of rows.filter((r) => r.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX))) {
-    const message = row.video.autoStop!.slice(INTERNAL_CHECK_PREFIX.length);
-    await getDb().update(schema.videos).set({ autoStop: null, updatedAt: new Date() }).where(eq(schema.videos.id, row.video.id));
+  for (const row of rows.filter((r) => r.video.autoStop && !readStop(r.video.autoStop))) {
+    const message = row.video.autoStop!;
+    await getDb().update(schema.videos).set({ ...releaseStopPatch(), updatedAt: new Date() }).where(eq(schema.videos.id, row.video.id));
     await redoPrompt(user, row, message);
   }
-  if (rows.some((r) => r.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX))) rows = await rowsOf(user, batch);
+  if (rows.some((r) => r.video.autoStop && !readStop(r.video.autoStop))) rows = await rowsOf(user, batch);
   for (const row of rows) {
     if (row.video.review && ["reparando", "no_cumple"].includes(row.video.review.status)) { waitingAnalysis.add(row.video.id); continue; }
     const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(row.video);
     if (!functional.ready) { waitingAnalysis.add(row.video.id); continue; }
     const done = row.analyses.find((a) => a.status === "done");
     // También sin referencia lista (su pregunta espera a que la vuelva a subir): no se pide nada de ese vídeo.
-    if (row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX) || referenceMissing(row.video) || await videoMissingPackaging(user, row.video, done?.result ?? null)) {
+    if (readStop(row.video.autoStop) || row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX) || referenceMissing(row.video) || await videoMissingPackaging(user, row.video, done?.result ?? null)) {
       waitingAnalysis.add(row.video.id);
       continue;
     }
@@ -1516,7 +1513,7 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
       const row = rows[r];
       for (const part of partsOf(row)) {
         if (slots <= 0) return;
-        if (row.video.ownerRedo || row.video.autoStop?.startsWith(INTERNAL_CHECK_PREFIX)) break;
+        if (row.video.ownerRedo || readStop(row.video.autoStop)) break;
         // Al rehacer el desglose (también tras responder), el clip espera al texto nuevo.
         if (kind === "clip" && row.analyses[0] && ACTIVE_ANALYSIS.includes(row.analyses[0].status)) continue;
         const wants = (s: Stage, list: Generation[]) => s === "need" || (s === "failed" && retryable(list));
@@ -1686,12 +1683,9 @@ export async function reincludeClaudeSkips(): Promise<number> {
     .from(schema.videos)
     .innerJoin(schema.batches, eq(schema.batches.id, schema.videos.batchId))
     .where(and(eq(schema.videos.autoSkipped, true), inArray(schema.batches.status, RUNNING)));
-  // También los que salieron porque su referencia aún no había llegado y ya la tienen lista (lote 8).
-  const arrived = (row: (typeof rows)[number]) =>
-    row.referenceStatus === "ready" && row.autoStop !== null && /Falta el vídeo de referencia|La subida no terminó|La subida se ha interrumpido|No se pudo preparar el vídeo de referencia/.test(row.autoStop);
-  const back = rows.filter((row) => isClaudeSideFailure(row.autoStop) || arrived(row));
+  const back = rows.filter((row) => row.autoStop !== null && !readStop(row.autoStop));
   for (const row of back) {
-    await db.update(schema.videos).set({ autoSkipped: false, autoStop: null, updatedAt: new Date() }).where(eq(schema.videos.id, row.id));
+    await db.update(schema.videos).set({ autoSkipped: false, ...releaseStopPatch(), updatedAt: new Date() }).where(eq(schema.videos.id, row.id));
     console.warn(`[lotes] Vídeo ${row.id} vuelve al lote ${row.batchId}: salió por un fallo de la API de Claude (${row.autoStop}).`);
   }
   return back.length;
@@ -1775,7 +1769,7 @@ export async function autoView(user: AuthUser, batch: Batch): Promise<AutoView> 
       clips: countIf((row) => clipStage(row, batch) === "done"),
       montaje: countIf((row) => row.video.editStatus === "hecho" && (!row.video.review || row.video.review.status === "ok")),
     },
-    questions: ["preguntas", "imagenes", "revision_imagenes", "clips"].includes(batch.status)
+    questions: ["preguntas", "imagenes", "revision_imagenes", "clips", "pausado"].includes(batch.status)
       ? asked.reduce((n, a) => n + (a.state === "questions" ? a.questions.filter((q) => shownQuestion(batch.status, q)).length : 0), 0)
       : 0,
     readyToConfirm: false,
