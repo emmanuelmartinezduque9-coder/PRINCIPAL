@@ -1,3 +1,4 @@
+import { stopPatch, batchStopPatch } from "./paradas";
 import { videoMissingPackaging } from "@/server/packaging";
 import { batchPaused, requireBatchRunning } from "@/server/videos/batch-pause";
 import { captureVideoSignals } from "@/server/videos/aprendizaje/senales";
@@ -554,16 +555,14 @@ async function stopForCredits(row: Generation): Promise<void> {
   await getDb().transaction(async (tx) => {
     const [video] = await tx.select().from(schema.videos).where(eq(schema.videos.id, row.videoId));
     if (!video) return;
-    if (video.batchId === null) {
-      await tx.update(schema.videos).set({ autoStop: NO_CREDITS }).where(eq(schema.videos.id, video.id));
-      return;
-    }
+    await tx.update(schema.videos).set(stopPatch("saldo", NO_CREDITS)).where(eq(schema.videos.id, video.id));
+    if (video.batchId === null) return;
     const [batch] = await tx.select().from(schema.batches).where(eq(schema.batches.id, video.batchId)).for("update");
     if (!batch || batch.status === "pausado") return;
-    await tx.update(schema.batches).set({ status: "pausado", pause: {
+    await tx.update(schema.batches).set(batchStopPatch(batch, {
       kind: "saldo", reason: NO_CREDITS, from: batch.status,
       extraCredits: 0, videoId: video.id, kindOf: baseKindOf(row.kind) === "frame" ? "frame" : "clip", quoted: null,
-    } }).where(eq(schema.batches.id, batch.id));
+    }, "saldo")).where(eq(schema.batches.id, batch.id));
   });
 }
 

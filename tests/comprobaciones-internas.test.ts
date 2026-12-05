@@ -62,3 +62,15 @@ it.each([new HttpError(409, "Ningún avatar encaja: elige uno antes de generar."
   expect(state.video.autoSkipped).toBe(false);
   expect((await batchQuestions(user, 21)).filter((q) => q.key === "sys:comprobacion-interna")).toEqual([]);
 });
+
+// Las paradas permitidas también deben atravesar el filtro real de Preguntas del lote.
+it.each(["preguntas", "imagenes", "revision_imagenes", "clips", "pausado"])("una parada tipada nunca es invisible en %s", async status => {
+  const { STOP_TYPES, stopPatch } = await import("@/server/videos/paradas");
+  state.batch.status = status;
+  for (const type of STOP_TYPES.filter(type => type !== "salto_dueno")) {
+    Object.assign(state.video, stopPatch(type, `Pregunta obligatoria: ${type}`));
+    const questions = await batchQuestions(user, 21);
+    expect(questions).toHaveLength(1);
+    expect(questions[0]).toMatchObject({ key: "sys:parada", kind: "cumplimiento", text: `Pregunta obligatoria: ${type}` });
+  }
+});

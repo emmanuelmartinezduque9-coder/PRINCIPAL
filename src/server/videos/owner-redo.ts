@@ -1,3 +1,4 @@
+import { releaseStopPatch, stopPatch, readStop, classifyRecovery, completedRedoPatch, repairAnalysis, BLOCK_REWRITE } from "./paradas";
 import { batchPaused } from "@/server/videos/batch-pause";
 import { and, asc, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
@@ -5,7 +6,7 @@ import { getActiveUser, type AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
 import { getProductFor } from "@/server/products";
 import { getVideoFor, requireVideoOwner } from "@/server/videos/videos";
-import { NO_CREDITS, rejectRound, requestGeneration, SYSTEM_REJECT_PREFIX, type GenDeps, type GenerationKind } from "@/server/videos/generations";
+import { BLOCKED, NO_CREDITS, rejectRound, requestGeneration, SYSTEM_REJECT_PREFIX, type GenDeps, type GenerationKind } from "@/server/videos/generations";
 import { ALREADY_RUNNING, queueEdit } from "@/server/videos/edits";
 import { MAX_UPSCALE_ATTEMPTS } from "@/server/videos/lote";
 import { getBatchFor } from "@/server/videos/batches";
@@ -33,7 +34,7 @@ export async function redoFromCard(user: AuthUser, batchId: number | null, video
       if (current.ownerRedo) throw new HttpError(409, "Ya hay una corrección en marcha.");
       const active = await tx.select().from(schema.generations).where(eq(schema.generations.videoId, videoId));
       if (active.some(g => ["intent", "submitting", "submitted", "unknown"].includes(g.status))) throw new HttpError(409, "Ya hay una generación en marcha.");
-      await tx.update(schema.videos).set({ ownerRedo: { kind: "frame", sceneIndex: correction.sceneIndex, afterId: last.id }, autoSkipped: false, autoStop: null }).where(eq(schema.videos.id, videoId));
+      await tx.update(schema.videos).set({ ownerRedo: { kind: "frame", sceneIndex: correction.sceneIndex, afterId: last.id }, autoSkipped: false, ...releaseStopPatch() }).where(eq(schema.videos.id, videoId));
     });
     await advanceOwnerRedo(videoId, deps);
     return;
@@ -66,7 +67,7 @@ export async function redoFromCard(user: AuthUser, batchId: number | null, video
     // Un montaje anterior en cola o trabajando ya no puede publicar el clip sustituido.
     await tx.update(schema.editRuns).set({ status: "failed", error: "Sustituido por la petición manual del dueño.", finishedAt: new Date() })
       .where(and(eq(schema.editRuns.videoId, videoId), inArray(schema.editRuns.status, ["queued", "running"])));
-    await tx.update(schema.videos).set({ ownerRedo: { kind, afterId: last.id }, autoSkipped: false, autoStop: null,
+    await tx.update(schema.videos).set({ ownerRedo: { kind, afterId: last.id }, autoSkipped: false, ...releaseStopPatch(),
       ...(kind === "frame" ? { approvedFrameResultId: null } : {}),
       approvedClipResultId: null, editStatus: null, editRunId: null, updatedAt: new Date() }).where(eq(schema.videos.id, videoId));
   } });
@@ -83,25 +84,36 @@ const STALE_FOR_REDO = ["Las indicaciones del vídeo cambiaron; repite el desglo
 
 export async function advanceOwnerRedo(videoId: number, deps: GenDeps = {}) {
   const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
-  if (!video?.ownerRedo || video.autoStop === NO_CREDITS || await batchPaused(video.id, true)) return;
+  if (!video?.ownerRedo || readStop(video.autoStop) || await batchPaused(video.id, true)) return;
   const user = await getActiveUser(video.createdBy);
   if (!user || (user.role !== "dueno" && video.ownerRedo.sceneIndex === undefined)) return;
   const pending = video.ownerRedo;
   const rows = await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, videoId)).orderBy(asc(schema.generations.id));
   const pendingKind = (pending.sceneIndex ? `frame:${pending.sceneIndex}` : pending.kind) as GenerationKind;
-  const generation = rows.find((g) => g.id > pending.afterId && g.kind === pendingKind);
+  const generation = rows.filter((g) => g.id > pending.afterId && g.kind === pendingKind).at(-1);
   try {
     if (!generation) {
       await requestGeneration(user, videoId, pendingKind, { ownerOverride: user.role === "dueno", sceneCorrection: pending.sceneIndex !== undefined }, deps);
       return;
     }
     if (["failed", "not_sent"].includes(generation.status)) {
-      await getDb().update(schema.videos).set({ ownerRedo: null, autoStop: generation.error }).where(eq(schema.videos.id, videoId));
+      if (generation.recheckUntil && generation.recheckUntil > new Date()) return;
+      if (generation.error === NO_CREDITS) return;
+      if (generation.error === BLOCKED) {
+        if (!await repairAnalysis(user, videoId, BLOCK_REWRITE, `sys:bloqueo-${generation.id}`)) await requestGeneration(user, videoId, pendingKind, { ownerOverride: user.role === "dueno", sceneCorrection: pending.sceneIndex !== undefined }, deps);
+        return;
+      }
+      if (generation.status === "not_sent") {
+        if (Date.now() - (generation.finishedAt ?? generation.intentAt).getTime() < 30_000) return;
+        await requestGeneration(user, videoId, pendingKind, { ownerOverride: user.role === "dueno", sceneCorrection: pending.sceneIndex !== undefined }, deps);
+        return;
+      }
+      await getDb().update(schema.videos).set({ ...completedRedoPatch(pending, generation), ...stopPatch("fallo_con_coste", `${generation.error ?? "La generación falló."} ¿Quieres repetirla? El nuevo intento cuesta créditos.`) }).where(and(eq(schema.videos.id, videoId), eq(schema.videos.ownerRedo, pending)));
       return;
     }
     if (generation.status !== "done") return;
     if (pending.kind === "frame") {
-      await getDb().update(schema.videos).set({ ownerRedo: null }).where(eq(schema.videos.id, videoId));
+      await getDb().update(schema.videos).set({ ...completedRedoPatch(pending, generation) }).where(and(eq(schema.videos.id, videoId), eq(schema.videos.ownerRedo, pending)));
       return;
     }
     const upscales = rows.filter((g) => g.id > generation.id && g.kind === "upscale");
@@ -118,7 +130,7 @@ export async function advanceOwnerRedo(videoId: number, deps: GenDeps = {}) {
     }
     if (upscale.status !== "done" && failed < MAX_UPSCALE_ATTEMPTS) return;
     if (video.editStatus === null) await queueEdit(video, await getProductFor(user, video.productId), user.id, new Date(), { ownerOverride: true });
-    if (video.editStatus === "hecho" || video.editStatus === "fallido") await getDb().update(schema.videos).set({ ownerRedo: null }).where(eq(schema.videos.id, videoId));
+    if (video.editStatus === "hecho" || video.editStatus === "fallido") await getDb().update(schema.videos).set({ ...completedRedoPatch(pending, generation) }).where(and(eq(schema.videos.id, videoId), eq(schema.videos.ownerRedo, pending)));
   } catch (error) {
     if (error instanceof HttpError && error.message === ALREADY_RUNNING) return;
     if (error instanceof HttpError && /Buscando referencias de Pinterest|No se encontraron referencias de Pinterest|Ya hay/.test(error.message)) return;
@@ -134,7 +146,15 @@ export async function advanceOwnerRedo(videoId: number, deps: GenDeps = {}) {
       }
       return;
     }
-    await getDb().update(schema.videos).set({ ownerRedo: null, autoStop: error instanceof Error ? error.message : "No se pudo rehacer." }).where(eq(schema.videos.id, videoId));
+    if (error instanceof HttpError && error.code === "higgsfield_connect") {
+      await getDb().update(schema.videos).set(stopPatch("conexion", error.message)).where(eq(schema.videos.id, videoId));
+      return;
+    }
+    if (error instanceof Error && ["analysis", "model"].includes(classifyRecovery(error.message, error instanceof HttpError ? error.code : undefined))) {
+      await repairAnalysis(user, videoId, error.message);
+      return;
+    }
+    // Un error previo al envío conserva íntegra la intención y la corrección del dueño.
     throw error;
   }
 }
