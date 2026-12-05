@@ -41,3 +41,18 @@ variante y salía el blanco. Orden suya: sin elegir variante sale el rosa, el de
 ninguna variante y la primera caja; solo si no hay ninguna (todas son de variantes, caso EisWerk 111) se usa la primera
 variante. La variante de una imagen ya aprobada se conserva. Con foto principal ya no se pregunta «¿Qué variante sale?».
 Lo usan la imagen, el clip, Pinterest y la adaptación a otra cuenta. Prueba: `tests/variante-por-defecto.test.ts`.
+
+## La caja corregida se asigna sola (Emmanuel, 05/12/2026)
+
+Caso: lote 43, EisWerk Vídeo 61. Pidió cambiar la caja de cartón marrón. La caja nueva de «Azul» quedó como candidata
+esperando una aprobación en la ficha, «Variante azul» compartía la misma caja vieja y no se rehízo, y el logo generado por
+la app (recursos de marca) era otro emblema. El lote nuevo volvió a usar la de cartón.
+
+- Una caja rehecha con una corrección suya queda asignada a la variante al terminar (`product-brand-assets.ts`), y los
+  desgloses que la usan se marcan para rehacerse. Puede corregirla otra vez desde la ficha.
+- La misma corrección se pide también para las variantes que comparten esa caja vieja (`generateVariantPackaging`,
+  `variantsSharingPackaging`): cada una tiene su caja.
+- El logo de la caja sale de una caja real de la marca antes que del logo generado por la app; una foto de marca subida
+  por él sigue yendo primero (`packagingRequest`).
+
+Prueba: `tests/caja-corregida-automatica.test.ts`.

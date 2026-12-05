@@ -4,7 +4,7 @@ import type { AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
 import { listProductPhotos } from "@/server/photos";
 import { getProductFor, listProductsFor, type Product } from "@/server/products";
-import { getVariantFor, listVariants, assignVariantPackaging } from "@/server/variants";
+import { getVariantFor, listVariants, assignVariantPackaging, variantsSharingPackaging } from "@/server/variants";
 import { packagingPhotosChanged } from "@/server/videos/packaging";
 export { packagingPhotosChanged, sceneShowsPackaging, videoMissingPackaging } from "@/server/videos/packaging";
 
@@ -32,7 +32,13 @@ export async function packagingRequest(user: AuthUser, product: Product, variant
   const articles = variant ? variant.articlePhotoIds : photos.filter((p) => p.role === "articulo").map((p) => p.id);
   if (!articles.length) throw new HttpError(409, "Falta la foto del artículo de esta variante.");
   // Sin foto de marca ni logo web (EisWerk, 04/12/2026), el emblema sale de una caja de la marca que ya existe.
-  const brand = photos.find((p) => p.role === "marca") ?? photos.find((p) => p.role === "logo_web") ?? photos.find((p) => p.role === "embalaje" && p.id !== variant?.packagingPhotoId);
+  // El logo generado por la app (recursos de marca) no manda sobre una caja real de la marca: en EisWerk inventó otro
+  // emblema y la caja nueva salió con él (05/12/2026). Una foto de marca subida por el dueño sí va primero.
+  const generated = new Set((await getDb().select({ photoId: assets.photoId }).from(assets)
+    .where(and(eq(assets.productId, product.id), sql`${assets.kind} in ('marca', 'logo_web')`))).map((row) => row.photoId));
+  const box = photos.find((p) => p.role === "embalaje" && p.id !== variant?.packagingPhotoId);
+  const own = (role: string) => photos.find((p) => p.role === role && !generated.has(p.id));
+  const brand = own("marca") ?? own("logo_web") ?? box ?? photos.find((p) => p.role === "marca") ?? photos.find((p) => p.role === "logo_web");
   if (!brand) throw new HttpError(409, "Falta la foto de marca o logo web del producto.");
   // El diseño de referencia: la caja más reciente de la marca (la línea vigente), nunca la de esta variante ni la del logo.
   const design = [...photos].reverse().find((p) => p.role === "embalaje" && p.id !== variant?.packagingPhotoId && p.id !== brand.id);
@@ -59,6 +65,16 @@ export async function generateVariantPackaging(user: AuthUser, productId: number
     const [row] = current
       ? await tx.update(assets).set(values).where(eq(assets.id, current.id)).returning()
       : await tx.insert(assets).values({ productId, variantId, kind: "caja", ...values }).returning();
+    // La misma corrección vale para las variantes que comparten esa caja vieja: cada una necesita la suya
+    // (EisWerk: «Azul» y «Variante azul» compartían la de cartón y solo se rehizo una).
+    if (correction.trim() && variantId !== null) {
+      for (const siblingId of await variantsSharingPackaging(product.id, variantId, tx)) {
+        const [theirs] = await tx.select().from(assets).where(and(eq(assets.productId, product.id), eq(assets.kind, "caja"), eq(assets.variantId, siblingId))).for("update");
+        if (theirs?.packagingReview && ["pendiente", "enviado"].includes(theirs.status)) continue;
+        if (theirs) await tx.update(assets).set(values).where(eq(assets.id, theirs.id));
+        else await tx.insert(assets).values({ productId, variantId: siblingId, kind: "caja", ...values });
+      }
+    }
     return row;
   });
 }

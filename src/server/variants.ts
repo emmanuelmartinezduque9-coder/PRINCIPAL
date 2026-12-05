@@ -245,3 +245,10 @@ export async function variantForKnowledge(productId: number, variantId: number) 
   const [row] = await getDb().select().from(variants).where(and(eq(variants.productId, productId), eq(variants.id, variantId)));
   return row;
 }
+
+/** Las otras variantes del producto que tienen como embalaje la misma foto que `variantId` (comparten caja). */
+export async function variantsSharingPackaging(productId: number, variantId: number, tx: ProductTx): Promise<number[]> {
+  const all = await tx.select({ id: variants.id, packagingPhotoId: variants.packagingPhotoId }).from(variants).where(eq(variants.productId, productId));
+  const old = all.find((v) => v.id === variantId)?.packagingPhotoId ?? null;
+  return old === null ? [] : all.filter((v) => v.id !== variantId && v.packagingPhotoId === old).map((v) => v.id);
+}
