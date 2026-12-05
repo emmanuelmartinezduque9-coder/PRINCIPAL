@@ -213,3 +213,10 @@ apartaba el vídeo («Volver a incluir») o el desglose fallaba una y otra vez (
 - Tablero: en «Cero» se ve «Seedance» fijo, sin selector.
 
 Prueba: `tests/cero-siempre-seedance.test.ts`.
+
+## Imagen bloqueada por personajes o marcas: se reescribe, no se repite igual (05/12/2026, lote 47 vídeo 15)
+
+La tarjeta pedía dibujos de Elsa y Anna, Paw Patrol y Peppa Wutz. Higgsfield bloqueó la imagen por su filtro de
+personajes con derechos y el lote la repitió tres veces con el mismo prompt hasta dejar el vídeo fuera. Como ya se hacía
+con los clips (Hello Kitty, 04/12/2026): tras un bloqueo de la imagen se rehace el desglose con la indicación de describir
+cada personaje solo por su aspecto, sin nombres ni marcas (`sanitizeFrameAfterBlock` en `lote.ts`), y se pide otra vez.
