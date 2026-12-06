@@ -1,6 +1,6 @@
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
-import { avatarTarget, pickAvatar, meetsAvatarRequirements, requirementTag, type AvatarTarget, type AvatarUsage, type ChoosableAvatar } from "@/lib/avatar-choice";
+import { avatarTarget, clashingGear, pickAvatar, meetsAvatarRequirements, requirementTag, type AvatarTarget, type AvatarUsage, type ChoosableAvatar } from "@/lib/avatar-choice";
 import { countryTraits } from "@/lib/avatar-groups";
 import type { AutoPersonAvatar, ReferencePerson } from "@/lib/video-people";
 import { classifyAvatarRequirements, activeAvatarSummaries, readAvatarImage, type AvatarSummary } from "@/server/avatars";
@@ -51,6 +51,11 @@ export async function classifyPersonCandidates<T extends AvatarSummary>(library:
   return library.map((a) => updated.get(a.id) ?? a);
 }
 
+/** Papel y sitio de la persona en la referencia (su id, notas, estilo y ropa): con esto la foto del avatar tiene que encajar. */
+export function personRole(person: Pick<ReferencePerson, "id" | "notes"> & Partial<Pick<ReferencePerson, "style" | "wardrobe">>): string {
+  return [person.id.replace(/_/g, " "), person.notes, person.style, ...(person.wardrobe ?? [])].filter(Boolean).join("; ");
+}
+
 /** Compute/search outside the transaction; recheck current reservations under a waiting lock. */
 export async function assignPeople(context: AssignmentContext, people: ReferencePerson[], principal: AvatarTarget | null, countries: string[], find = findRealAvatar): Promise<AutoPersonAvatar[]> {
   const facelessIds = new Set(people.filter(facelessPerson).map((p) => p.id));
@@ -78,7 +83,10 @@ export async function assignPeople(context: AssignmentContext, people: Reference
   const levels = new Map<string, number>();
   function choose({ saved, answers, rows, usage }: State, library: ChoosableAvatar[]) {
     const required = people.filter((p) => !context.preserveOpening || !p.opening);
-    if (answers.filter((a) => a.key.startsWith("persona:")).every((a) => saved?.some((p) => `persona:${p.personId}` === a.key && a.answer === `bib:${p.avatarId}`)) && saved?.length === required.length && new Set(saved.map((a) => a.avatarId)).size === saved.length && new Set(saved.map((a) => a.personId)).size === saved.length && required.every((p) => saved.some((a) => a.personId === p.id && library.some((v) => v.id === a.avatarId && meetsAvatarRequirements(v, p.hardRequirements ?? []))))) return { assignments: saved };
+    if (answers.filter((a) => a.key.startsWith("persona:")).every((a) => saved?.some((p) => `persona:${p.personId}` === a.key && a.answer === `bib:${p.avatarId}`)) && saved?.length === required.length && new Set(saved.map((a) => a.avatarId)).size === saved.length && new Set(saved.map((a) => a.personId)).size === saved.length && required.every((p) => saved.some((a) => a.personId === p.id && library.some((v) => v.id === a.avatarId && meetsAvatarRequirements(v, p.hardRequirements ?? []) &&
+      // Un reparto guardado con una foto que no encaja con el papel (casco de bici en una oficina) se vuelve a elegir,
+      // salvo que el dueño eligiera ese avatar a mano.
+      (facelessPerson(p) || answers.some((x) => x.key === `persona:${p.id}`) || !clashingGear(v, personRole(p)).length))))) return { assignments: saved };
     const assignments: AutoPersonAvatar[] = [];
     // Las respuestas del dueño se reservan primero (lote 39, vídeo 215: eligió el avatar 62 para la niña
     // pequeña dos veces, pero la niña mayor iba antes en el reparto, se llevaba ese avatar por automático
@@ -98,7 +106,7 @@ export async function assignPeople(context: AssignmentContext, people: Reference
         continue;
       }
       const baseTarget = index === 0 && people.length === 1 && principal ? principal : avatarTarget({ texts: [], personaRef: { ...person, present: true }, angleAudience: null, audienceStyle: context.audienceStyle });
-      const target = baseTarget ? { ...baseTarget, hardRequirements: person.hardRequirements ?? (index === 0 ? principal?.hardRequirements : undefined), style: [baseTarget.style, context.audienceStyle, person.style].filter(Boolean).join("; ") || undefined } : null;
+      const target = baseTarget ? { ...baseTarget, hardRequirements: person.hardRequirements ?? (index === 0 ? principal?.hardRequirements : undefined), style: [baseTarget.style, context.audienceStyle, person.style].filter(Boolean).join("; ") || undefined, role: personRole(person) } : null;
       // Gente de fondo o sin sexo/edad claros (clientes borrosos, transeúntes): no lleva avatar propio y
       // nunca tumba el desglose (lote 14 del 28/11 se quedó parado por esto).
       if (!target) {
@@ -120,7 +128,8 @@ export async function assignPeople(context: AssignmentContext, people: Reference
         // Sin cara no se exige nada del cuerpo; con cara, solo los rasgos físicos (piel, pelo, complexión…): el
         // desglose a veces mete acciones o ropa («sostiene la máquina», «solo manos») como requisitos (lote 41).
         const required = facelessIds.has(person.id) ? [] : (person.hardRequirements ?? []).filter(bodyTrait);
-        const any = library.filter((a) => a.group === target.group && !assignments.some((assigned) => assigned.avatarId === a.id) && meetsAvatarRequirements(a, required));
+        const any = library.filter((a) => a.group === target.group && !assignments.some((assigned) => assigned.avatarId === a.id) && meetsAvatarRequirements(a, required) &&
+          (facelessPerson(person) || !clashingGear(a, target.role ?? "").length));
         // Con cara visible, en un producto con país (Alemania…) solo personas de ese país (orden del 04/12/2026); sin cara
         // (solo manos, POV, de espaldas) vale cualquiera del grupo.
         chosen = any.find((a) => a.tags.some((t) => traits.includes(t))) ?? (!traits.length || facelessIds.has(person.id) ? any[0] : undefined) ?? null;

@@ -370,7 +370,7 @@ export function clipPromptFor(prompt: string, manifest: ManifestItem[], setting 
       !new RegExp(`@Image${item.index}\\b`, "i").test(prompt));
     return prompt + missing.map((item) => {
       const person = item.person!;
-      return ` ${item.tag} is the identity of ${person.id} (the person at this source position: ${person.notes}), who appears from ${person.appearances.map((a) => `${a.startS}s to ${a.endS}s`).join(", ")}: face, hair and identity only from ${item.tag}; never from @Image1.${person.hardRequirements?.length ? ` Mandatory visible requirements: ${person.hardRequirements.join("; ")}.` : ""}${person.wardrobe?.length ? ` Dress and present this person exactly as: ${person.wardrobe.join("; ")}.` : ""}`;
+      return ` ${item.tag} is the identity of ${person.id} (the person at this source position: ${person.notes}), who appears from ${person.appearances.map((a) => `${a.startS}s to ${a.endS}s`).join(", ")}: face, hair and identity only from ${item.tag}; never from @Image1.${person.hardRequirements?.length ? ` Mandatory visible requirements: ${person.hardRequirements.join("; ")}.` : ""}${person.wardrobe?.length ? ` Dress and present this person exactly as: ${person.wardrobe.join("; ")}.` : ""}${ROLE_CLOTHES}`;
     }).join("");
   }
   // Un desglose que citó al estilo de Seedance: misma numeración de imágenes (la aprobada es la 1).
@@ -418,9 +418,12 @@ export function remapPeopleReferences(prompt: string, before: ManifestItem[], af
   });
 }
 
+/** La ropa de cada persona encaja con su papel y su sitio, nunca el equipo de la foto del avatar (MuffelGrün vídeo 7, 07/12/2026). */
+export const ROLE_CLOTHES = " Clothing fits this person's role and place in the scene (office clothes in an office, for example); never carry over a helmet, cycling or sports gear, a uniform or a costume from the avatar photo unless this role needs it.";
+
 /** La frase de una persona del reparto: su avatar, su sitio en la referencia, sus requisitos y su ropa (solo la de la tarjeta). */
 export function personSentence(person: ReferencePerson, tag: string): string {
-  return `${person.id}: ${tag}; replace the person at this source position/role: ${person.notes} (source notes locate the person only; do not copy the described appearance). Face, hair and identity come exclusively from ${tag}, never from image 1.${person.hardRequirements?.length ? ` Mandatory visible requirements: ${person.hardRequirements.join("; ")}.` : ""}${person.wardrobe?.length ? ` Dress and present this person exactly as: ${person.wardrobe.join("; ")}.` : ""}`;
+  return `${person.id}: ${tag}; replace the person at this source position/role: ${person.notes} (source notes locate the person only; do not copy the described appearance). Face, hair and identity come exclusively from ${tag}, never from image 1.${person.hardRequirements?.length ? ` Mandatory visible requirements: ${person.hardRequirements.join("; ")}.` : ""}${person.wardrobe?.length ? ` Dress and present this person exactly as: ${person.wardrobe.join("; ")}.` : ""}${ROLE_CLOTHES}`;
 }
 
 /** El avatar de cada persona de la apertura en el manifiesto (sin él, error: nunca se copia la cara de la referencia). */
