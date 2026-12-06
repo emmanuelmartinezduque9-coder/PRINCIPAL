@@ -32,6 +32,7 @@ import {
   NO_SOURCE_TEXT,
   seedanceSound,
   WAN_NEW_LOOK,
+  wanPrompt,
 } from "@/server/videos/clip";
 import { videoCosts } from "@/server/videos/costs";
 import {
@@ -317,6 +318,8 @@ describe("modelo del clip: las opciones de Codex", () => {
     const { request } = await buildClipRequest(ana, await fresh(), deps);
     expect(request).toMatchObject({ model: "wan3_0_prime", resolution: "480p", duration: 13, aspectRatio: "auto", generateAudio: true, enableThinking: false });
     expect((request as HfVideoRequest).prompt.startsWith(WAN_NEW_LOOK)).toBe(true);
+    expect(wanPrompt("OWNER CORRECTION — HIGHEST PRIORITY: x\n\nbody").startsWith("OWNER CORRECTION")).toBe(true);
+    expect(wanPrompt("OWNER CORRECTION — HIGHEST PRIORITY: x\n\nbody")).toContain(WAN_NEW_LOOK);
     expect(videoParams(request as HfVideoRequest)).toMatchObject({ model: "wan3_0_prime", duration: 13, aspect_ratio: "auto", generate_audio: true, enable_thinking: false, use_unlim: false });
   });
 

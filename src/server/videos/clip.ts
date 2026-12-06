@@ -470,11 +470,16 @@ async function croppedReplicaMedia(video: Video, deps: GenDeps, range?: { startM
  */
 export const WAN_NEW_LOOK = "Make it clearly different from the source account: every place is a newly designed location of the same type (different layout, furniture, wall colours, decoration, props and light), never a copy of the source's backgrounds. Every person is a different person from the source, exactly as in their image, with different hair, clothing and colours; nobody keeps the look of the source's people. Only the actions, framing, camera motion and timing come from the source video.";
 
+/** La corrección del dueño sigue siendo lo primero; el cambio de fondos y personas va justo después. */
+export function wanPrompt(prompt: string): string {
+  return prompt.startsWith("OWNER CORRECTION") ? `${prompt}\n\n${WAN_NEW_LOOK}` : `${WAN_NEW_LOOK}\n\n${prompt}`;
+}
+
 /** La petición del modelo, con los parámetros que enviaba Codex para cada uno. */
 function clipRequest(model: ClipModel, video: Video, prompt: string, medias: HfMediaRef[]): HfVideoRequest {
   const resolution = video.clipResolution as HfVideoRequest["resolution"];
   if (model === "wan3_0_prime") {
-    return { model, prompt: `${WAN_NEW_LOOK}\n\n${prompt}`, resolution, duration: wanDurationSeconds(video.segmentDurationMs!), aspectRatio: "auto", generateAudio: true, enableThinking: false, medias };
+    return { model, prompt: wanPrompt(prompt), resolution, duration: wanDurationSeconds(video.segmentDurationMs!), aspectRatio: "auto", generateAudio: true, enableThinking: false, medias };
   }
   if (model === "hf_mult_motion_control" || model === "hf_mult_replace_object") return { model, prompt, resolution, medias };
   return {
