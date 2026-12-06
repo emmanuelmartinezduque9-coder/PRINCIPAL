@@ -3,7 +3,7 @@ import { stopPatch, batchStopPatch } from "./paradas";
 import { videoMissingPackaging } from "@/server/packaging";
 import { batchPaused, requireBatchRunning } from "@/server/videos/batch-pause";
 import { captureVideoSignals } from "@/server/videos/aprendizaje/senales";
-import { and, asc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or, sql } from "drizzle-orm";
 import {
   getHiggsfield,
   HiggsfieldAuthError,
@@ -136,12 +136,16 @@ export type RequestBuilder = (
   deps: GenDeps,
 ) => Promise<{ request: HfImageRequest | HfVideoRequest; count: number; snapshot?: Partial<Video> }>;
 
+export interface CorrectionSpliceView { startMs: number; endMs: number; sourceGenerationId: number }
+
 export interface GenerationView {
   round: number;
   regenerationsLeft: number;
   approvedResultId: number | null;
+  history?: Array<{ id: number; kind: string; round: number; correctionSplice?: CorrectionSpliceView; rejectReason: string | null; results: Array<{ id: number; ok: boolean; url: string | null; hasThumb: boolean }> }>;
   current: {
     id: number;
+    correctionSplice?: CorrectionSpliceView;
     status: GenerationStatus;
     error: string | null;
     quotedCredits: number;
@@ -880,9 +884,11 @@ export async function finalizeGeneration(generationId: number, deps: GenDeps = {
       jobs.map(async (job, index) => {
         if (savedOk.has(index)) return null;
         const ok = job.status === "done";
-        const thumb = ok ? await thumbnailOf(job.urls[0], row.kind, deps) : null;
+        const composite = ok && row.kind === "clip" && job.urls[0]
+          ? await (await import("./correction-splice")).finalizeCorrectionSplice(row, { jobId: job.jobId, url: job.urls[0] }, deps) : null;
+        const thumb = composite?.thumb ?? (ok ? await thumbnailOf(job.urls[0], row.kind, deps) : null);
         if (ok && baseKindOf(row.kind) === "frame") console.log(`[generaciones] Imagen del vídeo ${row.videoId} (ronda ${row.round}) lista: ${job.urls[0]}`);
-        return { generationId: row.id, index, jobId: job.jobId, ok, url: job.urls[0] ?? null, error: jobError(job), thumbMime: thumb ? "image/jpeg" : null, thumb };
+        return { generationId: row.id, index, jobId: composite?.jobId ?? job.jobId, ok, url: composite?.url ?? job.urls[0] ?? null, error: jobError(job), thumbMime: thumb ? "image/jpeg" : null, thumb };
       }),
     );
     // Si algún trabajo sigue sin aparecer, se vuelve a mirar unas horas (también si otro salió bien).
@@ -1398,7 +1404,19 @@ export async function generationView(video: Video, kind: GenerationKind, viewerI
   // Lo ya copiado al almacén propio se sirve desde ahí (rápido y sin depender de Higgsfield).
   const links = await mediaLinks(rawList.filter((row) => row.ok).map((row) => row.jobId));
   const list = rawList.map(({ jobId, ...row }) => ({ ...row, url: links.get(jobId)?.original ?? row.url }));
+  // Conservar escenas e imágenes auxiliares de corrección, además de todas las rondas anteriores.
+  const historicalRows = kind === "clip" || kind === "frame"
+    ? await getDb().select().from(generations).where(and(eq(generations.videoId, video.id), sql`(${generations.kind} = ${kind} or ${generations.kind} like ${`${kind}:%`})`)).orderBy(desc(generations.id))
+    : rows.toReversed();
+  const older = historicalRows.filter(row => row.id !== current?.id);
+  const historicalResults = older.length ? await getDb().select({ generationId: results.generationId, id: results.id, ok: results.ok, url: results.url, jobId: results.jobId, hasThumb: sql<boolean>`${results.thumb} is not null` })
+    .from(results).where(inArray(results.generationId, older.map(row => row.id))).orderBy(asc(results.index)) : [];
+  const historicalLinks = await mediaLinks(historicalResults.filter(row => row.ok).map(row => row.jobId));
+  const history = older.map(row => ({ id: row.id, kind: row.kind, round: row.round, correctionSplice: (row.request as { correctionSplice?: CorrectionSpliceView }).correctionSplice, rejectReason: row.rejectReason ?? (row.request as { correctionNote?: string }).correctionNote ?? (row.request as { _correctionOpening?: { reason?: string } } | null)?._correctionOpening?.reason ?? null,
+    results: historicalResults.filter(result => result.generationId === row.id).map(({ generationId: _generationId, jobId, ...result }) => ({ ...result, url: historicalLinks.get(jobId)?.original ?? result.url })),
+  })).filter(row => row.results.length > 0);
   return {
+    history,
     round: current?.round ?? 0,
     regenerationsLeft: Math.max(0, 1 + MAX_REGENERATIONS - Math.max(spent, 1)),
     approvedResultId: kind.includes(":")
@@ -1409,6 +1427,7 @@ export async function generationView(video: Video, kind: GenerationKind, viewerI
     current: current
       ? {
           id: current.id,
+          correctionSplice: (current.request as { correctionSplice?: CorrectionSpliceView }).correctionSplice,
           status: current.status as GenerationStatus,
           error: current.error,
           quotedCredits: current.quotedCredits,

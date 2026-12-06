@@ -13,7 +13,7 @@ const saved = vi.hoisted(() => ({ window: { startMs: 1120, speed: 1.25 } as { st
 vi.mock("@/server/videos/videos", async (importOriginal) => ({ ...await importOriginal<typeof import("@/server/videos/videos")>(), latestDoneAnalysis: async () => ({ result: saved.result }) }));
 vi.mock("@/server/videos/clip", async (importOriginal) => ({ ...await importOriginal<typeof import("@/server/videos/clip")>(), downloadableClip: async () => ({ jobId: "topaz", url: "https://example.com/clip.mp4" }) }));
 vi.mock("@/server/videos/shot-window-store", () => ({ readShotWindow: async () => saved.window }));
-vi.mock("@/db/client", async (importOriginal) => ({ ...await importOriginal<typeof import("@/db/client")>(), getDb: () => ({ select: () => ({ from: () => ({ where: () => ({ orderBy: () => ({ limit: async () => [{ result: saved.result }] }) }) }) }) }) }));
+vi.mock("@/db/client", async (importOriginal) => ({ ...await importOriginal<typeof import("@/db/client")>(), getDb: () => ({ select: () => ({ from: () => ({ innerJoin: () => ({ where: () => ({ orderBy: () => ({ limit: async () => [] }) }) }), where: () => ({ orderBy: () => ({ limit: async () => [{ result: saved.result }] }) }) }) }) }) }));
 const shot = (startS: number, endS: number, extra: Partial<ShotPlace> = {}): ShotPlace => ({ startS, endS, place: "same table", action: "colour dinosaur", keepObjects: [], ownerEnvironment: false, imagePrompt: "", videoPrompt: "Colour {ARTICLE}; end state flat paint.", ...extra });
 
 describe("Ventanas desde cero", () => {

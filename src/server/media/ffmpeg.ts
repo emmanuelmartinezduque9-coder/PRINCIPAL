@@ -338,6 +338,7 @@ export async function spliceClips(parts: Array<{ path: string; durationMs: numbe
       ...inputs,
       "-filter_complex", filter,
       "-map", "[out]",
+      "-t", toSeconds(parts.reduce((sum, part) => sum + part.durationMs, 0)),
       ...(withAudio ? ["-map", "[aout]", "-c:a", "aac"] : ["-an"]),
       "-c:v", "libx264", "-preset", "medium", "-crf", "16",
       "-movflags", "+faststart",
@@ -528,7 +529,7 @@ export async function makePreviewVideo(filePath: string, outPath: string, maxSid
 }
 
 /** Recorta planos y los concatena en orden, también el audio; nunca copia fotogramas excluidos. */
-export async function spliceVideoRanges(filePath: string, outPath: string, ranges: Array<{ startMs: number; endMs: number }>): Promise<void> {
+export async function spliceVideoRanges(filePath: string, outPath: string, ranges: Array<{ startMs: number; endMs: number }>, options: { padToMs?: number } = {}): Promise<void> {
   if (!ranges.length || ranges.some((r) => !Number.isSafeInteger(r.startMs) || !Number.isSafeInteger(r.endMs) || r.startMs < 0 || r.endMs <= r.startMs)) throw new MediaError(UNREADABLE);
   assertSafePath(outPath);
   const demuxer = await fileDemuxer(filePath);
@@ -539,7 +540,11 @@ export async function spliceVideoRanges(filePath: string, outPath: string, range
     ...(audio ? [`[0:a:0]atrim=start=${toSeconds(r.startMs)}:end=${toSeconds(r.endMs)},asetpts=PTS-STARTPTS,apad,atrim=duration=${toSeconds(r.endMs - r.startMs)}[a${i}]`] : []),
   ]);
   const inputs = ranges.map((_, i) => `[v${i}]${audio ? `[a${i}]` : ""}`).join("");
-  const filter = `${chains.join(";")};${inputs}concat=n=${ranges.length}:v=1:a=${audio ? 1 : 0}[v]${audio ? "[a]" : ""}`;
+  const totalMs = ranges.reduce((sum, r) => sum + r.endMs - r.startMs, 0);
+  const padMs = Math.max(0, (options.padToMs ?? totalMs) - totalMs);
+  // Los mínimos del proveedor se rellenan congelando SOLO el final de la toma pedida.
+  // No se incorporan segundos de otra toma; el empalme elimina este relleno.
+  const filter = `${chains.join(";")};${inputs}concat=n=${ranges.length}:v=1:a=${audio ? 1 : 0}${padMs ? `[joined]${audio ? "[sound]" : ""};[joined]tpad=stop_mode=clone:stop_duration=${toSeconds(padMs)}[v]${audio ? `;[sound]apad,atrim=duration=${toSeconds(totalMs + padMs)}[a]` : ""}` : `[v]${audio ? "[a]" : ""}`}`;
   await run("ffmpeg", ["-v", "error", "-nostdin", "-y", "-threads", "2", ...inputArgs(demuxer, filePath), "-filter_complex", filter,
     "-map", "[v]", ...(audio ? ["-map", "[a]", "-c:a", "aac"] : ["-an"]), "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-movflags", "+faststart", "-f", "mp4", `file:${outPath}`], UNREADABLE);
 }

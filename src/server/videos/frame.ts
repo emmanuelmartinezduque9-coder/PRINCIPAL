@@ -1,3 +1,4 @@
+import { prioritizeCorrection } from "./correccion-tramo";
 import { withoutReference } from "./reference-state";
 import { isCountdownTemplate } from "./concept-execution";
 import { countdownOpeningConstraint } from "./adaptation-rules";
@@ -252,7 +253,7 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
   // Todas sus correcciones a esta imagen, en orden (la última manda si se contradicen), no solo la última.
   const system = await lastSystemReason(video.id, tramoKind("frame", tramo));
   const correction = [correctionsPrompt(await ownerCorrections(video.id, tramoKind("frame", tramo)), "image"), system ? `Correction for this new image: ${system}` : ""].filter(Boolean).join("\n\n");
-  let prompt = withoutBlacklist(`${core}${await learnedSuffix("frame", video.productId)}${(await preferencesFor("imagen", { videoId: video.id, tramo })).text}${phaseOrders(cardPlanOf((await latestDoneAnalysis(video))?.result), "imagen")}${correction ? `\n\n${correction}` : ""}`);
+  let prompt = prioritizeCorrection(withoutBlacklist(`${core}${await learnedSuffix("frame", video.productId)}${(await preferencesFor("imagen", { videoId: video.id, tramo })).text}${phaseOrders(cardPlanOf((await latestDoneAnalysis(video))?.result), "imagen")}`), correction);
   // Antes de gastar: vocabulario, y el prompt contra el manifiesto (números, papeles, frases incompatibles).
   // Lo que añaden las órdenes del dueño manda: ahí solo se comprueban los números.
   const errors = [
