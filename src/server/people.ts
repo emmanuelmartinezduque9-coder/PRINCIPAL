@@ -1,3 +1,4 @@
+import { sharedSlots } from "./higgsfield-assignments";
 import { and, asc, eq, gt, isNull, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { assignedProductIds } from "@/server/access";
@@ -21,6 +22,7 @@ export interface PersonRow {
   capMicros: number | null;
   spentMicros: number;
   productIds: number[];
+  higgsfieldSlot?: number | null;
 }
 
 function requireOwner(owner: AuthUser): void {
@@ -42,6 +44,7 @@ export async function listPeople(
   now: Date = new Date(),
 ): Promise<{
   users: PersonRow[];
+  higgsfieldSlots: Awaited<ReturnType<typeof sharedSlots>>;
   pending: Array<{ email: string; name: string; expiresAt: Date }>;
 }> {
   requireOwner(owner);
@@ -71,6 +74,7 @@ export async function listPeople(
       const role: Role = row.role === "dueno" ? "dueno" : "colaborador";
       const line = spend.get(row.id);
       return {
+        higgsfieldSlot: (await db.select().from(schema.higgsfieldAssignments).where(and(eq(schema.higgsfieldAssignments.userId, row.id), eq(schema.higgsfieldAssignments.ownerId, owner.id))))[0]?.slot ?? null,
         id: row.id,
         email: row.email,
         name: row.name,
@@ -83,7 +87,7 @@ export async function listPeople(
       };
     }),
   );
-  return { users, pending };
+  return { users, pending, higgsfieldSlots: await sharedSlots(owner) };
 }
 
 /**

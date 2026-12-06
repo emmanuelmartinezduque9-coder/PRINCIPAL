@@ -215,8 +215,8 @@ export interface HiggsfieldPort {
 
 /** La persona no tiene su Higgsfield conectado. */
 export class HiggsfieldNotConnectedError extends Error {
-  constructor() {
-    super("Conecta tu Higgsfield en Ajustes.");
+  constructor(message = "Conecta tu Higgsfield en Ajustes.") {
+    super(message);
     this.name = "HiggsfieldNotConnectedError";
   }
 }

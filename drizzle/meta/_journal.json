@@ -589,6 +589,13 @@
       "when": 1796310000005,
       "tag": "0083_concept_snapshot",
       "breakpoints": true
+    },
+    {
+      "idx": 84,
+      "version": "7",
+      "when": 1796310000006,
+      "tag": "0084_higgsfield_compartidas",
+      "breakpoints": true
     }
   ]
 }

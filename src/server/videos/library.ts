@@ -1,10 +1,9 @@
+import { resolvedHiggsfieldStatus, higgsfieldUsers, SHARED_DISCONNECTED } from "@/connectors/higgsfield/account";
 import { queueClipClassification } from "@/jobs/body-classifier";
 import { getActiveUser } from "@/server/auth";
-import { listCredentialUsers } from "@/server/credentials";
 import { and, count, desc, eq, inArray, lt, or, sql } from "drizzle-orm";
 import {
   getHiggsfield,
-  HIGGSFIELD_KIND,
   HiggsfieldAuthError,
   HiggsfieldNotConnectedError,
   HiggsfieldUnavailableError,
@@ -15,7 +14,6 @@ import {
 import { getDb, getSetting, schema } from "@/db/client";
 import { HIGGSFIELD_CONNECT } from "@/lib/error-codes";
 import type { AuthUser } from "@/server/auth";
-import { credentialStatus } from "@/server/credentials";
 import { HttpError } from "@/server/http";
 import { getProductFor, listProductsFor, productDisplayName } from "@/server/products";
 import { mediaLinks } from "@/server/videos/archive";
@@ -175,8 +173,8 @@ function storable(item: HfHistoryItem, now: Date) {
  * actualización falla, la reserva se suelta y se puede reintentar enseguida.
  */
 export async function refreshLibrary(user: AuthUser, deps: LibraryDeps = {}): Promise<{ added: number; pages: number; skipped: boolean }> {
-  const { connected, meta } = await credentialStatus(user.id, HIGGSFIELD_KIND);
-  if (!connected) throw connectError(new HiggsfieldNotConnectedError());
+  const { connected, meta, account } = await resolvedHiggsfieldStatus(user.id);
+  if (!connected) throw connectError(new HiggsfieldNotConnectedError(account.slot ? SHARED_DISCONNECTED : undefined));
   if (meta.needsReconnect === true) throw connectError(new HiggsfieldAuthError());
 
   const now = deps.now?.() ?? new Date();
@@ -392,7 +390,7 @@ export async function listLibrary(
 
 /** La reserva de 30 minutos también limita los reintentos de una conexión caducada. */
 export async function refreshConnectedLibraries(now: Date = new Date(), higgsfield?: HiggsfieldPort): Promise<void> {
-  for (const userId of await listCredentialUsers(HIGGSFIELD_KIND)) {
+  for (const userId of await higgsfieldUsers()) {
     const user = await getActiveUser(userId);
     if (!user) continue;
     const state = await refreshState(userId);

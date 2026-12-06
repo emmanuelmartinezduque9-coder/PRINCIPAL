@@ -1,14 +1,14 @@
+import { resolvedHiggsfieldStatus, SHARED_DISCONNECTED } from "@/connectors/higgsfield/account";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { and, eq, inArray, lt, notExists, sql } from "drizzle-orm";
-import { HIGGSFIELD_KIND, HiggsfieldAuthError, type HiggsfieldPort } from "@/connectors/higgsfield";
+import { HiggsfieldAuthError, type HiggsfieldPort } from "@/connectors/higgsfield";
 import { getDb, schema } from "@/db/client";
 import { enqueueJob } from "@/jobs/boss";
 import { cancelLinkTasks } from "@/server/agent-tasks";
 import type { AuthUser } from "@/server/auth";
-import { credentialStatus } from "@/server/credentials";
 import { HttpError } from "@/server/http";
 import { detectVideoType } from "@/server/media/detect";
 import { getVideoFor, MAX_REFERENCE_BYTES, requireVideoOwner } from "@/server/videos/videos";
@@ -107,8 +107,8 @@ export async function removeUploadFiles(uploadIds: string[]): Promise<void> {
 
 /** Lo que hace falta para dar una referencia, se suba o se traiga de un enlace: el Higgsfield de la persona, conectado. */
 export async function requireHiggsfieldConnected(userId: number): Promise<void> {
-  const { connected, meta } = await credentialStatus(userId, HIGGSFIELD_KIND);
-  if (!connected) throw new HttpError(409, NOT_CONNECTED);
+  const { connected, meta, account } = await resolvedHiggsfieldStatus(userId);
+  if (!connected) throw new HttpError(409, account.slot ? SHARED_DISCONNECTED : NOT_CONNECTED);
   if (meta.needsReconnect === true) throw new HttpError(409, new HiggsfieldAuthError().message);
 }
 

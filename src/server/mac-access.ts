@@ -8,10 +8,11 @@ export async function executionMacOwner(userId: number): Promise<number | null> 
   const user = userId === LOCAL_USER.id && !authRequired() ? LOCAL_USER : await getActiveUser(userId);
   if (!user) return null;
   const db = getDb();
-  const [own] = await db.select({ id: schema.agents.id }).from(schema.agents)
-    .where(and(eq(schema.agents.createdBy, userId), isNull(schema.agents.revokedAt))).limit(1);
-  if (own) return userId;
-  if (user.role === "dueno") return null;
+  if (user.role === "dueno") {
+    const [own] = await db.select({ id: schema.agents.id }).from(schema.agents)
+      .where(and(eq(schema.agents.createdBy, userId), isNull(schema.agents.revokedAt))).limit(1);
+    return own ? userId : null;
+  }
   // La app tiene una organización. La invitación usada conserva quién dio acceso; con
   // cuentas antiguas sin invitador solo se puede deducir si hay un único dueño activo.
   const [invite] = await db.select({ ownerId: schema.invites.invitedBy }).from(schema.invites)
