@@ -61,7 +61,7 @@ export async function discoverMedia(): Promise<number> {
   const result = await getDb().execute(sql`
     insert into stored_media (job_id, kind, source_url)
     select distinct on (job_id) job_id, kind, url from (
-      select r.job_id, case when g.kind = 'frame' then 'image' else 'video' end as kind, r.url, 0 as prio
+      select r.job_id, case when g.kind = 'frame' or g.kind like 'frame:%' then 'image' else 'video' end as kind, r.url, 0 as prio
         from generation_results r join generations g on g.id = r.generation_id
         where r.ok and r.url is not null
       union all

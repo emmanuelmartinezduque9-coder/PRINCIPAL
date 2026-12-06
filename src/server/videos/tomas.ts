@@ -8,6 +8,8 @@ import type { AnalysisPlace } from "@/server/videos/analysis";
 
 /** Como mucho, tomas por vídeo. */
 export const MAX_SHOTS = 8;
+/** Fuentes aisladas para corregir una sola toma de una pareja sin regenerar su vecina. */
+export const ISOLATED_SHOT_BASE = 80;
 /** Lo mínimo que dura una toma en el montaje. */
 export const MIN_SHOT_MS = 600;
 /** Un inicio de toma a menos de esto de un corte de la referencia cae justo en el corte. */

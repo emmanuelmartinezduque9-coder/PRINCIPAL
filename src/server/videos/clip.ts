@@ -9,7 +9,10 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { getObjectStore } from "@/lib/object-store";
-import { normalizeClip } from "@/server/media/ffmpeg";
+import { changesAppearance, correctionRange, prioritizeCorrection } from "./correccion-tramo";
+import { correctionOpening } from "./correction-opening";
+import type { CorrectionSplice } from "./correction-splice";
+import { normalizeClip, spliceVideoRanges } from "@/server/media/ffmpeg";
 import { christmasTvLine, lastWasBlocked } from "@/server/videos/tele-navidad";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
 import { and, asc, desc, eq } from "drizzle-orm";
@@ -26,7 +29,7 @@ import { HttpError } from "@/server/http";
 import { readAvatarImage } from "@/server/avatars";
 import { readProductPhoto } from "@/server/photos";
 import { christmasTvSeen, correctionsPrompt, OWNER_CORRECTION_PREFIX, ownerCorrections, readPinterestImage, readyPinterestRefs, requirePinterestRefs, ownerEnvironmentParagraph } from "@/server/videos/pinterest";
-import { resolveVideoClipModel, SEEDANCE, sourceProblem, wanDurationSeconds, type ClipModel, replicaLimitMs } from "@/lib/clip-models";
+import { resolveVideoClipModel, SEEDANCE, SOURCE_LIMITS, sourceProblem, wanDurationSeconds, type ClipModel, replicaLimitMs } from "@/lib/clip-models";
 import { getProductFor } from "@/server/products";
 import { listReferences } from "@/server/videos/referencias";
 import { fileSlug } from "@/server/videos/filename";
@@ -116,6 +119,9 @@ async function approvedFrameJobId(video: Video): Promise<string | null> {
 const CLIP_SNAPSHOT = [
   "conceptSnapshot",
   "approvedFrameResultId",
+  "approvedClipResultId",
+  "cutsMs",
+  "ownerRedo",
   "referenceStatus",
   "referenceMediaId",
   "segmentDurationMs",
@@ -221,14 +227,33 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   if (limit != null) {
     video = { ...video, segmentDurationMs: limitMs! };
   }
-  const approvedJobId = await approvedFrameJobId(video);
+  let approvedJobId = await approvedFrameJobId(video);
   if (!approvedJobId) throw new HttpError(409, NO_FRAME);
 
   const model = modelForPart(segments, "opening", resolveVideoClipModel(video));
   const conceptProduct = video.conceptSnapshot ? await getProductFor(user, video.productId) : null;
   const conceptProblem = conceptPreflight({ snapshot: video.conceptSnapshot, kind: video.kind, hookSeconds: video.hookSeconds, model, language: conceptProduct?.language ?? "", notes: [video.note, video.adaptation].filter(Boolean).join("\n"), productName: conceptProduct?.name, hasReference: !!video.referenceMediaId });
   if (conceptProblem) throw new HttpError(409, conceptProblem, "CONCEPT_CONFLICT");
-  const problem = model === SEEDANCE ? null : sourceProblem(model, video.segmentDurationMs!);
+  // El último rechazo delimita ESTA corrección; las anteriores siguen en el prompt, no amplían el rango.
+  const [correctionSource] = await getDb().select({ generationId: schema.generations.id, reason: schema.generations.rejectReason, resultId: schema.generationResults.id, url: schema.generationResults.url, jobId: schema.generationResults.jobId })
+    .from(schema.generations).innerJoin(schema.generationResults, eq(schema.generationResults.generationId, schema.generations.id))
+    .where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.kind, "clip"), eq(schema.generations.status, "done"), eq(schema.generationResults.ok, true)))
+    .orderBy(desc(schema.generations.id), asc(schema.generationResults.index)).limit(1);
+  const [lastRequest] = await getDb().select({ reason: schema.generations.rejectReason }).from(schema.generations)
+    .where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.kind, "clip"))).orderBy(desc(schema.generations.id)).limit(1);
+  const currentReason = lastRequest?.reason ?? "";
+  const correctionWindow = ["hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime"].includes(model)
+    ? correctionRange(currentReason, video.cutsMs ?? [], video.segmentDurationMs!) : null;
+  const splice: CorrectionSplice | undefined = correctionWindow && correctionSource?.url ? {
+    ...correctionWindow, durationMs: video.segmentDurationMs!, sourceGenerationId: correctionSource.generationId,
+    sourceResultId: correctionSource.resultId, sourceJobId: correctionSource.jobId, sourceUrl: correctionSource.url,
+  } : undefined;
+  if (splice && !getObjectStore()) throw new HttpError(409, "Falta el almacén para conservar el empalme de la corrección.");
+  if (correctionSource?.url && (splice || changesAppearance(currentReason)) && ["hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime"].includes(model)) {
+    approvedJobId = await correctionOpening(user, video, correctionWindow ?? { startMs: 0, endMs: video.segmentDurationMs! }, currentReason, { generationId: correctionSource.generationId, url: correctionSource.url, jobId: correctionSource.jobId }, deps);
+  }
+  const correctionSourceMs = splice ? Math.max(splice.endMs - splice.startMs, SOURCE_LIMITS[model].min * 1000) : null;
+  const problem = model === SEEDANCE ? null : sourceProblem(model, correctionSourceMs ?? video.segmentDurationMs!);
   if (problem) throw new HttpError(409, problem);
   const refs = await manifestRefsFor(user, video);
   const manifest = clipManifest(video, refs, undefined, model);
@@ -343,7 +368,8 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   // los 4 intentos con @Video1 bloqueados, los que no lo llevaban pasaron): el reintento va SIN el vídeo de
   // referencia; los [Planos] ya describen cada toma, sus tiempos, la cámara y la acción.
   const withoutSourceVideo = model === SEEDANCE && limit == null && (await lastWasBlocked(video.id, "clip"));
-  const prompt = withoutBlacklist(withoutSourceVideo ? withoutVideoReference(`${generated}${ownerOrders}`) : `${generated}${ownerOrders}`);
+  const scoped = splice ? `Generate ONLY the supplied cropped shot (${splice.startMs / 1000}–${splice.endMs / 1000}s in the full video). Local time 0 is original time ${splice.startMs / 1000}s. Ignore all instructions for shots outside this range. The rest is preserved by splicing. Any frozen tail in the supplied source only meets the provider minimum: finish the requested action within the original shot duration and hold the last frame afterwards.\n\n${generated.replace(wholeVideoPreamble(model, video.segmentDurationMs), "")}` : generated;
+  const prompt = prioritizeCorrection(withoutBlacklist(withoutSourceVideo ? withoutVideoReference(`${scoped}${ownerOrders}`) : `${scoped}${ownerOrders}`), [currentReason, correction].filter(Boolean).join("\n\n"));
   const physicalErrors = checkProductPhysicsPrompt(prompt, physicalFacts, physicalAnalysis?.installationShots);
   if (physicalErrors.length) throw new HttpError(400, physicalErrors.map(issue => issue.message).join(" "), PROMPT_ERROR);
   if (withoutSourceVideo) manifest.splice(0, manifest.length, ...manifest.filter((item) => item.source.kind !== "reference_video"));
@@ -367,12 +393,13 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   const medias: HfMediaRef[] = [];
   // Una a una y en orden: así la numeración de `@ImageN` / `image [N]` es la del manifiesto.
   for (const item of manifest) {
-    medias.push(item.source.kind === "reference_video" && limit != null
-      ? { role: "video_references", value: await croppedReplicaMedia(video, deps) }
+    medias.push(item.source.kind === "reference_video" && (limit != null || splice)
+      ? { role: "video_references", value: await croppedReplicaMedia(video, deps, splice, correctionSourceMs ?? undefined) }
       : await mediaRef(user, video, item, model, approvedJobId, deps));
   }
 
-  return { request: clipRequest(model, video, prompt, medias), count: 1, snapshot };
+  const request = clipRequest(model, splice ? { ...video, segmentDurationMs: correctionSourceMs! } : video, prompt, medias);
+  return { request: Object.assign(request, splice ? { correctionSplice: splice } : {}), count: 1, snapshot };
 };
 
 /** El prompt de Seedance sin el vídeo de referencia: fuera las frases que citan `@Video1` y una línea que lo dice. */
@@ -421,7 +448,7 @@ async function mediaRef(user: AuthUser, video: Video, item: ManifestItem, model:
 }
 
 /** Recorta el original ANTES de subirlo y presupuestarlo; nunca usa la fuente entera como sustituto. */
-async function croppedReplicaMedia(video: Video, deps: GenDeps): Promise<string> {
+async function croppedReplicaMedia(video: Video, deps: GenDeps, range?: { startMs: number; endMs: number }, padToMs?: number): Promise<string> {
   const store = getObjectStore();
   if (!store || !video.referenceStorageKey) throw new HttpError(409, "Falta el original para recortar la réplica. Vuelve a subir la referencia.");
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "replica-parcial-"));
@@ -429,7 +456,8 @@ async function croppedReplicaMedia(video: Video, deps: GenDeps): Promise<string>
     const source = path.join(dir, "source.mp4");
     const target = path.join(dir, "prefix.mp4");
     await store.download(video.referenceStorageKey, source);
-    await normalizeClip(source, target, video.segmentDurationMs!);
+    if (range) await spliceVideoRanges(source, target, [range], { padToMs });
+    else await normalizeClip(source, target, video.segmentDurationMs!);
     return await ensureMedia(video.createdBy, { bytes: await fs.readFile(target), filename: `referencia-${video.id}-hasta-${video.segmentDurationMs}.mp4`, contentType: "video/mp4", type: "video" }, deps);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });

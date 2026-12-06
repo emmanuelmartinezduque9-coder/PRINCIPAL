@@ -102,7 +102,7 @@ function isWait(error: HttpError): boolean {
   if (error.status !== 409) return false;
   // «Buscando referencias de Pinterest…» / «No se encontraron referencias de Pinterest…»: se están
   // buscando (regla fija: la imagen nunca va sin ellas); en la siguiente pasada ya estarán.
-  return ["Ya hay", "Estamos comprobando", "El vídeo ha cambiado", "Buscando referencias de Pinterest", "No se encontraron referencias de Pinterest", "Esperando al Mac del dueño"].some(
+  return ["Preparando la imagen corregida del tramo", "Ya hay", "Estamos comprobando", "El vídeo ha cambiado", "Buscando referencias de Pinterest", "No se encontraron referencias de Pinterest", "Esperando al Mac del dueño"].some(
     (start) => error.message.startsWith(start),
   );
 }

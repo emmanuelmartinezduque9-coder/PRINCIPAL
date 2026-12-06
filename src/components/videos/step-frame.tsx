@@ -1,5 +1,7 @@
 "use client";
 
+import { GenerationHistory } from "./generation-history";
+
 import { ArrowRight, Check, ImageIcon, ImageOff, Loader2, ThumbsUp } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
@@ -215,6 +217,7 @@ export function StepFrame({ view, onGoToClip }: { view: VideoViewJson; onGoToCli
     <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,600px)_340px] lg:gap-8">
       <div className="flex min-w-0 flex-col gap-4">
         {view.places?.[0]?.tramo === 0 ? null : hasResults ? <Candidates view={view} generation={frame} canAct={canAct} /> : <Placeholder running={running} count={view.frameCount} />}
+        <GenerationHistory generation={frame} image />
         {/* Con varios sitios en la referencia, la apertura de cada sitio se revisa aquí mismo (regla del 24/11/2026). */}
         <PlaceFrames
           kind={video.kind}

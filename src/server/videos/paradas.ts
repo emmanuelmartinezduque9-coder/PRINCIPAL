@@ -33,6 +33,10 @@ export function completedRedoPatch(pending: { afterId: number }, generation: { i
   if (generation.id <= pending.afterId || !["done", "failed"].includes(generation.status) || (generation.recheckUntil && generation.recheckUntil > now)) throw new Error("La corrección sigue pendiente.");
   return { ownerRedo: null };
 }
+/** La apertura auxiliar de una corrección falló: se cierra la petición con una parada visible. */
+export function failedRedoPatch(text: string) {
+  return { ownerRedo: null, ...stopPatch("fallo_con_coste", text) };
+}
 
 /** Corrección interna persistida, sin tocar ni cerrar la petición manual. Comparte la espera de 30 minutos. */
 export async function repairAnalysis(user: import("@/server/auth").AuthUser, videoId: number, reason: string, key = "sys:reparacion-interna"): Promise<boolean> {
