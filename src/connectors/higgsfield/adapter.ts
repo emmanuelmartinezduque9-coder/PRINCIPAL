@@ -1,3 +1,4 @@
+import { type HiggsfieldAccount, requireHiggsfieldAccount } from "./account";
 import { McpUnauthorizedError, openMcp, type McpCaller } from "./mcp";
 import { accessTokenFor, refreshNow } from "./oauth";
 import {
@@ -485,17 +486,18 @@ function rawOf(result: { text: string; data: unknown }): unknown {
 
 export function createHiggsfieldPort(
   deps: {
+    account?: HiggsfieldAccount;
     open?: (userId: number) => Promise<McpCaller>;
     refresh?: (userId: number) => Promise<void>;
     fetch?: typeof fetch;
   } = {},
 ): HiggsfieldPort {
   const oauthDeps = deps.fetch ? { fetch: deps.fetch } : undefined;
-  const open = deps.open ?? (async (userId: number) => openMcp(await accessTokenFor(userId, oauthDeps), oauthDeps));
+  const open = deps.open ?? (async (userId: number) => openMcp(await accessTokenFor((deps.account ?? await requireHiggsfieldAccount(userId)), oauthDeps), oauthDeps));
   const refresh =
     deps.refresh ??
     (async (userId: number) => {
-      await refreshNow(userId, oauthDeps);
+      await refreshNow((deps.account ?? await requireHiggsfieldAccount(userId)), oauthDeps);
     });
 
   async function withCaller<T>(userId: number, fn: (caller: McpCaller) => Promise<T>): Promise<T> {

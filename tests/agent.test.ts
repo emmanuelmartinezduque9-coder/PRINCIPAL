@@ -388,16 +388,16 @@ describe("conectado", () => {
     expect(await taskOf(taskId)).toMatchObject({ status: "queued", agentId: null });
   });
 
-  it("un Mac propio tiene preferencia sobre el compartido y al revocarlo usa el del dueño", async () => {
+  it("el colaborador usa el Mac del dueño aunque tenga un Mac propio", async () => {
     const { agentId } = await mac();
     // Simula una ficha propia ya provisionada, sin ampliar quién administra fichas.
     const propio = await mac();
     await getDb().update(schema.agents).set({ createdBy: ana.id }).where(eq(schema.agents.id, propio.agentId));
     expect(await requireAgent(new Request("http://localhost/api/agente/latido", { headers: bearer(propio.token) }), T0)).toEqual({ agentId: propio.agentId });
-    expect(await executionMacOwner(ana.id)).toBe(ana.id);
+    expect(await executionMacOwner(ana.id)).toBe(dueno.id);
     const { taskId } = await requestLinkDownload(ana, deAna.id, REEL, T0);
-    expect(await claimTask(agentId, T0)).toBeNull();
-    expect(await claimTask(propio.agentId, T0)).toMatchObject({ taskId });
+    expect(await claimTask(propio.agentId, T0)).toBeNull();
+    expect(await claimTask(agentId, T0)).toMatchObject({ taskId });
     await getDb().update(schema.agents).set({ revokedAt: T0 }).where(eq(schema.agents.id, propio.agentId));
     expect(await executionMacOwner(ana.id)).toBe(dueno.id);
   });

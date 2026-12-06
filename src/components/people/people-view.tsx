@@ -45,6 +45,28 @@ function PendingInvite({ invite }: { invite: PeopleData["pending"][number] }) {
   );
 }
 
+function HiggsfieldChoice({ person, slots }: { person: PeopleData["users"][number]; slots: PeopleData["higgsfieldSlots"] }) {
+  const client = useQueryClient();
+  const [busy, setBusy] = useState(false);
+  if (person.role === "dueno") return null;
+  async function change(value: string) {
+    setBusy(true);
+    try {
+      await api(`/api/personas/${person.id}/higgsfield`, { method: "PUT", body: JSON.stringify({ slot: value ? Number(value) : null }) });
+      await client.invalidateQueries({ queryKey: ["people"] });
+      toast.success("Cuenta guardada.");
+    } catch (error) { toast.error(error instanceof Error ? error.message : "No se pudo guardar."); }
+    finally { setBusy(false); }
+  }
+  return <label className="mx-4 mb-4 flex flex-wrap items-center gap-3 text-sm">
+    Higgsfield
+    <select className="rounded-md border bg-background px-3 py-2" aria-label={`Cuenta de Higgsfield de ${person.name}`} value={person.higgsfieldSlot ?? ""} disabled={busy} onChange={event => void change(event.target.value)}>
+      <option value="">Sin cuenta</option>
+      {slots.map(slot => <option key={slot.slot} value={slot.slot} disabled={!slot.connected}>Cuenta {slot.slot} ({slot.email ?? "sin conectar"})</option>)}
+    </select>
+  </label>;
+}
+
 export function PeopleView() {
   const query = useQuery({
     queryKey: ["people"],
@@ -87,6 +109,7 @@ export function PeopleView() {
               {users.map((person) => (
                 <li key={person.id}>
                   <PersonCard person={person} products={data.products} />
+                  <HiggsfieldChoice person={person} slots={data.higgsfieldSlots} />
                 </li>
               ))}
             </ul>

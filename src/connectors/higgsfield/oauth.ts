@@ -1,4 +1,6 @@
 import crypto from "node:crypto";
+import { getActiveUser } from "@/server/auth";
+import { type HiggsfieldAccount, personalAccount, accountKey } from "./account";
 import { and, eq, lt, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { decryptSecret, encryptSecret } from "@/lib/vault";
@@ -21,9 +23,9 @@ import {
  *   el verificador va cifrado con un contexto que incluye la persona y esa huella.
  * - Los permisos (acceso y refresco) viven solo en la bóveda. Nunca aparecen en `meta`, en los
  *   registros ni en los mensajes de error.
- * - Refrescar, volver de la autorización y desconectar se hacen de uno en uno por persona: un
+ * - Refrescar, volver de la autorización y desconectar se hacen de uno en uno por cuenta: un
  *   cerrojo dentro del proceso y un cerrojo consultivo de PostgreSQL de dos claves (`HIGG`,
- *   persona) entre procesos (web y cola), tomado en una transacción; las lecturas y escrituras de
+ *   titular y tipo de cuenta) entre procesos (web y cola), tomado en una transacción; las lecturas y escrituras de
  *   la credencial van por esa misma transacción (una sola conexión por refresco). Tras tomar el
  *   cerrojo se vuelve a leer la credencial: así nunca se usa un token de refresco viejo.
  * - Lo que hay que anotar (p. ej. «hay que reconectar») se escribe y se confirma antes de lanzar
@@ -44,9 +46,9 @@ const PENDING_TTL_MS = 10 * 60 * 1000;
 const REFRESH_MARGIN_MS = 60 * 1000;
 const HTTP_TIMEOUT_MS = 15_000;
 
-/** Cerrojo consultivo: espacio propio de Higgsfield ("HIGG") y, de segunda clave, la persona. */
+/** Cerrojo de Higgsfield. La segunda clave distingue cada cuenta. */
 const LOCK_NAMESPACE = 0x48494747;
-/** Segunda clave para el alta del cliente (las personas son ≥ 0). */
+/** Clave aparte para el alta del cliente. */
 const CLIENT_LOCK_KEY = -1;
 
 const CLIENT_SETTING = "higgsfield.oauthClient";
@@ -146,10 +148,10 @@ async function serialized<T>(key: string, fn: () => Promise<T>): Promise<T> {
 }
 
 /** `fn` dentro de una transacción con el cerrojo consultivo (`HIGG`, `key`) tomado. */
-function withLock<T>(key: number, fn: (tx: Tx) => Promise<T>): Promise<T> {
+function withLock<T>(key: number | string, fn: (tx: Tx) => Promise<T>): Promise<T> {
   return serialized(`lock:${key}`, () =>
     getDb().transaction(async (tx) => {
-      await tx.execute(sql`select pg_advisory_xact_lock(${LOCK_NAMESPACE}::int, ${key}::int)`);
+      await tx.execute(sql`select pg_advisory_xact_lock(${LOCK_NAMESPACE}::int, hashtext(${String(key)}))`);
       return fn(tx);
     }),
   );
@@ -319,12 +321,12 @@ function emailFromIdToken(idToken: string | undefined): string | null {
   }
 }
 
-async function saveTokens(tx: Tx, userId: number, tokens: TokenResponse, clientId: string, now: Date, previous?: Stored) {
+async function saveTokens(tx: Tx, account: HiggsfieldAccount, tokens: TokenResponse, clientId: string, now: Date, previous?: Stored) {
   const refreshToken = tokens.refresh_token ?? previous?.secret.refreshToken ?? null;
   const secret: StoredSecret = { accessToken: tokens.access_token, refreshToken, clientId };
   await saveCredential(
-    userId,
-    HIGGSFIELD_KIND,
+    account.userId,
+    account.kind,
     secret,
     {
       email: emailFromIdToken(tokens.id_token) ?? (previous?.meta.email as string | undefined) ?? null,
@@ -338,8 +340,8 @@ async function saveTokens(tx: Tx, userId: number, tokens: TokenResponse, clientI
   );
 }
 
-const markNeedsReconnect = (tx: Tx, userId: number, current: Stored) =>
-  saveCredential(userId, HIGGSFIELD_KIND, current.secret, { ...current.meta, needsReconnect: true }, tx);
+const markNeedsReconnect = (tx: Tx, account: HiggsfieldAccount, current: Stored) =>
+  saveCredential(account.userId, account.kind, current.secret, { ...current.meta, needsReconnect: true }, tx);
 
 function expiresSoon(meta: Record<string, unknown>, now: Date): boolean {
   if (typeof meta.expiresAt !== "string") return false; // sin caducidad declarada: se confía hasta un 401
@@ -353,7 +355,10 @@ function stillValid(meta: Record<string, unknown>, now: Date): boolean {
 // ───────────────────────── flujo ─────────────────────────
 
 /** Empieza la conexión: devuelve la dirección de Higgsfield a la que llevar a la persona. */
-export async function startAuth(userId: number, origin: string, deps?: OAuthDeps): Promise<{ authorizeUrl: string }> {
+export async function startAuth(input: number | HiggsfieldAccount, origin: string, deps?: OAuthDeps): Promise<{ authorizeUrl: string }> {
+  const account = typeof input === "number" ? personalAccount(input) : input;
+  const userId = account.userId;
+  if (account.kind !== HIGGSFIELD_KIND && (await getActiveUser(userId))?.role !== "dueno") throw new HiggsfieldStateError();
   const f = fetchOf(deps);
   const now = nowOf(deps);
   const metadata = await authServerMetadata(f);
@@ -368,7 +373,7 @@ export async function startAuth(userId: number, origin: string, deps?: OAuthDeps
   await db.insert(schema.oauthPending).values({
     stateHash,
     userId,
-    verifierEnc: encryptSecret({ verifier, redirectUri, clientId }, pendingContext(userId, stateHash)),
+    verifierEnc: encryptSecret({ verifier, redirectUri, clientId, kind: account.kind }, pendingContext(userId, stateHash)),
     createdAt: now,
     expiresAt: new Date(now.getTime() + PENDING_TTL_MS),
   });
@@ -392,11 +397,12 @@ export async function startAuth(userId: number, origin: string, deps?: OAuthDeps
  * permisos. Si la persona ya tenía una conexión, revoca su token de refresco anterior.
  */
 export async function completeAuth(
-  userId: number,
+  input: number | HiggsfieldAccount,
   origin: string,
   params: { code: string; state: string },
   deps?: OAuthDeps,
-): Promise<void> {
+): Promise<HiggsfieldAccount> {
+  const userId = typeof input === "number" ? input : input.userId;
   const f = fetchOf(deps);
   const now = nowOf(deps);
   if (typeof params.state !== "string" || !params.state || typeof params.code !== "string" || !params.code) {
@@ -409,7 +415,7 @@ export async function completeAuth(
     .where(and(eq(schema.oauthPending.stateHash, stateHash), eq(schema.oauthPending.userId, userId)))
     .returning();
   if (!row || row.expiresAt.getTime() <= now.getTime()) throw new HiggsfieldStateError();
-  let pending: { verifier: string; redirectUri: string; clientId: string };
+  let pending: { verifier: string; redirectUri: string; clientId: string; kind?: HiggsfieldAccount["kind"] };
   try {
     pending = decryptSecret(row.verifierEnc, pendingContext(userId, stateHash));
   } catch {
@@ -417,6 +423,9 @@ export async function completeAuth(
   }
   if (pending.redirectUri !== redirectUriFor(origin)) throw new HiggsfieldStateError();
 
+  const account: HiggsfieldAccount = { userId, kind: pending.kind ?? HIGGSFIELD_KIND };
+  if (typeof input !== "number" && input.kind !== account.kind) throw new HiggsfieldStateError();
+  if (account.kind !== HIGGSFIELD_KIND && (await getActiveUser(userId))?.role !== "dueno") throw new HiggsfieldStateError();
   const metadata = await authServerMetadata(f);
   const result = await tokenRequest(f, metadata, {
     grant_type: "authorization_code",
@@ -430,40 +439,42 @@ export async function completeAuth(
     if (result.status >= 500) throw new HiggsfieldUnavailableError();
     throw new HiggsfieldOAuthError(result.error);
   }
-  await withLock(userId, async (tx) => {
-    const previous = await readCredential<StoredSecret>(userId, HIGGSFIELD_KIND, tx).catch(() => null);
-    await saveTokens(tx, userId, result.tokens, pending.clientId, now);
+  await withLock(accountKey(account), async (tx) => {
+    const previous = await readCredential<StoredSecret>(account.userId, account.kind, tx).catch(() => null);
+    await saveTokens(tx, account, result.tokens, pending.clientId, now);
     const old = previous?.secret.refreshToken;
     if (old && old !== result.tokens.refresh_token) {
       await revoke(f, metadata, old, "refresh_token", previous.secret.clientId);
     }
   });
+  return account;
 }
 
 type RefreshOutcome = { token: string } | { error: Error };
 
 /**
- * Refresca bajo el cerrojo de la persona. `stillGood` decide, con la credencial recién leída tras
+ * Refresca bajo el cerrojo de la cuenta. `stillGood` decide, con la credencial recién leída tras
  * tomar el cerrojo, si otro ya refrescó (y entonces no se llama a Higgsfield). Con
  * `keepCurrentOnOutage`, si Higgsfield falla (no rechaza) y el token actual aún no ha caducado,
  * se sigue usando. Cualquier fallo que no sea de Higgsfield sale como `HiggsfieldUnavailableError`.
  */
 async function refreshLocked(
-  userId: number,
+  account: HiggsfieldAccount,
   deps: OAuthDeps | undefined,
   stillGood: (current: Stored) => boolean,
   keepCurrentOnOutage: boolean,
 ): Promise<string> {
+  const userId = account.userId;
   const f = fetchOf(deps);
   let outcome: RefreshOutcome;
   try {
-    outcome = await withLock(userId, async (tx): Promise<RefreshOutcome> => {
-      const current = await readCredential<StoredSecret>(userId, HIGGSFIELD_KIND, tx);
+    outcome = await withLock(accountKey(account), async (tx): Promise<RefreshOutcome> => {
+      const current = await readCredential<StoredSecret>(account.userId, account.kind, tx);
       if (!current) return { error: new HiggsfieldNotConnectedError() };
       if (current.meta.needsReconnect) return { error: new HiggsfieldAuthError() };
       if (stillGood(current)) return { token: current.secret.accessToken };
       if (!current.secret.refreshToken) {
-        await markNeedsReconnect(tx, userId, current);
+        await markNeedsReconnect(tx, account, current);
         return { error: new HiggsfieldAuthError() };
       }
       const outage = (): RefreshOutcome =>
@@ -485,12 +496,12 @@ async function refreshLocked(
       if (!result.ok) {
         console.warn(`[higgsfield] Refresco rechazado (persona ${userId}): HTTP ${result.status} ${result.error ?? ""}`.trim());
         if (result.error && REJECTED.has(result.error)) {
-          await markNeedsReconnect(tx, userId, current);
+          await markNeedsReconnect(tx, account, current);
           return { error: new HiggsfieldAuthError() };
         }
         return outage();
       }
-      await saveTokens(tx, userId, result.tokens, current.secret.clientId, nowOf(deps), current);
+      await saveTokens(tx, account, result.tokens, current.secret.clientId, nowOf(deps), current);
       return { token: result.tokens.access_token };
     });
   } catch (error) {
@@ -502,30 +513,34 @@ async function refreshLocked(
   return outcome.token;
 }
 
-/** Token de acceso vigente; lo refresca si caduca en menos de 60 s. Un refresco a la vez por persona. */
-export async function accessTokenFor(userId: number, deps?: OAuthDeps): Promise<string> {
-  const current = await readCredential<StoredSecret>(userId, HIGGSFIELD_KIND);
+/** Token de acceso vigente; lo refresca si caduca en menos de 60 s. Un refresco a la vez por cuenta. */
+export async function accessTokenFor(input: number | HiggsfieldAccount, deps?: OAuthDeps): Promise<string> {
+  const account = typeof input === "number" ? personalAccount(input) : input;
+  const current = await readCredential<StoredSecret>(account.userId, account.kind);
   if (!current) throw new HiggsfieldNotConnectedError();
   if (current.meta.needsReconnect) throw new HiggsfieldAuthError();
   if (!expiresSoon(current.meta, nowOf(deps))) return current.secret.accessToken;
-  return refreshLocked(userId, deps, (fresh) => !expiresSoon(fresh.meta, nowOf(deps)), true);
+  return refreshLocked(account, deps, (fresh) => !expiresSoon(fresh.meta, nowOf(deps)), true);
 }
 
 /** Tras un 401 del servidor: fuerza un refresco (salvo que otro lo acabe de hacer). */
-export async function refreshNow(userId: number, deps?: OAuthDeps): Promise<string> {
-  const current = await readCredential<StoredSecret>(userId, HIGGSFIELD_KIND);
+export async function refreshNow(input: number | HiggsfieldAccount, deps?: OAuthDeps): Promise<string> {
+  const account = typeof input === "number" ? personalAccount(input) : input;
+  const current = await readCredential<StoredSecret>(account.userId, account.kind);
   if (!current) throw new HiggsfieldNotConnectedError();
   if (current.meta.needsReconnect) throw new HiggsfieldAuthError();
   const rejected = current.secret.accessToken;
   // El token actual acaba de ser rechazado: si Higgsfield falla, no se vuelve a ofrecer.
-  return refreshLocked(userId, deps, (fresh) => fresh.secret.accessToken !== rejected, false);
+  return refreshLocked(account, deps, (fresh) => fresh.secret.accessToken !== rejected, false);
 }
 
 /** Revoca en Higgsfield si se puede y borra siempre la conexión local de esa persona. */
-export async function disconnect(userId: number, deps?: OAuthDeps): Promise<void> {
+export async function disconnect(input: number | HiggsfieldAccount, deps?: OAuthDeps): Promise<void> {
+  const account = typeof input === "number" ? personalAccount(input) : input;
+  const userId = account.userId;
   const f = fetchOf(deps);
-  await withLock(userId, async (tx) => {
-    const current = await readCredential<StoredSecret>(userId, HIGGSFIELD_KIND, tx).catch(() => null);
+  await withLock(accountKey(account), async (tx) => {
+    const current = await readCredential<StoredSecret>(account.userId, account.kind, tx).catch(() => null);
     if (current) {
       try {
         const metadata = await authServerMetadata(f);
@@ -537,7 +552,11 @@ export async function disconnect(userId: number, deps?: OAuthDeps): Promise<void
         console.warn(`[higgsfield] No se pudo revocar en Higgsfield (persona ${userId}); se borra en local.`);
       }
     }
-    await deleteCredential(userId, HIGGSFIELD_KIND, tx);
-    await tx.delete(schema.oauthPending).where(eq(schema.oauthPending.userId, userId));
+    await deleteCredential(account.userId, account.kind, tx);
+    const pending = await tx.select().from(schema.oauthPending).where(eq(schema.oauthPending.userId, userId));
+    for (const row of pending) {
+      const data = decryptSecret<{ kind?: string }>(row.verifierEnc, pendingContext(userId, row.stateHash));
+      if ((data.kind ?? HIGGSFIELD_KIND) === account.kind) await tx.delete(schema.oauthPending).where(eq(schema.oauthPending.stateHash, row.stateHash));
+    }
   });
 }
