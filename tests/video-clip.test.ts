@@ -31,6 +31,7 @@ import {
   DEFAULT_CLIP_RESOLUTION,
   NO_SOURCE_TEXT,
   seedanceSound,
+  WAN_NEW_LOOK,
 } from "@/server/videos/clip";
 import { videoCosts } from "@/server/videos/costs";
 import {
@@ -315,6 +316,7 @@ describe("modelo del clip: las opciones de Codex", () => {
     await withModel("wan3_0_prime", "wan3_0_prime", GENJUTSU_PROMPT);
     const { request } = await buildClipRequest(ana, await fresh(), deps);
     expect(request).toMatchObject({ model: "wan3_0_prime", resolution: "480p", duration: 13, aspectRatio: "auto", generateAudio: true, enableThinking: false });
+    expect((request as HfVideoRequest).prompt.startsWith(WAN_NEW_LOOK)).toBe(true);
     expect(videoParams(request as HfVideoRequest)).toMatchObject({ model: "wan3_0_prime", duration: 13, aspect_ratio: "auto", generate_audio: true, enable_thinking: false, use_unlim: false });
   });
 

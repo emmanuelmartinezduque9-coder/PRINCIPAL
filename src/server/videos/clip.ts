@@ -436,11 +436,17 @@ async function croppedReplicaMedia(video: Video, deps: GenDeps): Promise<string>
   }
 }
 
+/**
+ * Wan 3.0 Prime copia demasiado la cuenta de referencia (orden de Emmanuel, 06/12/2026, para los vídeos nuevos con
+ * este modelo): fondos y personas tienen que cambiar siempre; de la referencia solo quedan acciones, encuadre y ritmo.
+ */
+export const WAN_NEW_LOOK = "Make it clearly different from the source account: every place is a newly designed location of the same type (different layout, furniture, wall colours, decoration, props and light), never a copy of the source's backgrounds. Every person is a different person from the source, exactly as in their image, with different hair, clothing and colours; nobody keeps the look of the source's people. Only the actions, framing, camera motion and timing come from the source video.";
+
 /** La petición del modelo, con los parámetros que enviaba Codex para cada uno. */
 function clipRequest(model: ClipModel, video: Video, prompt: string, medias: HfMediaRef[]): HfVideoRequest {
   const resolution = video.clipResolution as HfVideoRequest["resolution"];
   if (model === "wan3_0_prime") {
-    return { model, prompt, resolution, duration: wanDurationSeconds(video.segmentDurationMs!), aspectRatio: "auto", generateAudio: true, enableThinking: false, medias };
+    return { model, prompt: `${WAN_NEW_LOOK}\n\n${prompt}`, resolution, duration: wanDurationSeconds(video.segmentDurationMs!), aspectRatio: "auto", generateAudio: true, enableThinking: false, medias };
   }
   if (model === "hf_mult_motion_control" || model === "hf_mult_replace_object") return { model, prompt, resolution, medias };
   return {
