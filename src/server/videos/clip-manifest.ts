@@ -1,7 +1,7 @@
 import type { ReferencePerson } from "@/lib/video-people";
 import type { ClipModel } from "@/lib/clip-models";
 import { filterSentences } from "@/server/videos/frame-manifest";
-import { clipManifest, SOURCE_VIDEO_TAG, type ManifestItem, type ManifestRefs } from "@/server/videos/manifest";
+import { clipManifest, ROLE_CLOTHES, SOURCE_VIDEO_TAG, type ManifestItem, type ManifestRefs } from "@/server/videos/manifest";
 import type { Video } from "@/server/videos/videos";
 
 /**
@@ -212,7 +212,7 @@ const list = (tags: string[]) => (tags.length === 1 ? tags[0] : `${tags.slice(0,
 /** La identidad de una persona en el clip: su avatar, sus tiempos, sus requisitos y la ropa de la tarjeta. */
 export function clipPersonSentence(person: ReferencePerson, tag: string): string {
   const times = person.appearances.map((a) => `${a.startS}s to ${a.endS}s${a.shot ? `, shot ${a.shot}` : ""}`).join("; ");
-  return `Use ${tag} only as the identity of person ${person.id} (${person.notes}) during ${times}. ${person.opening ? "This person appears in the opening." : "This person enters later; do not add them to the opening."}${person.hardRequirements?.length ? ` Mandatory visible requirements: ${person.hardRequirements.join("; ")}.` : ""}${person.wardrobe?.length ? ` Dress this person exactly as: ${person.wardrobe.join("; ")}.` : ""} Keep every person's face distinct from every other person; preserve each source shot's action, location, camera and timing. Never apply this identity to other people.`;
+  return `Use ${tag} only as the identity of person ${person.id} (${person.notes}) during ${times}. ${person.opening ? "This person appears in the opening." : "This person enters later; do not add them to the opening."}${person.hardRequirements?.length ? ` Mandatory visible requirements: ${person.hardRequirements.join("; ")}.` : ""}${person.wardrobe?.length ? ` Dress this person exactly as: ${person.wardrobe.join("; ")}.` : ""}${ROLE_CLOTHES} Keep every person's face distinct from every other person; preserve each source shot's action, location, camera and timing. Never apply this identity to other people.`;
 }
 
 /** Con la apertura importada, las caras de la apertura son las de image [1] (sin «esto manda sobre lo anterior»). */

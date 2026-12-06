@@ -32,6 +32,8 @@ export interface AvatarTarget {
   source: "indicaciones" | "angulo" | "referencia";
   /** La palabra o el público que lo decidió («abuela»), si lo hay. */
   label: string | null;
+  /** Papel y sitio de la persona en la referencia (recepcionista en una oficina…): la ropa de su foto tiene que encajar. */
+  role?: string;
 }
 
 export interface ChoosableAvatar {
@@ -42,6 +44,31 @@ export interface ChoosableAvatar {
   ageYears: number | null;
   tags: string[];
   description?: string | null;
+}
+
+/**
+ * Ropa o equipo de una actividad concreta en la foto de un avatar. Orden del dueño (07/12/2026, MuffelGrün vídeo 7 del
+ * lote 53): «tiene que tener sentido los avatares»; dos recepcionistas de oficina salieron con casco y maillot porque
+ * sus fotos se buscaron para un producto de bicis y la biblioteca las reutilizó.
+ */
+const GEAR: Array<{ name: string; pattern: RegExp }> = [
+  { name: "ciclismo", pattern: /\b(casco|cascos|helmets?|maillots?|ciclis\w*|cycling|cyclists?|bicicletas?|bikes?|biker|mtb)\b/ },
+  { name: "deporte", pattern: /\b(ropa tecnica|ropa deportiva|chandal|sportswear|gym|gimnasio|running|runner|equipacion|dorsal|esqui|ski|snowboard|neopreno|wetsuit)\b/ },
+  { name: "uniforme", pattern: /\b(uniformes?|uniforms?|policias?|police|bomberos?|firefighters?|bata medica|scrubs|militar|soldiers?|chaleco reflectante|hi-?vis)\b/ },
+  { name: "disfraz", pattern: /\b(disfraz|disfraces|costumes?|cosplay)\b/ },
+  { name: "playa", pattern: /\b(bikini|banador|swimsuit|swimwear)\b/ },
+];
+
+/** Las actividades cuya ropa o equipo nombra un texto (sin tildes ni mayúsculas). */
+export function gearOf(text: string): string[] {
+  const folded = fold(text);
+  return GEAR.filter((g) => g.pattern.test(folded)).map((g) => g.name);
+}
+
+/** Equipo de la foto del avatar que no pide el papel de la persona (casco de bici para una oficinista). Vacío si encaja. */
+export function clashingGear(avatar: Pick<ChoosableAvatar, "description">, role: string): string[] {
+  const wanted = gearOf(role);
+  return gearOf(avatar.description ?? "").filter((g) => !wanted.includes(g));
 }
 
 export const AGE_TOLERANCE = 12;
@@ -139,6 +166,7 @@ export function pickAvatar(target: AvatarTarget | null, avatars: ChoosableAvatar
   if (!target) return null;
   const traits = countryTraits(countries);
   let valid = avatars.filter((a) => a.group === target.group && !options.exclude?.includes(a.id) &&
+    (target.role === undefined || !clashingGear(a, target.role).length) &&
     (target.age === null || (a.ageYears === null ? target.age >= ADULT_MIN && target.age <= ADULT_MAX : Math.abs(a.ageYears - target.age) <= AGE_TOLERANCE)));
   // Orden del dueño (04/12/2026, KlangVonDir vídeo 223: el nieto salió con «hombre 2», un retrato antiguo sin país):
   // con un país que tiene rasgos (Alemania…), solo valen avatares marcados con ese país, nunca uno sin etiquetar.

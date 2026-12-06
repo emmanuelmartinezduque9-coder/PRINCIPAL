@@ -1,5 +1,6 @@
 import { HttpError } from "@/server/http";
-import { PERSON_AVATAR_PENDING } from "@/server/videos/avatar-assignment";
+import { PERSON_AVATAR_PENDING, facelessPerson, personRole } from "@/server/videos/avatar-assignment";
+import { clashingGear } from "@/lib/avatar-choice";
 import { z } from "zod";
 import { getGateway } from "@/llm/gateway";
 import { imagePart, textPart } from "@/llm/content";
@@ -8,7 +9,7 @@ import { runStep } from "@/jobs/steps";
 import { eq, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import type { AuthUser } from "@/server/auth";
-import { isChoosableAvatar } from "@/server/avatars";
+import { avatarSummaries, isChoosableAvatar } from "@/server/avatars";
 import { getProductFor } from "@/server/products";
 import { latestDoneAnalysis, readVideoFrame, withProductNotes, type Video } from "@/server/videos/videos";
 import type { Analysis } from "@/server/videos/analysis";
@@ -16,6 +17,21 @@ import { analysisExtras } from "@/server/videos/analysis";
 import { briefOf } from "@/server/videos/brief";
 import { personRequirements } from "@/server/videos/person-requirements";
 import type { ReferencePerson } from "@/lib/video-people";
+
+/**
+ * El reparto guardado tiene sentido con el papel de cada persona: ninguna foto trae el equipo de otra actividad (casco y
+ * maillot de bici en una recepción de oficina, MuffelGrün vídeo 7 del lote 53, 07/12/2026). Las elegidas a mano por el
+ * dueño se respetan.
+ */
+export async function castFitsRoles(people: ReferencePerson[] | undefined, assignments: Array<{ personId: string; avatarId: number }> | undefined, answered: Set<string>): Promise<boolean> {
+  if (!people?.length || !assignments?.length) return true;
+  const avatars = await avatarSummaries(assignments.map((a) => a.avatarId));
+  return people.every((person) => {
+    if (answered.has(`persona:${person.id}`) || facelessPerson(person)) return true;
+    const avatar = avatars.get(assignments.find((a) => a.personId === person.id)?.avatarId ?? -1);
+    return !avatar || !clashingGear(avatar, personRole(person)).length;
+  });
+}
 
 /** Old completed analyses never re-enter analysisExtras. Repair before quoting/submitting a frame. */
 export async function ensureAutomaticCast(user: AuthUser, video: Video): Promise<void> {
@@ -35,7 +51,7 @@ export async function ensureAutomaticCast(user: AuthUser, video: Video): Promise
       returning id`);
     if (!claimed.rows.length) throw new HttpError(409, pending.text, PERSON_AVATAR_PENDING);
   }
-  if (!hasPersonQuestion && result.castVersion === 5 && result.people?.every((p) => p.hardRequirements !== undefined && result.autoAvatars?.some((a) => a.personId === p.id)) && result.autoAvatars?.length === result.people.length && new Set(result.autoAvatars.map((a) => a.avatarId)).size === result.people.length) return;
+  if (!hasPersonQuestion && result.castVersion === 5 && result.people?.every((p) => p.hardRequirements !== undefined && result.autoAvatars?.some((a) => a.personId === p.id)) && result.autoAvatars?.length === result.people.length && new Set(result.autoAvatars.map((a) => a.avatarId)).size === result.people.length && await castFitsRoles(result.people, result.autoAvatars, answered)) return;
   const context = { videoId: video.id, analysisId: done.id, productId: video.productId, userId: user.id, batchId: video.batchId };
   const brief = briefOf(await withProductNotes(video));
   // A complete, already selected cast with no owner requirements needs no new vision call.
@@ -52,7 +68,7 @@ export async function ensureAutomaticCast(user: AuthUser, video: Video): Promise
       (!assignments?.length || (assignments.length === 1 && assignments[0].avatarId === done.autoAvatarId))) {
       ids = [done.autoAvatarId];
     }
-    if (ids.length && new Set(ids).size === ids.length && (await Promise.all(ids.map((id) => isChoosableAvatar(id)))).every(Boolean)) return;
+    if (ids.length && new Set(ids).size === ids.length && (await Promise.all(ids.map((id) => isChoosableAvatar(id)))).every(Boolean) && await castFitsRoles(people, assignments, answered)) return;
   }
   let people = result.people;
   if (!people?.length && result.personaRef?.present) people = [{ ...result.personaRef, id: "principal", opening: true, appearances: [{ startS: 0, endS: (video.segmentDurationMs ?? 1000) / 1000 }] }];

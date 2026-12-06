@@ -468,7 +468,7 @@ async function croppedReplicaMedia(video: Video, deps: GenDeps, range?: { startM
  * Wan 3.0 Prime copia demasiado la cuenta de referencia (orden de Emmanuel, 06/12/2026, para los vídeos nuevos con
  * este modelo): fondos y personas tienen que cambiar siempre; de la referencia solo quedan acciones, encuadre y ritmo.
  */
-export const WAN_NEW_LOOK = "Make it clearly different from the source account: every place is a newly designed location of the same type (different layout, furniture, wall colours, decoration, props and light), never a copy of the source's backgrounds. Every person is a different person from the source, exactly as in their image, with different hair, clothing and colours; nobody keeps the look of the source's people. Only the actions, framing, camera motion and timing come from the source video.";
+export const WAN_NEW_LOOK = "Make it clearly different from the source account: every place is a newly designed location of the same type (different layout, furniture, wall colours, decoration, props and light), never a copy of the source's backgrounds. Every person is a different person from the source, with the face and hair of their image, dressed for their role and place in the scene (never a helmet, cycling or sports gear, a uniform or a costume carried over from a photo unless that role needs it), with different clothing and colours from the source; nobody keeps the look of the source's people. Only the actions, framing, camera motion and timing come from the source video.";
 
 /** La corrección del dueño sigue siendo lo primero; el cambio de fondos y personas va justo después. */
 export function wanPrompt(prompt: string): string {

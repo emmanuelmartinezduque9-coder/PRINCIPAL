@@ -9,7 +9,7 @@ vi.mock("@/server/media/ffmpeg", () => ({ makeThumbnail: async (b: Buffer) => b 
 vi.mock("@/server/products", () => ({ getProductFor: async () => ({ countries: ["DE"] }) }));
 vi.mock("@/server/videos/analysis", () => ({ analysisExtras: mock.extras }));
 vi.mock("@/server/videos/videos", () => ({ latestDoneAnalysis: mock.done, withProductNotes: async (v: unknown) => v, readVideoFrame: async () => ({ data: Buffer.from("first-frame") }) }));
-vi.mock("@/server/avatars", () => ({ isChoosableAvatar: mock.choosable }));
+vi.mock("@/server/avatars", () => ({ isChoosableAvatar: mock.choosable, avatarSummaries: async () => new Map() }));
 import { ensureAutomaticCast, mergeOpeningCast } from "@/server/videos/frame-cast";
 const user = { id: 1, role: "dueno" } as AuthUser;
 const video = { id: 115, productId: 1, avatarMode: "automatico", batchId: null, segmentDurationMs: 5000 } as Video;
