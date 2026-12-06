@@ -1,3 +1,4 @@
+import { changesAppearance } from "./correccion-tramo";
 import { withoutReference } from "./reference-state";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -7,7 +8,7 @@ import { functionalEvidenceFrames } from "@/server/videos/estilo-competencia";
 import { MAX_IMAGE_REFS } from "@/server/videos/manifest";
 import { cardPlanOf, phaseOrders } from "@/server/videos/card-plan";
 import { segmentAudioProblem, segmentPrompt } from "@/server/videos/segment-plan";
-import { and, asc, desc, eq } from "drizzle-orm";
+import { and, asc, desc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import type { HfMediaRef, HfUpscaleRequest, HfVideoRequest } from "@/connectors/higgsfield";
 import { getDb, schema } from "@/db/client";
@@ -31,7 +32,7 @@ import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { correctionsPrompt, ownerCorrections, PHONE_LOOK, PLACE_IS_REFERENCE, readPinterestImage, readyPinterestRefs, requirePinterestRefs } from "@/server/videos/pinterest";
 import { checkImagePrompt, checkVideoPrompt, PROMPT_BLACKLIST, PROMPT_ERROR } from "@/server/videos/prompt-check";
 import type { Video } from "@/server/videos/videos";
-import { normalizeScenes, sceneIndexOf, sceneStartIndex, MAX_SHOTS, pairAt, shotSourceIndex, ideaTimeline, multiShotsOf, normalizeShots, shotClipSeconds, type BodyScene, type ShotPlace } from "@/server/videos/tomas";
+import { ISOLATED_SHOT_BASE, normalizeScenes, sceneIndexOf, sceneStartIndex, MAX_SHOTS, pairAt, shotSourceIndex, ideaTimeline, multiShotsOf, normalizeShots, shotClipSeconds, type BodyScene, type ShotPlace } from "@/server/videos/tomas";
 
 export { MAX_SHOTS, MIN_SHOT_MS, normalizeShots, shotClipSeconds, shotsOf, type ShotPlace } from "@/server/videos/tomas";
 
@@ -522,12 +523,14 @@ const SANITIZE =
 export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: GenerationKind, deps: GenDeps) {
   const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(video);
   if (!functional.ready) throw new HttpError(409, `Esperando evidencia funcional: ${functional.missing.join(", ")}`, "FUNCTIONAL_EVIDENCE_PENDING");
-  const { base, index } = parseShotKind(kind);
+  const { base, index: storedIndex } = parseShotKind(kind);
+  const isolated = video.kind === "desde_cero" && base !== "frame" && storedIndex >= ISOLATED_SHOT_BASE;
+  const index = isolated ? storedIndex - ISOLATED_SHOT_BASE : storedIndex;
   const { shots, result } = await shotsNow(video);
   const shotIndex = base === "frame" ? sceneStartIndex(shots, index) : index;
   const seen = shotVideo(video, shots, shotIndex);
   const originalShot = seen.shot!;
-  const pair = isDesdeCero(video) && base !== "frame" ? pairAt(shots, index) : undefined;
+  const pair = isDesdeCero(video) && base !== "frame" && !isolated ? pairAt(shots, index) : undefined;
   const shot = pair ? { ...originalShot, productVisible: originalShot.productVisible || pair.productVisible, packagingVisible: originalShot.packagingVisible || pair.packagingVisible, workingVisible: true } : originalShot;
   const { manifestRefsFor } = await import("@/server/videos/videos");
   const refs = await manifestRefsFor(user, video);
@@ -537,7 +540,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const snapshot = { kind: video.kind, adaptation: video.adaptation, note: video.note, variantId: video.variantId, avatarMode: video.avatarMode, referenceMediaId: video.referenceMediaId, approvedFrameResultId: video.approvedFrameResultId, tramoApprovals: video.tramoApprovals };
 
   if (base === "upscale") {
-    const clip = await finishedShotClip(video, index);
+    const clip = await finishedShotClip(video, storedIndex);
     if (!clip) throw new HttpError(409, "Todavía no hay clip que subir a 1080p.");
     const request: HfUpscaleRequest = {
       model: "topaz_video",
@@ -565,9 +568,9 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     if (manifest.some((m) => m.source.kind === "avatar_pending")) throw new HttpError(409, "Aún no está elegida la persona real de esta toma.");
     const personTag = new Map(manifest.filter((m) => m.person).map((m) => [m.person!.id, m.tag]));
     const { reason } = await lastReject(video.id, kind);
-    const correction = reason ? `\n\nCorrection from the owner for this new image (it overrides everything else): ${reason.replace(/^Corrección automática: (del dueño: )?/, "")}` : "";
+    const correction = reason ? `Correction from the owner for this new image (it overrides everything else, including appearance and continuity): ${reason.replace(/^Corrección automática: (del dueño: )?/, "")}\n\n` : "";
     const { NO_PEOPLE_PICTURES } = await import("@/server/videos/frame");
-    let prompt = `${resolvePlaceholders(shot.imagePrompt, manifest, personTag).trim()}\n\n${rolesParagraph(manifest, cast, false)} ${PHONE_LOOK} Vertical 9:16, no text overlays. ${NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}${correction}${await learnedSuffix("frame", video.productId)}`;
+    let prompt = `${correction}${resolvePlaceholders(shot.imagePrompt, manifest, personTag).trim()}\n\n${rolesParagraph(manifest, cast, false)} ${PHONE_LOOK} Vertical 9:16, no text overlays. ${NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}${await learnedSuffix("frame", video.productId)}`;
     const errors = checkImagePrompt(prompt, manifest).filter((issue) => issue.level === "error");
     if (errors.length > 0) throw new HttpError(400, errors.map((issue) => issue.message).join(" "), PROMPT_ERROR);
     const { getImageModel } = await import("@/server/videos/frame");
@@ -593,7 +596,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   // Cada clip arranca de su escena; los análisis antiguos mantienen su contrato de apertura.
   const scene = isDesdeCero(video) ? sceneIndexOf(shots, index) : 0;
   const sceneMode = isDesdeCero(video) && shots[index].sceneIndex !== undefined;
-  const startJob = await approvedJobId(video.id, shotKind("frame", scene), seen.approvedFrameResultId);
+  let startJob = await approvedJobId(video.id, shotKind("frame", scene), seen.approvedFrameResultId);
   if (!startJob) throw new HttpError(409, NO_FRAME);
   const opening = index === 0 || sceneMode;
   // El resto generado de un vídeo con réplica: UN clip con todas sus escenas (orden de Emmanuel, 29/11/2026), con una
@@ -635,11 +638,28 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const timing = !scenes && clipSeconds * 1000 > durationMs + 400
     ? ` Only the first ${used.toFixed(1)} s of this clip are used in the edit: the whole action happens within those ${used.toFixed(1)} seconds, starting already in motion; after that the shot only holds the final state.`
     : "";
-  const { reason, blocked } = await lastReject(video.id, kind);
+  const rejected = await lastReject(video.id, kind);
+  const pendingCorrection = isolated ? video.ownerRedo?.clipCorrection ?? (video.review?.action?.clipKind === kind ? video.review.action.correction : null) : null;
+  const { reason, blocked } = pendingCorrection ? { ...rejected, reason: pendingCorrection } : isolated && !rejected.reason
+    ? await lastReject(video.id, shotKind("clip", shotSourceIndex(shots, index))) : rejected;
+  if (isDesdeCero(video) && reason && changesAppearance(reason)) {
+    const root = shotSourceIndex(shots, index);
+    const [previous] = await getDb().select({ generationId: schema.generations.id, kind: schema.generations.kind, jobId: schema.generationResults.jobId, url: schema.generationResults.url })
+      .from(schema.generations).innerJoin(schema.generationResults, eq(schema.generationResults.generationId, schema.generations.id))
+      .where(and(eq(schema.generations.videoId, video.id), inArray(schema.generations.kind, [kind, shotKind("clip", root)]), eq(schema.generations.status, "done"), eq(schema.generationResults.ok, true)))
+      .orderBy(desc(schema.generations.id)).limit(1);
+    if (previous?.url) {
+      const localStart = previous.kind === kind ? 0 : Math.round((shot.startS - shots[root].startS) * 1000);
+      startJob = await (await import("./correction-opening")).correctionOpening(user, video,
+        { startMs: localStart, endMs: localStart + durationMs }, reason,
+        { generationId: previous.generationId, jobId: previous.jobId, url: previous.url }, deps,
+        { usePreviousFrame: shot.startS > 0, imageRequest: async () => (await buildDesdeCeroRequest(user, video, shotKind("frame", scene), deps)).request as import("@/connectors/higgsfield").HfImageRequest });
+    }
+  }
   // Con varias correcciones suyas a esta toma, todas en orden (orden de Emmanuel, 29/11/2026); si no, la de siempre.
   const owned = await ownerCorrections(video.id, kind);
   const correction = owned.length > 1 ? correctionsPrompt(owned, "clip") : reason ? `Owner correction for this new clip: ${reason.replace(/^Corrección automática: (del dueño: )?/, "")}` : "";
-  const extra = [correction, blocked ? SANITIZE : ""].filter(Boolean).join(" ");
+  const extra = blocked ? SANITIZE : "";
   // Una frase dicha: el clip lleva el audio nativo de Seedance (la voz se separa y se mezcla sobre la canción al montar).
   const speech = scenes ? scenes.map((scene) => scene.speech?.trim() ?? "").filter(Boolean).join(" ") : shot.speech?.trim() ?? "";
   const who = (shot.speakers ?? []).map((id) => personTag.get(id)).filter(Boolean) as string[];
@@ -660,7 +680,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const bodyContract = segmentPrompt(segments.map((segment) => ({ ...segment, startS: segment.startS - baseTime, endS: segment.endS - baseTime })), isDesdeCero(video) ? undefined : "body");
   const cardOrders = scenes ? `${phaseOrders(scopedPlan, "clip")}\n${bodyContract}` : `\n${bodyContract}`;
   const action = pair ? pairShotPrompt(originalShot, pair, manifest, personTag) + cardOrders : scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${resolvePlaceholders(shot.videoPrompt, manifest, personTag).trim()}${timing}${isDesdeCero(video) ? "" : spoken}${cardOrders}`;
-  const prompt = `${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (overrides any conflicting instructions above): ${shotClipContract(shot, personTag)}` : ""}`;
+  const prompt = `${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag)}` : ""}`;
   const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
   if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
   const medias: HfMediaRef[] = [];
@@ -679,7 +699,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     bitrateMode: "high",
     medias,
   };
-  return { request, count: 1, snapshot: { ...snapshot, clipResolution: video.clipResolution } };
+  return { request: Object.assign(request, isolated ? { correctionNote: reason, isolatedShot: index } : {}), count: 1, snapshot: { ...snapshot, clipResolution: video.clipResolution } };
 }
 
 /**
@@ -750,8 +770,14 @@ export async function splicePlan(video: Video): Promise<Array<{ index: number; s
   return Promise.all(shots.map(async (shot, index) => {
     const speaker = cast.find((p) => p.id === shot.speakers?.[0]);
     const text = shot.speech?.trim();
-    const sourceIndex = isDesdeCero(video) ? shotSourceIndex(shots, index) : index;
-    const context = shot.continuesFrom !== undefined ? "Segundo plano de pareja: resultado después del corte" : pairAt(shots, index) ? "Primer plano de pareja: antes del corte" : undefined;
+    const normalSource = isDesdeCero(video) ? shotSourceIndex(shots, index) : index;
+    const auxiliary = ISOLATED_SHOT_BASE + index;
+    const [latest] = isDesdeCero(video) ? await getDb().select({ kind: schema.generations.kind }).from(schema.generations)
+      .innerJoin(schema.generationResults, eq(schema.generationResults.generationId, schema.generations.id))
+      .where(and(eq(schema.generations.videoId, video.id), inArray(schema.generations.kind, [shotKind("clip", normalSource), shotKind("clip", auxiliary)]), eq(schema.generations.status, "done"), eq(schema.generationResults.ok, true)))
+      .orderBy(desc(schema.generations.id)).limit(1) : [];
+    const sourceIndex = latest?.kind === shotKind("clip", auxiliary) ? auxiliary : normalSource;
+    const context = sourceIndex >= ISOLATED_SHOT_BASE ? undefined : shot.continuesFrom !== undefined ? "Segundo plano de pareja: resultado después del corte" : pairAt(shots, index) ? "Primer plano de pareja: antes del corte" : undefined;
     const durationMs = Math.round((shot.endS - shot.startS) * 1000);
     let window = { startMs: 0, speed: 1 };
     if (isDesdeCero(video)) {

@@ -951,7 +951,7 @@ describe("seguimiento", () => {
       { id: expect.any(Number), ok: true, url: `https://cdn.test/r${id}-0.png`, hasThumb: true },
       { id: expect.any(Number), ok: true, url: `https://cdn.test/r${id}-1.png`, hasThumb: true },
     ]);
-    expect(view.clip).toEqual({ round: 0, regenerationsLeft: 2, approvedResultId: null, current: null });
+    expect(view.clip).toEqual({ round: 0, regenerationsLeft: 2, approvedResultId: null, current: null, history: [] });
     const thumb = await readResultThumb(ana, view.frame.current!.results[0].id);
     expect(thumb.mime).toBe("image/jpeg");
     expect(thumb.data.subarray(0, 3)).toEqual(Buffer.from([0xff, 0xd8, 0xff]));

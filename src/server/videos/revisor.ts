@@ -12,6 +12,7 @@ import { runStep, type JobContext } from "@/jobs/steps";
 import { getGateway, type LlmGateway } from "@/llm/gateway";
 import { imagePart, textPart } from "@/llm/content";
 import { getActiveUser } from "@/server/auth";
+import { HttpError } from "@/server/http";
 import { detectCuts, probeVideo, makeThumbnail } from "@/server/media/ffmpeg";
 import { runProgramOutput } from "@/server/media/programs";
 import { briefOf } from "./brief";
@@ -178,10 +179,22 @@ export async function reviewVideo(videoId: number, editRunId: number, ctx: JobCo
       if (current.editRunId !== editRunId || current.ownerRedo) return;
       const kind = run.notes?.some(n => n.startsWith("Traducción con canción elegida:") && n.includes("queda la canción")) ? null : decideRepair(verdict.fallos, review.attempts ?? {});
       const second = verdict.fallos.find(f => f.repararEn === "clip")?.segundo ?? 0;
-      const shotIndex = video.kind === "desde_cero" ? Math.max(0, segments.findIndex(s => second >= s.startS && second < s.endS)) : 0;
+      let shotIndex = video.kind === "desde_cero" ? Math.max(0, segments.findIndex(s => second >= s.startS && second < s.endS)) : 0;
+      let sourceKind = shotIndex ? `clip:${shotIndex}` : "clip";
+      if (video.kind === "desde_cero") {
+        const { currentShots } = await import("./desde-cero");
+        const shots = await currentShots(video);
+        if (shots?.length) {
+          const { correctionClipIndices } = await import("./owner-redo");
+          const { ISOLATED_SHOT_BASE, shotSourceIndex } = await import("./tomas");
+          shotIndex = correctionClipIndices(`En el segundo ${second}`, shots, video.segmentDurationMs ?? 0)[0] ?? 0;
+          const normal = shotIndex >= ISOLATED_SHOT_BASE ? shotSourceIndex(shots, shotIndex - ISOLATED_SHOT_BASE) : shotIndex;
+          sourceKind = normal ? `clip:${normal}` : "clip";
+        }
+      }
       const clipKind = shotIndex ? `clip:${shotIndex}` : "clip";
-      const [sourceClip] = await getDb().select({ id: schema.generations.id }).from(schema.generations).where(and(eq(schema.generations.videoId, videoId), eq(schema.generations.kind, clipKind))).orderBy(desc(schema.generations.id)).limit(1);
-      const correction = verdict.fallos.map(f => `${f.detalle}. ${f.correccion}`).join("\n");
+      const [sourceClip] = await getDb().select({ id: schema.generations.id }).from(schema.generations).where(and(eq(schema.generations.videoId, videoId), inArray(schema.generations.kind, [clipKind, sourceKind]))).orderBy(desc(schema.generations.id)).limit(1);
+      const correction = verdict.fallos.filter(f => !kind || f.repararEn === kind).map(f => `${f.segundo !== null ? `En el segundo ${f.segundo}: ` : ""}${f.detalle}. ${f.correccion}`).join("\n");
       review = { ...review, status: verdict.cumple ? "ok" : kind ? "reparando" : "no_cumple", issues: verdict.fallos, at: new Date().toISOString(), notes,
         ...(kind ? { repairs: review.repairs + 1, attempts: { ...review.attempts, [kind]: (review.attempts?.[kind] ?? 0) + 1 }, action: { kind, correction, sourceRunId: editRunId, ...(kind === "clip" ? { clipKind, afterGenerationId: sourceClip?.id ?? 0 } : {}) } } : {}) };
       await getDb().transaction(async tx => {
@@ -223,15 +236,34 @@ async function repairVideo(videoId: number, kind: Repair, correction: string): P
     const target = video.review.action.clipKind ?? "clip";
     const newer = generations.find(g => g.kind === target && g.id > (video.review!.action!.afterGenerationId ?? 0));
     if (newer) { await advanceReviewClip(videoId); return; }
-    const source = generations.find(g => g.kind === target);
+    let source = generations.find(g => g.kind === target);
+    if (!source && video.kind === "desde_cero") {
+      const { ISOLATED_SHOT_BASE, shotSourceIndex } = await import("./tomas");
+      const { currentShots } = await import("./desde-cero");
+      const index = Number(target.split(":")[1] ?? 0);
+      const shots = await currentShots(video);
+      if (index >= ISOLATED_SHOT_BASE && shots) {
+        const normal = shotSourceIndex(shots, index - ISOLATED_SHOT_BASE);
+        source = generations.find(g => g.kind === (normal ? `clip:${normal}` : "clip"));
+      }
+    }
     if (!source || (source.rejectReason && !source.rejectReason.startsWith("Corrección automática: revisor:"))) {
       await failReviewRepair(videoId, "No se sustituye un clip que ya rechazó el dueño"); return;
     }
-    if (!source.rejectReason) await rejectRound(user, videoId, target as GenerationKind, `Corrección automática: revisor: ${correction}`, { guard: async tx => {
-      const [last] = await tx.select().from(schema.generations).where(and(eq(schema.generations.videoId, videoId), eq(schema.generations.kind, target))).orderBy(desc(schema.generations.id)).limit(1);
+    if (!source.rejectReason && source.kind === target) await rejectRound(user, videoId, source.kind as GenerationKind, `Corrección automática: revisor: ${correction}`, { guard: async tx => {
+      const [last] = await tx.select().from(schema.generations).where(and(eq(schema.generations.videoId, videoId), eq(schema.generations.kind, source!.kind))).orderBy(desc(schema.generations.id)).limit(1);
       if (last?.rejectReason && !last.rejectReason.startsWith("Corrección automática: revisor:")) throw new Error("El dueño acaba de rechazar este clip; no se sustituye su decisión");
     } });
-    await requestGeneration(user, videoId, target as GenerationKind, { reviewRunId: video.review.checkedEditRunId });
+    try {
+      await requestGeneration(user, videoId, target as GenerationKind, { reviewRunId: video.review.checkedEditRunId });
+    } catch (error) {
+      // La imagen auxiliar tiene su propio trabajo persistido; al terminar retoma advanceReviewClip.
+      if (error instanceof HttpError && error.code === "CORRECTION_OPENING_PENDING") return;
+      if (error instanceof HttpError && error.code === "CORRECTION_OPENING_FAILED") {
+        await failReviewRepair(videoId, error.message); return;
+      }
+      throw error;
+    }
   } else if (kind === "desglose") {
     const key = `sys:revisor:${video.review.action.sourceRunId}`;
     await getDb().update(schema.videos).set({ ownerAnswers: [...video.ownerAnswers.filter(a => a.key !== key), { key, question: "Corrección del revisor", answer: correction, inBrief: true }], updatedAt: new Date() }).where(eq(schema.videos.id, videoId));
@@ -317,7 +349,12 @@ export async function advanceReviewClip(videoId: number): Promise<void> {
   const action = video?.review?.action;
   if (!video || video.review?.status !== "reparando" || action?.kind !== "clip" || video.ownerRedo || video.editRunId !== action.sourceRunId) return;
   const [clip] = await getDb().select().from(schema.generations).where(and(eq(schema.generations.videoId, videoId), eq(schema.generations.kind, action.clipKind ?? "clip"), sql`${schema.generations.id} > ${action.afterGenerationId ?? 0}`)).orderBy(schema.generations.id).limit(1);
-  if (!clip) return;
+  if (!clip) {
+    // También se invoca al finalizar frame:99 o al recuperar el barrido, aunque el paso duradero
+    // que reservó la reparación ya esté completo. No reservar otro intento de imagen.
+    await repairVideo(videoId, "clip", action.correction);
+    return;
+  }
   if (["failed", "not_sent"].includes(clip.status)) { await failReviewRepair(videoId, "El nuevo clip no pudo completarse"); return; }
   if (clip.rejectReason && !clip.rejectReason.startsWith("Corrección automática: revisor:")) { await failReviewRepair(videoId, "Se conserva el rechazo del dueño al nuevo clip"); return; }
   if (clip.status !== "done") return;

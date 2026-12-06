@@ -1,5 +1,7 @@
 "use client";
 
+import { CorrectionSpliceLabel, GenerationHistory } from "./generation-history";
+
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { Check, Clapperboard, Download, FishingHook, ImageIcon, Loader2, ThumbsUp, VideoOff } from "lucide-react";
 import { useState } from "react";
@@ -242,6 +244,8 @@ export function StepClip({
     <div className="grid items-start gap-6 lg:grid-cols-[minmax(0,360px)_340px] lg:gap-8">
       <div className="min-w-0">
         <Player view={view} />
+        <CorrectionSpliceLabel splice={current?.correctionSplice} />
+        <GenerationHistory generation={clip} />
       </div>
 
       <aside className="flex flex-col gap-4 lg:sticky lg:top-6" aria-label="Clip">

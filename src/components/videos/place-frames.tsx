@@ -1,5 +1,7 @@
 "use client";
 
+import { GenerationHistory } from "./generation-history";
+
 import { Check, ImageOff, Loader2, ThumbsUp } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
@@ -145,6 +147,7 @@ export function PlaceFrames({
                 </div>
               ))}
             </div>
+            <GenerationHistory generation={place.frame} image />
           </div>
         );
       })}

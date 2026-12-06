@@ -86,6 +86,13 @@ async function fixture(batch = false) {
 }
 
 describe("revisor con PostgreSQL real; medidas y servicios externos simulados", () => {
+  it("envía el segundo del fallo en la corrección del clip", async () => {
+    const f = await fixture();
+    const repair = vi.fn(async () => {});
+    await reviewVideo(f.video.id, f.run.id, f.ctx, { measure: async () => good, verdict: async () => ({ cumple: false, fallos: [{ ...defect, tipo: "producto", repararEn: "clip", segundo: 8, correccion: "Corregir el producto" }] }), repair });
+    expect(repair).toHaveBeenCalledWith(f.video.id, "clip", expect.stringContaining("En el segundo 8:"));
+  });
+
   beforeEach(async () => { await truncateAll(); vi.clearAllMocks(); });
   it("montaje done → review pendiente → cola → ok; una sola revisión por montaje", async () => {
     const f = await fixture();
