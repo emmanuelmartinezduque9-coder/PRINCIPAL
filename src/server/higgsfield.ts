@@ -1,3 +1,6 @@
+import { accountKey, higgsfieldAccountFor, resolvedHiggsfieldStatus, higgsfieldUsers, sharedAccount, SHARED_DISCONNECTED, type SharedSlot, type HiggsfieldAccount } from "@/connectors/higgsfield/account";
+import { createHiggsfieldPort } from "@/connectors/higgsfield/adapter";
+import { requireOwner } from "./higgsfield-assignments";
 import crypto from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
@@ -7,6 +10,7 @@ import {
   getHiggsfield,
   HIGGSFIELD_KIND,
   HiggsfieldAuthError,
+  HiggsfieldNotConnectedError,
   HiggsfieldOAuthError,
   higgsfieldFakeMode,
   HiggsfieldStateError,
@@ -19,7 +23,7 @@ import {
 } from "@/connectors/higgsfield";
 import { oauthOrigin } from "@/lib/cloud-env";
 import { getActiveUser, type AuthUser } from "@/server/auth";
-import { credentialStatus, deleteCredential, listCredentialUsers, saveCredential } from "@/server/credentials";
+import { credentialStatus, deleteCredential, saveCredential, type CredentialExecutor } from "@/server/credentials";
 import { HttpError } from "@/server/http";
 
 /**
@@ -75,12 +79,13 @@ export interface HiggsfieldStatus {
   credits: number | null;
   plan: string | null;
   error: string | null;
+  sharedSlot?: SharedSlot;
 }
 
 const str = (value: unknown): string | null => (typeof value === "string" ? value : null);
 
 export async function higgsfieldStatus(user: AuthUser, deps: { higgsfield?: HiggsfieldPort } = {}): Promise<HiggsfieldStatus> {
-  const { connected, meta } = await credentialStatus(user.id, HIGGSFIELD_KIND);
+  const { connected, meta, account } = await resolvedHiggsfieldStatus(user.id);
   const base: HiggsfieldStatus = {
     connected,
     email: connected ? str(meta.email) : null,
@@ -88,7 +93,8 @@ export async function higgsfieldStatus(user: AuthUser, deps: { higgsfield?: Higg
     expiresAt: connected ? str(meta.expiresAt) : null,
     credits: null,
     plan: null,
-    error: null,
+    error: !connected && account.slot ? SHARED_DISCONNECTED : null,
+    sharedSlot: account.slot,
   };
   if (!connected) return base;
   if (base.needsReconnect) return { ...base, error: new HiggsfieldAuthError().message };
@@ -103,11 +109,12 @@ export async function higgsfieldStatus(user: AuthUser, deps: { higgsfield?: Higg
 }
 
 /** Empieza la conexión. En modo simulado conecta al momento y vuelve a Ajustes. */
-export async function startConnection(user: AuthUser, origin: string): Promise<{ authorizeUrl: string }> {
+export async function startConnection(user: AuthUser, origin: string, slot?: SharedSlot): Promise<{ authorizeUrl: string }> {
+  const account = await connectionAccount(user, slot);
   if (higgsfieldFakeMode()) {
     await saveCredential(
       user.id,
-      HIGGSFIELD_KIND,
+      account.kind,
       { accessToken: "simulado", refreshToken: "simulado", clientId: "simulado" },
       {
         email: user.email.includes("@") ? user.email : "persona@higgsfield.local",
@@ -120,7 +127,7 @@ export async function startConnection(user: AuthUser, origin: string): Promise<{
     );
     return { authorizeUrl: `${origin}/ajustes?higgsfield=conectado` };
   }
-  return startAuth(user.id, origin);
+  return startAuth(account, origin);
 }
 
 /**
@@ -136,9 +143,10 @@ export async function finishConnection(user: AuthUser, origin: string, query: UR
     return code ? `higgsfield=error&motivo=${code}` : "higgsfield=error";
   }
   try {
-    const before = (await credentialStatus(user.id, HIGGSFIELD_KIND)).meta.email;
-    await completeAuth(user.id, origin, { code: query.get("code") ?? "", state: query.get("state") ?? "" });
-    await forgetUploadsIfAccountChanged(user.id, before);
+    const before = await Promise.all(([HIGGSFIELD_KIND, sharedAccount(user.id, 1).kind, sharedAccount(user.id, 2).kind]).map(kind => credentialStatus(user.id, kind)));
+    const account = await completeAuth(user.id, origin, { code: query.get("code") ?? "", state: query.get("state") ?? "" });
+    const index = account.kind === HIGGSFIELD_KIND ? 0 : account.kind.endsWith(":1") ? 1 : 2;
+    await forgetUploadsIfAccountChanged(user.id, before[index].meta.email, account.kind);
     return "higgsfield=conectado";
   } catch (error) {
     if (error instanceof HiggsfieldOAuthError) return error.code ? `higgsfield=error&motivo=${error.code}` : "higgsfield=error";
@@ -151,29 +159,34 @@ export async function finishConnection(user: AuthUser, origin: string, query: UR
   }
 }
 
-export async function disconnectHiggsfield(user: AuthUser): Promise<void> {
-  if (higgsfieldFakeMode()) await deleteCredential(user.id, HIGGSFIELD_KIND);
-  else await disconnect(user.id);
+export async function disconnectHiggsfield(user: AuthUser, slot?: SharedSlot): Promise<void> {
+  const account = await connectionAccount(user, slot);
+  if (higgsfieldFakeMode()) await deleteCredential(user.id, account.kind);
+  else await disconnect(account);
   // Lo próximo que se conecte puede ser otra cuenta: sus archivos se suben de nuevo.
-  await forgetUploads(user.id);
+  if (slot) await forgetSharedUploads(user.id, slot);
+  else await forgetUploads(user.id);
 }
 
 /**
  * Olvida los archivos subidos al Higgsfield de esta persona (`higgsfield_media`): sus identificadores son de la cuenta
  * que estaba conectada y no existen en otra. Se vuelven a subir solos al usarlos (`ensureMedia`); subir no gasta créditos.
  */
-export async function forgetUploads(userId: number): Promise<void> {
-  await getDb().delete(schema.higgsfieldMedia).where(eq(schema.higgsfieldMedia.userId, userId));
+export async function forgetUploads(userId: number, executor: CredentialExecutor = getDb()): Promise<void> {
+  await executor.delete(schema.higgsfieldMedia).where(eq(schema.higgsfieldMedia.userId, userId));
 }
 
 /**
  * Tras conectar (orden de Emmanuel, 29/11/2026: cambia de cuenta de Higgsfield al recargar créditos): si la cuenta es
  * otra, o no se puede saber, se olvidan los archivos de la anterior. Solo se conservan con la misma dirección.
  */
-export async function forgetUploadsIfAccountChanged(userId: number, beforeEmail: unknown): Promise<void> {
-  const after = (await credentialStatus(userId, HIGGSFIELD_KIND)).meta.email;
+export async function forgetUploadsIfAccountChanged(userId: number, beforeEmail: unknown, kind: string = HIGGSFIELD_KIND): Promise<void> {
+  const after = (await credentialStatus(userId, kind)).meta.email;
   const same = typeof beforeEmail === "string" && typeof after === "string" && beforeEmail.toLowerCase() === after.toLowerCase();
-  if (!same) await forgetUploads(userId);
+  if (!same) {
+    if (kind !== HIGGSFIELD_KIND) await forgetSharedUploads(userId, kind.endsWith(":1") ? 1 : 2);
+    else await forgetUploads(userId);
+  }
 }
 
 /**
@@ -185,7 +198,7 @@ export async function higgsfieldDiagnostics(
   user: AuthUser,
   deps: { higgsfield?: HiggsfieldPort } = {},
 ): Promise<Record<string, unknown>> {
-  const { connected, meta } = await credentialStatus(user.id, HIGGSFIELD_KIND);
+  const { connected, meta } = await resolvedHiggsfieldStatus(user.id);
   const header = {
     generatedAt: new Date().toISOString(),
     client: process.env.PRINCIPAL_HIGGSFIELD_CLIENT === "cimd" ? "cimd" : "registro dinámico",
@@ -216,6 +229,10 @@ export async function higgsfieldDiagnostics(
  * apunte y las dos devuelven ese.
  */
 export async function ensureMedia(userId: number, file: HfMediaFile, deps: { higgsfield?: HiggsfieldPort } = {}): Promise<string> {
+  // Sin transacción alrededor de la subida: una subida lenta no debe dejar parada la base de datos.
+  // Cambiar de cuenta con trabajos en curso ya se rechaza (409) en la asignación.
+  const { connected, account } = await resolvedHiggsfieldStatus(userId);
+  if (account.slot && !connected) throw new HiggsfieldNotConnectedError(SHARED_DISCONNECTED);
   const sha256 = crypto.createHash("sha256").update(file.bytes).digest("hex");
   const media = schema.higgsfieldMedia;
   const known = () =>
@@ -237,16 +254,31 @@ export async function ensureMedia(userId: number, file: HfMediaFile, deps: { hig
  * usa `balance`: nunca gasta créditos.
  */
 export async function probeConnections(deps: { higgsfield?: HiggsfieldPort } = {}): Promise<void> {
-  const higgsfield = deps.higgsfield ?? getHiggsfield();
-  for (const userId of await listCredentialUsers(HIGGSFIELD_KIND)) {
-    if (!(await getActiveUser(userId))) continue;
-    const before = await credentialStatus(userId, HIGGSFIELD_KIND);
+  const accounts = new Map<string, { account: HiggsfieldAccount; requester: number }>();
+  for (const userId of await higgsfieldUsers()) {
+    const account = await higgsfieldAccountFor(userId);
+    accounts.set(accountKey(account), { account, requester: userId });
+  }
+  // También se cuidan los huecos que aún no tienen personas asignadas.
+  const owners = await getDb().select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.role, "dueno"));
+  for (const owner of owners) {
+    if (!(await getActiveUser(owner.id))) continue;
+    for (const slot of [1, 2] as const) {
+      const account = sharedAccount(owner.id, slot);
+      if ((await credentialStatus(owner.id, account.kind)).connected && !accounts.has(accountKey(account))) {
+        accounts.set(accountKey(account), { account, requester: owner.id });
+      }
+    }
+  }
+  for (const { account, requester: userId } of accounts.values()) {
+    const before = await credentialStatus(account.userId, account.kind);
     let ok = false;
     let detail: string;
     if (before.meta.needsReconnect === true) {
       detail = "Necesita volver a conectar.";
     } else {
       try {
+        const higgsfield = deps.higgsfield ?? (account.slot && !higgsfieldFakeMode() ? createHiggsfieldPort({ account }) : getHiggsfield());
         const { credits } = await higgsfield.balance(userId);
         ok = true;
         detail = `${credits} créditos`;
@@ -254,8 +286,53 @@ export async function probeConnections(deps: { higgsfield?: HiggsfieldPort } = {
         detail = isHiggsfieldError(error) ? error.message : "Error inesperado.";
       }
     }
-    const after = await credentialStatus(userId, HIGGSFIELD_KIND);
+    const after = await credentialStatus(account.userId, account.kind);
     const refreshed = ok && after.meta.expiresAt !== before.meta.expiresAt;
     await getDb().insert(schema.higgsfieldProbeLog).values({ userId, ok, refreshed, detail });
   }
+}
+
+/** Solo el dueño elige un hueco. El colaborador asignado no cambia la conexión. */
+async function connectionAccount(user: AuthUser, slot?: SharedSlot): Promise<HiggsfieldAccount> {
+  if (slot !== undefined) {
+    requireOwner(user);
+    if (slot !== 1 && slot !== 2) throw new HttpError(400, "Elige una cuenta válida.");
+    return sharedAccount(user.id, slot);
+  }
+  if ((await higgsfieldAccountFor(user.id)).slot) throw new HttpError(403, "Tu cuenta de Higgsfield la gestiona el dueño.");
+  return { userId: user.id, kind: HIGGSFIELD_KIND };
+}
+
+async function forgetSharedUploads(ownerId: number, slot: SharedSlot): Promise<void> {
+  const assigned = await getDb().select().from(schema.higgsfieldAssignments).where(and(
+    eq(schema.higgsfieldAssignments.ownerId, ownerId), eq(schema.higgsfieldAssignments.slot, slot),
+  ));
+  for (const row of assigned) await forgetUploads(row.userId);
+}
+
+export async function sharedHiggsfieldStatuses(owner: AuthUser): Promise<Array<HiggsfieldStatus & { slot: SharedSlot }>> {
+  requireOwner(owner);
+  return Promise.all(([1, 2] as const).map(async slot => {
+    const account = sharedAccount(owner.id, slot);
+    const { connected, meta } = await credentialStatus(owner.id, account.kind);
+    const status: HiggsfieldStatus & { slot: SharedSlot } = {
+      slot, connected, email: str(meta.email), needsReconnect: meta.needsReconnect === true,
+      expiresAt: str(meta.expiresAt), credits: null, plan: null, error: null,
+    };
+    if (connected && !status.needsReconnect) {
+      try {
+        const port = higgsfieldFakeMode() ? getHiggsfield() : createHiggsfieldPort({ account });
+        Object.assign(status, await port.balance(owner.id));
+      } catch (error) { status.error = isHiggsfieldError(error) ? error.message : new HiggsfieldUnavailableError().message; }
+    }
+    return status;
+  }));
+}
+
+export function sharedSlotFrom(request?: Request): SharedSlot | undefined {
+  if (!request) return undefined;
+  const value = new URL(request.url).searchParams.get("cuenta");
+  if (value === null) return undefined;
+  if (value !== "1" && value !== "2") throw new HttpError(400, "Elige una cuenta válida.");
+  return Number(value) as SharedSlot;
 }

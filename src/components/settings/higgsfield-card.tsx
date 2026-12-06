@@ -28,12 +28,12 @@ const STATUS_KEY = ["higgsfield", "estado"];
 const formatCredits = (n: number) => new Intl.NumberFormat("es-ES", { useGrouping: "always" }).format(n);
 const planLabel = (plan: string) => plan.charAt(0).toUpperCase() + plan.slice(1);
 
-function useConnect() {
+function useConnect(slot?: number) {
   const [busy, setBusy] = useState(false);
   async function connect() {
     setBusy(true);
     try {
-      const { authorizeUrl } = await api<{ authorizeUrl: string }>("/api/higgsfield/conectar", { method: "POST" });
+      const { authorizeUrl } = await api<{ authorizeUrl: string }>(`/api/higgsfield/conectar${slot ? `?cuenta=${slot}` : ""}`, { method: "POST" });
       window.location.assign(authorizeUrl);
     } catch (e) {
       toast.error(e instanceof Error ? e.message : "No se pudo empezar la conexión.");
@@ -57,15 +57,15 @@ function StatusDot({ tone }: { tone: "ok" | "warn" | "off" }) {
   );
 }
 
-function DisconnectButton() {
+function DisconnectButton({ slot }: { slot?: number }) {
   const client = useQueryClient();
   const [open, setOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   async function disconnect() {
     setBusy(true);
     try {
-      await api("/api/higgsfield/desconectar", { method: "POST" });
-      await client.invalidateQueries({ queryKey: STATUS_KEY });
+      await api(`/api/higgsfield/desconectar${slot ? `?cuenta=${slot}` : ""}`, { method: "POST" });
+      await client.invalidateQueries({ queryKey: ["higgsfield"] });
       setOpen(false);
       toast.success("Higgsfield desconectado.");
     } catch (e) {
@@ -103,8 +103,8 @@ function DisconnectButton() {
   );
 }
 
-function ConnectButton({ label, variant = "default" }: { label: string; variant?: "default" | "outline" }) {
-  const { busy, connect } = useConnect();
+function ConnectButton({ label, slot, variant = "default" }: { label: string; slot?: number; variant?: "default" | "outline" }) {
+  const { busy, connect } = useConnect(slot);
   return (
     <Button variant={variant} className="h-10 gap-2 px-4" disabled={busy} onClick={connect}>
       {busy ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Plug data-icon="inline-start" />}
@@ -114,24 +114,26 @@ function ConnectButton({ label, variant = "default" }: { label: string; variant?
 }
 
 /** Tarjeta de la conexión de Higgsfield de la persona de la sesión: estado, saldo y acciones. */
-export function HiggsfieldCard() {
+export function HiggsfieldCard({ slot }: { slot?: number }) {
   const query = useQuery({
-    queryKey: STATUS_KEY,
-    queryFn: () => api<HiggsfieldStatus>("/api/higgsfield/estado"),
+    queryKey: slot ? ["higgsfield", "compartida", slot] : STATUS_KEY,
+    queryFn: async () => slot
+      ? (await api<Array<HiggsfieldStatus & { slot: number }>>("/api/higgsfield/compartidas")).find(row => row.slot === slot)!
+      : api<HiggsfieldStatus>("/api/higgsfield/estado"),
   });
   const status = query.data;
   const tone = !status?.connected ? "off" : status.needsReconnect || status.error ? "warn" : "ok";
   const stateLabel = !status?.connected ? "Sin conectar" : status.needsReconnect ? "Caducada" : "Conectado";
 
   return (
-    <section aria-labelledby="hf-title" className="panel flex flex-col">
+    <section aria-labelledby={`hf-title-${slot ?? "personal"}`} className="panel flex flex-col">
       <header className="flex items-center gap-3 border-b px-5 py-4 md:px-6">
         <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-foreground text-background">
           <Clapperboard className="size-5" aria-hidden />
         </span>
         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <h2 id="hf-title" className="text-base font-semibold tracking-tight">
-            Higgsfield
+          <h2 id={`hf-title-${slot ?? "personal"}`} className="text-base font-semibold tracking-tight">
+            {slot ? `Cuenta ${slot}` : "Higgsfield"}
           </h2>
           {status ? (
             <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
@@ -162,12 +164,18 @@ export function HiggsfieldCard() {
           </div>
         ) : query.isError || !status ? (
           <p className="rounded-lg bg-destructive/10 px-3 py-2.5 text-sm">No se pudo leer el estado. Recarga la página.</p>
+        ) : status.sharedSlot ? (
+          <div className="flex flex-col gap-3">
+            <p className="text-sm">Usas la cuenta compartida {status.sharedSlot} ({status.email ?? "sin conectar"}), asignada por el dueño</p>
+            {status.credits !== null ? <p className="text-2xl font-semibold">{formatCredits(status.credits)} créditos</p> : null}
+            {status.error ? <p className="text-sm text-destructive">{status.error}</p> : null}
+          </div>
         ) : !status.connected ? (
           <div className="flex flex-col items-start gap-4">
             <p className="max-w-[48ch] text-sm text-muted-foreground">
               Conecta tu cuenta de Higgsfield para generar imágenes y vídeos con tus créditos.
             </p>
-            <ConnectButton label="Conectar Higgsfield" />
+            <ConnectButton slot={slot} label={slot ? "Conectar" : "Conectar Higgsfield"} />
           </div>
         ) : status.needsReconnect ? (
           <>
@@ -179,8 +187,8 @@ export function HiggsfieldCard() {
               </div>
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <ConnectButton label="Volver a conectar" />
-              <DisconnectButton />
+              <ConnectButton slot={slot} label="Volver a conectar" />
+              <DisconnectButton slot={slot} />
             </div>
           </>
         ) : (
@@ -208,7 +216,7 @@ export function HiggsfieldCard() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2 border-t pt-4">
-              <DisconnectButton />
+              <DisconnectButton slot={slot} />
             </div>
           </>
         )}

@@ -1,3 +1,4 @@
+import { accountKey, higgsfieldAccountFor } from "@/connectors/higgsfield/account";
 import { stopPatch, batchStopPatch } from "./paradas";
 import { videoMissingPackaging } from "@/server/packaging";
 import { batchPaused, requireBatchRunning } from "@/server/videos/batch-pause";
@@ -404,10 +405,13 @@ export async function requestGeneration(
   if (reviewOverride && !validReview(video)) throw new HttpError(403, "No hay reparación de clip reservada por el revisor.");
   nextRound(await rowsOf(getDb(), video.id, kind), input.ownerOverride || reviewOverride || sceneCorrection);
 
+  const preparedAccount = accountKey(await higgsfieldAccountFor(video.createdBy));
   const { request, count, snapshot } = await buildRequest(user, video, kind, deps, input.ownerOverride);
   let generationId: number;
   try {
     generationId = await getDb().transaction(async (tx) => {
+      await tx.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.id, video.createdBy)).for("update");
+      if (accountKey(await higgsfieldAccountFor(video.createdBy)) !== preparedAccount) throw new HttpError(409, "La cuenta de Higgsfield cambió. Vuelve a intentarlo.");
       await generationLock(tx, video.id);
       const [current] = await tx.select().from(schema.videos).where(eq(schema.videos.id, video.id)).for("no key update");
       if (current?.ownerRedo && !input.ownerOverride && !(sceneCorrection && JSON.stringify(current.ownerRedo) === JSON.stringify(video.ownerRedo))) throw new HttpError(409, BUSY);
