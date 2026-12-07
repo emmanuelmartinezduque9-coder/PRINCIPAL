@@ -280,3 +280,30 @@ Pruebas: `tests/desde-cero-wan.test.ts` (modo referencias con foto del producto,
 duración, idioma, ficha de montaje) y `montador/test_montar_auto.py` (`MetodoWan`: recorte a la acción, gancho hasta
 la revelación, mezcla y drop; `MetodoWanDeVerdad`: un montaje real con ffmpeg). La validación final sigue siendo un
 vídeo real pasado por la app y revisado fotograma a fotograma (la hace el coordinador).
+
+### Arreglos tras la prueba real del vídeo 297 (lote 60, MuffelGrün, 07/12/2026)
+
+El coordinador regeneró el 296 con el método automático (vídeo 297) y no cumplía lo aprobado. Cambios, solo con Wan:
+
+1. **Canción corta en bucle.** El montaje 537 falló («La canción se acaba antes que el vídeo con este desfase»: la
+   canción 69 dura 14,5 s y el drop cae a 4,05 s). En el método Wan, si la canción no llega al final desde su desfase,
+   se concatena consigo misma las veces necesarias (`song_in_loop`, como `song69x3.mp3` en lo aprobado) y queda
+   `cancion_en_bucle` en el plan aplicado. En los demás tipos sigue fallando como antes.
+2. **Una toma = un clip = un plano continuo.** Sin parejas antes/después: el desglose con Wan no las guarda
+   (`toAnalysis(..., { wan })`, `wanDesgloseRules`), las de desgloses ya hechos se quitan al leer las tomas
+   (`multiShotsOf` → `withoutPairs`) y el clip nunca lleva `PAIR_SHOT_BLOCK` («This must be a clearly edited
+   sequence…»). El prompt quita cualquier frase de cortes o secuencias (`withoutCuts`) y exige `WAN_ONE_SHOT`: un solo
+   plano continuo de cámara, sin cortes ni cambios de ángulo.
+3. **`video_references` solo con la acción concreta y sin cortes.** El desglose marca `actionFromReference` solo si
+   la toma copia un gesto concreto de SU toma de la referencia (presionar la cabeza → levanta las manos → risas). El
+   gancho (toma 0) y las tomas sin esa marca (caja, apertura, revelación, ambiente) van sin vídeo. El tramo empieza en
+   la toma y acaba en el primer corte de `cuts_ms` que haya dentro (`cutFreeRange`): nunca cruza un corte, porque Wan
+   copia los cortes del vídeo que recibe.
+4. **Las cajas son las del producto.** Si la toma habla de cajas, una estantería o cajas apiladas
+   (`withProductBoxes`), va la foto de la caja del producto (imagen y clip) aunque el desglose no marcara
+   `packagingVisible`, y el prompt dice que toda caja de la escena es esa caja exacta y que una estantería está llena
+   de ellas, nunca cajas genéricas o marrones.
+
+Pruebas: `tests/desde-cero-wan.test.ts` («Arreglos del vídeo 297») y `montador/test_montar_auto.py`
+(`test_cuantas_veces_se_repite_la_cancion`, `test_cancion_corta_se_repite_en_bucle_y_no_falla`,
+`test_sin_metodo_wan_una_cancion_corta_sigue_fallando`).

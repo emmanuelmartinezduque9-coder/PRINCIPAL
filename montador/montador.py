@@ -692,6 +692,12 @@ def build_song_mix(au, segs, dur, t_prod, work):
     song = au['song']
     offset = float(au['drop']) - t_prod                    # inicio del fragmento = drop - t_producto
     song_dur = float(probe(song)['format']['duration'])
+    looped = None
+    if au.get('mezcla_clips') and song_dur - offset < dur:
+        # Método Wan (vídeo 297): una canción corta no para el montaje; se repite en bucle (la misma canción concatenada,
+        # como song69x3.mp3 en lo aprobado). Solo en este método.
+        song, song_dur = song_in_loop(song, song_dur, offset + dur, work)
+        looped = song
     # Hasta 2 s de diferencia se rellenan con silencio (apad): la canción personalizada dura lo que la
     # referencia y el clip de Genjutsu puede salir algo más largo (tarjeta 89). Más que eso es un fallo real.
     if song_dur - offset < dur - SONG_SHORT_TOLERANCE_S:
@@ -701,6 +707,7 @@ def build_song_mix(au, segs, dur, t_prod, work):
     graph = [f'[0:a]aresample=44100,aformat=channel_layouts=stereo,{start}asetpts=PTS-STARTPTS,'
              f'apad,atrim=end={dur:.6f},volume={gm}dB[m]']
     inputs, info = ['-i', song], dict(song=song, song_sha256=sha256(song), drop_saved_s=float(au['drop']),
+                                      **({'song_used': looped, 'cancion_en_bucle': True} if looped else {}),
                                       product_shown_s=r4(t_prod), song_offset_s=r4(offset),
                                       music_gain_db=gm, music_constant=True, ducking=False)
     mz = au.get('mezcla_clips')
@@ -737,6 +744,19 @@ def build_song_mix(au, segs, dur, t_prod, work):
     master = min(0.0, 20 * math.log10(limit) - peak_db)    # única ganancia global anticlip
     info.update(mix_peak_dbfs_before=peak_db, peak_limit=limit, master_gain_db=r4(master))
     return mix, master, info
+
+
+def song_loops_needed(song_dur, needed_s):
+    """Cuántas veces seguidas hay que poner la canción para llegar a `needed_s` (desfase + duración del vídeo)."""
+    return max(1, math.ceil(needed_s / max(0.1, song_dur)))
+
+
+def song_in_loop(song, song_dur, needed_s, work):
+    """La canción concatenada consigo misma hasta cubrir `needed_s`, como WAV en la carpeta de trabajo."""
+    veces = song_loops_needed(song_dur, needed_s)
+    out = Path(work) / f'cancion-bucle-x{veces}.wav'
+    run([FFMPEG, '-v', 'error', '-y', '-stream_loop', str(veces - 1), '-i', song, '-vn', '-c:a', 'pcm_f32le', '-ar', '44100', out])
+    return str(out), float(probe(str(out))['format']['duration'])
 
 
 def clip_has_audio(path):
@@ -1164,7 +1184,7 @@ def main():
                   video_duration_s=float(vs['duration']), audio_duration_s=float(as_['duration']) if as_ else None,
                   audio_present=as_ is not None, output_peak_dbfs=max_volume(out) if as_ else None)
     if au['mode'] == 'cancion':
-        measured = measure_song_offset(out, au['song'], audio_info['song_offset_s'], t_prod, dur - 0.05)
+        measured = measure_song_offset(out, audio_info.get('song_used', au['song']), audio_info['song_offset_s'], t_prod, dur - 0.05)
         drop_out = float(au['drop']) - measured
         checks.update(song_offset_planned_s=audio_info['song_offset_s'], song_offset_measured_s=r4(measured),
                       drop_time_in_output_s=r4(drop_out), product_shown_time_s=r4(t_prod),

@@ -634,6 +634,13 @@ class MetodoWan(unittest.TestCase):
         plan, _ = ma.construir_plan(spec, [('hook', '/tmp/h.mp4'), ('body', '/tmp/b.mp4')], '/tmp/w', 'f.ttf', gancho=(0, 72))
         self.assertNotIn('mezcla_clips', plan['audio'])
 
+    def test_cuantas_veces_se_repite_la_cancion(self):
+        import montador
+        # Vídeo 297: canción 69 de 14,5 s, desfase 0,55 s y ~16 s de vídeo → 2 vueltas; nunca menos de 1.
+        self.assertEqual(montador.song_loops_needed(14.5, 0.55 + 16.0), 2)
+        self.assertEqual(montador.song_loops_needed(14.5, 30.0), 3)
+        self.assertEqual(montador.song_loops_needed(30.0, 10.0), 1)
+
     def test_grafo_de_la_mezcla(self):
         import montador
         graph = ';'.join(montador.wan_mix_graph(3.2, [(1, 1.0, 4.3, 1.0, 3.5)], 0.8, 0.95, 10.0))
@@ -665,6 +672,34 @@ class MetodoWanDeVerdad(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
         os.environ.pop('MONTADOR_CACHE', None)
+
+    def test_cancion_corta_se_repite_en_bucle_y_no_falla(self):
+        # Vídeo 297 (edit_run 537): la canción 69 dura 14,5 s y con el drop a 4,05 s no llegaba al final.
+        corta = self.tmp / 'corta.mp3'
+        ffmpeg('-f', 'lavfi', '-i', 'anoisesrc=d=6:c=pink:a=0.1', '-c:a', 'libmp3lame', '-b:a', '64k', str(corta))
+        work = self.tmp / 'wan-bucle'
+        spec = dict(SPEC, kind='desde_cero', metodoWan=True, hookMs=3500, musicOnly=True,
+                    clips=[dict(role='hook', path=str(self.clips[0])), dict(role='body', path=str(self.clips[1])), dict(role='body', path=str(self.clips[2]))],
+                    song=dict(path=str(corta), dropMs=4050, startMs=0, durationMs=6000))
+        spec_path = self.tmp / 'wan-bucle.json'
+        spec_path.write_text(json.dumps(spec))
+        code = ma.main([str(spec_path), str(work), '--fuente', FONTS[0]])
+        result = json.loads((work / 'resultado.json').read_text())
+        self.assertEqual(code, 0, result)
+        aplicado = json.loads((work / 'revision' / 'salida - plan-aplicado.json').read_text())
+        self.assertIn('"cancion_en_bucle": true', json.dumps(aplicado))
+
+    def test_sin_metodo_wan_una_cancion_corta_sigue_fallando(self):
+        corta = self.tmp / 'corta2.mp3'
+        ffmpeg('-f', 'lavfi', '-i', 'anoisesrc=d=6:c=pink:a=0.1', '-c:a', 'libmp3lame', '-b:a', '64k', str(corta))
+        spec = dict(SPEC, hookMs=3000, clips=[dict(role='hook', path=str(self.clips[0])), dict(role='body', path=str(self.clips[1]), trim=dict(fromS=0, toS=4.5))],
+                    song=dict(path=str(corta), dropMs=4050, startMs=0, durationMs=6000))
+        spec_path = self.tmp / 'corta.json'
+        spec_path.write_text(json.dumps(spec))
+        code = ma.main([str(spec_path), str(self.tmp / 'corta'), '--fuente', FONTS[0]])
+        result = json.loads((self.tmp / 'corta' / 'resultado.json').read_text())
+        self.assertNotEqual(code, 0)
+        self.assertIn('se acaba antes', result['error'])
 
     def test_monta_con_recortes_a_la_accion_mezcla_y_faststart(self):
         work = self.tmp / 'wan'

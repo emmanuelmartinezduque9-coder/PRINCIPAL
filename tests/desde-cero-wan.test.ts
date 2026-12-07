@@ -38,7 +38,8 @@ vi.mock("@/server/videos/frame", () => ({ getImageModel: async () => "nano_banan
 vi.mock("@/server/videos/mejoras/corrections", () => ({ learnedSuffix: async () => "" }));
 vi.mock("@/server/videos/prompt-check", () => ({ checkImagePrompt: () => [], checkVideoPrompt: () => [], PROMPT_BLACKLIST: [], PROMPT_ERROR: "prompt" }));
 
-import { buildDesdeCeroRequest, shotVideo, wanClipSeconds, wanLanguage, wanTimedAction } from "@/server/videos/desde-cero";
+import { buildDesdeCeroRequest, cutFreeRange, shotVideo, toAnalysis, wanClipSeconds, wanDesgloseRules, wanLanguage, wanTimedAction, withoutCuts, withProductBoxes, WAN_ONE_SHOT, type DesdeCeroAnswer } from "@/server/videos/desde-cero";
+import { multiShotsOf } from "@/server/videos/tomas";
 import { wanMethodClips, WAN_HOOK_MS } from "@/server/videos/edits";
 const shot = (i: number, sceneIndex?: number, extra: Partial<ShotPlace> = {}): ShotPlace => ({
   startS: i * 2, endS: i * 2 + 2, place: `place ${sceneIndex}`, action: "Draw", keepObjects: [], ownerEnvironment: false,
@@ -133,7 +134,8 @@ describe("Método Wan aprobado (MuffelGrün 264 y 296, 07/12/2026)", () => {
     expect(request.medias.map(m => m.role)).not.toContain("start_image");
     expect(request.medias).toContainEqual({ role: "image_references", value: "media-10" });
     expect(request.prompt).toContain("it is the exact first frame and scene. Start exactly from it and keep the same room, people, clothes and positions");
-    expect(request.prompt).toMatch(/@Image2 and @Image3 show the exact product: keep it identical/);
+    expect(request.prompt).toMatch(/@Image2 shows the exact product: keep it identical/);
+    expect(request.prompt).toMatch(/@Image3 is the exact product box/);
     expect(request.prompt).toContain("0–0.5 s: the action is already in motion from the very first frame");
     expect(request.prompt).toMatch(/the natural reaction right after it/);
     expect(request.prompt).toContain("laughter and short spontaneous reactions");
@@ -141,11 +143,12 @@ describe("Método Wan aprobado (MuffelGrün 264 y 296, 07/12/2026)", () => {
     expect(request.prompt).not.toContain("Only the first");
     expect(request).toMatchObject({ resolution: "720p", aspectRatio: "9:16", generateAudio: true });
   });
-  it("con referencia, añade el tramo de la acción como vídeo de referencia y lo cita solo para la acción", async () => {
+  it("con referencia, añade el tramo de la acción (sin cruzar cortes) como vídeo de referencia y lo cita solo para la acción", async () => {
+    (state.result.places as ShotPlace[])[1].actionFromReference = true;
     state.jobs.push([{ jobId: "approved-scene" }]);
-    const withReference = { ...video, clipModel: WAN_PRIME, referenceStatus: "ready", referenceStorageKey: "ref/9.mp4" } as unknown as Video;
+    const withReference = { ...video, clipModel: WAN_PRIME, referenceStatus: "ready", referenceStorageKey: "ref/9.mp4", cutsMs: [2000, 3200, 4000] } as unknown as Video;
     const built = await buildDesdeCeroRequest(user, withReference, "clip:1", {});
-    expect(state.crop).toHaveBeenCalledWith(withReference, {}, { startMs: 2000, endMs: 4000 }, 2000);
+    expect(state.crop).toHaveBeenCalledWith(withReference, {}, { startMs: 2000, endMs: 3200 }, 2000);
     expect(built.request.medias.at(-1)).toEqual({ role: "video_references", value: "reference-action" });
     expect(built.request.prompt).toContain("Video 1 shows only the action to copy (its movement and timing), not its people, its room or its objects.");
   });
@@ -157,7 +160,7 @@ describe("Método Wan aprobado (MuffelGrün 264 y 296, 07/12/2026)", () => {
     expect(built.request.prompt).not.toContain("Video 1");
   });
   it("start_image solo cuando la escena aprobada basta (sin producto, personas ni acción que copiar)", async () => {
-    state.result = { places: normalizeScenes([shot(0, 1, { productVisible: false, packagingVisible: false }), shot(1, 1)]) };
+    state.result = { places: normalizeScenes([shot(0, 1, { productVisible: false, packagingVisible: false, imagePrompt: "A desk.", videoPrompt: "{START} The camera moves closer." }), shot(1, 1)]) };
     state.jobs.push([{ jobId: "approved-scene" }]);
     const built = await buildDesdeCeroRequest(user, { ...video, clipModel: WAN_PRIME }, "clip", {});
     expect(built.request.medias).toEqual([{ role: "start_image", value: "approved-scene" }]);
@@ -191,5 +194,68 @@ describe("Método Wan aprobado (MuffelGrün 264 y 296, 07/12/2026)", () => {
     expect(clips.some(c => "trim" in c)).toBe(false);
     expect(WAN_HOOK_MS).toBe(3500);
     await expect(wanMethodClips([{ index: 0 }], async () => null)).rejects.toMatchObject({ status: 409 });
+  });
+});
+
+describe("Arreglos del vídeo 297 (método Wan)", () => {
+  const withRef = { ...video, clipModel: WAN_PRIME, referenceStatus: "ready", referenceStorageKey: "ref/9.mp4", cutsMs: [2000, 4000, 6000] } as unknown as Video;
+  it("sin parejas: cada toma es su propio clip y un solo plano continuo, sin «edited sequence» ni cortes", async () => {
+    state.result = { places: normalizeScenes([shot(0, 0), shot(1, 0, { continuesFrom: 0 }), shot(2, 1), shot(3, 1)]) };
+    expect(multiShotsOf("desde_cero", state.result, 8000, { clipModel: WAN_PRIME })!.some(s => s.continuesFrom !== undefined)).toBe(false);
+    expect(multiShotsOf("desde_cero", state.result, 8000, { clipModel: SEEDANCE })![1].continuesFrom).toBe(0);
+    (state.result.places as ShotPlace[])[0].videoPrompt = "{START} She opens the box. Hard cut to the toy on the table. Then she laughs.";
+    state.jobs.push([{ jobId: "approved-scene" }]);
+    const built = await buildDesdeCeroRequest(user, { ...video, clipModel: WAN_PRIME }, "clip", {});
+    expect(built.request.prompt).toContain(WAN_ONE_SHOT);
+    expect(built.request.prompt).not.toMatch(/edited sequence|Hard cut|Shot 2/i);
+    expect(built.request.prompt).toContain("She opens the box.");
+    expect(built.request.prompt).toContain("Then she laughs.");
+    expect((built.request as { duration: number }).duration).toBe(4);
+  });
+  it("withoutCuts quita las frases de cortes y secuencias", () => {
+    expect(withoutCuts("This must be a clearly edited sequence of exactly two shots. She presses the head. Hard cut. The toy raises both hands.")).toBe("She presses the head. The toy raises both hands.");
+  });
+  it("el desglose con Wan no guarda parejas y pide planos continuos y la acción de la referencia", () => {
+    const answer = { conceptLogic: "x", people: [], angleAudience: null, localization: [], editTexts: { main: "a", cta: "b" },
+      shots: [0, 1].map(i => ({ ...shot(i, i), speakers: [], keepObjects: [], search: "s", workingVisible: false, peopleIds: [], speech: "", imagePrompt: "p", ...(i === 1 ? { continuesFrom: 0, actionFromReference: true } : {}) })) } as unknown as DesdeCeroAnswer;
+    const takes = [{ desdeS: 0, hastaS: 2, duracionS: 2, queSeVe: "a", camara: "b" }, { desdeS: 2, hastaS: 4, duracionS: 2, queSeVe: "c", camara: "d" }];
+    const wan = (toAnalysis(answer, 4000, [2000], takes, { wan: true }).places as ShotPlace[]);
+    expect(wan.some(p => p.continuesFrom !== undefined)).toBe(false);
+    expect(wan[1].actionFromReference).toBe(true);
+    const seedance = (toAnalysis(answer, 4000, [2000], takes).places as ShotPlace[]);
+    expect(seedance[1].continuesFrom).toBe(0);
+    expect(seedance[1].actionFromReference).toBeUndefined();
+    expect(wanDesgloseRules(false)).toMatch(/UN SOLO PLANO CONTINUO[^]*No uses continuesFrom[^]*actionFromReference: true SOLO/);
+    expect(wanDesgloseRules(true)).not.toContain("actionFromReference");
+  });
+  it("vídeo de referencia solo con la acción concreta, nunca en el gancho ni en tomas sin ella", async () => {
+    state.result = { places: normalizeScenes([shot(0, 0, { actionFromReference: true }), shot(1, 1), shot(2, 1, { actionFromReference: true }), shot(3, 1)]) };
+    for (const kind of ["clip", "clip:1"] as const) {
+      state.jobs.push([{ jobId: "approved-scene" }]);
+      const built = await buildDesdeCeroRequest(user, withRef, kind, {});
+      expect(built.request.medias.some(m => m.role === "video_references")).toBe(false);
+    }
+    expect(state.crop).not.toHaveBeenCalled();
+    state.jobs.push([{ jobId: "approved-scene" }]);
+    const built = await buildDesdeCeroRequest(user, withRef, "clip:2", {});
+    expect(state.crop).toHaveBeenCalledWith(withRef, {}, { startMs: 4000, endMs: 6000 }, 2000);
+    expect(built.request.medias.at(-1)).toEqual({ role: "video_references", value: "reference-action" });
+  });
+  it("el tramo nunca cruza un corte de la referencia", () => {
+    expect(cutFreeRange(2000, 5000, [1000, 3300, 4100])).toEqual({ startMs: 2000, endMs: 3300 });
+    expect(cutFreeRange(2000, 4000, [2000, 4000])).toEqual({ startMs: 2000, endMs: 4000 });
+  });
+  it("las cajas de la escena son las del producto: foto de la caja y el prompt la nombra", async () => {
+    state.result = { places: normalizeScenes([shot(0, 0, { packagingVisible: false, description: "La estantería llena de cajas", videoPrompt: "{START} The camera reveals the shelf." }), shot(1, 1)]) };
+    expect(withProductBoxes((state.result.places as ShotPlace[])[0]).packagingVisible).toBe(true);
+    expect(withProductBoxes({ ...shot(0, 0, { packagingVisible: false, description: "Ella se ríe", videoPrompt: "She laughs.", imagePrompt: "A woman.", action: "reír" }) }).packagingVisible).toBe(false);
+    state.jobs.push([{ jobId: "approved-scene" }]);
+    const built = await buildDesdeCeroRequest(user, { ...video, clipModel: WAN_PRIME }, "clip", {});
+    expect(built.request.medias).toContainEqual({ role: "image_references", value: "media-11" });
+    expect(built.request.prompt).toMatch(/@Image3 is the exact product box: .*a shelf of boxes is completely full of these stacked product boxes; never generic, plain or brown boxes/);
+    // Seedance no cambia: sin la detección de cajas.
+    state.jobs.push([{ jobId: "approved-scene" }]);
+    const seedance = await buildDesdeCeroRequest(user, { ...video, clipModel: SEEDANCE }, "clip", {});
+    expect(seedance.request.medias).not.toContainEqual({ role: "image_references", value: "media-11" });
   });
 });
