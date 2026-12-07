@@ -273,3 +273,14 @@ export async function logout(token: string): Promise<void> {
   if (!token) return;
   await getDb().delete(schema.sessions).where(eq(schema.sessions.tokenHash, sha256(token)));
 }
+
+/**
+ * Sesión corta de servicio (conector de Muse, 07/12/2026): el conector llama a las mismas rutas de la API que la web,
+ * en nombre del dueño, para que se cumplan exactamente las mismas reglas. Nunca sale del servidor ni se enseña.
+ */
+export async function createServiceSession(userId: number, minutes = 30, now: Date = new Date()): Promise<{ token: string; expiresAt: Date }> {
+  const token = randomToken();
+  const expiresAt = new Date(now.getTime() + minutes * 60 * 1000);
+  await getDb().insert(schema.sessions).values({ tokenHash: sha256(token), userId, createdAt: now, lastSeenAt: now, expiresAt });
+  return { token, expiresAt };
+}

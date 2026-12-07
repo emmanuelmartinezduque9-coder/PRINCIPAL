@@ -96,13 +96,16 @@ describe("conector MCP de Muse: acceso y protocolo", () => {
     expect((await rpc("tools/list", {}, { authorization: `Bearer ${CLAVE}` })).status).toBe(200);
   });
 
-  it("initialize y tools/list: las seis herramientas, en JSON y sin sesión", async () => {
+  it("initialize y tools/list: todas las herramientas, en JSON y sin sesión", async () => {
     const init = await rpc("initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "muse", version: "1" } });
     expect(init.status).toBe(200);
     expect(init.body.result.serverInfo.name).toBe("principal-muse");
     const { body } = await rpc("tools/list");
     expect(body.result.tools.map((t: { name: string }) => t.name).sort()).toEqual(
-      ["apuntar_en_cerebro", "crear_lote_desde_plan", "estado_lote", "leer_cerebro", "metricas_cuentas", "videos_listos"],
+      [
+        "aprobar", "apuntar_en_cerebro", "crear_lote_desde_plan", "editar_tarjeta", "enlace_descarga", "enviar_lote", "estado_lote", "imagenes_y_clips",
+        "leer_cerebro", "llamar_app", "metricas_cuentas", "rechazar", "rehacer_desde_tarjeta", "ver_lote", "ver_video", "videos_listos",
+      ],
     );
   });
 });
