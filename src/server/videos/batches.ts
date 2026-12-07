@@ -81,18 +81,37 @@ async function visibleProducts(user: AuthUser): Promise<Map<number, string>> {
  * Crea un lote vacío con nombre (1–100 caracteres; la pantalla pone uno automático si se deja
  * vacío) y «Desglosar al subir» (encendido si no se dice).
  */
-export async function createBatch(user: AuthUser, name: string, options: { autoAnalyze?: unknown; frameCount?: unknown; dubDialogue?: unknown } = {}): Promise<Batch> {
+export async function createBatch(user: AuthUser, name: string, options: { autoAnalyze?: unknown; frameCount?: unknown; dubDialogue?: unknown; autoConfirm?: unknown; budgetCredits?: unknown } = {}): Promise<Batch> {
   const clean = typeof name === "string" ? name.trim() : "";
   if (!clean) throw new HttpError(400, "Escribe el nombre del lote.");
   if (clean.length > MAX_NAME) throw new HttpError(400, `El nombre no puede tener más de ${MAX_NAME} caracteres.`);
   if (options.autoAnalyze !== undefined && typeof options.autoAnalyze !== "boolean") throw new HttpError(400, "Valor no válido.");
   if (options.frameCount !== undefined && !isFrameCount(options.frameCount)) throw new HttpError(400, BAD_FRAME_COUNT);
   if (options.dubDialogue !== undefined && typeof options.dubDialogue !== "boolean") throw new HttpError(400, "Valor no válido.");
+  checkBatchSettings(options);
   const [batch] = await getDb()
     .insert(batches)
-    .values({ name: clean, createdBy: user.id, autoAnalyze: options.autoAnalyze ?? true, frameCount: options.frameCount ?? DEFAULT_FRAME_COUNT, dubDialogue: options.dubDialogue === true })
+    .values({ name: clean, createdBy: user.id, autoAnalyze: options.autoAnalyze ?? true, frameCount: options.frameCount ?? DEFAULT_FRAME_COUNT, dubDialogue: options.dubDialogue === true, autoConfirm: options.autoConfirm as boolean | undefined, budgetCredits: options.budgetCredits as number | null | undefined })
     .returning();
   return batch;
+}
+
+/** Ajustes editables del lote, compartidos por web y Muse. */
+function checkBatchSettings(input: { autoConfirm?: unknown; budgetCredits?: unknown }) {
+  if (input.autoConfirm !== undefined && typeof input.autoConfirm !== "boolean") throw new HttpError(400, "autoConfirm debe ser booleano.");
+  if (input.budgetCredits !== undefined && input.budgetCredits !== null && (!Number.isSafeInteger(input.budgetCredits) || (input.budgetCredits as number) < 0)) throw new HttpError(400, "Presupuesto no válido.");
+}
+export async function updateBatchSettings(user: AuthUser, batchId: number, input: { name?: unknown; autoAnalyze?: unknown; frameCount?: unknown; dubDialogue?: unknown; autoConfirm?: unknown; budgetCredits?: unknown }): Promise<Batch> {
+  const batch = await ownBatch(user, batchId);
+  checkBatchSettings(input);
+  if (input.name !== undefined && (typeof input.name !== "string" || !input.name.trim() || input.name.trim().length > MAX_NAME)) throw new HttpError(400, "Nombre del lote no válido.");
+  if (input.frameCount !== undefined && !isFrameCount(input.frameCount)) throw new HttpError(400, BAD_FRAME_COUNT);
+  for (const key of ["autoAnalyze", "dubDialogue"] as const) if (input[key] !== undefined && typeof input[key] !== "boolean") throw new HttpError(400, "Valor no válido.");
+  const changes = Object.fromEntries(Object.entries(input).filter(([, value]) => value !== undefined)) as Partial<typeof batches.$inferInsert>;
+  if (typeof changes.name === "string") changes.name = changes.name.trim();
+  if (!Object.keys(changes).length) return batch;
+  const [updated] = await getDb().update(batches).set(changes).where(eq(batches.id, batch.id)).returning();
+  return updated;
 }
 
 /** Un lote de `user` (404 si no lo ve, 403 si lo ve pero no lo creó: el dueño en uno ajeno). */
@@ -589,6 +608,12 @@ export async function reuseReference(user: AuthUser, source: Video, video: Video
 }
 
 export interface BatchRow {
+  frameCount: number | null;
+  clipResolution: string;
+  audioMode: string;
+  songId: number | null;
+  avatarLibraryId: number | null;
+  environmentPhotoId: number | null;
   dubDialogue: boolean;
   translationLanguage: string;
   id: number;
@@ -773,6 +798,12 @@ export async function batchView(user: AuthUser, batchId: number): Promise<BatchV
       ]);
       const clipUrl = clipUrls.get(video.id) ?? null;
       return {
+        frameCount: video.frameCount,
+        clipResolution: video.clipResolution,
+        audioMode: video.audioMode,
+        songId: video.songId,
+        avatarLibraryId: video.avatarLibraryId,
+        environmentPhotoId: video.environmentPhotoId,
         id: video.id,
         title: video.title,
         productId: video.productId,

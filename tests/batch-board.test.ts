@@ -35,6 +35,7 @@ const gen = (current: Partial<NonNullable<Gen["current"]>> | null, extra: Partia
 });
 
 const row = (over: Partial<BatchRowJson> = {}): BatchRowJson => ({
+  frameCount: null, clipResolution: "480p", audioMode: "original", songId: null, avatarLibraryId: null, environmentPhotoId: null,
   pinterest: null,
   ownerCanRedo: false,
   redoPending: false,
