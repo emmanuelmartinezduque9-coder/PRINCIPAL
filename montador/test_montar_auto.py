@@ -567,6 +567,130 @@ class CtaDosUltimosClips(unittest.TestCase):
         out = ma.m.cta_dos_ultimos(self.cues(), [0.0, 4.04], 16.46, ma.m.PATRON)
         self.assertEqual([(c['start'], c['end']) for c in out], [(0.0, 4.04), (4.04, 16.46)])
 
+class MetodoWan(unittest.TestCase):
+    """«Desde cero» con Wan 3.0 Prime como los vídeos 264 y 296 de MuffelGrün (aprobados el 07/12/2026): gancho
+    corto hasta la revelación, cada cuerpo recortado a su acción y la canción ×2,6 con el sonido de los clips ×0,8."""
+
+    @staticmethod
+    def curva(*tramos):
+        out = []
+        for valor, segundos in tramos:
+            out += [valor] * int(round(segundos * FPS))
+        return out
+
+    @unittest.skipUnless(HAS_NUMPY, 'sin numpy')
+    def test_cuerpo_empieza_con_el_movimiento_y_acaba_tras_la_reaccion(self):
+        # 1 s con la mano parada, 2 s de acción, 0,5 s de reacción y 2 s quieto (como el gesto 1 del 296: 1,0–4,3).
+        act = self.curva((0.1, 1.0), (6.0, 2.0), (2.5, 0.5), (0.1, 2.0))
+        a, b = ma.ventana_accion(act)
+        self.assertAlmostEqual(a / FPS, 1.0, delta=0.15)       # nunca la mano parada al inicio
+        self.assertGreaterEqual(b / FPS, 3.4)                  # incluye la reacción
+        self.assertLessEqual(b / FPS, 4.0)                     # y no el final quieto
+        self.assertTrue(ma.WAN_CUERPO_MIN_S <= (b - a) / FPS <= ma.WAN_CUERPO_MAX_S)
+
+    @unittest.skipUnless(HAS_NUMPY, 'sin numpy')
+    def test_cuerpo_largo_se_queda_en_3_6_s_y_corto_en_2_s(self):
+        a, b = ma.ventana_accion(self.curva((0.1, 0.5), (6.0, 5.0)))
+        self.assertAlmostEqual((b - a) / FPS, ma.WAN_CUERPO_MAX_S, delta=1 / FPS)
+        a, b = ma.ventana_accion(self.curva((0.1, 1.0), (6.0, 0.4), (0.1, 3.0)))
+        self.assertAlmostEqual((b - a) / FPS, ma.WAN_CUERPO_MIN_S, delta=1 / FPS)
+
+    @unittest.skipUnless(HAS_NUMPY, 'sin numpy')
+    def test_sin_movimiento_claro_desde_0(self):
+        a, b = ma.ventana_accion([1.0] * (5 * FPS))
+        self.assertEqual(a, 0)
+        self.assertAlmostEqual(b / FPS, ma.WAN_CUERPO_MAX_S, delta=1 / FPS)
+
+    @unittest.skipUnless(HAS_NUMPY, 'sin numpy')
+    def test_gancho_de_3_5_s_que_corta_al_verse_la_revelacion(self):
+        # Se destapan las cajas a los 4,5 s: el gancho acaba 0,3 s después y dura 3,5 s.
+        cambio = self.curva((0.5, 4.5), (20.0, 1.5))
+        act = self.curva((3.0, 6.0))
+        a, b = ma.ventana_gancho(cambio, act)
+        self.assertAlmostEqual(b / FPS, 4.5 + ma.WAN_REVELACION_HOLD_S, delta=3 / FPS)
+        self.assertAlmostEqual((b - a) / FPS, ma.WAN_GANCHO_S, delta=1 / FPS)
+
+    @unittest.skipUnless(HAS_NUMPY, 'sin numpy')
+    def test_gancho_sin_revelacion_clara_dura_3_5_s(self):
+        a, b = ma.ventana_gancho(self.curva((1.0, 6.0)), self.curva((0.1, 1.0), (5.0, 5.0)))
+        self.assertAlmostEqual((b - a) / FPS, ma.WAN_GANCHO_S, delta=1 / FPS)
+
+    def test_plan_gancho_y_cuerpos_con_la_mezcla_aprobada_y_el_drop_al_empezar_el_cuerpo(self):
+        spec = dict(SPEC, kind='desde_cero', metodoWan=True, hookMs=3500, song=dict(path='/tmp/c.mp3', dropMs=8000, startMs=0),
+                    clips=[dict(role='hook', path='/tmp/h.mp4'), dict(role='body', path='/tmp/b1.mp4', trim=dict(fromS=1.0, toS=4.3)),
+                           dict(role='body', path='/tmp/b2.mp4', trim=dict(fromS=1.3, toS=4.8))], _notaWan='Método Wan: prueba')
+        with patch.object(ma.m, 'video_frames', return_value=6 * FPS):
+            plan, _ = ma.construir_plan(spec, [('hook', '/tmp/h.mp4'), ('body', '/tmp/b1.mp4'), ('body', '/tmp/b2.mp4')], '/tmp/w', 'f.ttf', gancho=(24, 108))
+        self.assertEqual(plan['tipo'], 'gancho+cuerpo')
+        self.assertFalse(any(c.get('auto') for c in plan['clips']))
+        self.assertEqual((plan['clips'][0]['in_frame'], plan['clips'][0]['out_frame']), (24, 108))
+        self.assertEqual([(c['in_frame'], c['out_frame']) for c in plan['clips'][1:]], [(24, round(4.3 * FPS)), (round(1.3 * FPS), round(4.8 * FPS))])
+        self.assertEqual(plan['audio']['mezcla_clips'], dict(cancion=2.6, clips=0.8, limite=0.95))
+        self.assertEqual(plan['audio']['product_shown'], {})      # el drop al empezar el cuerpo
+        self.assertIn('Método Wan: prueba', plan['notas'])
+
+    def test_sin_metodo_wan_no_cambia_la_mezcla(self):
+        spec = dict(SPEC, clips=[dict(role='hook', path='/tmp/h.mp4'), dict(role='body', path='/tmp/b.mp4')])
+        plan, _ = ma.construir_plan(spec, [('hook', '/tmp/h.mp4'), ('body', '/tmp/b.mp4')], '/tmp/w', 'f.ttf', gancho=(0, 72))
+        self.assertNotIn('mezcla_clips', plan['audio'])
+
+    def test_grafo_de_la_mezcla(self):
+        import montador
+        graph = ';'.join(montador.wan_mix_graph(3.2, [(1, 1.0, 4.3, 1.0, 3.5)], 0.8, 0.95, 10.0))
+        self.assertIn('[m]volume=3.2000dB[ms]', graph)
+        self.assertIn('atrim=start=1.000000:end=4.300000', graph)
+        self.assertIn('volume=0.8000,adelay=3500:all=1', graph)
+        self.assertIn('amix=inputs=2:normalize=0', graph)
+        self.assertIn('alimiter=limit=0.95', graph)
+
+
+@unittest.skipUnless(FFMPEG and HAS_NUMPY and HAS_PIL and FONTS, 'faltan ffmpeg, numpy, Pillow o una fuente TTF')
+class MetodoWanDeVerdad(unittest.TestCase):
+    """Un montaje entero con el método Wan: clips con sonido propio, canción y CTA."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.tmp = Path(tempfile.mkdtemp(prefix='prueba-metodo-wan-'))
+        os.environ['MONTADOR_CACHE'] = str(cls.tmp / 'cache')
+        cls.clips = []
+        for i, src in enumerate(('testsrc2=s=270x480:r=30:d=5', 'mandelbrot=s=270x480:r=30', 'life=s=270x480:r=30:mold=10:ratio=0.5')):
+            out = cls.tmp / f'clip{i}.mp4'
+            ffmpeg('-f', 'lavfi', '-i', src, '-f', 'lavfi', '-i', f'sine=frequency={300 + 100 * i}:duration=5',
+                   '-t', '5', '-c:v', 'libx264', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-shortest', str(out))
+            cls.clips.append(out)
+        cls.song = cls.tmp / 'cancion.mp3'
+        ffmpeg('-f', 'lavfi', '-i', 'anoisesrc=d=30:c=pink:a=0.1', '-c:a', 'libmp3lame', '-b:a', '64k', str(cls.song))
+
+    @classmethod
+    def tearDownClass(cls):
+        shutil.rmtree(cls.tmp, ignore_errors=True)
+        os.environ.pop('MONTADOR_CACHE', None)
+
+    def test_monta_con_recortes_a_la_accion_mezcla_y_faststart(self):
+        work = self.tmp / 'wan'
+        spec = dict(SPEC, kind='desde_cero', metodoWan=True, hookMs=3500, musicOnly=True,
+                    clips=[dict(role='hook', path=str(self.clips[0])), dict(role='body', path=str(self.clips[1])), dict(role='body', path=str(self.clips[2]))],
+                    song=dict(path=str(self.song), dropMs=8000, startMs=0, durationMs=30000))
+        spec_path = self.tmp / 'wan.json'
+        spec_path.write_text(json.dumps(spec))
+        code = ma.main([str(spec_path), str(work), '--fuente', FONTS[0]])
+        result = json.loads((work / 'resultado.json').read_text())
+        self.assertEqual(code, 0, result)
+        plan = json.loads((work / 'plan.json').read_text())
+        self.assertTrue(any(n.startswith('Método Wan') for n in plan['notas']))
+        hook = plan['clips'][0]
+        self.assertLessEqual((hook['out_frame'] - hook['in_frame']) / FPS, ma.WAN_GANCHO_S + 1e-6)
+        for c in plan['clips'][1:]:
+            self.assertTrue(ma.WAN_CUERPO_MIN_S - 0.05 <= (c['out_frame'] - c['in_frame']) / FPS <= ma.WAN_CUERPO_MAX_S + 0.05)
+        aplicado = json.loads((work / 'revision' / 'salida - plan-aplicado.json').read_text())
+        audio = json.dumps(aplicado, ensure_ascii=False)
+        self.assertIn('"metodo_wan": true', audio)
+        self.assertIn('"tramos_con_sonido": 3', audio)
+        # -movflags +faststart: el índice (moov) va antes de los datos (mdat).
+        data = (work / 'salida.mp4').read_bytes()[:4096]
+        self.assertLess(data.find(b'moov') if b'moov' in data else 10 ** 9, 4096)
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=1)
 

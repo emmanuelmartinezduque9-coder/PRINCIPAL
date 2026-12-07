@@ -450,7 +450,7 @@ async function mediaRef(user: AuthUser, video: Video, item: ManifestItem, model:
 }
 
 /** Recorta el original ANTES de subirlo y presupuestarlo; nunca usa la fuente entera como sustituto. */
-async function croppedReplicaMedia(video: Video, deps: GenDeps, range?: { startMs: number; endMs: number }, padToMs?: number): Promise<string> {
+export async function croppedReplicaMedia(video: Video, deps: GenDeps, range?: { startMs: number; endMs: number }, padToMs?: number): Promise<string> {
   const store = getObjectStore();
   if (!store || !video.referenceStorageKey) throw new HttpError(409, "Falta el original para recortar la réplica. Vuelve a subir la referencia.");
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "replica-parcial-"));

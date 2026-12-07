@@ -227,3 +227,56 @@ cada personaje solo por su aspecto, sin nombres ni marcas (`sanitizeFrameAfterBl
 petición se borraba y el vídeo quedaba parado con «Las indicaciones del vídeo cambiaron; repite el desglose». La caja
 volvía a pedirle la corrección. Ahora (`advanceOwnerRedo`) se rehace el desglose y la corrección sigue pendiente: el
 barrido pide la imagen nueva en cuanto el desglose está listo.
+
+## Método Wan aprobado: así se hace siempre «desde cero» con Wan 3.0 Prime (07/12/2026)
+
+Emmanuel aprobó al 100 % los vídeos 264 («Vídeo 4») y 296 («Vídeo 15», lote 59) de MuffelGrün, hechos a mano con
+Wan 3.0 Prime: «esta edición y generación de vídeo con Wan 3.0 Prime desde cero es exactamente lo que quiero; haz que la
+aplicación funcione de la misma manera siempre». Desde ahora, todo vídeo `kind = 'desde_cero'` con
+`clip_model = 'wan3_0_prime'` sigue ese método solo, para cualquier producto. Con Seedance no cambia nada.
+
+**Imágenes**: igual que antes (una por escena, personas reales del país, Pinterest).
+
+**Clips** (`buildDesdeCeroRequest`, `desde-cero.ts`), uno por toma o pareja:
+
+- 720p, 9:16, `generate_audio: true`, **3–6 s** (`wanClipSeconds`: la toma y hasta 2 s de margen; si la toma o pareja
+  pasa de 6 s, lo que dure). El margen es para que la acción empiece ya en marcha y termine con la reacción: el
+  montaje recorta después.
+- **Modo referencias**: `image_references` = imagen aprobada de la escena (siempre la primera) + fotos del producto
+  (artículo y caja si se ven) + personas. Con referencia de vídeo, `video_references` = el tramo de la referencia con
+  la acción de esa toma (`croppedReplicaMedia`, al menos 2 s). Sin referencia («Crear desde cero»), sin vídeo.
+- `start_image` solo si la imagen aprobada basta (ni producto, ni personas, ni acción que copiar). Con `start_image`
+  y sin la foto del producto, Wan inventó otro muñeco (clip de la caja del 296).
+- Prompt (`wanSceneBlock` + `wanTimedAction`): «@Image1 … is the exact first frame and scene… keep the same room,
+  people, clothes and positions»; «@ImageN show the exact product: keep it identical…»; «Video 1 shows only the
+  action to copy (not its people, its room or its objects)»; y «In this scene» con tiempos: 0–0,5 s la acción ya en
+  movimiento (nunca la mano parada), luego la acción de la toma y al final la reacción natural.
+- Audio: sin frase pedida, solo ambiente, risas y reacciones cortas en el idioma del país (`wanAmbientAudio`,
+  `wanLanguage`); con frase, la frase exacta. Nunca música ni texto.
+
+**Montaje** (`edits.ts` → `metodoWan`; `montador/montar_auto.py` y `montador.py`):
+
+- La ficha ya no empalma las tomas a la duración del plano: manda el clip de la primera toma como **gancho** y los
+  demás como **cuerpos enteros** (`wanMethodClips`; una pareja antes/después entra una vez). `hookMs` = 3500.
+- **Gancho** (`ventana_gancho`): ~3,5 s que acaban 0,3 s después de la revelación (el primer fotograma en que la
+  composición ha cambiado el 60 % de lo que cambia en el clip: se destapan las cajas, aparece la estantería). Sin
+  revelación clara, 3,5 s desde el movimiento.
+- **Cuerpos** (`ventana_accion`): cada clip recortado a su acción, de 2,0 a 3,6 s: empieza cuando el movimiento ya
+  está en marcha (actividad por encima del 35 % entre su suelo y su pico) y acaba 0,25 s después del último
+  movimiento de la reacción. Se mide con la diferencia de fotogramas del montador (`gray_frames`, `motion_curves`),
+  no con recortes fijos. Lo decidido queda en las notas del plan («Método Wan: gancho … cuerpos recortados …»).
+- Canción con el drop al empezar el cuerpo (como en «Solo gancho»), CTA en los 2 últimos clips (`cta_dos_ultimos`)
+  y `-movflags +faststart`.
+- **Mezcla** (`build_wan_mix`): la canción llevada a su pico de siempre (0,94) ×2,6 y el sonido propio de cada clip
+  (risas, voces) ×0,8 en su tramo, sumados y con `alimiter=limit=0.95`: la mezcla aprobada («la música más fuerte»),
+  hecha dentro del montador y no encima de su salida. `audio_propio.py` y las voces de ElevenLabs no intervienen en
+  este tipo (el clip ya trae su voz).
+
+**Por qué no se siguen los segundos de la referencia en Wan**: la regla del 04/12 (cada toma con la duración del
+plano de la referencia) sigue para Seedance. En Wan, Emmanuel aprobó el 07/12 un montaje recortado a la acción de cada
+clip (ficha del 296: gancho 3,5 s; caja 0,95–2,95; gestos 1,0–4,3, 1,0–4,6 y 1,3–4,8; total 15,9 s).
+
+Pruebas: `tests/desde-cero-wan.test.ts` (modo referencias con foto del producto, vídeo de la acción, `start_image`,
+duración, idioma, ficha de montaje) y `montador/test_montar_auto.py` (`MetodoWan`: recorte a la acción, gancho hasta
+la revelación, mezcla y drop; `MetodoWanDeVerdad`: un montaje real con ffmpeg). La validación final sigue siendo un
+vídeo real pasado por la app y revisado fotograma a fotograma (la hace el coordinador).

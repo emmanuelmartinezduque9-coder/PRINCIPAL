@@ -703,6 +703,9 @@ def build_song_mix(au, segs, dur, t_prod, work):
     inputs, info = ['-i', song], dict(song=song, song_sha256=sha256(song), drop_saved_s=float(au['drop']),
                                       product_shown_s=r4(t_prod), song_offset_s=r4(offset),
                                       music_gain_db=gm, music_constant=True, ducking=False)
+    mz = au.get('mezcla_clips')
+    if mz:
+        return build_wan_mix(au, mz, graph[0], inputs, info, segs, dur, work)
     v = au.get('voice')
     if v:
         s = next(x for x in segs if x['clip'] == v.get('clip', 0))
@@ -734,6 +737,52 @@ def build_song_mix(au, segs, dur, t_prod, work):
     master = min(0.0, 20 * math.log10(limit) - peak_db)    # única ganancia global anticlip
     info.update(mix_peak_dbfs_before=peak_db, peak_limit=limit, master_gain_db=r4(master))
     return mix, master, info
+
+
+def clip_has_audio(path):
+    out = run([FFPROBE, '-v', 'error', '-select_streams', 'a', '-show_entries', 'stream=index', '-of', 'csv=p=0', path])
+    return bool(out.strip())
+
+
+def wan_mix_graph(song_gain_db, clip_tracks, clips_gain, limit, dur):
+    """Grafo de la mezcla del método Wan: [0] canción (ya colocada en `[m]`) × su ganancia y cada tramo de clip
+    `(entrada, desde_s, hasta_s, velocidad, en_s)` × `clips_gain`, sumados sin normalizar y con `alimiter`."""
+    graph = [f'[m]volume={song_gain_db:.4f}dB[ms]']
+    labels = ['[ms]']
+    for k, (idx, a, b, speed, at) in enumerate(clip_tracks):
+        tempo = f',atempo={speed:.6f}' if abs(speed - 1) > 1e-6 else ''
+        graph.append(f'[{idx}:a]aresample=44100,aformat=channel_layouts=stereo,atrim=start={a:.6f}:end={b:.6f},'
+                     f'asetpts=PTS-STARTPTS{tempo},volume={clips_gain:.4f},adelay={int(round(at * 1000))}:all=1[c{k}]')
+        labels.append(f'[c{k}]')
+    graph.append(f"{''.join(labels)}amix=inputs={len(labels)}:normalize=0:duration=first,atrim=end={dur:.6f},"
+                 f'alimiter=limit={limit}[mix]')
+    return graph
+
+
+def build_wan_mix(au, mz, song_chain, inputs, info, segs, dur, work):
+    """Método Wan aprobado (07/12/2026, MuffelGrün 264 y 296): la canción, llevada a su pico de siempre
+    (`peak_limit`), × `cancion` (2,6), más el sonido propio de cada clip (risas, voces) × `clips` (0,8) en su tramo,
+    y `alimiter=limit=0.95`. Es la mezcla que Emmanuel aprobó («la música más fuerte»), hecha aquí y no después."""
+    stem = work / 'cancion-sola.wav'
+    run([FFMPEG, '-v', 'error', '-y', *inputs, '-filter_complex', song_chain, '-map', '[m]',
+         '-c:a', 'pcm_f32le', '-ar', '44100', stem])
+    song_peak = max_volume(stem)
+    limit = float(au.get('peak_limit', 0.94))
+    song_gain = (20 * math.log10(limit) - song_peak) + 20 * math.log10(float(mz['cancion']))
+    tracks, extra = [], []
+    for s in segs:
+        if not clip_has_audio(s['path']):
+            continue
+        extra += ['-i', s['path']]
+        tracks.append((1 + len(tracks), s['in_frame'] / FPS, s['out_frame'] / FPS, float(s['speed']), s['out_first'] / FPS))
+    graph = [f'[0:a]anull[m]'] + wan_mix_graph(song_gain, tracks, float(mz['clips']), float(mz['limite']), dur)
+    mix = work / 'mezcla.wav'
+    run([FFMPEG, '-v', 'error', '-y', '-i', stem, *extra, '-filter_complex', ';'.join(graph), '-map', '[mix]',
+         '-c:a', 'pcm_f32le', '-ar', '44100', mix])
+    info.update(metodo_wan=True, cancion_x=float(mz['cancion']), clips_x=float(mz['clips']), limitador=float(mz['limite']),
+                song_peak_dbfs=r4(song_peak), song_gain_db=r4(song_gain), tramos_con_sonido=len(tracks),
+                mix_peak_dbfs=max_volume(mix), master_gain_db=0.0)
+    return mix, 0.0, info
 
 
 def measure_song_offset(out, song, expected, t_from, t_to):

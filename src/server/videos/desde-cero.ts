@@ -449,13 +449,80 @@ export function shotOpeningReference(openingShot: ShotPlace, shot: ShotPlace, in
   return [{ index: 1, tag: "@Image1", source: { kind: "approved_frame" }, role: index === 0 ? "imagen_aprobada" : "referencia" }];
 }
 
-export function shotClipContract(shot: ShotPlace, personTag: Map<string, string>): string {
+export function shotClipContract(shot: ShotPlace, personTag: Map<string, string>, wan?: { language: string }): string {
   const speech = shot.speech?.trim();
   const who = (shot.speakers ?? []).map((id) => personTag.get(id) ?? `person ${id}`);
   const audio = speech
     ? `${who.length ? join(who) : "The person filming"} must say exactly once, with synchronized mouths: "${speech}". No other words, voices or countdowns; no music.`
+    : wan
+    ? wanAmbientAudio(wan.language)
     : "No speech, no voices, no dialogue, no countdown, no voiceover. Only ambient sound; no music.";
   return `This shot starts immediately in its own action and place: ${shot.place}. Only these people may appear: ${(shot.peopleIds ?? []).join(", ") || "no visible faces; only hands if described"}. No transition from another scene, no opening-scene lead-in. Complete the action within the first ${Math.round((shot.endS - shot.startS) * 1000) / 1000} seconds, the exact shot duration used in the edit; hold the final state afterwards. ${audio} No text, titles, captions, subtitles, emojis, UI or text overlays inside the video. Preserve the exact product and packaging markings from their photos.`;
+}
+
+// ───────────────────────── Método Wan aprobado (07/12/2026) ─────────────────────────
+// Vídeos 264 («Vídeo 4») y 296 («Vídeo 15», lote 59) de MuffelGrün, aprobados al 100 % por Emmanuel: «esta edición y
+// generación de vídeo con Wan 3.0 Prime desde cero es exactamente lo que quiero; haz que la aplicación funcione de la
+// misma manera siempre». Ver docs/desde-cero.md, «Método Wan aprobado».
+
+/** Nombre en inglés del idioma del anuncio, para el audio de Wan (risas y voces en el idioma del país). */
+const WAN_LANGUAGE: Record<string, string> = {
+  de: "German", deu: "German", it: "Italian", ita: "Italian", en: "English", eng: "English", es: "Spanish", spa: "Spanish",
+  fr: "French", fra: "French", pt: "Portuguese", por: "Portuguese", nl: "Dutch", nld: "Dutch", pl: "Polish", pol: "Polish",
+};
+export const wanLanguage = (code: string | null | undefined): string => WAN_LANGUAGE[(code ?? "").toLowerCase()] ?? "the language of the target country";
+
+/** Audio de una toma de Wan sin frase: solo ambiente, risas y reacciones en el idioma del país; nunca música. */
+export const wanAmbientAudio = (language: string) =>
+  `No scripted dialogue and no voiceover. Sound: only the natural ambient sound of the place, laughter and short spontaneous reactions in ${language}; no music, no song, no countdown.`;
+
+/**
+ * Segundos que se piden a Wan (3–6 s, como en lo aprobado): la toma y margen para que la acción empiece ya en marcha y
+ * acabe con la reacción; el montaje recorta después a la acción (`montar_auto.py`, `metodoWan`).
+ */
+export function wanClipSeconds(durationMs: number): number {
+  const need = Math.ceil(durationMs / 1000);
+  return Math.max(3, Math.min(Math.max(6, need), need + 2));
+}
+
+/**
+ * El bloque de referencias del prompt aprobado: la imagen de la escena es el primer fotograma exacto, las fotos del
+ * producto lo fijan idéntico y el vídeo de referencia solo aporta la acción.
+ */
+export function wanSceneBlock(manifest: ManifestItem[], withVideo: boolean): string {
+  const product = manifest.filter((m) => m.role === "articulo" || m.role === "embalaje").map((m) => m.tag);
+  return [
+    "@Image1 is the first frame of this clip: it is the exact first frame and scene. Start exactly from it and keep the same room, people, clothes and positions; nobody and nothing is replaced.",
+    product.length ? `${join(product)} ${product.length === 1 ? "shows" : "show"} the exact product: keep it identical (shape, colours, print, size and every detail) in every frame; never invent another product or toy.` : "",
+    withVideo ? "Video 1 shows only the action to copy (its movement and timing), not its people, its room or its objects." : "",
+  ].filter(Boolean).join(" ");
+}
+
+/** La acción con tiempos, ya en movimiento desde el primer fotograma y con la reacción al final (prompts aprobados). */
+export function wanTimedAction(action: string, durationS: number): string {
+  const d = Math.max(2, Math.round(durationS * 10) / 10);
+  const react = Math.round(Math.max(d * 0.7, d - 1.2) * 10) / 10;
+  return [
+    `In this scene (${secs(d)} s, with timings):`,
+    "0–0.5 s: the action is already in motion from the very first frame; never a still hand, a pause or a static pose at the start.",
+    `0.5–${secs(react)} s: ${action.trim()}`,
+    `${secs(react)}–${secs(d)} s: the natural reaction right after it (laughs, surprised looks, short exclamations); the final state stays visible.`,
+  ].join("\n");
+}
+
+/** El idioma del anuncio del producto del vídeo (para el audio de Wan); `null` si no se puede leer. */
+async function productLanguage(video: Video): Promise<string | null> {
+  try {
+    const { productMarketsByIds } = await import("@/server/products");
+    return (await productMarketsByIds([video.productId])).get(video.productId)?.language ?? null;
+  } catch { return null; }
+}
+
+/** El tramo de la referencia con la acción de la toma, como `video_references` de Wan; `null` sin referencia. */
+async function wanActionReference(video: Video, deps: GenDeps, range: { startMs: number; endMs: number }): Promise<string | null> {
+  if (withoutReference(video) || !video.referenceStorageKey || range.endMs <= range.startMs) return null;
+  const { croppedReplicaMedia } = await import("./clip");
+  return croppedReplicaMedia(video, deps, range, Math.max(2000, range.endMs - range.startMs));
 }
 
 // ───────────────────────── Peticiones ─────────────────────────
@@ -645,7 +712,8 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const durationMs = pair ? Math.round((pair.endS - shot.startS) * 1000) : scenes ? Math.round(scenes.at(-1)!.endS * 1000) : seen.segmentDurationMs!;
   const clipSeconds = shotClipSeconds(durationMs);
   const used = durationMs / 1000;
-  const timing = !scenes && clipSeconds * 1000 > durationMs + 400
+  const wan = model === WAN_PRIME && isDesdeCero(video);
+  const timing = !wan && !scenes && clipSeconds * 1000 > durationMs + 400
     ? ` Only the first ${used.toFixed(1)} s of this clip are used in the edit: the whole action happens within those ${used.toFixed(1)} seconds, starting already in motion; after that the shot only holds the final state.`
     : "";
   const rejected = await lastReject(video.id, kind);
@@ -688,18 +756,27 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const baseTime = isDesdeCero(video) ? shot.startS : !opening && segments.length ? Math.min(...segments.map((segment) => segment.startS)) : 0;
   const bodyContract = segmentPrompt(segments.map((segment) => ({ ...segment, startS: segment.startS - baseTime, endS: segment.endS - baseTime })), isDesdeCero(video) ? undefined : "body");
   const cardOrders = scenes ? `${phaseOrders(scopedPlan, "clip")}\n${bodyContract}` : `\n${bodyContract}`;
-  const action = pair ? pairShotPrompt(originalShot, pair, manifest, personTag) + cardOrders : scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${resolvePlaceholders(shot.videoPrompt, manifest, personTag).trim()}${timing}${isDesdeCero(video) ? "" : spoken}${cardOrders}`;
-  const prompt = `${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME ? "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below.\n\n" : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag)}` : ""}`;
+  const single = `${resolvePlaceholders(shot.videoPrompt, manifest, personTag).trim()}${timing}${isDesdeCero(video) ? "" : spoken}`;
+  const action = pair ? pairShotPrompt(originalShot, pair, manifest, personTag) + cardOrders : scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${wan ? wanTimedAction(single, used) : single}${cardOrders}`;
+  // Método Wan: el tramo de la referencia con la acción (solo con referencia), y el idioma para las risas y voces.
+  const actionVideo = wan ? await wanActionReference(video, deps, { startMs: Math.round(shot.startS * 1000), endMs: Math.round((pair ? pair.endS : shot.endS) * 1000) }) : null;
+  const wanAudio = wan ? { language: wanLanguage(await productLanguage(video)) } : undefined;
+  const prompt = `${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME ? `${wan ? wanSceneBlock(manifest, !!actionVideo) : "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below."}\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag, wanAudio)}` : ""}${wan && pair ? `\n\n${wanAmbientAudio(wanAudio!.language)}` : ""}`;
   const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
   if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
   const medias: HfMediaRef[] = [];
+  // Wan: `start_image` solo si la escena aprobada basta (sin producto, personas ni acción que copiar). Con la foto del
+  // producto o el vídeo de la acción va en modo referencias: con `start_image` sin la foto, Wan inventó otro muñeco
+  // (clip de la caja del vídeo 296).
+  const wanStart = wan && !actionVideo && manifest.length === 1;
   for (const item of manifest) medias.push({
-    role: model !== WAN_PRIME && opening && item.source.kind === "approved_frame" ? "start_image" : "image_references",
+    role: (model !== WAN_PRIME || wanStart) && opening && item.source.kind === "approved_frame" ? "start_image" : "image_references",
     value: item.source.kind === "approved_frame" ? startJob : await mediaOf(user, video, item.source, deps),
   });
+  if (actionVideo) medias.push({ role: "video_references", value: actionVideo });
   const request: HfVideoRequest = model === WAN_PRIME ? {
     model, prompt, resolution: video.clipResolution as HfVideoRequest["resolution"],
-    duration: Math.max(2, Math.min(30, Math.round(clipSeconds))),
+    duration: wan ? wanClipSeconds(durationMs) : Math.max(2, Math.min(30, Math.round(clipSeconds))),
     aspectRatio: "9:16", generateAudio: true, enableThinking: false, medias,
   } : {
     model: SEEDANCE,
