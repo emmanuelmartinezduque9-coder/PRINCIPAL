@@ -99,6 +99,28 @@ Producto de «human burner» que se pasó a orgánico y se llevó a todos los ni
 - Es la cadena «mismo producto, otra audiencia» funcionando ahora mismo. [supuesto] En DE: razas populares en Alemania
   (Dackel, Schäferhund, Französische Bulldogge).
 
+### Audio-meme nativo del país (ZielAlarm, cascos para cerveza) [suyo]
+
+- **La razón:** un audio que solo reconoce la gente del país hace que el reel llegue al comprador correcto y conecte
+  más.
+- **Prueba:** el mismo despertador hace ≈2.000 €/M en DE con la música de Hitler frente a mucho menos en EE. UU. con 10
+  veces más vistas.
+- [supuesto] Probar otros audios-meme alemanes con productos de broma.
+
+### Peluche que respira (Grinch, Jesús) [suyo]
+
+- **La razón:** un peluche «vivo» que calma.
+- El personaje decide el resultado:
+  - Grinch en DE: 6 % de conversión, 3–4 mil €/M, poca viralidad.
+  - Jesús en TikTok: 12 M vistas y 400 €.
+- Pendiente: buscar el personaje o la audiencia que dé las dos cosas a la vez.
+
+### Hecho a mano por una persona real (bolsos de crochet) [suyo]
+
+- **La razón:** la historia de un adolescente que los hace a mano es el efecto wow; viraliza mucho.
+- Convierte medio (≈1.500 €/M).
+- En DE el crochet viralizó y no vendió [supuesto: sin esa historia humana o con un público que no compra].
+
 ## Cómo añadir un arquetipo
 
 Cuando dos o más productos funcionen por la misma razón, se escriben aquí con:

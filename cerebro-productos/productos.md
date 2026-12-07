@@ -42,10 +42,11 @@ la cuenta.
   - Por mes: agosto 50.955 €, septiembre 52.442 €, octubre 28.430 €, noviembre (hasta el 21) 25.654 €.
   - El 40 % compra 2 o 3 máquinas.
   - Del 14 % de AT y CH no hay ningún vídeo pensado para ellos.
-- **Dinero por millón [supuesto, aproximado]:**
-  - En agosto, 4 reels sumaron unas 937 mil vistas y la tienda vendió 50.955 €: **unos 50 mil € por millón**.
-  - Es una correlación, no causa: también entran ventas de Google (18 %) y de visitas directas.
-  - Es el único producto con este dato.
+- **Dinero por millón:**
+  - **[suyo] 20.000–30.000 € por millón de vistas, unos 200.000 € facturados en total.** Un vídeo de 100 mil vistas
+    dio un día de 8.000 €.
+  - [supuesto] Nuestra primera estimación (unos 50 mil €/M en agosto) mezclaba las ventas de Google y las directas; vale
+    la suya.
 - **Nicho:** todo el mundo (familias, parejas, regalo de Navidad). TAM enorme y congruente.
 - **Efecto wow:** ver el helado hacerse en minutos en casa («Proceso», con receta visible) y el «Destape» (abrir la
   caja o la tienda).
@@ -60,6 +61,9 @@ la cuenta.
 
 ### HaarZauber: producto para rizos (DE) — EN SUBIDA
 
+- [suyo] Su **plancha de pelo** ha facturado ≈15.000 € a ≈1.000 € por millón y viraliza bastante, pero últimamente
+  convierte muy mal; está probando precios. Pendiente: confirmar si es este producto.
+
 - **Datos [medido]:** en diciembre, 21 reels con 2,05 M vistas y 749 comentarios.
   - Los tres mejores son del 29/11 al 03/12: 704 mil, 362 mil y 229 mil.
   - En octubre hubo 5.212 comentarios, pero sin vistas leídas.
@@ -71,13 +75,18 @@ la cuenta.
   - En diciembre hay 0,4 comentarios por cada 1.000 vistas, por debajo de la referencia de 1. ¿Es la segmentación, o
     que el CTA «Haar» atrae poco?
 
-### ZielAlarm / TargetAlarm: despertador con diana (DE y US) — VIRAL, POCA DEMANDA
+### ZielAlarm / TargetAlarm: despertador con diana (DE y US) — 2.º GANADOR EN DE
 
 - **Datos [medido]:**
   - La cuenta US hizo 16,6 M vistas en julio con solo 3 reels (9,8 M y 6,8 M) y 0,3 comentarios por cada 1.000 vistas.
   - La alemana, 1,16 M vistas en total y 0,4 por cada 1.000.
+- **Ventas [suyo]:**
+  - **DE: ≈80.000–100.000 € a ≈2.000 € por millón**, con la música de Hitler como audio-meme nativo alemán. Es su
+    segundo ganador.
+  - **US: ≈22.000 $** con reels de casi 10 M: muchos compartidos y pocos comentarios.
 - **Lectura con el método:**
   - Es el «concepto de broma que se hace viral pero convierte poco» de Sam [vídeo 8:30].
+  - En DE convierte mucho más porque el audio es nativo: mejor segmentación y mejor congruencia.
   - Solo sirve si llega a muchísimos millones de vistas: 1 mil por millón × 100 M.
   - [supuesto] El nicho «despertador gracioso» es universal, así que en la cuenta US las vistas se reparten por el
     mundo y la segmentación es mala.
@@ -163,6 +172,21 @@ la cuenta.
 - **Nailuna, HaarFein, WärmeNest y los demás:** tienen ficha de producto pero no cuenta leída.
 
 Se completan cuando Emmanuel dé resultados o la app los lea.
+
+### Otros productos suyos [suyo, 07/12/2026]
+
+- **Peluche del Grinch que respira (DE):**
+  - 8.800 €, 6 % de conversión, 3.000–4.000 €/M.
+  - Mucha intención de compra, pero no llegó a ser masivo.
+- **Peluche de Jesús que respira (TikTok):**
+  - 12 M vistas en un vídeo y 400 €.
+  - TikTok convierte poco y la web no estaba preparada para el país del tráfico.
+- **Bolsos de crochet:**
+  - ≈8.000 € a ≈1.500 €/M; muy virales.
+  - Avatar de un adolescente que los hace a mano.
+- **Crochet en DE:** muy viral y casi sin ventas.
+- **Baño portátil para bebés:** 7.000 € a ≈1.000 €/M.
+- **Cascos para cerveza (DE, música de Hitler):** 4.000 €.
 
 ## Competidores con muchos comentarios y sin vistas leídas (para analizar)
 
