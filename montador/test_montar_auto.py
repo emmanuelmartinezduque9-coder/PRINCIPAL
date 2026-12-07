@@ -544,6 +544,29 @@ class AvisosCreativos(unittest.TestCase):
         self.assertTrue('Fotogramas: esperados 24, salida 23'.startswith(ma.AVISOS_BLOQUEANTES))
 
 
+
+class CtaDosUltimosClips(unittest.TestCase):
+    """Orden de Emmanuel (07/12/2026, vídeo 74 de EisWerk): el CTA siempre en los 2 últimos clips del montaje."""
+    def cues(self):
+        return [dict(role='main', text='a', start=0.0, end=4.04), dict(role='cta', text='c', start=4.04, end=16.46)]
+
+    def test_va_en_los_dos_ultimos_clips_tambien_con_cortes_dentro_del_cuerpo(self):
+        escenas = [0.0, 4.04, 8.0, 9.46, 10.5, 11.75, 12.92, 14.25]
+        out = ma.m.cta_dos_ultimos(self.cues(), escenas, 16.46, ma.m.PATRON)
+        self.assertEqual([(c['text'], c['start'], c['end']) for c in out], [('a', 0.0, 12.92), ('c', 12.92, 16.46)])
+
+    def test_mandan_los_rotulos_fijados_por_el_dueno(self):
+        cues = [dict(c, fijo=True) for c in self.cues()]
+        self.assertEqual(ma.m.cta_dos_ultimos(cues, [0.0, 4.0, 8.0, 12.0], 16.0, ma.m.PATRON), cues)
+
+    def test_si_el_final_es_muy_corto_retrocede_un_clip(self):
+        out = ma.m.cta_dos_ultimos(self.cues(), [0.0, 4.0, 8.0, 15.6, 16.0], 16.3, ma.m.PATRON)
+        self.assertEqual(out[-1]['start'], 8.0)
+
+    def test_gancho_y_un_solo_cuerpo_sin_cortes_sigue_igual(self):
+        out = ma.m.cta_dos_ultimos(self.cues(), [0.0, 4.04], 16.46, ma.m.PATRON)
+        self.assertEqual([(c['start'], c['end']) for c in out], [(0.0, 4.04), (4.04, 16.46)])
+
 if __name__ == '__main__':
     unittest.main(verbosity=1)
 
