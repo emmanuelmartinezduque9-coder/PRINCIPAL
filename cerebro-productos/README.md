@@ -20,6 +20,7 @@ falta su orden expresa (ver `CLAUDE.md`).
 | [`productos.md`](productos.md) | Una ficha por producto suyo y de cada competidor medido: nicho, cliente, efecto wow, uso, cifras reales y el porqué. |
 | [`arquetipos.md`](arquetipos.md) | Mecánicas que ganan (proyector interactivo, broma navideña, regalo de destape…) y las cadenas de productos que salen de una misma idea. |
 | [`diario.md`](diario.md) | Lo que se aprende cada día: ganadores, perdedores y por qué. Se escribe siempre con fecha. |
+| [`aprobacion-imagenes.md`](aprobacion-imagenes.md) | Qué imágenes iniciales aprobaría Emmanuel y cómo corregir las malas: lista de revisión, fallo → corrección para «¿Qué corrijo?», ejemplos reales y diferencias por producto (07/12/2026). También es la skill `aprobacion-imagenes`. |
 
 Documentos temáticos (07/12/2026, cargados para Muse a partir de `reglas/`, `docs/`, `reports/`, `research_notes/`, el
 proyecto antiguo de Codex y la base de producción; separan [medido] de [supuesto]):

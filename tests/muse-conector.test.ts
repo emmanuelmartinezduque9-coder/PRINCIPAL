@@ -113,7 +113,7 @@ describe("conector MCP de Muse: acceso y protocolo", () => {
 describe("cerebro en la base", () => {
   it("leer_cerebro copia todos los documentos del repositorio a la tabla; sin nada sirve el método entero y el índice", async () => {
     const { json } = await tool("leer_cerebro");
-    expect(Object.keys(json.documentos).sort()).toEqual(["README", "arquetipos", "diario", "metodo", "productos"]);
+    expect(Object.keys(json.documentos).sort()).toEqual(["README", "aprobacion-imagenes", "arquetipos", "diario", "metodo", "productos"]);
     expect(json.documentos.productos).toContain("EisWerk");
     const nombres = await nombresEnCarpeta();
     expect(nombres.length).toBeGreaterThan(5);
@@ -150,7 +150,7 @@ describe("cerebro en la base", () => {
     expect(json.documentos["cifras-medidas"]).toContain("EisWerk");
     expect(json.documentos["cifras-medidas"]).not.toMatch(/^# /);
     for (const [nombre, texto] of Object.entries(json.documentos as Record<string, string>)) {
-      if (nombre === "metodo" || nombre === "arquetipos" || texto.startsWith("(Nada")) continue;
+      if (nombre === "metodo" || nombre === "arquetipos" || nombre === "aprobacion-imagenes" || texto.startsWith("(Nada")) continue;
       expect(texto.toLowerCase()).toContain("eiswerk");
     }
   });
