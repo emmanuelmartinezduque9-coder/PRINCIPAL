@@ -8,7 +8,7 @@ import { examplesFor } from "@/server/videos/aprendizaje/ejemplos";
 import { ensureCardPlan, phaseOrders, type CardPlan } from "@/server/videos/card-plan";
 import type { ReferencePerson, AutoPersonAvatar } from "@/lib/video-people";
 import { assignPeople, MissingPersonAvatarError, type AssignmentContext } from "@/server/videos/avatar-assignment";
-import { batchPaused, requireBatchRunning } from "@/server/videos/batch-pause";
+import { analysisBlockedByPause } from "@/server/videos/batch-pause";
 import { readPinterestImage } from "@/server/videos/pinterest";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
 import { and, asc, desc, eq, inArray, max, sql } from "drizzle-orm";
@@ -1057,7 +1057,7 @@ async function insertAnalysis(
   brief: Brief,
   options: { onlyNewReference?: boolean } = {},
 ): Promise<{ analysisId: number } | null> {
-  await requireBatchRunning(video.id);
+  if (await analysisBlockedByPause(video.id)) throw new HttpError(409, "El lote está en pausa.");
   const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(video);
   if (!functional.ready) throw new HttpError(409, `Esperando evidencia funcional: ${functional.missing.join(", ")}`, "FUNCTIONAL_EVIDENCE_PENDING");
   const analysisId = await getDb().transaction(async (tx) => {
@@ -1311,7 +1311,7 @@ export async function runAnalysis(analysisId: number, deps: { gateway?: LlmGatew
     .from(analyses)
     .innerJoin(schema.videos, eq(schema.videos.id, analyses.videoId))
     .where(eq(analyses.id, analysisId));
-  if (!row || !ACTIVE.includes(row.status) || await batchPaused(row.videoId)) return;
+  if (!row || !ACTIVE.includes(row.status) || await analysisBlockedByPause(row.videoId)) return;
   // Al empezar (o al volver a lanzarlo la cola) queda en marcha y renueva su hora.
   if (!(await setStatus(analysisId, "running", null))) return;
   if (await accessLost(row.createdBy, row.productId)) {
