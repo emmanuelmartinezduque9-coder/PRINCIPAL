@@ -17,6 +17,9 @@ export function stopPatch(type: StopType, text: string) {
 export function releaseStopPatch() { return { autoStop: null }; }
 /** Todas las paradas usan un tipo que shownQuestion muestra durante todas las fases. */
 export function stopQuestion(stop: VideoStop) {
+  const capacity = stop.type === "avatar" ? stop.text.match(/^Wan no admite todas las personas con el producto\. ¿Wan con las (\d+) principales/)?.[1] : undefined;
+  if (capacity) return { key: "clip:personas-principales", kind: "cumplimiento" as const, text: stop.text,
+    options: [{ value: capacity, label: `Wan con las ${capacity} principales` }, { value: "genjutsu", label: "Genjutsu con todas" }], freeText: false, href: null };
   return { key: "sys:parada", kind: "cumplimiento" as const, text: stop.text,
     options: [{ value: "continuar", label: "Continuar" }], freeText: false, href: null };
 }

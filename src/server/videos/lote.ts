@@ -732,6 +732,11 @@ export async function answerQuestion(user: AuthUser, batchId: number, input: { v
   if (value === SKIP) {
     if (!question.options.some((o) => o.value === SKIP)) throw new HttpError(400, BAD_ANSWER);
     await getDb().update(schema.videos).set({ ...stopPatch("salto_dueno", "Saltar este vídeo") }).where(eq(schema.videos.id, video.id));
+  } else if (question.key === "clip:personas-principales") {
+    if (!question.options.some(o => o.value === value)) throw new HttpError(400, BAD_ANSWER);
+    await saveAnswer(video.id, { key: question.key, question: question.text, answer: value, inBrief: false });
+    await getDb().update(schema.videos).set({ ...releaseStopPatch(), ...(value === "genjutsu" ? { clipModel: "hf_mult_motion_control" as const } : {}), updatedAt: new Date() }).where(eq(schema.videos.id, video.id));
+    if (video.ownerRedo) await (await import("./owner-redo")).advanceOwnerRedo(video.id);
   } else if (question.key === "sys:parada") {
     if (value !== "continuar") throw new HttpError(400, BAD_ANSWER);
     if (readStop(video.autoStop)?.type === "fallo_con_coste") {
