@@ -9,6 +9,8 @@ import type { AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
 import { apuntarEnCerebro, leerCerebro, RESULTADOS } from "./cerebro";
 import { estadoLote, lotesDeMuse, videosListos } from "./lotes";
+import { mediosDeVideos } from "@/server/videos/medios-muse";
+import { enlaceRuta, llamarApp, METODOS, motivoProhibido, type LlamadaApp } from "./app";
 import { metricasCuentas } from "./metricas";
 import { crearLoteDesdePlan, planSchema } from "./plan";
 
@@ -17,6 +19,8 @@ export interface MuseCtx {
   /** URL pública de la app, para los enlaces de descarga. */
   base: string;
   clave: string;
+  /** Solo en pruebas: cómo llega el conector a las rutas de la app. */
+  fetch?: (url: string, init: RequestInit) => Promise<Response>;
 }
 
 type Resultado = { content: Array<{ type: "text"; text: string }>; isError?: boolean };
@@ -120,6 +124,160 @@ export function buildMuseServer(ctx: MuseCtx): McpServer {
     }),
     annotations: { readOnlyHint: true },
   }, run((a) => metricasCuentas(a)));
+
+  // ── Acceso completo a la app (07/12/2026): las mismas rutas que la web, como el dueño ──
+  const app = async (llamada: LlamadaApp) => {
+    const r = await llamarApp(ctx.user, llamada, { base: ctx.base, clave: ctx.clave, fetch: ctx.fetch });
+    if (!r.ok) {
+      const error = (r.datos as { error?: unknown } | undefined)?.error;
+      throw new HttpError(r.estado >= 400 ? r.estado : 502, typeof error === "string" ? error : r.texto?.slice(0, 500) || `La app respondió ${r.estado}.`);
+    }
+    return r.datos ?? r.archivo ?? r.texto ?? { ok: true };
+  };
+  const videoId = z.number().int().positive().describe("Id del vídeo");
+  const que = z.enum(["imagen", "clip"]);
+  const tramo = z.number().int().min(0).max(99).optional().describe("0 o vacío = la imagen/clip principal; N = el sitio o la escena N (vídeos «desde cero» con una imagen por escena)");
+  const loteDe = async (id: number) => {
+    const datos = (await app({ metodo: "GET", ruta: `/api/videos/${id}` })) as { video?: { batchId?: number | null } };
+    const lote = datos.video?.batchId;
+    if (!lote) throw new HttpError(409, "Ese vídeo no está en ningún lote.");
+    return lote;
+  };
+
+  server.registerTool("imagenes_y_clips", {
+    title: "Imágenes y clips de un lote o un vídeo",
+    description:
+      "Lista, por vídeo, cada ronda de imagen y de clip con sus resultados (enlace que se puede abrir), cuál aprobó Emmanuel y la corrección que escribió al rechazar. " +
+      "Usa filtro «aprobadas» para ver solo lo aprobado o «rechazadas» para ver solo las rondas rechazadas con su corrección.",
+    inputSchema: z.object({
+      lote_id: z.number().int().positive().optional(),
+      video_id: videoId.optional(),
+      filtro: z.enum(["todas", "aprobadas", "rechazadas"]).optional(),
+    }),
+    annotations: { readOnlyHint: true },
+  }, run(async (a) => {
+    if (!a.lote_id && !a.video_id) throw new HttpError(400, "Dime lote_id o video_id.");
+    const videos = await mediosDeVideos(ctx.user, { loteId: a.lote_id, videoId: a.video_id });
+    const filtro = a.filtro ?? "todas";
+    return videos.map((v) => ({
+      ...v,
+      rondas: v.rondas
+        .filter((r) => filtro === "todas" || (filtro === "aprobadas" ? r.resultados.some((x) => x.aprobado) : r.correccion !== null))
+        .map((r) => ({
+          ...r,
+          resultados: r.resultados
+            .filter((x) => filtro !== "aprobadas" || x.aprobado)
+            .map((x) => ({ ...x, miniatura: enlaceRuta(ctx.base, ctx.clave, `/api/resultados/${x.result_id}/miniatura`).url })),
+        })),
+    }));
+  }));
+
+  server.registerTool("ver_lote", {
+    title: "Ver un lote como en la web",
+    description: "Todo el lote tal como lo ve Emmanuel en la app: vídeos, fases, preguntas abiertas y lo que hace el flujo automático.",
+    inputSchema: z.object({ lote_id: loteId }),
+    annotations: { readOnlyHint: true },
+  }, run((a) => app({ metodo: "GET", ruta: `/api/lotes/${a.lote_id}` })));
+
+  server.registerTool("ver_video", {
+    title: "Ver un vídeo como en la web",
+    description: "La tarjeta del vídeo y todo su estado como en la app: referencia, desglose, tarjeta (nota, adaptación, variante, avatar, canción), montaje y flujo automático.",
+    inputSchema: z.object({ video_id: videoId }),
+    annotations: { readOnlyHint: true },
+  }, run((a) => app({ metodo: "GET", ruta: `/api/videos/${a.video_id}` })));
+
+  server.registerTool("aprobar", {
+    title: "Aprobar una imagen, un clip o un montaje",
+    description:
+      "Aprueba como Emmanuel: la imagen (result_id de imagenes_y_clips) y el flujo sigue solo al clip; el clip (result_id); o el montaje terminado. " +
+      "Usa las mismas funciones que la web.",
+    inputSchema: z.object({
+      video_id: videoId,
+      que: z.enum(["imagen", "clip", "montaje"]),
+      result_id: z.number().int().positive().optional().describe("Obligatorio para imagen y clip"),
+      tramo,
+    }),
+  }, run(async (a) => {
+    if (a.que === "montaje") return app({ metodo: "POST", ruta: `/api/videos/${a.video_id}/revisar-montaje`, cuerpo: { action: "approve" } });
+    if (!a.result_id) throw new HttpError(400, "Dime el result_id (sale en imagenes_y_clips).");
+    if (a.que === "imagen") return app({ metodo: "POST", ruta: `/api/videos/${a.video_id}/imagen/aprobar`, cuerpo: { resultId: a.result_id, ...(a.tramo ? { tramo: a.tramo } : {}) } });
+    return app({ metodo: "POST", ruta: `/api/videos/${a.video_id}/clip/aprobar`, cuerpo: { resultId: a.result_id } });
+  }));
+
+  server.registerTool("rechazar", {
+    title: "Rechazar con «¿Qué corrijo?»",
+    description:
+      "Rechaza la imagen, el clip o el montaje con la corrección escrita, como la caja «¿Qué corrijo?» de la app: sale UN solo intento nuevo con esa corrección " +
+      "(rechazar es corregir; nada se regenera a escondidas). Escribe la corrección concreta y en positivo (qué tiene que verse).",
+    inputSchema: z.object({
+      video_id: videoId,
+      que: z.enum(["imagen", "clip", "montaje"]),
+      correccion: z.string().min(3).max(4000).describe("Qué corregir, en las palabras de Emmanuel"),
+      tramo,
+    }),
+  }, run(async (a) => {
+    if (a.que === "montaje") return app({ metodo: "POST", ruta: `/api/videos/${a.video_id}/revisar-montaje`, cuerpo: { action: "reject", reason: a.correccion } });
+    if (a.que === "imagen") return app({ metodo: "POST", ruta: `/api/videos/${a.video_id}/imagen/rechazar`, cuerpo: { reason: a.correccion, ...(a.tramo ? { tramo: a.tramo } : {}) } });
+    return app({ metodo: "POST", ruta: `/api/videos/${a.video_id}/clip/rechazar`, cuerpo: { reason: a.correccion } });
+  }));
+
+  server.registerTool("rehacer_desde_tarjeta", {
+    title: "Rehacer desde la tarjeta",
+    description: "Vuelve a hacer la imagen o el clip desde las indicaciones actuales de la tarjeta (tras editarla con editar_tarjeta), como el botón de la app.",
+    inputSchema: z.object({ video_id: videoId, que, motivo: z.string().max(4000).optional() }),
+  }, run(async (a) => {
+    const lote = await loteDe(a.video_id);
+    return app({ metodo: "POST", ruta: `/api/lotes/${lote}/videos/${a.video_id}/rehacer`, cuerpo: { kind: a.que === "imagen" ? "frame" : "clip", reason: a.motivo } });
+  }));
+
+  server.registerTool("editar_tarjeta", {
+    title: "Editar la tarjeta de un vídeo",
+    description:
+      "Cambia la tarjeta como en la app (los mismos campos que guarda la web): note (indicaciones), adaptation, title, variantId, avatarMode, avatarLibraryId, " +
+      "songId, clipModel, clipResolution, kind, hookSeconds, frameCount, dubDialogue, editReferenceUrl… Mira ver_video para los valores actuales.",
+    inputSchema: z.object({ video_id: videoId, cambios: z.record(z.string(), z.unknown()) }),
+  }, run((a) => app({ metodo: "PUT", ruta: `/api/videos/${a.video_id}`, cuerpo: a.cambios })));
+
+  server.registerTool("enviar_lote", {
+    title: "Enviar un lote",
+    description: "Envía un lote creado con enviar:false (o hecho con llamar_app): desglosa y el flujo automático sigue solo. Solo una vez por lote.",
+    inputSchema: z.object({ lote_id: loteId }),
+  }, run((a) => app({ metodo: "POST", ruta: `/api/lotes/${a.lote_id}/enviar` })));
+
+  server.registerTool("enlace_descarga", {
+    title: "Enlace para abrir o descargar algo de la app",
+    description:
+      "Da un enlace firmado (7 días) para abrir sin sesión una ruta GET de la app: foto de producto (/api/fotos/ID), miniatura (/api/resultados/ID/miniatura), " +
+      "clip (/api/videos/ID/clip/descargar), montaje (/api/videos/ID/montaje/video), canción (/api/canciones/ID/audio), avatar (/api/avatares/ID/imagen), " +
+      "montajes de un lote en zip (/api/lotes/ID/editados?zip=1)…",
+    inputSchema: z.object({ ruta: z.string().min(5).max(500) }),
+    annotations: { readOnlyHint: true },
+  }, run(async (a) => {
+    const [ruta] = a.ruta.split("?");
+    const prohibido = motivoProhibido("GET", ruta);
+    if (prohibido) throw new HttpError(403, prohibido);
+    return enlaceRuta(ctx.base, ctx.clave, a.ruta);
+  }));
+
+  server.registerTool("llamar_app", {
+    title: "Cualquier otra cosa de la app",
+    description:
+      "Llama a cualquier ruta de la API de la app como Emmanuel (lo mismo que hace la web), para todo lo que no tiene herramienta propia. Lectura (GET): " +
+      "/api/productos, /api/productos/ID (fotos, variantes, tarjetas), /api/productos/ID/videos, /api/lotes, /api/videos/ID/desglose, /api/videos/ID/detalles, " +
+      "/api/canciones, /api/avatares, /api/personas, /api/biblioteca, /api/conceptos, /api/gasto, /api/comprobacion, /api/comprobacion/rechazos, /api/publicaciones, /api/referencias, /api/cerebro… " +
+      "Acciones (POST/PUT/PATCH): crear lote (POST /api/lotes {name}), añadir vídeos (POST /api/lotes/ID/videos), confirmar o continuar un lote, responder preguntas " +
+      "(/api/lotes/ID/preguntas), montar (POST /api/videos/ID/montaje), cambiar textos del montaje, crear productos y variantes, subir referencias por enlace… " +
+      "NO se puede borrar nada ni tocar ajustes, claves, usuarios, conexiones, el Mac ni las reglas. Si una ruta da 404 o 405, prueba la vecina o pregunta.",
+    inputSchema: z.object({
+      metodo: z.enum(METODOS),
+      ruta: z.string().min(5).max(300).describe("Empieza por /api/, sin «?»"),
+      consulta: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional().describe("Parámetros de la URL"),
+      cuerpo: z.unknown().optional().describe("Cuerpo JSON para POST/PUT/PATCH"),
+    }),
+  }, run(async (a) => {
+    const r = await llamarApp(ctx.user, { metodo: a.metodo, ruta: a.ruta, consulta: a.consulta, cuerpo: a.cuerpo }, { base: ctx.base, clave: ctx.clave, fetch: ctx.fetch });
+    return r;
+  }));
 
   return server;
 }
