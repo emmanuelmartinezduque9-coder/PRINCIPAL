@@ -122,6 +122,7 @@ const CLIP_SNAPSHOT = [
   "approvedClipResultId",
   "cutsMs",
   "ownerRedo",
+  "ownerAnswers",
   "referenceStatus",
   "referenceMediaId",
   "segmentDurationMs",
@@ -360,6 +361,7 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   const countdown = isCountdownTemplate(video.conceptSnapshot) ? countdownClipConstraint(language, revealCorrection([video.note, video.adaptation].filter(Boolean).join("\n"))) : video.adaptedFrom ? await (await import("@/server/videos/adaptation-context")).adaptationCountdownRule(video, "clip", language) : "";
   const physicalAnalysis = analysis.result as PhysicalAnalysis | null;
   const physicalProduct = await getProductFor(user, video.productId);
+  if (manifest.some(item => item.backgroundExtras?.length)) basePrompt += ` Background extras must look local to ${physicalProduct.countries.join(", ")}.`;
   const physicalFacts = physicalFactsFor(physicalProduct, physicalAnalysis);
   const physics = physicalProduct.kind === "cancion" ? "" : productPhysicsPrompt(physicalFacts, "clip", physicalAnalysis?.installationShots);
   const openingSegments = segmentPrompt(segments, "opening");
