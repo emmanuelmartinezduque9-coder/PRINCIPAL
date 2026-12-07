@@ -44,6 +44,7 @@ export interface ManifestItem {
   /** Entorno elegido o subido a mano: manda sobre cualquier sugerencia de estilo. */
   ownerSelected?: boolean;
   person?: ReferencePerson;
+  backgroundExtras?: ReferencePerson[];
   source:
     | { kind: "functional_frame"; objectKey: string; sourceHash: string }
     | { kind: "reference_frame" }
@@ -294,6 +295,13 @@ export function clipManifest(
   ];
 }
 
+export const MAIN_PEOPLE_KEY = "clip:personas-principales";
+export class ClipPeopleCapacityError extends Error {
+  constructor(public readonly capacity: number) {
+    super(`Wan no admite todas las personas con el producto. ¿Wan con las ${capacity} principales o Genjutsu con todas?`);
+  }
+}
+
 /** Máximo de imágenes de referencia que admite cada modelo (catálogo de Higgsfield, 23/11/2026). */
 export const MAX_IMAGE_REFS: Record<ClipModel, number> = {
   // Catálogo MCP contrastado en docs/research_notes/Superpoderes marketing y vídeo/seedance_fidelidad_y_superpoderes_video.md, A2.
@@ -322,11 +330,31 @@ function genjutsuClipManifest(video: Video, refs: ManifestRefs, model: Exclude<C
         ? environment
         : (refs.pinterest ?? []).slice(0, refs.clipSetting ? undefined : 1).map((sha256): Ref => ({ source: { kind: "pinterest", sha256 }, role: "pinterest" }));
   const frame: Ref = { source: { kind: "approved_frame" }, role: "imagen_aprobada" };
-  if (avatarRefs(video, refs, true).length + 1 > MAX_IMAGE_REFS[model]) throw new Error("El modelo no admite todas las personas de la referencia; no se pueden omitir avatares.");
-  const images: Ref[] = [frame, ...productRefs(video, refs, true), ...room].slice(0, MAX_IMAGE_REFS[model]);
+  const avatars = avatarRefs(video, refs, true);
+  const products = productRefs(video, refs, true).filter(ref => ref.role !== "avatar");
+  const capacity = MAX_IMAGE_REFS[model] - 2; // apertura + una foto obligatoria del artículo
+  const overflow = model === "wan3_0_prime" && avatars.length > capacity;
+  const answer = video.ownerAnswers?.find(a => a.key === MAIN_PEOPLE_KEY)?.answer;
+  let images: Ref[];
+  let extras: ReferencePerson[] = [];
+  if (overflow) {
+    if (!answer || !(answer === "si" || /^[1-9]\d*$/.test(answer))) throw new ClipPeopleCapacityError(capacity);
+    const article = products.find(ref => ref.role === "articulo");
+    if (!article) throw new Error("Falta la foto del artículo; el producto debe aparecer siempre.");
+    const ordered = avatars.map((ref, index) => ({ ref, index })).sort((a, b) =>
+      Number(Boolean(b.ref.person?.opening)) - Number(Boolean(a.ref.person?.opening)) ||
+      Math.min(...(a.ref.person?.appearances.map(x => x.startS) ?? [Infinity])) - Math.min(...(b.ref.person?.appearances.map(x => x.startS) ?? [Infinity])) || a.index - b.index);
+    const count = Math.min(capacity, answer === "si" ? capacity : Number(answer));
+    const selected = ordered.slice(0, count).map(x => x.ref);
+    extras = ordered.slice(count).flatMap(x => x.ref.person ? [x.ref.person] : []);
+    images = [frame, ...selected, article, ...products.filter(ref => ref !== article), ...room].slice(0, MAX_IMAGE_REFS[model]);
+  } else {
+    if (avatars.length + 1 > MAX_IMAGE_REFS[model]) throw new Error("El modelo no admite todas las personas de la referencia; no se pueden omitir avatares.");
+    images = [frame, ...productRefs(video, refs, true), ...room].slice(0, MAX_IMAGE_REFS[model]);
+  }
   return markOwner([
     { index: 1, tag: SOURCE_VIDEO_TAG, source: { kind: "reference_video" }, role: "video_referencia" },
-    ...images.map((ref, i): ManifestItem => ({ index: i + 1, tag: genjutsuImageTag(i + 1), source: ref.source, role: ref.role, ...(ref.person ? { person: ref.person } : {}) })),
+    ...images.map((ref, i): ManifestItem => ({ index: i + 1, tag: genjutsuImageTag(i + 1), source: ref.source, role: ref.role, ...(ref.person ? { person: ref.person } : {}), ...(i === 0 && extras.length ? { backgroundExtras: extras } : {}) })),
   ], refs);
 }
 

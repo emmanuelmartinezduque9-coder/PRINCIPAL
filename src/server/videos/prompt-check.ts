@@ -466,6 +466,7 @@ export function checkAdaptationPrompt(prompt: string, manifest: ManifestItem[], 
   const people = (options.people ?? []).filter((person) => options.phase === "clip" || person.opening);
   const avatars = images.filter((item) => item.role === "avatar" && (item.source.kind === "avatar" || item.source.kind === "photo"));
   for (const person of people) {
+    if (manifest.some(item => item.backgroundExtras?.some(extra => extra.id === person.id))) continue;
     // Opening identities of a clip are carried by its newly approved TARGET frame.
     if (options.phase === "clip" && person.opening && images.some((item) => item.role === "imagen_aprobada")) continue;
     if (!avatars.some((item) => item.person?.id === person.id) && !(people.length === 1 && avatars.length === 1 && !avatars[0].person)) error(`Adaptación: la persona «${person.id}» no tiene referencia de identidad de destino.`);

@@ -181,7 +181,7 @@ export async function advanceOwnerRedo(videoId: number, deps: GenDeps = {}) {
     if (video.editStatus === null) await queueEdit(video, await getProductFor(user, video.productId), user.id, new Date(), { ownerOverride: true });
     if (video.editStatus === "hecho" || video.editStatus === "fallido") await getDb().update(schema.videos).set({ ...completedRedoPatch(pending, generation) }).where(and(eq(schema.videos.id, videoId), eq(schema.videos.ownerRedo, pending)));
   } catch (error) {
-    if (error instanceof HttpError && error.code === "CORRECTION_OPENING_PENDING") return;
+    if (error instanceof HttpError && ["CLIP_PEOPLE_CAPACITY", "CORRECTION_OPENING_PENDING"].includes(error.code ?? "")) return;
     if (error instanceof HttpError && error.code === "CORRECTION_OPENING_FAILED") {
       await getDb().update(schema.videos).set(failedRedoPatch(error.message)).where(eq(schema.videos.id, videoId));
       return;

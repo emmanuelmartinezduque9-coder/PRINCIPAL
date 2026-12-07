@@ -36,7 +36,7 @@ ni publica nada.
 
 | Herramienta | Qué hace |
 | --- | --- |
-| `leer_cerebro` | Devuelve el cerebro: `metodo`, `arquetipos`, `productos`, `diario`, `README` y los aprendizajes apuntados. Con `producto` o `nicho`: método y arquetipos enteros, y de fichas, diario y aprendizajes solo lo que los menciona (sin mayúsculas ni tildes). |
+| `leer_cerebro` | Sin argumentos: los cinco documentos del método (`README`, `metodo`, `productos`, `arquetipos`, `diario`) enteros, el **índice** de todos los documentos (nombre, título, KB) y los aprendizajes apuntados. Con `documentos: ["split-testing", …]` devuelve esos enteros (`["todos"]` = todo). Con `producto` o `nicho`: método y arquetipos enteros y, de todos los demás documentos y de los aprendizajes, solo las partes que los mencionan (fichas `###` en productos, secciones `##` en el resto; sin mayúsculas ni tildes). |
 | `apuntar_en_cerebro` | Guarda un aprendizaje (fecha, producto, nicho, funcionó / no funcionó / observación, qué, por qué, cifras, enlaces) con fuente **[Muse]**. |
 | `crear_lote_desde_plan` | Recibe el JSON del paso 5 del prompt maestro y crea un lote con un vídeo por concepto; lo envía (salvo `enviar: false`). |
 | `estado_lote` | Fase de cada vídeo y preguntas abiertas (que responde Emmanuel en la app). Sin id, los últimos lotes de Muse. |
@@ -45,8 +45,11 @@ ni publica nada.
 
 ## El cerebro pasa a la base
 
-- `cerebro_documentos`: los cinco documentos de `cerebro-productos/`. Se siguen escribiendo en git por PR (como dice la
-  skill `cerebro-productos`); al leer, la tabla se pone al día con la copia del despliegue si su huella cambió.
+- `cerebro_documentos`: todos los `*.md` de `cerebro-productos/` (los cinco del método y los temáticos que se añadieron el
+  07/12/2026: drop orgánico, split testing, ángulos y ganchos, conceptos validados, nichos y países, producción con la
+  app, lo que no funcionó, cifras medidas e investigaciones). Se siguen escribiendo en git por PR (como dice la skill
+  `cerebro-productos`); al leer, la tabla se pone al día con la copia del despliegue si su huella cambió. Un documento
+  nuevo en la carpeta aparece solo en el índice, sin tocar código.
 - `cerebro_aprendizajes`: los aprendizajes nuevos con fecha y fuente (`Muse`, `Claude` o `Emmanuel`). No se pisan con
   los despliegues.
 - **Es conocimiento, nunca reglas.** El módulo (`src/server/muse/cerebro.ts`) solo inserta en `cerebro_aprendizajes`;
