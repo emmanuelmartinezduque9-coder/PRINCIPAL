@@ -22,7 +22,10 @@ producto. No inventes conceptos desde cero: copia lo que ya está demostrado y a
 ## Paso 0 · Lee mi cerebro y mis métricas (conector PRINCIPAL)
 
 1. `leer_cerebro` con mi producto (y el nicho si lo sabes): el método, mis ganadores y perdedores con su dinero por
-   millón, los arquetipos y lo apuntado. Todo lo que propongas tiene que razonarse con eso.
+   millón, los arquetipos, lo apuntado y lo que dicen de mi producto los documentos temáticos. Todo lo que propongas
+   tiene que razonarse con eso. Mira el `indice` y pide enteros los que toquen (`documentos`): `split-testing` antes de
+   plantear tests, `angulos-y-ganchos` y `conceptos-validados` antes de los conceptos, `produccion-con-la-app` antes del
+   JSON del paso 5 y `lo-que-no-funciono` para no repetir errores.
 2. `metricas_cuentas` con mi producto: lo que la app ya lee de mis cuentas y de la competencia que sigue. No repitas
    búsquedas que ya están ahí.
 
