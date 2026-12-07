@@ -43,6 +43,31 @@ ni publica nada.
 | `videos_listos` | Vídeos montados con enlace de descarga y la descripción para publicar de cada uno. |
 | `metricas_cuentas` | Lo que la app ya lee (`docs/cerebro-cuentas.md`): por cuenta propia o de la competencia, vistas, comentarios por 1.000 vistas y sus mejores reels; de las propias, qué ángulos, fondos, textos y canciones funcionan. Sin ventas. |
 
+### Acceso completo a la app (07/12/2026)
+
+Emmanuel pidió que Muse tuviera «absolutamente todo el acceso de la app». Muse **no reimplementa nada**: el conector
+llama a las mismas rutas de la API que usa la web (`src/server/muse/app.ts`), en nombre del dueño, con una sesión de
+servicio de 30 minutos (`createServiceSession` en `auth.ts`) que nunca sale del servidor. Así aprobar, rechazar con
+«¿Qué corrijo?» (un solo intento nuevo), rehacer desde la tarjeta, editar la tarjeta o enviar un lote cumplen las mismas
+reglas que en la web. La dirección interna es `MUSE_INTERNO_URL` o `http://127.0.0.1:$PORT`.
+
+| Herramienta | Qué hace |
+| --- | --- |
+| `imagenes_y_clips` | Por vídeo de un lote (o un vídeo): cada ronda de imagen/clip con su enlace (cloudfront), miniatura firmada, cuál aprobó y la corrección del rechazo. Filtro `aprobadas`/`rechazadas`. Lee con `src/server/videos/medios-muse.ts`. |
+| `ver_lote`, `ver_video` | `GET /api/lotes/ID` y `GET /api/videos/ID`, lo mismo que la web. |
+| `aprobar` | Imagen (`/imagen/aprobar`), clip (`/clip/aprobar`) o montaje (`/revisar-montaje` approve). |
+| `rechazar` | Imagen (`/imagen/rechazar`), clip (`/clip/rechazar`) o montaje (`/revisar-montaje` reject) con la corrección. |
+| `rehacer_desde_tarjeta` | `/api/lotes/L/videos/V/rehacer` con `frame` o `clip`. |
+| `editar_tarjeta` | `PUT /api/videos/ID` con los campos de la tarjeta. |
+| `enviar_lote` | `POST /api/lotes/ID/enviar`. |
+| `enlace_descarga` | Enlace firmado de 7 días a `/api/muse/abrir?ruta=…` para abrir sin sesión una ruta GET (fotos, miniaturas, clips, montajes, canciones, avatares, zip). |
+| `llamar_app` | Cualquier otra ruta de la API (GET, POST, PUT, PATCH). Lo binario vuelve como enlace firmado. |
+
+Límites (`motivoProhibido`, fijados en `tests/muse-acceso-app.test.ts`): no existe DELETE (no se borra nada); nunca
+`/api/auth`, `/api/muse`, `/api/agente`, `/api/mac`, `/api/higgsfield`, `/api/ajustes`, contraseñas ni conexiones de
+personas; solo lectura en `/api/personas`, `/api/gasto/tope`, `/api/reglas`, `/api/comprobacion/preferencias` y
+`/api/moviles`. El doblaje sigue bloqueado en Higgsfield por el adaptador (regla de ElevenLabs).
+
 ## El cerebro pasa a la base
 
 - `cerebro_documentos`: todos los `*.md` de `cerebro-productos/` (los cinco del método y los temáticos que se añadieron el
