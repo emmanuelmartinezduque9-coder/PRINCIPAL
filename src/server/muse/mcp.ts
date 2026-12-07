@@ -12,6 +12,7 @@ import { estadoLote, lotesDeMuse, videosListos } from "./lotes";
 import { mediosDeVideos } from "@/server/videos/medios-muse";
 import { enlaceRuta, llamarApp, METODOS, motivoProhibido, type LlamadaApp } from "./app";
 import { metricasCuentas } from "./metricas";
+import { tarjetaSchema, modelosDescripcion, normalizarAudio } from "./choices";
 import { crearLoteDesdePlan, planSchema } from "./plan";
 
 export interface MuseCtx {
@@ -84,7 +85,7 @@ export function buildMuseServer(ctx: MuseCtx): McpServer {
     description:
       "Recibe el JSON del paso 5 del prompt maestro (producto, pais, conceptos[], doble_pedido) y crea en PRINCIPAL un lote con un vídeo por concepto: " +
       "la URL es la referencia; gancho, texto en pantalla, tomas, audio, CTA y descripción van como instrucciones de la tarjeta. " +
-      "replica → réplica con el modelo por defecto; nicho → «desde cero» con esa referencia. Después el lote sigue solo (desglose, imagen, clip, montaje). " +
+      "kind manda sobre tipo (replica/nicho son alias antiguos). Cada concepto admite todos los ajustes de tarjeta; por lote: frame_count, auto_analyze, dub_dialogue, auto_confirm y budget. " + modelosDescripcion + " Después el lote sigue solo. " +
       "No compra nada ni publica nada. Las preguntas obligatorias (canción, avatar…) las responde Emmanuel en la app.",
     inputSchema: z.object({
       plan: planSchema.describe("El bloque JSON exacto del paso 5"),
@@ -174,7 +175,7 @@ export function buildMuseServer(ctx: MuseCtx): McpServer {
 
   server.registerTool("ver_lote", {
     title: "Ver un lote como en la web",
-    description: "Todo el lote tal como lo ve Emmanuel en la app: vídeos, fases, preguntas abiertas y lo que hace el flujo automático.",
+    description: "Todo el lote: vídeos con kind, clipModel y clipModelResolved, variantId, avatar, frameCount, clipResolution, dubDialogue, audioMode/songId, instrucciones, fases y preguntas. Comprueba estos ajustes después de crear o editar.",
     inputSchema: z.object({ lote_id: loteId }),
     annotations: { readOnlyHint: true },
   }, run((a) => app({ metodo: "GET", ruta: `/api/lotes/${a.lote_id}` })));
@@ -234,9 +235,15 @@ export function buildMuseServer(ctx: MuseCtx): McpServer {
     title: "Editar la tarjeta de un vídeo",
     description:
       "Cambia la tarjeta como en la app (los mismos campos que guarda la web): note (indicaciones), adaptation, title, variantId, avatarMode, avatarLibraryId, " +
-      "songId, clipModel, clipResolution, kind, hookSeconds, frameCount, dubDialogue, editReferenceUrl… Mira ver_video para los valores actuales.",
-    inputSchema: z.object({ video_id: videoId, cambios: z.record(z.string(), z.unknown()) }),
-  }, run((a) => app({ metodo: "PUT", ruta: `/api/videos/${a.video_id}`, cuerpo: a.cambios })));
+      "songId, audioMode, clipModel, clipResolution, kind, hookSeconds, frameCount, dubDialogue, editReferenceUrl… Mira ver_video para los valores actuales. " + modelosDescripcion,
+    inputSchema: z.object({ video_id: videoId, cambios: tarjetaSchema }),
+  }, run((a) => app({ metodo: "PUT", ruta: `/api/videos/${a.video_id}`, cuerpo: normalizarAudio(a.cambios) })));
+
+  server.registerTool("editar_lote", {
+    title: "Editar ajustes de lote o producto del lote",
+    description: "Cambia los mismos ajustes que la web. Sin producto_id: name, frameCount, autoAnalyze, dubDialogue, autoConfirm, budgetCredits. Con producto_id: notes, editReferenceUrl, clipModel (modelo del grupo). El flujo actual no usa presupuesto previo ni detiene la generación por autoConfirm. " + modelosDescripcion,
+    inputSchema: z.object({ lote_id: loteId, producto_id: z.number().int().positive().optional(), cambios: z.record(z.string(), z.unknown()) }),
+  }, run((a) => app({ metodo: a.producto_id ? "PUT" : "PATCH", ruta: `/api/lotes/${a.lote_id}${a.producto_id ? `/productos/${a.producto_id}` : ""}`, cuerpo: a.cambios })));
 
   server.registerTool("enviar_lote", {
     title: "Enviar un lote",

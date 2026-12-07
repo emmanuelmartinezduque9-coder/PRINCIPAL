@@ -78,3 +78,29 @@ Cuando veas un resultado medible, `apuntar_en_cerebro` con: producto, nicho, `fu
   los móviles o las reglas. Si hace falta, díselo a Emmanuel.
 - Los doblajes van siempre con ElevenLabs, nunca con Higgsfield.
 - Cada imagen o clip cuesta créditos: no rechaces ni rehagas por rehacer; una corrección, un intento.
+
+## Ajustes completos de Muse (corrección lote 58)
+
+`crear_lote_desde_plan` acepta por concepto los campos de `editar_tarjeta`: `kind`, `clipModel`, `variantId`,
+`avatarPhotoId`, `avatarLibraryId`, `avatarMode`, `environmentPhotoId`, `title`, `note` (alias `instrucciones`),
+`adaptation`, `hookSeconds`, `bodyClipIds`, `bodyClipTrims`, `frameCount`, `dubDialogue`, `clipResolution`,
+`editReferenceUrl`, `songId`, `audioMode`, `imagePrompt`, `videoPrompt`, `frameUse`. Admite también las fuentes de
+creación de la web (`source: {type: "scratch"}`, `references`, `regenerateFrom`, `adaptFrom`, selección de planos y plantilla).
+Sin referencia se debe indicar una fuente válida; scratch exige kind desde_cero e idea en adaptation.
+El tipo explícito manda sobre los alias anteriores `tipo: replica/nicho`.
+
+Modelos: `seedance_2_5` (Seedance 2.5), `hf_mult_motion_control` (Genjutsu Motion Transfer),
+`hf_mult_replace_object` (Genjutsu Object Swap), `wan3_0_prime` (Wan 3.0 Prime).
+Usa Wan cuando Seedance o Genjutsu bloquean o para una réplica con fondos y personas distintos de la referencia.
+**Cambiar modelo nunca cambia tipo**: una idea desde cero con Wan se crea con
+`kind: "desde_cero", clipModel: "wan3_0_prime"`. Para reintentarla, `editar_tarjeta` con solo
+`cambios: {clipModel: "wan3_0_prime"}` y después `rehacer_desde_tarjeta` según lo pedido.
+
+Por lote el plan acepta `frame_count`, `auto_analyze`, `dub_dialogue`, `auto_confirm`, `budget`.
+`editar_lote` permite `name`, `frameCount`, `autoAnalyze`, `dubDialogue`, `autoConfirm`, `budgetCredits`;
+con `producto_id` cambia `notes`, `editReferenceUrl` o `clipModel` del grupo usando las funciones de la web.
+Estos ajustes se validan en servidor. `autoConfirm` y presupuesto se guardan, pero el motor vigente sigue
+sin presupuesto previo ni confirmación adicional; no se reintroducen esas paradas.
+`audioMode: original` equivale a `songId: null`; `cancion` requiere songId. Las combinaciones contradictorias se rechazan.
+Después de crear o editar, comprueba `ver_lote`: las filas muestran tipo, modelo elegido y resuelto,
+variante, avatar, audioMode/songId, frameCount (null = heredar lote), resolución y doblaje.

@@ -1,5 +1,5 @@
 import path from "node:path";
-import { afterAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { stopWorker } from "@/jobs/boss";
@@ -12,8 +12,14 @@ import { nombresEnCarpeta, secciones } from "@/server/muse/cerebro";
 import { instruccionesDe } from "@/server/muse/plan";
 import { POST as mcpRoute, GET as mcpGet } from "@/app/api/muse/mcp/route";
 import { GET as videoRoute } from "@/app/api/muse/videos/[editId]/route";
+import { PUT as putVideo } from "@/app/api/videos/[videoId]/route";
+import { GET as getBatch, PATCH as patchBatch } from "@/app/api/lotes/[id]/route";
 import { makeProduct, makeUser } from "./helpers/fixtures";
 import { truncateAll } from "./helpers/global-setup";
+
+const cookie = vi.hoisted(() => ({ value: undefined as string | undefined }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => cookie.value ? { value: cookie.value } : undefined }) }));
+afterEach(() => vi.unstubAllGlobals());
 
 const CLAVE = "clave-de-prueba-del-conector-muse-123456";
 let dueno: AuthUser;
@@ -103,7 +109,7 @@ describe("conector MCP de Muse: acceso y protocolo", () => {
     const { body } = await rpc("tools/list");
     expect(body.result.tools.map((t: { name: string }) => t.name).sort()).toEqual(
       [
-        "aprobar", "apuntar_en_cerebro", "crear_lote_desde_plan", "editar_tarjeta", "enlace_descarga", "enviar_lote", "estado_lote", "imagenes_y_clips",
+        "aprobar", "apuntar_en_cerebro", "crear_lote_desde_plan", "editar_lote", "editar_tarjeta", "enlace_descarga", "enviar_lote", "estado_lote", "imagenes_y_clips",
         "leer_cerebro", "llamar_app", "metricas_cuentas", "rechazar", "rehacer_desde_tarjeta", "ver_lote", "ver_video", "videos_listos",
       ],
     );
@@ -211,6 +217,51 @@ describe("crear_lote_desde_plan", () => {
     expect(lista.json.lotes.map((l: { id: number }) => l.id)).toEqual([json.lote.id]);
     const listos = await tool("videos_listos", { lote_id: json.lote.id });
     expect(listos.json).toMatchObject({ montados: 0, total: 2, videos: [] });
+  });
+
+  it("desde_cero + Wan conserva tipo y modelo; editar cambia solo el modelo y ver_lote devuelve los ajustes", async () => {
+    await macYHiggsfield();
+    const r = await tool("crear_lote_desde_plan", { enviar: false, plan: {
+      producto: producto.name, frame_count: 3, auto_analyze: false, dub_dialogue: true, auto_confirm: false, budget: 450,
+      conceptos: [{ kind: "desde_cero", clipModel: "wan3_0_prime", referencia: PLAN.conceptos[0].referencia,
+        adaptation: "Mi idea completa", note: "En Berlín", frameCount: 2, clipResolution: "1080p", audioMode: "original", dubDialogue: false, avatarMode: "nadie" }],
+    } });
+    expect(r.isError, r.text).toBe(false);
+    const id = r.json.videos[0].video_id;
+    const [created] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, id));
+    expect(created).toMatchObject({ kind: "desde_cero", clipModel: "wan3_0_prime", frameCount: 2, clipResolution: "1080p", audioMode: "original", songId: null, note: "En Berlín", dubDialogue: false });
+    const [batch] = await getDb().select().from(schema.batches).where(eq(schema.batches.id, r.json.lote.id));
+    expect(batch).toMatchObject({ frameCount: 3, autoAnalyze: false, dubDialogue: true, autoConfirm: false, budgetCredits: 450 });
+    // Transporte interno simulado, rutas y validaciones de la web reales.
+    vi.stubGlobal("fetch", async (url: string, init: RequestInit) => {
+      cookie.value = new Headers(init.headers).get("cookie")?.split("=")[1];
+      const request = new Request(url, init);
+      const path = new URL(url).pathname;
+      if (path.startsWith("/api/videos/")) return putVideo(request, { params: Promise.resolve({ videoId: String(id) }) });
+      const params = { params: Promise.resolve({ id: String(batch.id) }) };
+      return init.method === "PATCH" ? patchBatch(request, params) : getBatch(request, params);
+    });
+    const view = await tool("ver_lote", { lote_id: batch.id });
+    expect(view.isError, view.text).toBe(false);
+    expect(view.json.rows[0]).toMatchObject({ kind: "desde_cero", clipModel: "wan3_0_prime", clipModelResolved: "wan3_0_prime", frameCount: 2, clipResolution: "1080p", audioMode: "original", songId: null, variantId: null });
+    const edit = await tool("editar_tarjeta", { video_id: id, cambios: { clipModel: "seedance_2_5" } });
+    expect(edit.isError, edit.text).toBe(false);
+    expect(edit.json.video).toMatchObject({ kind: "desde_cero", clipModel: "seedance_2_5" });
+    const wan = await tool("editar_tarjeta", { video_id: id, cambios: { clipModel: "wan3_0_prime" } });
+    expect(wan.json.video).toMatchObject({ kind: "desde_cero", clipModel: "wan3_0_prime" });
+    expect((await tool("editar_tarjeta", { video_id: id, cambios: { clipResolution: "4K" } })).isError).toBe(true);
+    const settings = await tool("editar_lote", { lote_id: batch.id, cambios: { frameCount: 4, dubDialogue: false } });
+    expect(settings.json.batch).toMatchObject({ frameCount: 4, dubDialogue: false });
+    expect((await tool("editar_lote", { lote_id: batch.id, cambios: { frameCount: 8 } })).isError).toBe(true);
+  });
+
+  it("un plan de scratch sin referencia conserva modelo, idea e instrucciones", async () => {
+    const r = await tool("crear_lote_desde_plan", { enviar: false, plan: { producto: producto.name,
+      conceptos: [{ kind: "desde_cero", source: { type: "scratch" }, clipModel: "wan3_0_prime", adaptation: "Una idea original", instrucciones: "Mi instrucción", avatarMode: "nadie" }],
+    } });
+    expect(r.isError, r.text).toBe(false);
+    const [video] = await getDb().select().from(schema.videos);
+    expect(video).toMatchObject({ kind: "desde_cero", clipModel: "wan3_0_prime", adaptation: "Una idea original", note: "Mi instrucción", referenceStatus: "not_required" });
   });
 
   it("enlaces que la app no admite o producto desconocido: error claro y no se crea nada", async () => {
