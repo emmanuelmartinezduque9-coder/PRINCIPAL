@@ -1,0 +1,33 @@
+---
+name: cerebro-productos
+description: Cerebro de productos de Emmanuel (método de Sam Yatooma). Úsalo cuando pida elegir o evaluar un producto, buscar ángulos, nichos, audiencias o variantes ganadoras, calcular si un producto puede llegar a su objetivo (dinero por millón × vistas), analizar un competidor o su «burner», o cuando cuente un resultado de un producto («este hizo X», «esto no funcionó») para guardarlo.
+---
+
+# Cerebro de productos
+
+Lee primero, en este orden: `cerebro-productos/README.md`, `cerebro-productos/metodo.md`,
+`cerebro-productos/arquetipos.md` y, del producto del que se hable, su ficha en `cerebro-productos/productos.md` y sus
+entradas en `cerebro-productos/diario.md`.
+
+## Al responder
+
+- Responde en español, corto y sin tecnicismos.
+- Razona con las tres piezas del método: nicho (congruencia, TAM, segmentación DE/AT/CH), efecto wow y uso.
+- Da siempre la cuenta «dinero por millón × millones de vistas posibles» frente a su objetivo. Si no hay dato de dinero
+  por millón, dilo y di cómo conseguirlo: doble pedido de prueba de Emmanuel o enlazar el reel con el pedido.
+- Busca en `arquetipos.md` y en el diario lo que funcionó antes por la misma razón, y cítalo con su fecha y sus cifras.
+- Separa lo medido de lo supuesto ([medido], [suyo], [vídeo], [supuesto]). Nunca inventes cifras ni ventas.
+- Para cifras al día, la base de PRINCIPAL (`social_accounts`, `social_posts`, `social_metrics`) se lee por SSH en solo
+  lectura. Finanzas solo se lee, nunca se escribe.
+- Las ideas de ángulo y variante respetan las reglas fijas de `CLAUDE.md`: localizar al país, marcas de terceros
+  permitidas en orgánico y personas reales.
+
+## Al aprender
+
+Cuando Emmanuel cuente un resultado, o salgan cifras nuevas:
+
+1. Añade una entrada con fecha en `cerebro-productos/diario.md` (plantilla en el README).
+2. Actualiza la ficha del producto en `productos.md`.
+3. Si la razón se repite en dos o más productos, añádela o amplíala en `arquetipos.md`.
+4. Publica el cambio con un PR, como todo en este repositorio. Es conocimiento, no reglas: nunca conviertas un
+   aprendizaje en regla del motor sin su consentimiento expreso.
