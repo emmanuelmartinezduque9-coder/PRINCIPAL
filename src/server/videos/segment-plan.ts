@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MOTION_TRANSFER, SEEDANCE, resolveClipModel, type ClipModel } from "@/lib/clip-models";
+import { MOTION_TRANSFER, SEEDANCE, resolveVideoClipModel, resolveClipModel, type ClipModel } from "@/lib/clip-models";
 import { HttpError } from "@/server/http";
 
 export const segmentAudioSchema = z.object({
@@ -20,9 +20,8 @@ export type NarrativeSegment = z.infer<typeof narrativeSegmentSchema>;
 
 /** Decisión del motor, nunca del redactor del prompt. Un cuerpo manual no se envía al proveedor. */
 export function segmentModel(input: { kind: string; choice?: string | null; requestedModel?: string | null; part: string; bodySource: string; manualBody?: boolean; durationMs?: number }): { model: ClipModel | null; reason: string } {
-  // «Desde cero» va siempre con Seedance: ni el selector ni lo que escriba el plan pueden pedir otro modelo, así que no
-  // hay contradicción posible (lote 47, vídeo 13: seis desgloses fallidos por «la selección y el segmento se contradicen»).
-  if (input.kind === "desde_cero") return { model: SEEDANCE, reason: "Desde cero: siempre Seedance" };
+  // La selección de la tarjeta manda también sobre los planes antiguos.
+  if (input.kind === "desde_cero") return { model: resolveVideoClipModel({ kind: input.kind, clipModel: input.choice }), reason: "Modelo de desde cero elegido en la tarjeta" };
   if (input.part === "body" && input.manualBody) return { model: null, reason: "Cuerpo elegido a mano: reutilizar sin regenerar" };
   const scopedChoice = input.kind === "solo_gancho" && input.part === "body" ? null : input.choice;
   if (scopedChoice && scopedChoice !== "auto" && input.requestedModel && scopedChoice !== input.requestedModel) {
@@ -50,7 +49,7 @@ export function segmentPrompt(segments: NarrativeSegment[], part?: "opening" | "
 export function resolveSegments(segments: NarrativeSegment[], input: {kind: string; choice?: string | null; bodySource: string; manualBody?: boolean; variantId?: number | null}): NarrativeSegment[] {
   return segments.map(s => {
     if (s.endS <= s.startS) throw new HttpError(409, "Plan de segmento con duración inválida");
-    const effective = segmentModel({ ...input, choice: s.requestedModel || input.choice, part: s.part, requestedModel: s.requestedModel, durationMs: (s.endS-s.startS)*1000 });
+    const effective = segmentModel({ ...input, choice: input.kind === "desde_cero" ? input.choice : s.requestedModel || input.choice, part: s.part, requestedModel: s.requestedModel, durationMs: (s.endS-s.startS)*1000 });
     return { ...s, effectiveModel: effective.model ?? undefined, modelReason: effective.reason, reuse: effective.model === null, variantId: input.variantId ?? null };
   });
 }

@@ -13,7 +13,7 @@ import { z } from "zod";
 import type { HfMediaRef, HfUpscaleRequest, HfVideoRequest } from "@/connectors/higgsfield";
 import { getDb, schema } from "@/db/client";
 import { imagePart, textPart, type LlmContent } from "@/llm/content";
-import { SEEDANCE } from "@/lib/clip-models";
+import { SEEDANCE, WAN_PRIME, resolveVideoClipModel } from "@/lib/clip-models";
 import type { AutoPersonAvatar, ReferencePerson } from "@/lib/video-people";
 import type { AuthUser } from "@/server/auth";
 import { readAvatarImage } from "@/server/avatars";
@@ -618,13 +618,23 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     ...openingRefs,
     ...list.map((ref, i) => ({ index: i + 1 + openingRefs.length, tag: `@Image${i + 1 + openingRefs.length}`, source: ref.source, role: ref.role, ...(ref.personId ? { person: cast.find((p) => p.id === ref.personId) } : {}) }) as ManifestItem),
   ];
+  const model = isDesdeCero(video) ? resolveVideoClipModel(video) : SEEDANCE;
+  // Wan necesita la imagen aprobada como @Image1 incluso en análisis antiguos.
+  if (model === WAN_PRIME && !openingRefs.length) {
+    manifest.unshift({ index: 1, tag: "@Image1", source: { kind: "approved_frame" }, role: "imagen_aprobada" });
+    manifest.forEach((item, i) => { item.index = i + 1; item.tag = `@Image${i + 1}`; });
+  }
+  if (model === WAN_PRIME) manifest[0].role = "imagen_aprobada";
   // Se anexan a la lista definitiva: ningún adjunto existente cambia de índice o papel.
-  if (manifest.length > MAX_IMAGE_REFS[SEEDANCE]) throw new HttpError(409, "Las referencias necesarias del cuerpo superan el límite de Seedance; no se omiten identidades ni producto.");
+  if (manifest.length > MAX_IMAGE_REFS[model]) throw new HttpError(409, `Las referencias necesarias del cuerpo superan el límite de ${model === WAN_PRIME ? "Wan 3.0 Prime (10 imágenes)" : "Seedance"}; no se omiten identidades ni producto.`);
   const physicalReferences: string[] = [];
   if (functional.knowledge) {
     for (const frame of functionalEvidenceFrames(functional.knowledge)) {
       const index = manifest.length + 1;
-      if (index > MAX_IMAGE_REFS[SEEDANCE]) break;
+      if (index > MAX_IMAGE_REFS[model]) {
+        if (model === WAN_PRIME) throw new HttpError(409, "Las referencias necesarias del cuerpo superan el límite de Wan 3.0 Prime (10 imágenes); no se omiten identidades ni producto.");
+        break;
+      }
       const tag = `@Image${index}`;
       manifest.push({ index, tag, source: { kind: "functional_frame", objectKey: frame.key, sourceHash: frame.sourceHash }, role: "funcionamiento" });
       physicalReferences.push(`${tag} is verified physical evidence (${frame.start}–${frame.end}s, source hash ${frame.sourceHash}): use only product geometry, installation contact and orientation, control and result. Never use the person, identity, background or text as authority. Preserve the selected product variant throughout every shot.`);
@@ -666,29 +676,32 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const spoken = speech
     ? `\n\nSpoken line (the only sound that matters): ${who.length ? `${join(who)} ${who.length > 1 ? "say it together" : "says it"}` : "the person filming says it"} out loud, clearly and naturally, in the language of the line, with mouths in sync: "${speech}". No other words, no music, no background song.`
     : "";
-  const openingRole = !opening && openingRefs.length
+  const openingRole = model !== WAN_PRIME && !opening && openingRefs.length
     ? "@Image1 is an identity reference only; do not show this place, these people or this framing unless listed in this shot. Use only the identities explicitly listed for this shot; never recreate the opening scene. " : "";
   const cardPlan = cardPlanOf(result);
   const segments = (cardPlan?.segments ?? []).filter((segment) => !segment.reuse && (isDesdeCero(video) ? segment.startS < shot.endS && segment.endS > shot.startS : segment.part === "body" || segment.part === "whole"));
-  const audioProblem = segmentAudioProblem(segments);
+  const audioProblem = segmentAudioProblem(isDesdeCero(video) ? segments.map((segment) => ({ ...segment, effectiveModel: model })) : segments);
   if (audioProblem) throw new HttpError(409, audioProblem, "SEGMENT_AUDIO_CONFLICT");
-  // «Desde cero» genera siempre con Seedance: un plan guardado con otro modelo (de antes del 05/12/2026) ya no aparta
-  // el vídeo del lote (lote 45 vídeo 26 y lote 47 vídeo 16 quedaron en «Volver a incluir»).
+  // Los modelos de planes antiguos no sustituyen la selección actual de la tarjeta.
   const bodyOrderIds = new Set(segments.flatMap((segment) => segment.requirementIds));
   const scopedPlan = cardPlan ? { ...cardPlan, segments: [], orders: cardPlan.orders.filter((order) => !segments.length || bodyOrderIds.has(order.id)) } : undefined;
   const baseTime = isDesdeCero(video) ? shot.startS : !opening && segments.length ? Math.min(...segments.map((segment) => segment.startS)) : 0;
   const bodyContract = segmentPrompt(segments.map((segment) => ({ ...segment, startS: segment.startS - baseTime, endS: segment.endS - baseTime })), isDesdeCero(video) ? undefined : "body");
   const cardOrders = scenes ? `${phaseOrders(scopedPlan, "clip")}\n${bodyContract}` : `\n${bodyContract}`;
   const action = pair ? pairShotPrompt(originalShot, pair, manifest, personTag) + cardOrders : scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${resolvePlaceholders(shot.videoPrompt, manifest, personTag).trim()}${timing}${isDesdeCero(video) ? "" : spoken}${cardOrders}`;
-  const prompt = `${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag)}` : ""}`;
+  const prompt = `${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME ? "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below.\n\n" : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag)}` : ""}`;
   const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
   if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
   const medias: HfMediaRef[] = [];
   for (const item of manifest) medias.push({
-    role: opening && item.source.kind === "approved_frame" ? "start_image" : "image_references",
+    role: model !== WAN_PRIME && opening && item.source.kind === "approved_frame" ? "start_image" : "image_references",
     value: item.source.kind === "approved_frame" ? startJob : await mediaOf(user, video, item.source, deps),
   });
-  const request: HfVideoRequest = {
+  const request: HfVideoRequest = model === WAN_PRIME ? {
+    model, prompt, resolution: video.clipResolution as HfVideoRequest["resolution"],
+    duration: Math.max(2, Math.min(30, Math.round(clipSeconds))),
+    aspectRatio: "9:16", generateAudio: true, enableThinking: false, medias,
+  } : {
     model: SEEDANCE,
     mode: "omni_reference",
     prompt,

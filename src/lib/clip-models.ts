@@ -20,6 +20,7 @@ export const SEEDANCE = "seedance_2_5";
 export const MOTION_TRANSFER = "hf_mult_motion_control";
 export const OBJECT_SWAP = "hf_mult_replace_object";
 export const WAN_PRIME = "wan3_0_prime";
+export const DESDE_CERO_CLIP_MODELS = [SEEDANCE, WAN_PRIME] as const;
 
 /** Un modelo real del proveedor. */
 export const CLIP_MODELS = [SEEDANCE, MOTION_TRANSFER, OBJECT_SWAP, WAN_PRIME] as const;
@@ -132,7 +133,8 @@ export function sourceProblem(model: ClipModel, segmentDurationMs: number): stri
 
 /** La ausencia de elección se conserva en DB; el tipo decide solo el valor implícito. */
 export function resolveVideoClipModel(video: { kind?: string; clipModel?: string | null; segmentDurationMs?: number | null }): ClipModel {
-  if (video.kind === "desde_cero" || video.clipModel === undefined) return SEEDANCE;
+  if (video.kind === "desde_cero") return video.clipModel === WAN_PRIME ? WAN_PRIME : SEEDANCE;
+  if (video.clipModel === undefined) return SEEDANCE;
   const choice = video.kind === "adaptacion_concepto" && (video.clipModel == null || video.clipModel === "auto")
     ? SEEDANCE
     : video.clipModel;

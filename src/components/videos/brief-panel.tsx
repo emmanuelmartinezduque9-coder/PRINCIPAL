@@ -21,7 +21,7 @@ import { appendDictation, DictateButton } from "./dictate-button";
 import type { VideoViewJson } from "./labels";
 import { Segmented } from "./segmented";
 import { ClipModelSelect, clipModelHint } from "./clip-model-picker";
-import { CLIP_MODEL_LABEL, type ClipModelChoice } from "@/lib/clip-models";
+import { DESDE_CERO_CLIP_MODELS, resolveVideoClipModel, CLIP_MODEL_LABEL, type ClipModelChoice } from "@/lib/clip-models";
 
 type BriefChanges = { kind?: VideoKind; adaptation?: string | null; note?: string | null; hookSeconds?: number; bodyClipIds?: number[]; bodyClipTrims?: Record<string, { fromS: number; toS: number }>; clipModel?: ClipModelChoice };
 
@@ -231,13 +231,13 @@ export function BriefPanel({ view }: { view: VideoViewJson }) {
         />
         {hookOnly ? <SavedHookSeconds value={video.hookSeconds} onSave={(hookSeconds) => save({ hookSeconds })} disabled={!mine} /> : null}
         <MusicPicker value={view.song} onChange={(song) => void saveSong(song)} readOnly={!view.songEditable} className="max-w-64 shrink-0" />
-        {fromScratch ? <span className="text-sm text-muted-foreground">Clips con Seedance 2.5</span> : <div className="shrink-0" title={clipModelHint(video.clipModel ?? view.clipModel, view.clipModel)}>
+        <div className="shrink-0" title={fromScratch ? undefined : clipModelHint(video.clipModel ?? view.clipModel, view.clipModel)}>
           {mine ? (
-            <ClipModelSelect compact value={video.clipModel ?? view.clipModel} onChange={(clipModel) => clipModel && void save({ clipModel })} />
+            <ClipModelSelect compact fromScratch={fromScratch} allowedChoices={fromScratch ? DESDE_CERO_CLIP_MODELS : undefined} value={fromScratch ? resolveVideoClipModel(video) : video.clipModel ?? view.clipModel} onChange={(clipModel) => clipModel && void save({ clipModel })} />
           ) : (
-            <span className="text-sm text-muted-foreground">{CLIP_MODEL_LABEL[video.clipModel as ClipModelChoice] ?? view.clipModel}</span>
+            <span className="text-sm text-muted-foreground">{fromScratch ? CLIP_MODEL_LABEL[resolveVideoClipModel(video)] : CLIP_MODEL_LABEL[video.clipModel as ClipModelChoice] ?? view.clipModel}</span>
           )}
-        </div>}
+        </div>
         <DubDialogueSwitch view={view} />
         {productNotes ? (
           <p className="flex min-w-0 items-start gap-2 text-sm text-muted-foreground" title={productNotes}>

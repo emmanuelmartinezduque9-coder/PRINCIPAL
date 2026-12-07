@@ -1,4 +1,4 @@
-import { replicaLimitMs, SEEDANCE } from "@/lib/clip-models";
+import { replicaLimitMs, resolveVideoClipModel, SEEDANCE, WAN_PRIME } from "@/lib/clip-models";
 import type { AnalysisPlace } from "@/server/videos/analysis";
 
 /**
@@ -240,7 +240,7 @@ export interface ProductionPlan {
    * (`scenes`, con sus segundos en el clip y la frase de la tarjeta que cubre cada una).
    */
   generated: Array<{
-    index: number; model: "seedance_2_5"; durationS: number; clipSeconds: number; description: string; speech: string; covers: string[];
+    index: number; model: typeof SEEDANCE | typeof WAN_PRIME; durationS: number; clipSeconds: number; description: string; speech: string; covers: string[];
     scenes?: Array<{ scene: number; startS: number; endS: number; description: string; speech: string; covers: string[] }>;
     /** Segundos que pedían de más las escenas sobre lo que dura una generación (se acortaron en proporción). */
     overflowS?: number;
@@ -283,7 +283,7 @@ export function productionPlanOf(
   if (video.kind === "desde_cero") {
     const allShots = shotsOf(result, video.segmentDurationMs) ?? [];
     const generated = allShots.map((shot, i) => ({
-      index: i, model: "seedance_2_5" as const, durationS: Math.round(((pairAt(allShots, i)?.endS ?? shot.endS) - shot.startS) * 100) / 100,
+      index: i, model: resolveVideoClipModel(video) as typeof SEEDANCE | typeof WAN_PRIME, durationS: Math.round(((pairAt(allShots, i)?.endS ?? shot.endS) - shot.startS) * 100) / 100,
       clipSeconds: shotClipSeconds(Math.round(((pairAt(allShots, i)?.endS ?? shot.endS) - shot.startS) * 1000)), description: [shot.description ?? shot.action, pairAt(allShots, i)?.description ?? pairAt(allShots, i)?.action].filter(Boolean).join(" → "), speech: [shot.speech, pairAt(allShots, i)?.speech].filter(Boolean).join(" "), covers: [...coversOf(i), ...(pairAt(allShots, i) ? coversOf(i + 1) : [])],
     })).filter(shot => shotSourceIndex(allShots, shot.index) === shot.index);
     const uncovered = coverage.filter((item) => item.shot === null || !allShots.some((_, index) => index === item.shot)).map((item) => item.phrase);

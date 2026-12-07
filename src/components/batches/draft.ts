@@ -1,6 +1,6 @@
 import type { ConceptVersion } from "@/server/concept-library/catalog";
 import { ADAPTATION_OPERATIONS, type AdaptationOperation } from "@/lib/adaptation-summary";
-import { DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE, isClipModelChoice, type ClipModelChoice } from "@/lib/clip-models";
+import { DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE, resolveVideoClipModel, isClipModelChoice, type ClipModelChoice } from "@/lib/clip-models";
 import type { SongJson } from "@/components/songs/labels";
 import { DEFAULT_HOOK_SECONDS as DEFAULT_HOOK, MAX_HOOK_SECONDS, MIN_HOOK_SECONDS } from "@/components/videos/brief-labels";
 import type { VideoKind } from "@/server/videos/brief";
@@ -271,6 +271,7 @@ export function effectiveEditReference(group: Pick<Group, "editReference">, row:
  * 24/11/2026) pasan al de por defecto, Motion Transfer: el grupo ya no elige modelo.
  */
 export function ownClipModel(row: Pick<Row, "clipModel"> & Partial<Pick<Row, "kind" | "clipModelExplicit">>): ClipModelChoice {
+  if (row.kind === "desde_cero") return resolveVideoClipModel(row);
   if (row.kind === "adaptacion_concepto" && !row.clipModelExplicit) return SEEDANCE;
   return row.clipModel === "auto" ? DEFAULT_CLIP_MODEL_CHOICE : row.clipModel;
 }

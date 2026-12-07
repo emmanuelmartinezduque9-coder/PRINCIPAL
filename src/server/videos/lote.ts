@@ -265,8 +265,7 @@ const modelOf = (g: Generation) => (g.request as { model?: string } | null)?.mod
  * usa ahora: los de un modelo anterior no cuentan para sus reintentos.
  */
 const blockedClips = (row: Row) => {
-  // «Desde cero» genera siempre con Seedance, aunque la columna guarde otro modelo.
-  const current = row.video.kind === "desde_cero" || (row.tramo ?? 0) > 0 ? SEEDANCE : resolveVideoClipModel(row.video);
+  const current = row.video.kind !== "desde_cero" && (row.tramo ?? 0) > 0 ? SEEDANCE : resolveVideoClipModel(row.video);
   // Al volver a incluir el vídeo, los bloqueos de antes ya no cuentan (`sys:bloqueos-desde`: el último clip de entonces).
   const since = Number(row.video.ownerAnswers.find((answer) => answer.key === BLOCKS_SINCE)?.answer ?? 0);
   return row.clips.filter((g) => g.id > since && g.status === "failed" && g.error === BLOCKED && modelOf(g) === current).length;

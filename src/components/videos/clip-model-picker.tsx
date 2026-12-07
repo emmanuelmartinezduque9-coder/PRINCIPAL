@@ -22,7 +22,9 @@ export function ClipModelSelect({
   allowNone = false,
   inherited,
   allowedChoices,
+  fromScratch = false,
 }: {
+  fromScratch?: boolean;
   value: string;
   onChange: (next: ClipModelChoice | null) => void;
   disabled?: boolean;
@@ -62,12 +64,12 @@ export function ClipModelSelect({
       */}
       <SelectContent position="popper" align="start">
         {allowNone ? <SelectItem value={NO_GROUP_CHOICE}>Modelo: sin elegir</SelectItem> : null}
-        {CLIP_MODEL_OPTIONS.map((choice) => (
+        {(fromScratch ? allowedChoices ?? CLIP_MODEL_OPTIONS : CLIP_MODEL_OPTIONS).map((choice) => (
           <SelectItem key={choice} value={choice} disabled={allowedChoices !== undefined && !allowedChoices.includes(choice)}
             onPointerUp={() => { if (choice === shown) onChange(choice); }}
             onKeyDown={(event) => { if (choice === shown && (event.key === "Enter" || event.key === " ")) onChange(choice); }}
           >
-            {compact && !allowNone ? CLIP_MODEL_LABEL[choice] : allowNone ? `Modelo: ${CLIP_MODEL_LABEL[choice]}` : CLIP_MODEL_LABEL[choice]}
+            {fromScratch && choice === "seedance_2_5" ? "Seedance 2.5" : compact && !allowNone ? CLIP_MODEL_LABEL[choice] : allowNone ? `Modelo: ${CLIP_MODEL_LABEL[choice]}` : CLIP_MODEL_LABEL[choice]}
           </SelectItem>
         ))}
       </SelectContent>

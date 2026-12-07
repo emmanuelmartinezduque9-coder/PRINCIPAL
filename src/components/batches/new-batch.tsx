@@ -48,7 +48,7 @@ import { ReferenceImagesButton, ReferenceImagesField } from "@/components/videos
 import type { ReferenceImage } from "@/lib/reference-images";
 import { ownClipModel, submittedClipModel, effectiveEditReference, effectiveRefs, newGroup, nextKey, type Group, type Row, type Source } from "./draft";
 import { ClipModelSelect } from "@/components/videos/clip-model-picker";
-import { CLIP_MODEL_HINT, DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE } from "@/lib/clip-models";
+import { DESDE_CERO_CLIP_MODELS, CLIP_MODEL_HINT, DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE } from "@/lib/clip-models";
 import { useNewBatchDraft } from "./draft-provider";
 import { checkLink, EditReferenceButton, EditReferenceField } from "./edit-reference";
 import { Indications } from "./indications";
@@ -500,9 +500,9 @@ function RowCard({
                 onChange={(dubDialogue) => onChange({ dubDialogue })}
               />
             ) : null}
-            {row.kind === "desde_cero" ? <span className="text-sm text-muted-foreground">Clips con Seedance 2.5</span> : <span title={CLIP_MODEL_HINT[ownClipModel(row)]}>
-              <ClipModelSelect compact allowedChoices={row.source.type === "library" ? [SEEDANCE] : undefined} label={`Modelo de ${name}`} value={ownClipModel(row)} onChange={(clipModel) => clipModel && onChange({ clipModel, clipModelExplicit: true })} />
-            </span>}
+            <span title={row.kind === "desde_cero" ? undefined : CLIP_MODEL_HINT[ownClipModel(row)]}>
+              <ClipModelSelect compact fromScratch={row.kind === "desde_cero"} allowedChoices={row.kind === "desde_cero" ? DESDE_CERO_CLIP_MODELS : row.source.type === "library" ? [SEEDANCE] : undefined} label={`Modelo de ${name}`} value={ownClipModel(row)} onChange={(clipModel) => clipModel && onChange({ clipModel, clipModelExplicit: true })} />
+            </span>
             <span className="mx-1 h-5 w-px bg-border" aria-hidden />
             <ReferenceImagesButton count={row.refs?.length ?? 0} inherited={groupRefs.length} open={imagesOpen} onOpenChange={setImagesOpen} />
             {editReference && row.source.type !== "scratch" ? <EditReferenceButton value={row.editReference} inherited={groupEditReference} open={refOpen} onOpenChange={setRefOpen} /> : null}

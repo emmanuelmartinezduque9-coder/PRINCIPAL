@@ -65,14 +65,14 @@ export interface HfGenjutsuRequest {
 /**
  * Wan 3.0 Prime como lo enviaba Codex: vídeo fuente + imágenes (la aprobada entre ellas; con
  * referencias no admite `start_image`), duración entera del tramo, `aspect_ratio: auto`, audio
- * propio y sin «thinking».
+ * propio y sin «thinking». Desde cero usa solo imágenes y formato 9:16.
  */
 export interface HfWanRequest {
   model: "wan3_0_prime";
   prompt: string;
   resolution: "480p" | "720p" | "1080p";
   duration: number;
-  aspectRatio: "auto";
+  aspectRatio: "auto" | "9:16";
   generateAudio: true;
   enableThinking: false;
   medias: HfMediaRef[];
