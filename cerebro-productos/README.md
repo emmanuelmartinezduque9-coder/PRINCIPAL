@@ -38,6 +38,13 @@ que se repite en varios productos sube a `arquetipos.md`.
 Marcas: **[medido]** = cifra de la app, de Finanzas o de Instagram; **[suyo]** = lo dice Emmanuel; **[vídeo]** = lo dice
 Sam; **[supuesto]** = deducción nuestra sin prueba.
 
+## En la app y en Muse (07/12/2026)
+
+La app sirve este cerebro desde su base (`cerebro_documentos`, copia de estos archivos que se pone al día sola) y guarda
+los aprendizajes nuevos en `cerebro_aprendizajes` con fecha y fuente. Muse lo lee y lo alimenta con el conector
+PRINCIPAL (`leer_cerebro`, `apuntar_en_cerebro`; ver `docs/conector-muse.md`); lo que apunta Muse sale marcado
+**[Muse]**. Sigue siendo conocimiento, no reglas.
+
 ## Cómo se usa
 
 En cualquier chat de este proyecto: «usa el cerebro de productos» (skill `cerebro-productos`) y pregunta, por ejemplo:

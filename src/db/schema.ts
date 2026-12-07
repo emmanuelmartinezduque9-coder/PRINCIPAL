@@ -6,6 +6,7 @@ import {
   boolean,
   check,
   customType,
+  date,
   index,
   integer,
   smallint,
@@ -2169,3 +2170,38 @@ export const higgsfieldAssignments = pgTable("higgsfield_assignments", {
   slot: integer("slot").notNull(),
   updatedAt: instant("updated_at").notNull().defaultNow(),
 }, (t) => [check("higgsfield_assignments_slot", sql`${t.slot} in (1, 2)`)]);
+
+/**
+ * Cerebro de productos en la base (07/12/2026, conector de Muse): los documentos de `cerebro-productos/`
+ * tal como están en el repositorio (se sincronizan al leerlos) y los aprendizajes que apuntan Muse, Claude o
+ * Emmanuel. Es conocimiento, nunca reglas del motor. Solo `src/server/muse/cerebro.ts` toca estas tablas.
+ */
+export const cerebroDocumentos = pgTable("cerebro_documentos", {
+  nombre: text("nombre").primaryKey(),
+  contenido: text("contenido").notNull(),
+  sha256: text("sha256").notNull(),
+  updatedAt: instant("updated_at").notNull().defaultNow(),
+});
+
+export const cerebroAprendizajes = pgTable("cerebro_aprendizajes", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  fecha: date("fecha", { mode: "string" }).notNull(),
+  producto: text("producto").notNull(),
+  nicho: text("nicho"),
+  resultado: text("resultado").$type<"funciono" | "no_funciono" | "observacion">().notNull(),
+  que: text("que").notNull(),
+  porQue: text("por_que").notNull(),
+  cifras: text("cifras"),
+  enlaces: text("enlaces").array().notNull().default(sql`'{}'::text[]`),
+  fuente: text("fuente").$type<"Muse" | "Claude" | "Emmanuel">().notNull(),
+  createdAt: instant("created_at").notNull().defaultNow(),
+}, (t) => [index("cerebro_aprendizajes_fecha").on(t.fecha, t.id)]);
+
+/** El concepto del plan de Muse del que salió cada vídeo, con la descripción para publicarlo. Solo `src/server/muse/`. */
+export const museConceptos = pgTable("muse_conceptos", {
+  videoId: bigint("video_id", { mode: "number" }).primaryKey().references(() => videos.id, { onDelete: "cascade" }),
+  batchId: bigint("batch_id", { mode: "number" }).notNull().references(() => batches.id, { onDelete: "cascade" }),
+  concepto: jsonb("concepto").$type<Record<string, unknown>>().notNull(),
+  descripcionPost: text("descripcion_post"),
+  createdAt: instant("created_at").notNull().defaultNow(),
+}, (t) => [index("muse_conceptos_batch").on(t.batchId)]);
