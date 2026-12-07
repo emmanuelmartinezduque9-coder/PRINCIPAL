@@ -219,3 +219,22 @@ export async function sweepOwnerRedos(deps: GenDeps = {}) {
     try { await advanceOwnerRedo(row.id, deps); } catch (error) { console.error(`[videos] Rehacer ${row.id}:`, error); }
   }
 }
+
+/**
+ * Aprobar él la imagen de un vídeo de un lote en pausa es una orden suya para ESE vídeo: su clip sale igual que el de una
+ * petición desde la tarjeta (atraviesa la pausa, sin otra ronda), y el resto del lote sigue parado. Sin esto, la imagen
+ * rehecha y aprobada se quedaba sin clip en silencio (MuffelGrün vídeo 7 del lote 53, 07/12/2026). Solo vídeos de un
+ * solo clip; «desde cero» tiene sus propias tomas.
+ */
+export async function continueClipAfterOwnerApproval(user: AuthUser, videoId: number, deps: GenDeps = {}): Promise<boolean> {
+  if (user.role !== "dueno" || !await batchPaused(videoId)) return false;
+  const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
+  if (!video || video.kind === "desde_cero" || video.ownerRedo || !video.approvedFrameResultId || video.approvedClipResultId) return false;
+  const [last] = await getDb().select({ id: schema.generations.id }).from(schema.generations)
+    .where(eq(schema.generations.videoId, videoId)).orderBy(desc(schema.generations.id)).limit(1);
+  const marked = await getDb().update(schema.videos).set({ ownerRedo: { kind: "clip", afterId: last?.id ?? 0 }, autoSkipped: false, ...releaseStopPatch(), updatedAt: new Date() })
+    .where(and(eq(schema.videos.id, videoId), isNull(schema.videos.ownerRedo))).returning({ id: schema.videos.id });
+  if (!marked.length) return false;
+  await advanceOwnerRedo(videoId, deps);
+  return true;
+}
