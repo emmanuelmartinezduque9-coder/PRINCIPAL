@@ -37,7 +37,7 @@ import { readProductPhoto } from "@/server/photos";
 import { getProductFor, type Product } from "@/server/products";
 import { listVariants, type VariantInfo } from "@/server/variants";
 import { MAX_VARIANT_REWRITES, variantMismatch } from "@/server/videos/variante-check";
-import { CLIP_MODEL_LABEL, SEEDANCE, wanDurationSeconds, type ClipModel } from "@/lib/clip-models";
+import { CLIP_MODEL_LABEL, resolveVideoClipModel, SEEDANCE, WAN_PRIME, wanDurationSeconds, type ClipModel } from "@/lib/clip-models";
 import { loadRules, RULE_SLUGS, VIDEO_RULE_SLUGS } from "@/server/rules";
 import { analysisStaleness, answersText, briefOf, type AvatarMode, type Brief, type VideoKind } from "@/server/videos/brief";
 import { clipManifest, FRAME_USES, imageManifest, type FrameUse, type ManifestItem, type ManifestRefs } from "@/server/videos/manifest";
@@ -209,7 +209,8 @@ async function askDesdeCero(
   extra: LlmContent,
   input: { product: Product; brief: Brief; variants: VariantInfo[]; refs: ManifestRefs },
 ) {
-  const { desdeCeroContent, desdeCeroInstructions, desdeCeroSchema, toAnalysis } = await import("@/server/videos/desde-cero");
+  const { desdeCeroContent, desdeCeroInstructions, desdeCeroSchema, toAnalysis, wanDesgloseRules } = await import("@/server/videos/desde-cero");
+  const wanCero = resolveVideoClipModel(video) === WAN_PRIME;
   const frames = withoutReference(video) ? [] : await getDb()
     .select({ timeMs: schema.videoFrames.timeMs, mime: schema.videoFrames.mime, data: schema.videoFrames.data })
     .from(schema.videoFrames)
@@ -225,13 +226,13 @@ async function askDesdeCero(
     userId: ctx.userId,
     productId: ctx.productId,
     rules: await loadRules([RULE_SLUGS.imagen, RULE_SLUGS.video, RULE_SLUGS.localizacion]),
-    instructions: desdeCeroInstructions(input.brief, marketOf(input.product), withoutReference(video)) + (referenceTakes ? `\nreferenceTakes verificado, obligatorio: ${JSON.stringify(referenceTakes)}` : "") + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text,
+    instructions: desdeCeroInstructions(input.brief, marketOf(input.product), withoutReference(video)) + (wanCero ? wanDesgloseRules(withoutReference(video)) : "") + (referenceTakes ? `\nreferenceTakes verificado, obligatorio: ${JSON.stringify(referenceTakes)}` : "") + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text,
     content: Array.isArray(extra) && extra.length > 0 ? [...(content as Exclude<LlmContent, string>), ...(extra as Exclude<LlmContent, string>)] : content,
     maxTokens: MAX_TOKENS,
     // sceneIndex se pide como obligatorio en el texto; si falta, cada toma cuenta como escena (desde-cero.ts), sin fallar el desglose.
     schema: referenceTakes ? desdeCeroSchema.extend({ shots: z.array(desdeCeroSchema.shape.shots.element).min(1) }) : desdeCeroSchema,
   });
-  const data = toAnalysis(answer.data!, withoutReference(video) ? null : video.segmentDurationMs ?? 0, verifiedVideo.cutsMs ?? [], referenceTakes);
+  const data = toAnalysis(answer.data!, withoutReference(video) ? null : video.segmentDurationMs ?? 0, verifiedVideo.cutsMs ?? [], referenceTakes, { wan: wanCero });
   return { ...answer, data, brief: input.brief, exampleIds: examples.ids };
 }
 

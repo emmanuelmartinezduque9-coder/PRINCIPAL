@@ -23,6 +23,11 @@ export interface ShotPlace extends AnalysisPlace {
   /** Índice base cero de la toma anterior de la misma escena, antes/después. */
   continuesFrom?: number;
   sceneIndex?: number;
+  /**
+   * Método Wan: la acción de esta toma copia un gesto concreto de SU toma de la referencia (presionar la cabeza → levanta
+   * las manos → risas). Solo entonces va el tramo de la referencia como `video_references`.
+   */
+  actionFromReference?: boolean;
   /** Qué se ve, en español (para el dueño y para los rótulos). */
   description?: string;
   /** Las personas (ids de `people`) que salen en la toma. */
@@ -214,7 +219,11 @@ export function bodyShotsOf(result: Record<string, unknown> | null | undefined, 
  * `replicarHastaS` si la tarjeta limita la réplica («los dos primeros clips»), o el tramo entero.
  */
 export function multiShotsOf(kind: string, result: Record<string, unknown> | null | undefined, segmentMs: number | null, video?: { clipModel: string | null; cutsMs?: number[] | null }): ShotPlace[] | null {
-  if (kind === "desde_cero") return shotsOf(result, segmentMs);
+  if (kind === "desde_cero") {
+    const shots = shotsOf(result, segmentMs);
+    // Método Wan (07/12/2026): una toma = un clip = un plano continuo; nunca parejas antes/después (vídeo 297).
+    return shots && video && resolveVideoClipModel({ kind, clipModel: video.clipModel }) === WAN_PRIME ? withoutPairs(shots) : shots;
+  }
   const hookMs = replicaLimitMs(result?.replicarHastaS, { clipModel: video?.clipModel ?? SEEDANCE, cutsMs: video?.cutsMs, segmentDurationMs: segmentMs }) ?? segmentMs;
   return bodyShotsOf(result, hookMs);
 }
@@ -429,6 +438,11 @@ export function ideaTimeline<T extends { startS: number; endS: number }>(shots: 
   if (!at) throw new Error("La idea necesita al menos una toma.");
   const normalized = normalizeShots(consecutive, at);
   return { shots: normalized, cutsMs: normalized.slice(1).map((s) => Math.round(s.startS * 1000)), segmentDurationMs: at };
+}
+
+/** Las tomas sin parejas antes/después: cada una con su propio clip (método Wan). */
+export function withoutPairs<T extends ShotPlace>(shots: T[]): T[] {
+  return shots.map(({ continuesFrom: _drop, ...shot }) => { void _drop; return shot as T; });
 }
 
 /** Parejas consecutivas, sin cadenas ni generaciones de más de 15 segundos. */
