@@ -587,6 +587,37 @@ def text_timing(texts, cuts, dur, P, escenas=None):
     return out
 
 
+def cta_dos_ultimos(cues, escenas, dur, P):
+    """Orden de Emmanuel (07/12/2026, vídeo 74 de EisWerk): el CTA va SIEMPRE en los 2 últimos clips que se ven en el
+    montaje (también los cortes dentro de un mismo clip), nunca antes. Si el dueño fijó los rótulos a mano, mandan los
+    suyos. Si el penúltimo clip deja menos de `cta_min_s` hasta el final, se retrocede un clip."""
+    if not cues or any(c.get('fijo') for c in cues):
+        return cues
+    cta = next((c for c in cues if c.get('role') == 'cta'), None)
+    planos = [float(e) for e in (escenas or []) if 0.0 < float(e) < dur]
+    if cta is None or not planos:
+        return cues
+    candidatos = planos[-2:] if len(planos) >= 2 else planos
+    inicio = candidatos[0]
+    if dur - inicio < P['cta_min_s']:
+        previos = [e for e in planos if dur - e >= P['cta_min_s']]
+        if not previos:
+            return cues
+        inicio = previos[-1]
+    out = []
+    for c in sorted(cues, key=lambda c: c['start']):
+        if c is cta:
+            continue
+        if c['start'] >= inicio - 1e-6:
+            continue
+        out.append(dict(c, end=r4(min(float(c['end']), inicio))))
+    if out:
+        # El rótulo anterior sigue hasta que entra el CTA: sin huecos sin texto.
+        out[-1] = dict(out[-1], end=r4(inicio))
+    out.append(dict(cta, start=r4(inicio), end=r4(dur), motivo='CTA en los 2 últimos clips del montaje (orden del dueño)'))
+    return out
+
+
 def render_texts(cues, dur, work, font):
     # La misma preparación y dibujo 06B también en Mac; evita el autoencogido del Swift.
     from montar_auto import rotulos_06b, rotulos_pillow
@@ -1056,6 +1087,7 @@ def main():
         else:
             cues_t = [dict(t, start=r4(t['start']), end=r4(min(float(t['end']), dur) if t.get('end') is not None else dur),
                            text=t['text'], lines=t.get('lines'), motivo='tiempos del plan (v0)') for t in plan.get('texts', [])]
+        cues_t = cta_dos_ultimos(cues_t, escenas, dur, P)
         cues = render_texts(cues_t, dur, work, plan.get('font', FONT))
         zooms, zoom_skipped = ([], [])
         if z['enabled']:
