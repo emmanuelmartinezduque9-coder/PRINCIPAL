@@ -8,7 +8,7 @@ import type { AuthUser } from "@/server/auth";
 import { saveCredential } from "@/server/credentials";
 import type { Product } from "@/server/products";
 import { enlaceVideo, firmaValida } from "@/server/muse/acceso";
-import { secciones } from "@/server/muse/cerebro";
+import { nombresEnCarpeta, secciones } from "@/server/muse/cerebro";
 import { instruccionesDe } from "@/server/muse/plan";
 import { POST as mcpRoute, GET as mcpGet } from "@/app/api/muse/mcp/route";
 import { GET as videoRoute } from "@/app/api/muse/videos/[editId]/route";
@@ -108,12 +108,32 @@ describe("conector MCP de Muse: acceso y protocolo", () => {
 });
 
 describe("cerebro en la base", () => {
-  it("leer_cerebro copia los documentos del repositorio a la tabla y los sirve", async () => {
+  it("leer_cerebro copia todos los documentos del repositorio a la tabla; sin nada sirve el método entero y el índice", async () => {
     const { json } = await tool("leer_cerebro");
     expect(Object.keys(json.documentos).sort()).toEqual(["README", "arquetipos", "diario", "metodo", "productos"]);
     expect(json.documentos.productos).toContain("EisWerk");
+    const nombres = await nombresEnCarpeta();
+    expect(nombres.length).toBeGreaterThan(5);
+    expect(nombres.some((n) => n.startsWith("._"))).toBe(false);
     const rows = await getDb().select().from(schema.cerebroDocumentos);
-    expect(rows).toHaveLength(5);
+    expect(rows).toHaveLength(nombres.length);
+    // El índice lista todo, empezando por los cinco del método, con título y tamaño.
+    expect(json.indice.map((i: { nombre: string }) => i.nombre).slice(0, 5)).toEqual(["README", "metodo", "productos", "arquetipos", "diario"]);
+    expect(json.indice).toHaveLength(nombres.length);
+    const extra = json.indice.find((i: { nombre: string }) => i.nombre === "cifras-medidas");
+    expect(extra).toMatchObject({ incluido: false });
+    expect(extra.titulo).toMatch(/Cifras medidas/);
+    expect(extra.kb).toBeGreaterThan(1);
+  });
+
+  it("documentos: los pedidos van enteros; «todos» los da todos; los desconocidos se dicen", async () => {
+    const uno = await tool("leer_cerebro", { documentos: ["split-testing", "no-existe"] });
+    expect(Object.keys(uno.json.documentos)).toEqual(["split-testing"]);
+    expect(uno.json.documentos["split-testing"]).toMatch(/^# /);
+    expect(uno.json.no_encontrados).toEqual(["no-existe"]);
+    const todos = await tool("leer_cerebro", { documentos: ["todos"] });
+    expect(Object.keys(todos.json.documentos)).toHaveLength((await nombresEnCarpeta()).length);
+    expect(todos.json.indice.every((i: { incluido: boolean }) => i.incluido)).toBe(true);
   });
 
   it("con filtro: método y arquetipos enteros; de fichas y diario solo lo que habla del producto", async () => {
@@ -123,6 +143,13 @@ describe("cerebro en la base", () => {
     expect(json.documentos.productos).toContain("### EisWerk");
     expect(json.documentos.productos).not.toContain("### FaltLiebling");
     expect(json.documentos.README).toBeUndefined();
+    // De los documentos temáticos, solo las secciones que hablan del producto.
+    expect(json.documentos["cifras-medidas"]).toContain("EisWerk");
+    expect(json.documentos["cifras-medidas"]).not.toMatch(/^# /);
+    for (const [nombre, texto] of Object.entries(json.documentos as Record<string, string>)) {
+      if (nombre === "metodo" || nombre === "arquetipos" || texto.startsWith("(Nada")) continue;
+      expect(texto.toLowerCase()).toContain("eiswerk");
+    }
   });
 
   it("apuntar_en_cerebro guarda conocimiento con fecha y fuente [Muse]; luego se lee", async () => {

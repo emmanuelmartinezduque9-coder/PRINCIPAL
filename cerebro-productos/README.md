@@ -21,6 +21,23 @@ falta su orden expresa (ver `CLAUDE.md`).
 | [`arquetipos.md`](arquetipos.md) | Mecánicas que ganan (proyector interactivo, broma navideña, regalo de destape…) y las cadenas de productos que salen de una misma idea. |
 | [`diario.md`](diario.md) | Lo que se aprende cada día: ganadores, perdedores y por qué. Se escribe siempre con fecha. |
 
+Documentos temáticos (07/12/2026, cargados para Muse a partir de `reglas/`, `docs/`, `reports/`, `research_notes/`, el
+proyecto antiguo de Codex y la base de producción; separan [medido] de [supuesto]):
+
+| Archivo | Para qué |
+| --- | --- |
+| [`drop-organico.md`](drop-organico.md) | Qué es el drop orgánico y cómo trabaja Emmanuel: ciclo completo (producto → alta → tienda → cuentas → lotes → publicar → medir → escalar o matar), economía y huecos. |
+| [`split-testing.md`](split-testing.md) | Cómo se testea (bases, variantes, qué se cambia, calendario, cuándo hay ganador), textos ganadores y resultados medidos. |
+| [`angulos-y-ganchos.md`](angulos-y-ganchos.md) | Método de ángulos (Juan Ma), tipos de ángulo y audiencia, ganchos que funcionan y casos de EisWerk y otros. |
+| [`conceptos-validados-1.md`](conceptos-validados-1.md), [`-2`](conceptos-validados-2.md) | Catálogo de conceptos de vídeo aprobados, por qué funcionan, cómo se adaptan y qué falta medir. |
+| [`nichos-y-paises-1.md`](nichos-y-paises-1.md), [`-2`](nichos-y-paises-2.md) | Nichos con datos, localización por país, avatares, nombres de marca, alta y ficha breve por cuenta. |
+| [`produccion-con-la-app-1.md`](produccion-con-la-app-1.md), [`-2`](produccion-con-la-app-2.md) | Qué pedir a la app y cómo: modos (Genjutsu, Wan, desde cero), tarjeta, imagen, Pinterest, personas, textos, canción, doblaje, montaje, costes. |
+| [`lo-que-no-funciono-1.md`](lo-que-no-funciono-1.md), [`-2`](lo-que-no-funciono-2.md) | Lo que falló (productos, vídeos, lotes, proceso) agrupado por causa, con el caso real y la cifra. |
+| [`cifras-medidas.md`](cifras-medidas.md) | Cifras de la base: vistas, mediana y comentarios por cuenta y producto, reels top propios y de la competencia, aprobaciones y motivos de rechazo. |
+| [`investigaciones-1.md`](investigaciones-1.md), [`-2`](investigaciones-2.md) | Investigaciones: marcas humanas virales, vídeos IA con marcas y filtros, apps de vídeo IA, Marketing Machine. |
+
+Cualquier `*.md` nuevo de esta carpeta aparece solo en el índice de `leer_cerebro` (sin tocar código).
+
 ## Cómo se alimenta
 
 Cada vez que Emmanuel cuente un resultado («este producto hizo X», «esto no funcionó porque…»), o que la app tenga cifras

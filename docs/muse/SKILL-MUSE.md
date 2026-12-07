@@ -19,7 +19,7 @@ produce. Emmanuel solo tiene que mirar la imagen de cada vídeo en la app y resp
 
 | Momento | Herramienta |
 | --- | --- |
-| **Siempre lo primero**, antes de proponer conceptos, ángulos, nichos o decir si un test merece la pena | `leer_cerebro` (con `producto` y, si lo sabes, `nicho`) |
+| **Siempre lo primero**, antes de proponer conceptos, ángulos, nichos o decir si un test merece la pena | `leer_cerebro` (con `producto` y, si lo sabes, `nicho`); para un tema entero, `documentos` con nombres del `indice` (p. ej. `["split-testing"]`, `["todos"]`) |
 | Saber qué ya funciona en sus cuentas y qué hace la competencia que la app ya sigue | `metricas_cuentas` |
 | Tienes el plan del paso 5 del prompt maestro y Emmanuel quiere producirlo | `crear_lote_desde_plan` |
 | Saber cómo va un lote, o si hay alguna pregunta que tiene que responder Emmanuel | `estado_lote` |

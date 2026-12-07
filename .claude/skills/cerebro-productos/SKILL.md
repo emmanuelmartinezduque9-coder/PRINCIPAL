@@ -19,8 +19,10 @@ curl -s https://principal-production-6265bcf2.up.railway.app/api/muse/mcp -H "x-
   -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"leer_cerebro","arguments":{"producto":"EisWerk"}}}'
 ```
 
-Con `producto` o `nicho` devuelve el método y los arquetipos enteros y, de fichas, diario y aprendizajes, solo lo que
-habla de eso. Los documentos de la base son una copia de los del repositorio (se ponen al día solos tras cada
+Con `producto` o `nicho` devuelve el método y los arquetipos enteros y, de fichas, diario, documentos temáticos y
+aprendizajes, solo lo que habla de eso. Sin argumentos trae los cinco documentos del método y el `indice` de todos; con
+`"documentos":["split-testing"]` (o `["todos"]`) los trae enteros. En local también puedes leer directamente
+`cerebro-productos/*.md`: son los mismos. Los documentos de la base son una copia de los del repositorio (se ponen al día solos tras cada
 despliegue): se siguen escribiendo aquí, por PR.
 
 ## Al responder

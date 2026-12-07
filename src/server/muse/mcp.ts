@@ -7,7 +7,7 @@ import { McpServer, WebStandardStreamableHTTPServerTransport } from "@modelconte
 import { z } from "zod";
 import type { AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
-import { apuntarEnCerebro, DOCUMENTOS, leerCerebro, RESULTADOS } from "./cerebro";
+import { apuntarEnCerebro, leerCerebro, RESULTADOS } from "./cerebro";
 import { estadoLote, lotesDeMuse, videosListos } from "./lotes";
 import { metricasCuentas } from "./metricas";
 import { crearLoteDesdePlan, planSchema } from "./plan";
@@ -42,12 +42,14 @@ export function buildMuseServer(ctx: MuseCtx): McpServer {
     title: "Leer el cerebro de productos",
     description:
       "Devuelve el cerebro de productos de Emmanuel: método de Sam Yatooma (nicho, TAM, segmentación, efecto wow, uso, dinero por millón × vistas), " +
-      "fichas de productos con cifras reales, arquetipos que ganan, diario y aprendizajes apuntados. LLÁMALA SIEMPRE antes de proponer conceptos o decidir si un test merece la pena. " +
-      "Con producto o nicho devuelve el método y los arquetipos enteros y, del resto, solo lo que habla de eso.",
+      "fichas de productos con cifras reales, arquetipos que ganan, diario y aprendizajes apuntados, más un índice de documentos temáticos " +
+      "(drop orgánico, split testing, ángulos y ganchos, conceptos validados, nichos y países, producción con la app, lo que no funcionó, cifras medidas, investigaciones). " +
+      "LLÁMALA SIEMPRE antes de proponer conceptos o decidir si un test merece la pena. Sin argumentos: los documentos del método y el índice. " +
+      "Con documentos: esos enteros ([\"todos\"] para todo). Con producto o nicho: el método y los arquetipos enteros y, de todo lo demás, solo lo que habla de eso.",
     inputSchema: z.object({
       producto: z.string().max(200).optional().describe("Nombre del producto (p. ej. «EisWerk») para filtrar fichas, diario y aprendizajes"),
       nicho: z.string().max(200).optional().describe("Nicho o palabra clave (p. ej. «Navidad», «oficina»)"),
-      documentos: z.array(z.enum(DOCUMENTOS)).optional().describe("Solo estos documentos; por defecto, todos"),
+      documentos: z.array(z.string().max(80)).max(40).optional().describe("Nombres del índice para leerlos enteros (p. ej. [\"split-testing\"]); [\"todos\"] los devuelve todos"),
     }),
     annotations: { readOnlyHint: true },
   }, run((a) => leerCerebro(a)));
