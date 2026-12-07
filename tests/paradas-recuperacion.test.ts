@@ -80,3 +80,17 @@ describe("corrección pendiente del dueño", () => {
     expect(state.video.ownerRedo).not.toBeNull();
   });
 });
+
+it("la parada de capacidad conserva owner_redo y evita repetir el barrido", async () => {
+  const { stopPatch } = await import("@/server/videos/paradas");
+  state.video.ownerRedo = { kind: "clip", afterId: 10 };
+  state.generate.mockImplementation(async () => {
+    Object.assign(state.video, stopPatch("avatar", "Wan no admite todas las personas con el producto. ¿Wan con las 8 principales o Genjutsu con todas?"));
+    throw new HttpError(409, "Elige el reparto", "CLIP_PEOPLE_CAPACITY");
+  });
+  await advanceOwnerRedo(1);
+  await advanceOwnerRedo(1);
+  expect(state.generate).toHaveBeenCalledTimes(1);
+  expect(state.video.ownerRedo).toEqual({ kind: "clip", afterId: 10 });
+  expect(readStop(state.video.autoStop)?.type).toBe("avatar");
+});

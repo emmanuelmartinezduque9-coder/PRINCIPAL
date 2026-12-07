@@ -278,6 +278,8 @@ export function assembleClipPrompt(body: string, manifest: ManifestItem[], optio
   const slots = clipSlots(manifest);
   const text = sanitizeClipPrompt(expandImageLists(body), slots, options.people, options.importedOpening).trim();
   const added = attachmentSentences(text, slots, options);
+  const extras = manifest.flatMap(item => item.backgroundExtras ?? []);
+  if (extras.length) added.push(`Owner-approved background extras, generated without avatar photos: ${extras.map(p => `${p.id} (${p.notes}; ${(p.wardrobe ?? []).join("; ")}; appears ${p.appearances.map(a => `${a.startS}-${a.endS}s`).join(", ")})`).join("; ")}. Keep these people as background extras without prominence, with a local appearance from the product's target country, distinct faces, hair and clothes from the source reference. Their roles never take focus from the main cast or product.${ROLE_CLOTHES}`);
   if (!added.length) return text;
   const closing = /\s*No text overlays, no captions\.?\s*$/i;
   const match = closing.exec(text);

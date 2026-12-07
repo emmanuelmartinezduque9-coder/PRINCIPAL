@@ -1,3 +1,4 @@
+import { ClipPeopleCapacityError } from "./manifest";
 import { accountKey, higgsfieldAccountFor } from "@/connectors/higgsfield/account";
 import { stopPatch, batchStopPatch } from "./paradas";
 import { videoMissingPackaging } from "@/server/packaging";
@@ -221,7 +222,13 @@ async function buildRequest(user: AuthUser, video: Video, kind: GenerationKind, 
   // Solo la apertura limita el entorno del dueño al tipo de sitio que realmente cubre.
   const { videoForKind } = await import("@/server/videos/tramos");
   const seen = await videoForKind(video, kind).catch(asHttp);
-  const built = await build(user, seen, deps).catch(asHttp);
+  const built = await build(user, seen, deps).catch(async error => {
+    if (error instanceof ClipPeopleCapacityError) {
+      await getDb().update(schema.videos).set(stopPatch("avatar", error.message)).where(eq(schema.videos.id, video.id));
+      throw new HttpError(409, error.message, "CLIP_PEOPLE_CAPACITY");
+    }
+    return asHttp(error);
+  });
   if (seen === video || !built.snapshot) return built;
   const keys = Object.keys(built.snapshot) as Array<keyof Video>;
   return { ...built, snapshot: Object.fromEntries(keys.map((key) => [key, video[key]])) as Partial<Video> };
