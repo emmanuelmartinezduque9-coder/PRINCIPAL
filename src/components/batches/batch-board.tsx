@@ -61,7 +61,7 @@ import { batchZipUrl, downloadInBackground, FinishedDownloads } from "./finished
 import { CardCorrection, RegenerateFrame } from "./owner-redo";
 import { RowThumb } from "./row-thumb";
 import { ClipModelSelect, clipModelHint } from "@/components/videos/clip-model-picker";
-import { CLIP_MODEL_LABEL, type ClipModelChoice } from "@/lib/clip-models";
+import { DESDE_CERO_CLIP_MODELS, resolveVideoClipModel, CLIP_MODEL_LABEL, type ClipModelChoice } from "@/lib/clip-models";
 
 const TONE: Record<Tone, { chip: string; dot: string }> = {
   off: { chip: "text-muted-foreground", dot: "bg-foreground/25" },
@@ -199,7 +199,7 @@ function KindChip({ row }: { row: BatchRowJson }) {
  */
 function RowModel({ row, onDone }: { row: BatchRowJson; onDone: () => void }) {
   const [saving, setSaving] = useState(false);
-  const title = clipModelHint(row.clipModel ?? row.clipModelResolved, row.clipModelResolved);
+  const title = row.kind === "desde_cero" ? undefined : clipModelHint(row.clipModel ?? row.clipModelResolved, row.clipModelResolved);
   async function save(clipModel: ClipModelChoice | null) {
     if (!clipModel) return;
     setSaving(true);
@@ -212,19 +212,16 @@ function RowModel({ row, onDone }: { row: BatchRowJson; onDone: () => void }) {
       setSaving(false);
     }
   }
-  if (row.kind === "desde_cero") {
-    return <span className="inline-flex h-5 shrink-0 items-center rounded-md bg-muted px-1.5 text-[11px] font-medium text-muted-foreground">Seedance</span>;
-  }
   if (!row.mine) {
     return (
       <span title={title} className="inline-flex h-5 shrink-0 items-center rounded-md bg-muted px-1.5 text-[11px] font-medium text-muted-foreground">
-        {CLIP_MODEL_LABEL[row.clipModel as ClipModelChoice] ?? row.clipModelResolved}
+        {row.kind === "desde_cero" ? CLIP_MODEL_LABEL[resolveVideoClipModel(row)] : CLIP_MODEL_LABEL[row.clipModel as ClipModelChoice] ?? row.clipModelResolved}
       </span>
     );
   }
   return (
     <span title={title} className="inline-flex max-w-full min-w-0">
-      <ClipModelSelect compact label={`Modelo del vídeo de ${row.title}`} value={row.clipModel ?? row.clipModelResolved} disabled={saving} onChange={(next) => void save(next)} />
+      <ClipModelSelect compact fromScratch={row.kind === "desde_cero"} allowedChoices={row.kind === "desde_cero" ? DESDE_CERO_CLIP_MODELS : undefined} label={`Modelo del vídeo de ${row.title}`} value={row.kind === "desde_cero" ? resolveVideoClipModel(row) : row.clipModel ?? row.clipModelResolved} disabled={saving} onChange={(next) => void save(next)} />
     </span>
   );
 }

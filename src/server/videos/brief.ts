@@ -1,4 +1,4 @@
-import { resolveVideoClipModel, SEEDANCE, type ClipModel } from "@/lib/clip-models";
+import { resolveVideoClipModel, type ClipModel } from "@/lib/clip-models";
 import { HttpError } from "@/server/http";
 
 /**
@@ -109,8 +109,7 @@ export function briefOf(video: BriefSource): Brief {
     hookSeconds: video.kind === "solo_gancho" ? video.hookSeconds : null,
     productNotes: video.productNotes,
     answers: video.answers,
-    // «Desde cero» va siempre con Seedance 2.5 (una imagen y un clip por toma).
-    clipModel: video.kind === "desde_cero" ? SEEDANCE : resolveVideoClipModel(video),
+    clipModel: resolveVideoClipModel(video),
   };
 }
 

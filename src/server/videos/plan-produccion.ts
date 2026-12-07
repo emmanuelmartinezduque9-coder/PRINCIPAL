@@ -1,4 +1,4 @@
-import { resolveVideoClipModel, SEEDANCE } from "@/lib/clip-models";
+import { resolveVideoClipModel } from "@/lib/clip-models";
 import type { AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
 import { productionPlanOf, type ProductionPlan } from "@/server/videos/tomas";
@@ -18,7 +18,7 @@ export async function productionPlan(user: AuthUser, videoId: number): Promise<P
   requireVideoOwner(user, video);
   const done = await latestDoneAnalysis(video);
   if (!done) throw new HttpError(409, NO_ANALYSIS);
-  const model = video.kind === "desde_cero" ? SEEDANCE : resolveVideoClipModel(video);
+  const model = resolveVideoClipModel(video);
   const plan = productionPlanOf(video, done.result as Record<string, unknown> | null, model);
   return plan;
 }
