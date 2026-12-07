@@ -108,11 +108,11 @@ describe("límites del código", () => {
     expect(offenders).toEqual([]);
   });
 
-  it("solo src/connectors/higgsfield importa el SDK de MCP", () => {
+  it("solo src/connectors/higgsfield (cliente) y src/server/muse/mcp.ts (conector de Muse) importan el SDK de MCP", () => {
     expect(MCP_SDK.test('import { Client } from "@modelcontextprotocol/client";')).toBe(true);
     expect(files.some((f) => f.rel === "src/connectors/higgsfield/mcp.ts" && MCP_SDK.test(f.text))).toBe(true);
     const offenders = files
-      .filter((f) => !f.rel.startsWith(HIGGSFIELD_LAYER))
+      .filter((f) => !f.rel.startsWith(HIGGSFIELD_LAYER) && f.rel !== "src/server/muse/mcp.ts")
       .filter((f) => MCP_SDK.test(f.text))
       .map((f) => f.rel);
     expect(offenders).toEqual([]);

@@ -9,6 +9,20 @@ Lee primero, en este orden: `cerebro-productos/README.md`, `cerebro-productos/me
 `cerebro-productos/arquetipos.md` y, del producto del que se hable, su ficha en `cerebro-productos/productos.md` y sus
 entradas en `cerebro-productos/diario.md`.
 
+Después, lo que han apuntado Muse (y otros) en la base de la app (`cerebro_aprendizajes`, marcado [Muse]), con la misma
+herramienta que usa Muse (`docs/conector-muse.md`). La clave está solo en Railway; léela sin imprimirla:
+
+```bash
+CLAVE=$(cd /Volumes/T7/PRINCIPAL-APP && railway variables --service principal --kv | sed -n 's/^MUSE_CONECTOR_CLAVE=//p')
+curl -s https://principal-production-6265bcf2.up.railway.app/api/muse/mcp -H "x-api-key: $CLAVE" \
+  -H 'content-type: application/json' -H 'accept: application/json, text/event-stream' \
+  -d '{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"leer_cerebro","arguments":{"producto":"EisWerk"}}}'
+```
+
+Con `producto` o `nicho` devuelve el método y los arquetipos enteros y, de fichas, diario y aprendizajes, solo lo que
+habla de eso. Los documentos de la base son una copia de los del repositorio (se ponen al día solos tras cada
+despliegue): se siguen escribiendo aquí, por PR.
+
 ## Al responder
 
 - Responde en español, corto y sin tecnicismos.
@@ -26,7 +40,8 @@ entradas en `cerebro-productos/diario.md`.
 
 Cuando Emmanuel cuente un resultado, o salgan cifras nuevas:
 
-1. Añade una entrada con fecha en `cerebro-productos/diario.md` (plantilla en el README).
+1. Añade una entrada con fecha en `cerebro-productos/diario.md` (plantilla en el README). Si sale de algo que apuntó
+   Muse, cítalo con su fecha y la marca [Muse].
 2. Actualiza la ficha del producto en `productos.md`.
 3. Si la razón se repite en dos o más productos, añádela o amplíala en `arquetipos.md`.
 4. Publica el cambio con un PR, como todo en este repositorio. Es conocimiento, no reglas: nunca conviertas un
