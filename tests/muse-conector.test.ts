@@ -26,6 +26,7 @@ async function rpc(method: string, params: unknown = {}, headers: Record<string,
     headers: { "content-type": "application/json", accept: "application/json, text/event-stream", "mcp-protocol-version": "2025-06-18", ...headers },
     body: JSON.stringify({ jsonrpc: "2.0", id: ++rpcId, method, params }),
   }));
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any -- respuesta JSON-RPC sin tipar
   return { status: response.status, body: (await response.json()) as any };
 }
 
