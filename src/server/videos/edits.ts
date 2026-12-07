@@ -1,6 +1,6 @@
 import { withoutReference } from "./reference-state";
 import { requiredDialogue, type RequiredDialogue } from "@/server/videos/dialogue-contract";
-import { replicaLimitMs } from "@/lib/clip-models";
+import { replicaLimitMs, resolveVideoClipModel, WAN_PRIME } from "@/lib/clip-models";
 import { allowsLibraryBody, type CardPlan } from "@/server/videos/card-plan";
 import { requireBatchRunning, ownerRedoPending } from "@/server/videos/batch-pause";
 import { and, desc, eq, inArray, max, sql } from "drizzle-orm";
@@ -36,6 +36,8 @@ import { canChooseSong, effectiveEditReferenceUrl, getVideoFor, hookTiming, late
  *   alcanza (`src/server/link-media.ts`). Si falta una referencia necesaria, no se fabrica su edición.
  */
 export const NO_CLIP = "El vídeo aún no tiene clip.";
+/** Gancho del método Wan aprobado: ~3,5 s que acaban justo al verse la revelación (MuffelGrün 264 y 296). */
+export const WAN_HOOK_MS = 3500;
 export const CREATOR_GONE = "Quien creó el lote ya no está activo.";
 export const CLIP_NOT_SERVABLE = "El clip no se puede descargar.";
 export const BODY_NOT_SERVABLE = "Un cuerpo no se puede descargar.";
@@ -97,6 +99,12 @@ export interface EditSpec {
   preserveClipAudio?: boolean;
   /** Biblioteca sin vídeo fuente: el sonido procede del clip generado, nunca de una referencia inexistente. */
   conceptVersion?: string;
+  /**
+   * «Desde cero» con Wan 3.0 Prime (método aprobado el 07/12/2026): `clips` = gancho + cuerpos enteros y el montador
+   * decide los recortes (gancho ~3,5 s hasta la revelación; cada cuerpo, de su movimiento en marcha a la reacción) y
+   * mezcla el audio de los clips con la canción más fuerte.
+   */
+  metodoWan?: boolean;
   /** Con «Solo gancho», lo que dura de verdad el gancho (el clip generado puede ser más largo). */
   hookMs: number | null;
   /** El gancho entra entero de 0 a `hookMs` (el tramo replicado de un vídeo con tomas generadas). */
@@ -190,6 +198,27 @@ export async function readReferenceAudio(videoId: number): Promise<{ mime: strin
   return row ?? null;
 }
 
+/**
+ * Los clips del método Wan aprobado (07/12/2026): el de la primera toma como gancho y los demás como cuerpos enteros,
+ * uno por generación (una pareja antes/después comparte clip y entra una vez). Los recortes los decide el montador.
+ */
+export async function wanMethodClips(
+  plan: Array<{ index: number; sourceIndex?: number }>,
+  find: (index: number) => Promise<{ jobId: string | null; url: string } | null>,
+): Promise<EditSpec["clips"]> {
+  const clips: EditSpec["clips"] = [];
+  const seen = new Set<number>();
+  for (const part of plan) {
+    const source = part.sourceIndex ?? part.index;
+    if (seen.has(source)) continue;
+    seen.add(source);
+    const found = await find(source);
+    if (!found) throw new HttpError(409, NO_CLIP);
+    clips.push({ role: clips.length === 0 ? "hook" : "body", jobId: found.jobId, url: found.url });
+  }
+  return clips;
+}
+
 /** De dónde sale «Audio original» en la ficha (ver `EditSpec.referenceAudio`); `null` con canción. */
 async function referenceAudioSource(video: Video): Promise<"web" | { link: string } | null> {
   if (video.songId !== null) return null;
@@ -221,6 +250,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   const clip = await downloadableClip(video);
   if (!clip) throw new HttpError(409, NO_CLIP);
   const clips: EditSpec["clips"] = [];
+  let wanMethod = false;
   // Cualquier tipo cuya tarjeta pide generar el resto (vídeos 125, 143 y 144): el tramo replicado y detrás sus tomas de
   // Seedance, en su orden y cada una con lo que dura, en lugar de los cuerpos de la biblioteca.
   const { currentShots } = await import("@/server/videos/desde-cero");
@@ -258,13 +288,20 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     const { splicePlan } = await import("@/server/videos/desde-cero");
     const plan = await splicePlan(video);
     if (!plan) throw new HttpError(409, NO_CLIP);
+    if (resolveVideoClipModel(video) === WAN_PRIME) {
+      // Método Wan aprobado (07/12/2026, MuffelGrün 264 y 296): el clip de la primera toma es el gancho y los demás,
+      // cuerpos enteros; el montador recorta cada uno a su acción (inicio del movimiento → fin de la reacción) y el
+      // gancho a ~3,5 s hasta la revelación (`montar_auto.py`, `metodoWan`).
+      clips.push(...await wanMethodClips(plan, (index) => downloadableClip(video, index)));
+      wanMethod = true;
+    }
     const parts: NonNullable<EditSpec["clips"][number]["parts"]> = [];
-    for (const part of plan) {
+    for (const part of wanMethod ? [] : plan) {
       const found = await downloadableClip(video, part.sourceIndex ?? part.index);
       if (!found) throw new HttpError(409, NO_CLIP);
       parts.push({ jobId: found.jobId, url: found.url, durationMs: part.durationMs, startMs: part.startMs, speed: part.speed, shotIndex: part.index, description: part.description, context: part.context, ...(part.speech ? { speech: part.speech } : {}) });
     }
-    clips.push({ role: "clip", jobId: clip.jobId, url: clip.url, parts });
+    if (!wanMethod) clips.push({ role: "clip", jobId: clip.jobId, url: clip.url, parts });
   } else {
     clips.push({ role: "clip", jobId: clip.jobId, url: clip.url });
   }
@@ -301,7 +338,8 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     clips,
     // Con tomas generadas, el tramo replicado entra entero y exacto (el clip ya viene recortado a él).
     ...(generated ? { hookExact: true } : {}),
-    hookMs: generated
+    ...(wanMethod ? { metodoWan: true } : {}),
+    hookMs: wanMethod ? WAN_HOOK_MS : generated
       ? (replicaLimit != null ? Math.round(replicaLimit * 1000) : video.kind === "solo_gancho" ? hookTiming(video)?.hookMs ?? null : video.segmentDurationMs)
       : video.kind === "adaptacion_concepto" && clips.some((clip) => clip.role === "body")
       ? (video.editOverride?.ganchoHastaS ? Math.round(video.editOverride.ganchoHastaS * 1000) : video.segmentDurationMs)

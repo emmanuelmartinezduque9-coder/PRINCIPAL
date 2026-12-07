@@ -160,6 +160,112 @@ def normalizar(src, dst):
     return dst
 
 
+# ---------------------------------------------------------------- método Wan aprobado (07/12/2026)
+# «Desde cero» con Wan 3.0 Prime, como los vídeos 264 y 296 de MuffelGrün que Emmanuel aprobó al 100 %: gancho corto
+# que corta justo al verse la revelación, cada cuerpo recortado a su acción (empieza con el movimiento ya en marcha y
+# acaba tras la reacción) y la canción más fuerte con el sonido propio de los clips debajo. Ver docs/desde-cero.md.
+WAN_GANCHO_S = 3.5
+WAN_GANCHO_MIN_S = 2.0
+WAN_REVELACION_HOLD_S = 0.3       # la revelación se ve un instante antes del corte
+WAN_CUERPO_MIN_S, WAN_CUERPO_MAX_S = 2.0, 3.6
+WAN_REACCION_HOLD_S = 0.25        # la reacción termina y se corta
+WAN_COLA_F = 2                    # margen con el final del clip (cola de la IA)
+WAN_MEZCLA = dict(cancion=2.6, clips=0.8, limite=0.95)
+
+
+def _suave(x, k=5):
+    import numpy as np
+    x = np.asarray(x, dtype=np.float32)
+    if len(x) < k:
+        return x.copy()
+    return np.convolve(np.pad(x, (k // 2, k // 2), mode='edge'), np.ones(k, np.float32) / k, mode='valid')
+
+
+def ventana_accion(act, fps=FPS, min_s=WAN_CUERPO_MIN_S, max_s=WAN_CUERPO_MAX_S):
+    """(inicio, fin) en fotogramas de un cuerpo de Wan a partir de su actividad (cambio medio entre fotogramas):
+    empieza cuando el movimiento ya está en marcha (nunca la mano parada) y termina tras la reacción, entre `min_s` y
+    `max_s`. Sin movimiento claro, desde 0 y lo más largo permitido."""
+    import numpy as np
+    n = len(act)
+    lo_f, hi_f = int(round(min_s * fps)), int(round(max_s * fps))
+    usable = max(1, n - WAN_COLA_F)
+    if usable <= lo_f:
+        return 0, usable
+    a = _suave(act)
+    if n > 1:
+        a[0] = a[1]
+    base, pico = float(np.percentile(a[1:], 20)), float(np.percentile(a[1:], 95))
+    rango = pico - base
+    if rango < 0.3:
+        return 0, min(usable, hi_f)
+    on, off = base + 0.35 * rango, base + 0.2 * rango
+    inicio = next((i for i in range(1, usable) if a[i] >= on), 0)
+    inicio = min(inicio, usable - lo_f)
+    tope = min(usable, inicio + hi_f)
+    activos = [i for i in range(inicio, tope) if a[i] >= off]
+    fin = (activos[-1] + int(round(WAN_REACCION_HOLD_S * fps))) if activos else inicio + lo_f
+    return int(inicio), int(max(inicio + lo_f, min(tope, fin)))
+
+
+def cambio_composicion(frames):
+    """Cuánto se aleja cada fotograma (a 12 px de ancho) del principio del clip: sube de golpe en la revelación
+    (se destapan las cajas, aparece la estantería)."""
+    import numpy as np
+    n = len(frames)
+    if n == 0:
+        return np.zeros(0, np.float32)
+    k = max(1, frames.shape[2] // 12)
+    h = frames.shape[1] // k * k
+    small = frames[:, :h, :12 * k].reshape(n, h // k, k, 12, k).mean(axis=(2, 4))
+    ref = small[:min(3, n)].mean(axis=0)
+    return np.abs(small - ref).mean(axis=(1, 2)).astype(np.float32)
+
+
+def ventana_gancho(cambio, act, fps=FPS, objetivo_s=WAN_GANCHO_S):
+    """(inicio, fin) del gancho de Wan: ~`objetivo_s` que acaban justo al verse la revelación (el primer fotograma en
+    que la composición ha cambiado el 60 % de lo que cambia en el clip, + `WAN_REVELACION_HOLD_S`). Sin revelación
+    clara, desde el movimiento en marcha y `objetivo_s`."""
+    import numpy as np
+    n = len(cambio)
+    usable = max(1, n - WAN_COLA_F)
+    obj = int(round(objetivo_s * fps))
+    minimo = min(usable, int(round(WAN_GANCHO_MIN_S * fps)))
+    c = _suave(cambio)
+    maximo = float(c.max()) if n else 0.0
+    desde = int(round(0.8 * fps))
+    revel = next((i for i in range(desde, usable) if c[i] >= 0.6 * maximo), None) if maximo >= 4.0 else None
+    if revel is None:
+        inicio = ventana_accion(act, fps, min_s=WAN_GANCHO_MIN_S, max_s=objetivo_s)[0] if len(act) else 0
+        inicio = max(0, min(inicio, usable - obj))
+        return inicio, min(usable, inicio + obj)
+    fin = max(minimo, min(usable, revel + int(round(WAN_REVELACION_HOLD_S * fps))))
+    return max(0, fin - obj), fin
+
+
+def preparar_metodo_wan(spec, norm):
+    """Los recortes del método Wan: el gancho (in/out) y un `trim` por cuerpo, decididos por el movimiento de cada
+    clip. Devuelve la ficha con los `trim` puestos, el gancho y una nota con lo decidido."""
+    hooks = [p for r, p in norm if r == 'hook']
+    if not hooks:
+        raise Fallo('El método Wan necesita el clip de la primera escena como gancho')
+    fr = m.gray_frames(hooks[0])
+    d1, _ = m.motion_curves(fr)
+    gancho = ventana_gancho(cambio_composicion(fr), d1)
+    clips = [dict(c) for c in spec.get('clips') or []]
+    body_paths = iter(p for r, p in norm if r == 'body')
+    cortes = []
+    for c in clips:
+        if c.get('role') != 'body':
+            continue
+        d1, _ = m.motion_curves(m.gray_frames(next(body_paths)))
+        a, b = ventana_accion(d1)
+        c['trim'] = dict(fromS=round(a / FPS, 3), toS=round(b / FPS, 3))
+        cortes.append(f"{c['trim']['fromS']}–{c['trim']['toS']}")
+    nota = (f"Método Wan: gancho {round(gancho[0] / FPS, 2)}–{round(gancho[1] / FPS, 2)} s (hasta la revelación); "
+            f"cuerpos recortados a la acción: {', '.join(cortes) or 'ninguno'}")
+    return dict(spec, clips=clips), gancho, nota
+
+
 # ---------------------------------------------------------------- referencia de edición (rea-video)
 def _clamp(x, lo, hi):
     return max(lo, min(hi, x))
@@ -424,6 +530,9 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
                 shown = {'t': copia['drop_t']}
             audio = dict(mode='cancion', song=song['path'], drop=float(drop_ms) / 1000, product_shown=shown)
         audio.update(music_gain_db=0, peak_limit=0.94)
+        if spec.get('metodoWan'):
+            # La mezcla aprobada: canción ×2,6 y sonido de los clips ×0,8, con limitador (montador.build_wan_mix).
+            audio['mezcla_clips'] = dict(WAN_MEZCLA)
     elif (spec.get('referenceAudio') or {}).get('path'):
         # Modo «referencia»: el montador lo hace con su audio externo, desde 0 y recortado a la duración.
         audio = dict(mode='externo', path=spec['referenceAudio']['path'], offset=0, nota=NOTA_REFERENCIA)
@@ -451,6 +560,8 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
     if pistas:
         notas.append(f"Referencia de edición: {pistas['planos']} planos, cuerpo {ritmo.get('body')}, final {ritmo.get('final')}, "
                      f"CTA en el {pistas.get('cta') or 'último'} corte, BPM {pistas.get('bpm')}.")
+    if spec.get('_notaWan'):
+        notas.append(spec['_notaWan'])
     fijos = rotulos_fijos(spec)
     if fijos:
         notas.append(f"{len(fijos)} rótulo(s) fijados por el dueño, cada uno en su plano o su segundo del montaje.")
@@ -544,7 +655,10 @@ def montar(spec, work, fuente=None):
 
     gancho = None
     hooks = [p for r, p in norm if r == 'hook']
-    if hooks and any(r == 'body' for r, _ in norm):
+    if spec.get('metodoWan') and hooks and any(r == 'body' for r, _ in norm):
+        spec, gancho, nota = preparar_metodo_wan(spec, norm)
+        spec['_notaWan'] = nota  # va a las notas del plan, no a los avisos
+    elif hooks and any(r == 'body' for r, _ in norm):
         an = m.analyze_clip(hooks[0], m.CACHE / 'analisis_clips')
         objetivo = (spec.get('hookMs') or 0) / 1000 or (pistas or {}).get('gancho_s') or HOOK_MAX_S
         # La adaptación es la apertura completa, sin el recorte de un gancho corto.

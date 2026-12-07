@@ -5,7 +5,7 @@ import type { AuthUser } from "@/server/auth";
 
 const state = vi.hoisted(() => ({
   result: {} as Record<string, unknown>, jobs: [] as unknown[],
-  pins: vi.fn(), readyPins: vi.fn(), media: vi.fn(), correction: "",
+  pins: vi.fn(), readyPins: vi.fn(), media: vi.fn(), correction: "", crop: vi.fn(),
 }));
 vi.mock("@/server/videos/videos", async original => ({
   ...await original<typeof import("@/server/videos/videos")>(),
@@ -30,11 +30,16 @@ vi.mock("@/server/videos/pinterest", () => ({
 vi.mock("@/server/avatars", () => ({ readAvatarImage: async (id: number) => ({ data: Buffer.from(`person-${id}`), mime: "image/jpeg" }) }));
 vi.mock("@/server/photos", () => ({ readProductPhoto: async (_: unknown, id: number) => ({ data: Buffer.from(String(id)), mime: "image/jpeg" }) }));
 vi.mock("@/server/higgsfield", () => ({ ensureMedia: state.media }));
+vi.mock("@/server/videos/clip", async original => ({
+  ...await original<typeof import("@/server/videos/clip")>(),
+  croppedReplicaMedia: (...args: unknown[]) => state.crop(...args),
+}));
 vi.mock("@/server/videos/frame", () => ({ getImageModel: async () => "nano_banana_pro", NO_PEOPLE_PICTURES: "" }));
 vi.mock("@/server/videos/mejoras/corrections", () => ({ learnedSuffix: async () => "" }));
 vi.mock("@/server/videos/prompt-check", () => ({ checkImagePrompt: () => [], checkVideoPrompt: () => [], PROMPT_BLACKLIST: [], PROMPT_ERROR: "prompt" }));
 
-import { buildDesdeCeroRequest, shotVideo } from "@/server/videos/desde-cero";
+import { buildDesdeCeroRequest, shotVideo, wanClipSeconds, wanLanguage, wanTimedAction } from "@/server/videos/desde-cero";
+import { wanMethodClips, WAN_HOOK_MS } from "@/server/videos/edits";
 const shot = (i: number, sceneIndex?: number, extra: Partial<ShotPlace> = {}): ShotPlace => ({
   startS: i * 2, endS: i * 2 + 2, place: `place ${sceneIndex}`, action: "Draw", keepObjects: [], ownerEnvironment: false,
   sceneIndex, description: `drawing ${i}`, peopleIds: [], productVisible: true, packagingVisible: true,
@@ -50,6 +55,7 @@ beforeEach(() => {
   state.readyPins.mockImplementation(async (_: number, scene: number) => [`pin-${scene}`]);
   state.media.mockImplementation(async (_: number, file: { bytes: Buffer }) => `media-${file.bytes.toString()}`);
   state.pins.mockResolvedValue(undefined);
+  state.crop.mockResolvedValue("reference-action");
 });
 
 
@@ -116,5 +122,74 @@ describe("Desde cero con Wan Prime", () => {
     state.result.people = places[0].peopleIds.map(id => ({ id, gender: "mujer", approxAge: 30, notes: "", appearances: [], opening: true }));
     state.result.autoAvatars = places[0].peopleIds.map((personId, i) => ({ personId, avatarId: 70 + i }));
     await expect(buildDesdeCeroRequest(user, { ...video, clipModel: WAN_PRIME }, "clip", {})).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Wan 3.0 Prime (10 imágenes)") });
+  });
+});
+
+describe("Método Wan aprobado (MuffelGrün 264 y 296, 07/12/2026)", () => {
+  it("la escena con producto va en modo referencias: escena aprobada + foto del producto, sin start_image", async () => {
+    state.jobs.push([{ jobId: "approved-scene" }]);
+    const built = await buildDesdeCeroRequest(user, { ...video, clipModel: WAN_PRIME }, "clip", {});
+    const request = built.request as import("@/connectors/higgsfield").HfVideoRequest;
+    expect(request.medias.map(m => m.role)).not.toContain("start_image");
+    expect(request.medias).toContainEqual({ role: "image_references", value: "media-10" });
+    expect(request.prompt).toContain("it is the exact first frame and scene. Start exactly from it and keep the same room, people, clothes and positions");
+    expect(request.prompt).toMatch(/@Image2 and @Image3 show the exact product: keep it identical/);
+    expect(request.prompt).toContain("0–0.5 s: the action is already in motion from the very first frame");
+    expect(request.prompt).toMatch(/the natural reaction right after it/);
+    expect(request.prompt).toContain("laughter and short spontaneous reactions");
+    expect(request.prompt).not.toContain("No speech, no voices");
+    expect(request.prompt).not.toContain("Only the first");
+    expect(request).toMatchObject({ resolution: "720p", aspectRatio: "9:16", generateAudio: true });
+  });
+  it("con referencia, añade el tramo de la acción como vídeo de referencia y lo cita solo para la acción", async () => {
+    state.jobs.push([{ jobId: "approved-scene" }]);
+    const withReference = { ...video, clipModel: WAN_PRIME, referenceStatus: "ready", referenceStorageKey: "ref/9.mp4" } as unknown as Video;
+    const built = await buildDesdeCeroRequest(user, withReference, "clip:1", {});
+    expect(state.crop).toHaveBeenCalledWith(withReference, {}, { startMs: 2000, endMs: 4000 }, 2000);
+    expect(built.request.medias.at(-1)).toEqual({ role: "video_references", value: "reference-action" });
+    expect(built.request.prompt).toContain("Video 1 shows only the action to copy (its movement and timing), not its people, its room or its objects.");
+  });
+  it("sin referencia («crear desde cero») no hay vídeo de referencia", async () => {
+    state.jobs.push([{ jobId: "approved-scene" }]);
+    const built = await buildDesdeCeroRequest(user, { ...video, clipModel: WAN_PRIME, referenceStatus: "not_required", referenceStorageKey: "x" } as unknown as Video, "clip", {});
+    expect(state.crop).not.toHaveBeenCalled();
+    expect(built.request.medias.some(m => m.role === "video_references")).toBe(false);
+    expect(built.request.prompt).not.toContain("Video 1");
+  });
+  it("start_image solo cuando la escena aprobada basta (sin producto, personas ni acción que copiar)", async () => {
+    state.result = { places: normalizeScenes([shot(0, 1, { productVisible: false, packagingVisible: false }), shot(1, 1)]) };
+    state.jobs.push([{ jobId: "approved-scene" }]);
+    const built = await buildDesdeCeroRequest(user, { ...video, clipModel: WAN_PRIME }, "clip", {});
+    expect(built.request.medias).toEqual([{ role: "start_image", value: "approved-scene" }]);
+  });
+  it("pide 3–6 s a Wan y el audio en el idioma del país", () => {
+    expect([500, 1000, 2000, 3000, 4000, 5500, 8000].map(wanClipSeconds)).toEqual([3, 3, 4, 5, 6, 6, 8]);
+    expect(wanLanguage("de")).toBe("German");
+    expect(wanLanguage("ita")).toBe("Italian");
+    expect(wanLanguage(null)).toBe("the language of the target country");
+    const lines = wanTimedAction("She opens the box.", 3).split("\n");
+    expect(lines[0]).toBe("In this scene (3.0 s, with timings):");
+    expect(lines[1]).toMatch(/^0–0\.5 s: /);
+    expect(lines[2]).toBe("0.5–2.1 s: She opens the box.");
+    expect(lines[3]).toMatch(/^2\.1–3\.0 s: /);
+  });
+  it("Seedance no cambia: sigue con start_image y su contrato de solo ambiente", async () => {
+    state.jobs.push([{ jobId: "approved-scene" }]);
+    const built = await buildDesdeCeroRequest(user, { ...video, clipModel: SEEDANCE }, "clip", {});
+    expect(built.request.medias[0]).toEqual({ role: "start_image", value: "approved-scene" });
+    expect(built.request.prompt).toContain("No speech, no voices");
+    expect(built.request.prompt).not.toContain("0–0.5 s: the action is already in motion");
+  });
+  it("el montaje recibe gancho + cuerpos enteros, uno por clip generado", async () => {
+    const find = vi.fn(async (i: number) => ({ jobId: `job-${i}`, url: `https://x/${i}.mp4` }));
+    const clips = await wanMethodClips([{ index: 0, sourceIndex: 0 }, { index: 1, sourceIndex: 1 }, { index: 2, sourceIndex: 1 }, { index: 3 }], find);
+    expect(clips).toEqual([
+      { role: "hook", jobId: "job-0", url: "https://x/0.mp4" },
+      { role: "body", jobId: "job-1", url: "https://x/1.mp4" },
+      { role: "body", jobId: "job-3", url: "https://x/3.mp4" },
+    ]);
+    expect(clips.some(c => "trim" in c)).toBe(false);
+    expect(WAN_HOOK_MS).toBe(3500);
+    await expect(wanMethodClips([{ index: 0 }], async () => null)).rejects.toMatchObject({ status: 409 });
   });
 });
