@@ -23,7 +23,7 @@ export function Segmented<T extends string>({
 }) {
   const selectedIndex = options.findIndex((option) => option.value === value);
   return (
-    <div role="radiogroup" aria-label={label} className={cn("grid auto-cols-fr grid-flow-col rounded-lg bg-muted p-0.5", className)}>
+    <div role="radiogroup" aria-label={label} className={cn("grid auto-cols-fr grid-flow-col rounded-lg bg-muted p-0.5", options.length > 3 && options.some((option) => option.icon) && "max-sm:grid-flow-row max-sm:grid-cols-2", className)}>
       {options.map((option, index) => {
         const on = index === selectedIndex;
         const Icon = option.icon;

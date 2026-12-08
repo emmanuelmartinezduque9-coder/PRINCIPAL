@@ -23,11 +23,11 @@ export function PageHeader({
 }) {
   return (
     <header className={cn("flex flex-col gap-2", className)}>
-      <div className="flex h-7 items-center">
+      <div className="flex h-7 items-center max-md:h-11">
         {back ? (
           <Link
             href={back.href}
-            className="-ml-1 inline-flex h-7 items-center gap-1 rounded-md pr-2 pl-1 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
+            className="-ml-1 inline-flex h-7 items-center gap-1 rounded-md pr-2 pl-1 max-md:h-11 text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
           >
             <ChevronLeft className="size-4" aria-hidden />
             {back.label}

@@ -210,6 +210,18 @@
   :focus-visible {
     outline-color: var(--ring);
   }
+  /*
+   * iPhone: todo lo que se toca mide al menos 44 px de alto (guía de Apple), sin cambiar el
+   * ordenador. En la capa base: un `min-h-*` puesto a mano en un componente sigue mandando.
+   */
+  @media (max-width: 767.98px) {
+    button:not([role="switch"]):not([role="checkbox"]):not([role="menuitem"]),
+    [role="button"],
+    [role="tab"],
+    select {
+      min-height: 2.75rem;
+    }
+  }
 }
 
 @layer utilities {
@@ -224,4 +236,21 @@
   .ring-pick {
     box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--brand);
   }
+}
+
+/*
+ * iPhone: los campos a 16 px como mínimo para que Safari no amplíe la página al tocarlos.
+ * Fuera de las capas a propósito: gana a `text-sm` de cualquier campo.
+ */
+@media (max-width: 767.98px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not([type="color"]),
+  textarea,
+  select {
+    font-size: 16px;
+  }
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  -webkit-tap-highlight-color: transparent;
 }
