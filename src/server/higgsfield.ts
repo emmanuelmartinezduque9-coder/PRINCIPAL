@@ -248,6 +248,13 @@ export async function ensureMedia(userId: number, file: HfMediaFile, deps: { hig
   return saved?.mediaId ?? mediaId;
 }
 
+/** ¿Pasó esta persona a otra cuenta de Higgsfield después de esta fecha? (cambio por saldo o asignación nueva) */
+export async function accountChangedSince(userId: number, since: Date): Promise<boolean> {
+  const table = schema.higgsfieldAssignments;
+  const [row] = await getDb().select({ updatedAt: table.updatedAt }).from(table).where(eq(table.userId, userId));
+  return Boolean(row && row.updatedAt.getTime() > since.getTime());
+}
+
 /**
  * Sonda (tarea programada): una lectura de saldo por persona conectada y una fila en
  * `higgsfield_probe_log`. Sirve para medir cuánto dura el permiso y si refrescar funciona. Solo

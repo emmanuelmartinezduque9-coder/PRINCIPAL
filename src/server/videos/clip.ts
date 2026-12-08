@@ -24,7 +24,7 @@ import {
 } from "@/connectors/higgsfield";
 import { getDb, schema } from "@/db/client";
 import type { AuthUser } from "@/server/auth";
-import { ensureMedia } from "@/server/higgsfield";
+import { accountChangedSince, ensureMedia } from "@/server/higgsfield";
 import { HttpError } from "@/server/http";
 import { readAvatarImage } from "@/server/avatars";
 import { readProductPhoto } from "@/server/photos";
@@ -425,7 +425,7 @@ async function mediaRef(user: AuthUser, video: Video, item: ManifestItem, model:
       return { role: "image_references", value: await ensureMedia(video.createdBy, { bytes: await fs.readFile(target), filename: `functional-${source.sourceHash}.jpg`, contentType: "image/jpeg", type: "image" }, deps) };
     } finally { await fs.rm(dir, { recursive: true, force: true }); }
   }
-  if (source.kind === "reference_video") return { role: "video_references", value: video.referenceMediaId! };
+  if (source.kind === "reference_video") return { role: "video_references", value: await referenceMediaForAccount(video, deps) };
   if (source.kind === "environment_frame") return { role: "image_references", value: source.jobId };
   if (source.kind === "approved_frame") {
     // Genjutsu y Wan (con referencias) no admiten `start_image`: la aprobada va como referencia (Codex).
@@ -447,6 +447,17 @@ async function mediaRef(user: AuthUser, video: Video, item: ManifestItem, model:
     return { role: "image_references", value: await ensureMedia(video.createdBy, file, deps) };
   }
   throw new Error(`Referencia del clip no esperada: ${source.kind}.`);
+}
+
+/**
+ * El vídeo de referencia subido al crear la tarjeta vale solo en la cuenta de Higgsfield a la que se subió. Tras
+ * pasar sola a otra cuenta por saldo (08/12/2026, vídeo 303: «Video de entrada no encontrado»), se vuelve a subir
+ * el original guardado a la cuenta actual.
+ */
+async function referenceMediaForAccount(video: Video, deps: GenDeps): Promise<string> {
+  const stored = video.referenceMediaId!;
+  if (!video.referenceStorageKey || !(await accountChangedSince(video.createdBy, video.createdAt))) return stored;
+  return croppedReplicaMedia(video, deps);
 }
 
 /** Recorta el original ANTES de subirlo y presupuestarlo; nunca usa la fuente entera como sustituto. */
