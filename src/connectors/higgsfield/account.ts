@@ -18,8 +18,10 @@ export const SHARED_DISCONNECTED = "El dueño desconectó tu cuenta de Higgsfiel
 export async function higgsfieldAccountFor(userId: number): Promise<HiggsfieldAccount> {
   const db = getDb();
   const [user] = await db.select({ role: schema.users.role }).from(schema.users).where(eq(schema.users.id, userId));
-  if (user?.role === "dueno") return personalAccount(userId);
   const [assignment] = await db.select().from(schema.higgsfieldAssignments).where(eq(schema.higgsfieldAssignments.userId, userId));
+  // El dueño usa su cuenta personal salvo que la app haya pasado sola a uno de sus huecos al quedarse sin saldo
+  // (fila propia: él mismo como titular). Orden de Emmanuel, 08/12/2026.
+  if (user?.role === "dueno") return assignment?.ownerId === userId ? sharedAccount(userId, assignment.slot as SharedSlot) : personalAccount(userId);
   return assignment ? sharedAccount(assignment.ownerId, assignment.slot as SharedSlot) : personalAccount(userId);
 }
 

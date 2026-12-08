@@ -1,0 +1,108 @@
+import { and, eq } from "drizzle-orm";
+import { getDb, schema } from "@/db/client";
+import {
+  accountKey,
+  higgsfieldAccountFor,
+  personalAccount,
+  sharedAccount,
+  type HiggsfieldAccount,
+} from "@/connectors/higgsfield/account";
+import { createHiggsfieldPort } from "@/connectors/higgsfield/adapter";
+import { credentialStatus } from "@/server/credentials";
+import { forgetUploads } from "@/server/higgsfield";
+import { hasPendingGenerations } from "@/server/videos/pending-generations";
+
+/**
+ * Cambio solo de cuenta de Higgsfield al quedarse sin saldo (orden de Emmanuel, 08/12/2026):
+ * «cuando se acaben los créditos de una cuenta automáticamente use los de la otra».
+ *
+ * Cuando Higgsfield rechaza un envío por saldo, se busca entre las cuentas conectadas del dueño
+ * (su personal y los dos huecos compartidos) la que más créditos tenga y se pasa a ella a quien
+ * envió. El envío rechazado queda `not_sent` y el lote lo vuelve a pedir ya con la cuenta nueva.
+ * Solo si ninguna tiene saldo se para con la pregunta de saldo.
+ *
+ * Si quien envió tiene trabajos aún en Higgsfield, no se cambia todavía (se consultan con la
+ * cuenta con la que se enviaron): se reintenta en el siguiente envío, sin parar el lote.
+ */
+export const MIN_CREDITS_TO_SWITCH = 50;
+
+export type FailoverResult =
+  | { outcome: "switched"; from: HiggsfieldAccount; to: HiggsfieldAccount; credits: number }
+  | { outcome: "busy" }
+  | { outcome: "none" };
+
+export interface FailoverDeps {
+  /** Créditos de una cuenta; `null` si no se pueden leer. */
+  balanceOf?: (account: HiggsfieldAccount) => Promise<number | null>;
+}
+
+async function realBalance(account: HiggsfieldAccount): Promise<number | null> {
+  try {
+    const balance = await createHiggsfieldPort({ account }).balance(account.userId);
+    return typeof balance?.credits === "number" ? balance.credits : null;
+  } catch {
+    return null;
+  }
+}
+
+async function usable(account: HiggsfieldAccount): Promise<boolean> {
+  const { connected, meta } = await credentialStatus(account.userId, account.kind);
+  return connected && !(meta as Record<string, unknown>).needsReconnect;
+}
+
+/** Las cuentas del dueño a las que puede pasar esta persona, sin la que usa ahora. */
+async function candidatesFor(userId: number, current: HiggsfieldAccount): Promise<{ ownerId: number; accounts: HiggsfieldAccount[] } | null> {
+  const db = getDb();
+  const [user] = await db.select({ role: schema.users.role }).from(schema.users).where(eq(schema.users.id, userId));
+  if (!user) return null;
+  let ownerId: number;
+  let accounts: HiggsfieldAccount[];
+  if (user.role === "dueno") {
+    ownerId = userId;
+    accounts = [personalAccount(userId), sharedAccount(userId, 1), sharedAccount(userId, 2)];
+  } else {
+    // Un colaborador con su propia conexión (sin hueco asignado) no pasa a las cuentas del dueño.
+    if (!current.slot) return null;
+    ownerId = current.userId;
+    accounts = [sharedAccount(ownerId, 1), sharedAccount(ownerId, 2)];
+  }
+  const others = accounts.filter((a) => accountKey(a) !== accountKey(current));
+  const connected: HiggsfieldAccount[] = [];
+  for (const account of others) if (await usable(account)) connected.push(account);
+  return { ownerId, accounts: connected };
+}
+
+export async function switchAccountForCredits(userId: number, deps: FailoverDeps = {}): Promise<FailoverResult> {
+  const balanceOf = deps.balanceOf ?? realBalance;
+  const current = await higgsfieldAccountFor(userId);
+  const found = await candidatesFor(userId, current);
+  if (!found) return { outcome: "none" };
+
+  let best: { account: HiggsfieldAccount; credits: number } | null = null;
+  for (const account of found.accounts) {
+    const credits = await balanceOf(account);
+    if (credits === null || credits < MIN_CREDITS_TO_SWITCH) continue;
+    if (!best || credits > best.credits) best = { account, credits };
+  }
+  if (!best) return { outcome: "none" };
+  const target = best;
+
+  const switched = await getDb().transaction(async (tx) => {
+    await tx.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.id, userId)).for("update");
+    if (await hasPendingGenerations(tx, userId)) return false;
+    const table = schema.higgsfieldAssignments;
+    if (target.account.slot) {
+      await tx.insert(table).values({ userId, ownerId: found.ownerId, slot: target.account.slot })
+        .onConflictDoUpdate({ target: table.userId, set: { ownerId: found.ownerId, slot: target.account.slot, updatedAt: new Date() } });
+    } else {
+      // Vuelta del dueño a su cuenta personal: sin fila propia.
+      await tx.delete(table).where(and(eq(table.userId, userId), eq(table.ownerId, userId)));
+    }
+    // Las subidas son de la cuenta anterior: se vuelven a subir a la nueva.
+    await forgetUploads(userId, tx);
+    return true;
+  });
+  if (!switched) return { outcome: "busy" };
+  console.log(`[higgsfield] Sin saldo en ${current.kind} de la persona ${userId}: pasa sola a ${target.account.kind} (${target.credits} créditos).`);
+  return { outcome: "switched", from: current, to: target.account, credits: target.credits };
+}
