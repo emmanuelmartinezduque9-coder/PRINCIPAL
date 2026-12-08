@@ -31,7 +31,7 @@ import { localizationGuide, NO_FLOATING_LOGOS, type Market } from "@/server/vide
 import type { ManifestItem, ManifestRefs } from "@/server/videos/manifest";
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { correctionsPrompt, ownerCorrections, PHONE_LOOK, PLACE_IS_REFERENCE, readPinterestImage, readyPinterestRefs, requirePinterestRefs } from "@/server/videos/pinterest";
-import { checkImagePrompt, checkVideoPrompt, PROMPT_BLACKLIST, PROMPT_ERROR, withoutAddresses } from "@/server/videos/prompt-check";
+import { checkImagePrompt, checkVideoPrompt, PROMPT_BLACKLIST, PROMPT_ERROR, withoutAddresses, withoutBlacklist } from "@/server/videos/prompt-check";
 import type { Video } from "@/server/videos/videos";
 import { ISOLATED_SHOT_BASE, normalizeScenes, sceneIndexOf, sceneStartIndex, MAX_SHOTS, pairAt, shotSourceIndex, ideaTimeline, multiShotsOf, normalizeShots, shotClipSeconds, type BodyScene, type ShotPlace } from "@/server/videos/tomas";
 
@@ -742,7 +742,9 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     const correction = reason ? `Correction from the owner for this new image (it overrides everything else, including appearance and continuity): ${ownerReason}${productFix ? ` ${productFix}` : ""}\n\n` : "";
     const productFirst = productFirstParagraph(articleTags, facts);
     const { NO_PEOPLE_PICTURES } = await import("@/server/videos/frame");
-    let prompt = `${correction}${productFirst ? `${productFirst}\n\n` : ""}${resolvePlaceholders(shot.imagePrompt, manifest, personTag).trim()}\n\n${rolesParagraph(manifest, cast, false)} ${PHONE_LOOK} Vertical 9:16, no text overlays. ${NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}${await learnedSuffix("frame", video.productId)}`;
+    // Las palabras vetadas se cambian por su equivalente permitido: rehacer el desglose no las quita (vídeo 77 de
+    // EisWerk, 08/12/2026: 20 desgloses por «shallow depth of field» y la toma 6 sin pedir nunca).
+    let prompt = withoutBlacklist(`${correction}${productFirst ? `${productFirst}\n\n` : ""}${resolvePlaceholders(shot.imagePrompt, manifest, personTag).trim()}\n\n${rolesParagraph(manifest, cast, false)} ${PHONE_LOOK} Vertical 9:16, no text overlays. ${NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}${await learnedSuffix("frame", video.productId)}`);
     const errors = checkImagePrompt(prompt, manifest).filter((issue) => issue.level === "error");
     if (errors.length > 0) throw new HttpError(400, errors.map((issue) => issue.message).join(" "), PROMPT_ERROR);
     const { getImageModel } = await import("@/server/videos/frame");
@@ -869,7 +871,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   // Método Wan: el tramo de la referencia con la acción (solo con referencia), y el idioma para las risas y voces.
   const actionVideo = wan ? await wanActionReference(video, deps, shot, index, (result as { referenceTakes?: import("./tomas").ReferenceTake[] } | null)?.referenceTakes) : null;
   const wanAudio = wan ? { language: wanLanguage(await productLanguage(video)) } : undefined;
-  const prompt = `${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME ? `${wan ? wanSceneBlock(manifest, !!actionVideo) : "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below."}\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag, wanAudio)}` : ""}${wan && pair ? `\n\n${wanAmbientAudio(wanAudio!.language, (shot.peopleIds ?? []).length > 0)}` : ""}`;
+  const prompt = withoutBlacklist(`${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME ? `${wan ? wanSceneBlock(manifest, !!actionVideo) : "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below."}\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag, wanAudio)}` : ""}${wan && pair ? `\n\n${wanAmbientAudio(wanAudio!.language, (shot.peopleIds ?? []).length > 0)}` : ""}`);
   const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
   if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
   const medias: HfMediaRef[] = [];
