@@ -88,8 +88,24 @@ describe("cambio solo de cuenta al quedarse sin saldo", () => {
     expect(await higgsfieldAccountFor(ana.id)).toEqual(sharedAccount(owner.id, 2));
   });
 
-  it("un colaborador con su propia conexión no pasa a las cuentas del dueño", async () => {
-    const r = await switchAccountForCredits(ana.id, balances({ [accountKey(sharedAccount(owner.id, 2))]: 300 }));
+  // Orden de Emmanuel (08/12/2026): el lote 70 de Julian se paró con 1 crédito en su cuenta propia.
+  it("un colaborador con su propia cuenta sin saldo pasa solo al hueco del dueño con créditos, nunca a su cuenta personal", async () => {
+    const r = await switchAccountForCredits(ana.id, balances({
+      [accountKey(personalAccount(owner.id))]: 99999,
+      [accountKey(sharedAccount(owner.id, 1))]: 10,
+      [accountKey(sharedAccount(owner.id, 2))]: 300,
+    }));
+    expect(r.outcome).toBe("switched");
+    expect(await higgsfieldAccountFor(ana.id)).toEqual(sharedAccount(owner.id, 2));
+  });
+
+  it("un colaborador con su propia cuenta se para con la pregunta solo si ningún hueco del dueño tiene saldo", async () => {
+    const r = await switchAccountForCredits(ana.id, balances({
+      [accountKey(personalAccount(owner.id))]: 99999,
+      [accountKey(sharedAccount(owner.id, 1))]: 0,
+      [accountKey(sharedAccount(owner.id, 2))]: 3,
+    }));
     expect(r.outcome).toBe("none");
+    expect(await higgsfieldAccountFor(ana.id)).toEqual(personalAccount(ana.id));
   });
 });
