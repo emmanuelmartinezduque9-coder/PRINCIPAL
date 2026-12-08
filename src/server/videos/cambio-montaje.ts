@@ -117,7 +117,10 @@ export async function requestEditChange(user: AuthUser, videoId: number, instruc
   // El reporte primero: queda ligado a la versión que se vio (la última montada).
   const report = await createReport(user, { stage: "montaje", body: `Cambio pedido en el montaje: ${text}`.slice(0, MAX_REPORT_CHARS), videoId, page: `/videos/${videoId}` });
   // Volver a generar sale del dueño: lo pide él a mano o el cambio toca lo que se ve dentro del clip.
-  const clip = options.regenerate ? text : owner ? await clipCorrectionFor(user, video, text, String(report.id), options.gateway) : null;
+  // Pedir otro modo o modelo para todo el vídeo va tal cual a la corrección (allí se cambia como en la tarjeta).
+  const { requestedModeChange, wholeVideoChange } = await import("@/server/videos/cambio-modo");
+  const modeChange = owner && wholeVideoChange(video, requestedModeChange(text), text) !== null;
+  const clip = options.regenerate || modeChange ? text : owner ? await clipCorrectionFor(user, video, text, String(report.id), options.gateway) : null;
   const previous = video.editOverride ?? null;
   const override: EditOverride = {
     ...(previous ?? {}),
