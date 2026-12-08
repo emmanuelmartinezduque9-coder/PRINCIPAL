@@ -36,7 +36,7 @@ vi.mock("@/server/videos/clip", async original => ({
 }));
 vi.mock("@/server/videos/frame", () => ({ getImageModel: async () => "nano_banana_pro", NO_PEOPLE_PICTURES: "" }));
 vi.mock("@/server/videos/mejoras/corrections", () => ({ learnedSuffix: async () => "" }));
-vi.mock("@/server/videos/prompt-check", () => ({ checkImagePrompt: () => [], checkVideoPrompt: () => [], PROMPT_BLACKLIST: [], PROMPT_ERROR: "prompt" }));
+vi.mock("@/server/videos/prompt-check", () => ({ checkImagePrompt: () => [], checkVideoPrompt: () => [], PROMPT_BLACKLIST: [], PROMPT_ERROR: "prompt", withoutAddresses: (text: string) => text }));
 
 import { buildDesdeCeroRequest, cutFreeRange, shotVideo, toAnalysis, wanClipSeconds, wanDesgloseRules, wanLanguage, wanTimedAction, withoutCuts, withProductBoxes, WAN_ONE_SHOT, type DesdeCeroAnswer } from "@/server/videos/desde-cero";
 import { multiShotsOf } from "@/server/videos/tomas";
