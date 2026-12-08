@@ -369,9 +369,17 @@ export async function approveFrame(user: AuthUser, videoId: number, resultId: nu
 }
 
 /** Rechaza la última ronda de la única imagen inicial con un motivo de una línea. */
+/** Lo que responde un rechazo automático sobre una imagen que el dueño ya aprobó. */
+export const OWNER_APPROVED_FRAME = "Esta imagen la aprobó el dueño: la aplicación no la rechaza sola.";
+
 export async function rejectFrame(user: AuthUser, videoId: number, reason: string, kind: GenerationKind = "frame", guard?: GenerationGuard): Promise<void> {
   await requireKindFor(videoId, kind);
   await rejectRound(user, videoId, kind, reason, { guard: async (tx, video) => {
+    // Candado (orden de Emmanuel, 08/12/2026, MuffelGrün vídeo 20): la aplicación nunca rechaza sola una imagen que él
+    // aprobó; solo él puede. Un fallo posterior (un clip bloqueado…) se le pregunta, sin quitarle la aprobación.
+    const automatic = reason.startsWith("Corrección automática:") && !reason.startsWith("Corrección automática: del dueño: ");
+    const approved = kind === "frame" ? video.approvedFrameResultId !== null : Boolean((video.tramoApprovals as Record<string, unknown> | null)?.[kind]);
+    if (automatic && approved) throw new HttpError(409, OWNER_APPROVED_FRAME);
     await noClipOf(clipKindOf(kind), kind)(tx, video);
     await guard?.(tx, video);
   } });
