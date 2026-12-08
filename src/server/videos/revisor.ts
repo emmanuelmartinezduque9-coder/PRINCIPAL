@@ -250,6 +250,11 @@ async function repairVideo(videoId: number, kind: Repair, correction: string): P
     if (!source || (source.rejectReason && !source.rejectReason.startsWith("Corrección automática: revisor:"))) {
       await failReviewRepair(videoId, "No se sustituye un clip que ya rechazó el dueño"); return;
     }
+    // Un clip hecho por una corrección del dueño (vídeo 75 de EisWerk, 08/12/2026: el gancho que pidió con Genjutsu)
+    // nunca lo rechaza ni lo rehace el revisor: rechazar es corregir, y solo él corrige lo suyo. Queda anotado, sin gastar.
+    if (source.ownerOverride) {
+      await failReviewRepair(videoId, OWNER_CLIP_KEPT); return;
+    }
     if (!source.rejectReason && source.kind === target) await rejectRound(user, videoId, source.kind as GenerationKind, `Corrección automática: revisor: ${correction}`, { guard: async tx => {
       const [last] = await tx.select().from(schema.generations).where(and(eq(schema.generations.videoId, videoId), eq(schema.generations.kind, source!.kind))).orderBy(desc(schema.generations.id)).limit(1);
       if (last?.rejectReason && !last.rejectReason.startsWith("Corrección automática: revisor:")) throw new Error("El dueño acaba de rechazar este clip; no se sustituye su decisión");
@@ -331,6 +336,9 @@ export async function afterReviewAnalysis(videoId: number): Promise<boolean> {
   await queueEdit(video, await getProductFor(user, video.productId), user.id, new Date(), { reviewRunId: video.review.action.sourceRunId });
   return true;
 }
+
+/** Lo que anota el revisor cuando el defecto está en un clip que pidió el dueño. */
+export const OWNER_CLIP_KEPT = "El clip lo pidió el dueño con su corrección: el revisor no lo sustituye.";
 
 async function failReviewRepair(videoId: number, detail: string) {
   const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));

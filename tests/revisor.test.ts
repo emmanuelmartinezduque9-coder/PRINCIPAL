@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
-import { checkMeasurements, decideRepair, enqueueReview, recoverPendingReviews, reviewVideo, reviewSummaryForBatch, type Expectations, type Finding, type Measurements } from "@/server/videos/revisor";
+import { OWNER_CLIP_KEPT, checkMeasurements, decideRepair, enqueueReview, recoverPendingReviews, reviewVideo, reviewSummaryForBatch, type Expectations, type Finding, type Measurements } from "@/server/videos/revisor";
 import { saveEdit } from "@/server/videos/edits";
 import { createVideo, getVideoFor } from "@/server/videos/videos";
 import { makeProduct, makeUser } from "./helpers/fixtures";
@@ -128,6 +128,17 @@ describe("revisor con PostgreSQL real; medidas y servicios externos simulados", 
     expect((await getVideoFor(f.user, f.video.id)).review?.status).toBe("no_cumple");
     expect((await getDb().select().from(schema.edits))).toHaveLength(1);
     expect(repair).not.toHaveBeenCalled();
+  });
+  it("un clip que pidió el dueño con su corrección nunca lo rechaza ni lo rehace el revisor (vídeo 75)", async () => {
+    const f = await fixture();
+    const [own] = await getDb().insert(schema.generations).values({ videoId: f.video.id, kind: "clip", round: 3, ownerOverride: true, status: "done", userId: f.user.id, request: { model: "hf_mult_motion_control", prompt: "x", medias: [] }, count: 1, quotedCredits: 0, intentAt: new Date() }).returning();
+    await reviewVideo(f.video.id, f.run.id, f.ctx, { measure: async () => good, verdict: async () => ({ cumple: false, fallos: [{ ...defect, tipo: "caja", repararEn: "clip", segundo: 1, correccion: "Volver a generar s1 con wan3_0_prime" }] }) });
+    const gens = await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, f.video.id));
+    expect(gens).toHaveLength(1);
+    expect(gens[0]).toMatchObject({ id: own.id, rejectReason: null });
+    const review = (await getVideoFor(f.user, f.video.id)).review!;
+    expect(review.status).toBe("no_cumple");
+    expect(review.issues.map(i => i.detalle)).toContain(OWNER_CLIP_KEPT);
   });
   it("un fallo de imagen no genera nada", async () => {
     const f = await fixture();

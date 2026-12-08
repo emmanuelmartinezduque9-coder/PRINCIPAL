@@ -52,6 +52,15 @@ export async function redoFromCard(user: AuthUser, batchId: number | null, video
   requireVideoOwner(user, video);
   if (video.batchId !== batchId) throw new HttpError(404, "Vídeo fuera del lote.");
   if (kind !== "frame" && kind !== "clip") throw new HttpError(400, "Elige imagen o vídeo.");
+  // Pide otro modo o modelo para todo el vídeo («en modo replicar con Wan 3.0 Prime»): se cambia como en la tarjeta,
+  // no se rehacen las tomas con el modo viejo (Vídeo 80 de EisWerk, 08/12/2026).
+  const asked = typeof reason === "string" ? reason.trim() : "";
+  const { applyModeChange, requestedModeChange, wholeVideoChange } = await import("./cambio-modo");
+  const change = wholeVideoChange(video, requestedModeChange(asked), asked);
+  if (change) {
+    await applyModeChange(user, video, change, asked);
+    return;
+  }
   if (video.ownerRedo) throw new HttpError(409, "Ya hay una petición manual en marcha.");
   if (kind === "clip" && !video.approvedFrameResultId) throw new HttpError(409, "Aprueba primero la imagen.");
   const all = await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, videoId)).orderBy(asc(schema.generations.id));
