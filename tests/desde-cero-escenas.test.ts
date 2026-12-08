@@ -32,7 +32,7 @@ vi.mock("@/server/photos", () => ({ readProductPhoto: async (_: unknown, id: num
 vi.mock("@/server/higgsfield", () => ({ ensureMedia: state.media }));
 vi.mock("@/server/videos/frame", () => ({ getImageModel: async () => "nano_banana_pro", NO_PEOPLE_PICTURES: "" }));
 vi.mock("@/server/videos/mejoras/corrections", () => ({ learnedSuffix: async () => "" }));
-vi.mock("@/server/videos/prompt-check", () => ({ checkImagePrompt: () => [], checkVideoPrompt: () => [], PROMPT_BLACKLIST: [], PROMPT_ERROR: "prompt", withoutAddresses: (text: string) => text }));
+vi.mock("@/server/videos/prompt-check", () => ({ checkImagePrompt: () => [], checkVideoPrompt: () => [], PROMPT_BLACKLIST: [], PROMPT_ERROR: "prompt", withoutAddresses: (text: string) => text, withoutBlacklist: (text: string) => text }));
 vi.mock("@/server/products", () => ({ getProductFor: async () => ({ physicalFacts: { lengthCm: null, widthCm: null, heightCm: null, comparisonObject: "Mano adulta: se sostiene entera con una sola mano", mountingPoint: null, source: "prueba" } }) }));
 
 import { buildDesdeCeroRequest, shotVideo } from "@/server/videos/desde-cero";
