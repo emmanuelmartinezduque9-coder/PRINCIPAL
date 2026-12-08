@@ -1,5 +1,5 @@
 import { withoutReference } from "./reference-state";
-import { requiredDialogue, type RequiredDialogue } from "@/server/videos/dialogue-contract";
+import { dialogueFromShots, requiredDialogue, type RequiredDialogue } from "@/server/videos/dialogue-contract";
 import { replicaLimitMs, resolveVideoClipModel, WAN_PRIME } from "@/lib/clip-models";
 import { allowsLibraryBody, type CardPlan } from "@/server/videos/card-plan";
 import { requireBatchRunning, ownerRedoPending } from "@/server/videos/batch-pause";
@@ -274,6 +274,8 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   const clips: EditSpec["clips"] = [];
   let wanMethod = false;
   let wanTakes = false;
+  // «Desde cero»: la frase exigida en el montaje es la que se pidió al clip de cada toma (una sola fuente).
+  let shotDialogue: RequiredDialogue[] | null = null;
   // Cualquier tipo cuya tarjeta pide generar el resto (vídeos 125, 143 y 144): el tramo replicado y detrás sus tomas de
   // Seedance, en su orden y cada una con lo que dura, en lugar de los cuerpos de la biblioteca.
   const { currentShots } = await import("@/server/videos/desde-cero");
@@ -311,6 +313,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     const { splicePlan } = await import("@/server/videos/desde-cero");
     const plan = await splicePlan(video);
     if (!plan) throw new HttpError(409, NO_CLIP);
+    shotDialogue = dialogueFromShots(plan, product.language);
     if (resolveVideoClipModel(video) === WAN_PRIME) {
       // Método Wan aprobado (07/12/2026, MuffelGrün 264 y 296): el clip de la primera toma es el gancho y los demás,
       // cuerpos enteros; el montador recorta cada uno a su acción (inicio del movimiento → fin de la reacción) y el
@@ -354,7 +357,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   return {
     version: 2,
     ...(video.conceptSnapshot ? { conceptVersion: video.conceptSnapshot.template.version, preserveClipAudio: true } : {}),
-    ...(cardPlan ? { cardPlan, dialogueRequired: requiredDialogue(cardPlan), preserveClipAudio: !!video.conceptSnapshot || requiredDialogue(cardPlan).length > 0 } : {}),
+    ...(cardPlan ? { cardPlan, dialogueRequired: shotDialogue ?? requiredDialogue(cardPlan, product.language), preserveClipAudio: !!video.conceptSnapshot || (shotDialogue ?? requiredDialogue(cardPlan, product.language)).length > 0 } : {}),
     videoId: video.id,
     title: video.title,
     kind: video.kind,

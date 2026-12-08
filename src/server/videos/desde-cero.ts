@@ -861,7 +861,8 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const bodyOrderIds = new Set(segments.flatMap((segment) => segment.requirementIds));
   const scopedPlan = cardPlan ? { ...cardPlan, segments: [], orders: cardPlan.orders.filter((order) => !segments.length || bodyOrderIds.has(order.id)) } : undefined;
   const baseTime = isDesdeCero(video) ? shot.startS : !opening && segments.length ? Math.min(...segments.map((segment) => segment.startS)) : 0;
-  const bodyContract = segmentPrompt(segments.map((segment) => ({ ...segment, startS: segment.startS - baseTime, endS: segment.endS - baseTime })), isDesdeCero(video) ? undefined : "body");
+  // «Desde cero»: la canción va en el montaje y la frase es la de la toma (una sola fuente, vídeos 299 y 301).
+  const bodyContract = segmentPrompt(segments.map((segment) => ({ ...segment, startS: segment.startS - baseTime, endS: segment.endS - baseTime })), isDesdeCero(video) ? undefined : "body", isDesdeCero(video) ? { songInEdit: true, spokenByShot: true } : {});
   // Wan: cada clip lleva las órdenes de la tarjeta y SOLO el segmento de su toma, no el plan entero con todas las tomas
   // (vídeo 80: cada clip llevaba las 8 tomas y Wan mezclaba acciones de otras), ni otra duración de clip del desglose.
   const cardOrders = scenes || wan ? `${phaseOrders(scopedPlan, "clip")}\n${bodyContract}` : `\n${bodyContract}`;
@@ -871,7 +872,12 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   // La corrección del dueño pide Genjutsu para esta toma (vídeo 75 de EisWerk, 08/12/2026: «vuelve a generar el gancho
   // usando gentjutsu motion transfer, el resto déjalo igual»): esa toma sale con Genjutsu desde su imagen aprobada y el
   // tramo de la referencia sin sonido (la canción de la referencia nunca entra en el montaje); las demás no se tocan.
-  const askedModel = isDesdeCero(video) && reason ? requestedShotModel(reason) : null;
+  // También el Genjutsu que la tarjeta pide para el tramo de esta toma (vídeos 286 y 287), si hay referencia que copiar.
+  const middle = (shot.startS + shot.endS) / 2;
+  const plannedModel = isDesdeCero(video) && !pair && !scenes && !withoutReference(video) && video.referenceStorageKey
+    ? segments.find((segment) => segment.startS <= middle && segment.endS > middle && (segment.effectiveModel === MOTION_TRANSFER || segment.effectiveModel === OBJECT_SWAP))?.effectiveModel as typeof MOTION_TRANSFER | typeof OBJECT_SWAP | undefined ?? null
+    : null;
+  const askedModel = (isDesdeCero(video) && reason ? requestedShotModel(reason) : null) ?? plannedModel;
   if (askedModel) {
     if (withoutReference(video) || !video.referenceStorageKey) throw new HttpError(409, "Genjutsu copia el movimiento del vídeo de referencia y este vídeo no tiene. ¿Con qué modelo rehago la toma?", "GENJUTSU_NO_REFERENCE");
     const range = { startMs: Math.round(shot.startS * 1000), endMs: Math.round(shot.startS * 1000) + durationMs };

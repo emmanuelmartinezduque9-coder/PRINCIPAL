@@ -40,16 +40,17 @@ it("conserva el montaje con voz nativa válida sin sintetizar ni mezclar", async
   expect(input.speech).not.toHaveBeenCalled();
   expect(runProgram).not.toHaveBeenCalled();
 });
-it("acepta con aviso interno cuando Whisper sigue rechazando el respaldo", async () => {
+it("no da por bueno en silencio cuando Whisper sigue rechazando el respaldo: pasa al revisor", async () => {
   const input = await fixture();
-  await expect(ensureRequiredDialogue({ ...input, verify: async () => ({ ok: true, bien: false }) })).resolves.toBeUndefined();
-  expect(input.notes.at(-1)).toContain("montaje aceptado");
+  await expect(ensureRequiredDialogue({ ...input, verify: async () => ({ ok: true, bien: false }) })).resolves.toBe("sin_confirmar");
+  expect(input.notes.at(-1)).toContain("sin confirmar");
+  expect(input.notes.join(" ")).not.toContain("aceptado");
 });
 it("un fallo de ElevenLabs tampoco bloquea ni pregunta", async () => {
   const input = await fixture();
   input.speech.mockRejectedValue(new Error("sin servicio"));
-  await expect(ensureRequiredDialogue({ ...input, verify: async () => { throw new Error("Whisper"); } })).resolves.toBeUndefined();
-  expect(input.notes.at(-1)).toContain("montaje aceptado");
+  await expect(ensureRequiredDialogue({ ...input, verify: async () => { throw new Error("Whisper"); } })).resolves.toBe("sin_confirmar");
+  expect(input.notes.at(-1)).toContain("pasa al revisor");
 });
 
 
@@ -62,4 +63,43 @@ it("mezcla también cuando Seedance no dejó ninguna pista de audio", async () =
   await ensureRequiredDialogue({ ...input, verify });
   expect(vi.mocked(runProgram).mock.calls[1][1]).toContain("anullsrc=r=48000:cl=stereo");
   expect(input.notes.at(-1)).toContain("recuperado");
+});
+
+it("233: si en la ventana ya habla alguien en el idioma, no pega una segunda voz encima", async () => {
+  const input = await fixture();
+  const line = { speaker: "chico", text: "Drei, zwei, eins, mal sehen", language: "de", startS: 0, endS: 3 };
+  const verify = vi.fn().mockResolvedValue({ ok: true, bien: false, problemas: ["0/5 palabras"], comprobadas: [{ requisito: line, frases: [{ idioma: "de", texto: "3, 2, 1 mal sehen wie es rauskommt", prob: 0.9 }] }] });
+  await expect(ensureRequiredDialogue({ ...input, dialogue: [line], verify })).resolves.toBe("sin_confirmar");
+  expect(input.speech).not.toHaveBeenCalled();
+  expect(runProgram).not.toHaveBeenCalled();
+  expect(input.notes.join(" ")).toContain("no se pega otra voz encima");
+});
+it("solo sintetiza las ventanas sin voz; la letra de una canción en otro idioma no cuenta como voz", async () => {
+  const input = await fixture();
+  const hablada = { speaker: "mujer", text: "Schatz", language: "de", startS: 0, endS: 2 };
+  const muda = { speaker: "mujer", text: "Bitte, die wünsch ich mir", language: "de", startS: 3, endS: 6 };
+  const verify = vi.fn().mockResolvedValueOnce({ ok: true, bien: false, comprobadas: [
+    { requisito: hablada, frases: [{ idioma: "de", texto: "Schatz, schau mal", prob: 0.9 }] },
+    { requisito: muda, frases: [{ idioma: "en", texto: "jingle bell swing", prob: 0.8 }] },
+  ] }).mockResolvedValueOnce({ ok: true, bien: true });
+  await ensureRequiredDialogue({ ...input, dialogue: [hablada, muda], verify });
+  expect(input.speech).toHaveBeenCalledTimes(1);
+  expect(input.speech).toHaveBeenCalledWith(7, { text: "Bitte, die wünsch ich mir", languageCode: "de", gender: "mujer" });
+});
+it("298/314: nunca lee las acotaciones de una ficha antigua", async () => {
+  const input = await fixture();
+  const verify = vi.fn().mockResolvedValueOnce({ ok: true, bien: false }).mockResolvedValueOnce({ ok: true, bien: true });
+  await ensureRequiredDialogue({ ...input, dialogue: [
+    { speaker: "familia", text: "(lachen laut)", language: "de", startS: 4, endS: 6 },
+    { speaker: "mujer", text: "(lacht) Frohe Weihnachten!", language: "de", startS: 0, endS: 2 },
+  ], verify });
+  expect(input.speech).toHaveBeenCalledTimes(1);
+  expect(input.speech).toHaveBeenCalledWith(7, { text: "Frohe Weihnachten!", languageCode: "de", gender: "mujer" });
+});
+it("solo acotaciones: ni comprueba ni sintetiza", async () => {
+  const input = await fixture();
+  const verify = vi.fn();
+  await expect(ensureRequiredDialogue({ ...input, dialogue: [{ speaker: "x", text: "(risas)", language: "de", startS: 0, endS: 2 }], verify })).resolves.toBe("comprobado");
+  expect(verify).not.toHaveBeenCalled();
+  expect(input.speech).not.toHaveBeenCalled();
 });
