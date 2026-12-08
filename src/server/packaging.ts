@@ -60,6 +60,8 @@ export async function generateVariantPackaging(user: AuthUser, productId: number
     const [current] = await tx.select().from(assets).where(and(eq(assets.productId, product.id), eq(assets.kind, "caja"), sql`coalesce(${assets.variantId}, 0) = ${variantId ?? 0}`)).for("update");
     if (current?.error?.startsWith("Envío incierto:")) throw new HttpError(409, current.error);
     if (current?.packagingReview && ["pendiente", "enviado"].includes(current.status)) return current;
+    // La caja que se está generando sola no se pisa (se pagaría dos veces): al terminar, él puede corregirla.
+    if (current && !current.packagingReview && current.status === "enviado") return current;
     if (current?.packagingReview && current.status === "hecho" && current.photoId !== null && !current.packagingReview.approved && !correction.trim()) throw new HttpError(409, "Aprueba la caja o indica qué corrijo.");
     const values = { status: "pendiente", jobId: null, photoId: null, error: null, packagingReview: { userId: user.id, correction: correction.trim(), approved: false }, updatedAt: new Date() };
     const [row] = current
@@ -99,3 +101,43 @@ export async function approveVariantPackaging(user: AuthUser, productId: number,
   });
 }
 
+/**
+ * La caja que le falta a un vídeo del lote se genera sola (Emmanuel, 08/12/2026, BecherWacht: el lote preguntaba
+ * «Falta la caja del producto» en cada vídeo mientras la caja seguía «pendiente» en los recursos). Si se está
+ * generando o se puede generar, el lote espera y sigue solo (`wait`). Solo pregunta si generarla no puede salir:
+ * sin foto del artículo ni marca, una caja que falló o la que él pidió y revisa en la ficha (`text` o la de siempre).
+ */
+export async function autoPackaging(user: AuthUser, productId: number, variantId: number | null): Promise<{ wait: true } | { wait: false; text?: string }> {
+  const product = await getProductFor(user, productId);
+  const label = variantId === null ? "del producto" : `de la variante ${(await getVariantFor(user, productId, variantId)).name}`;
+  const [own] = await getDb().select().from(assets).where(and(eq(assets.productId, productId), eq(assets.kind, "caja"), sql`coalesce(${assets.variantId}, 0) = ${variantId ?? 0}`));
+  if (own?.status === "enviado" || (own?.status === "pendiente" && own.packagingReview)) return { wait: true };
+  // Hecha (la revisa él o la quitó) o fallida de verdad: pregunta.
+  if (own && own.status !== "pendiente") return { wait: false };
+  try {
+    await packagingRequest(user, product, variantId);
+  } catch (error) {
+    if (!(error instanceof HttpError)) throw error;
+    const brand = /marca o logo/.test(error.message);
+    // La marca que se está generando sola llega antes que la caja: se espera.
+    const [marca] = brand ? await getDb().select({ status: assets.status }).from(assets).where(and(eq(assets.productId, productId), eq(assets.kind, "marca"))) : [];
+    if (!marca || !["pendiente", "enviado"].includes(marca.status)) {
+      return { wait: false, text: `Falta la caja ${label}: no hay ${brand ? "logo de la marca" : "foto del artículo"} para hacerla. Súbelo en el producto (o una foto de la caja) y la caja se hace sola.` };
+    }
+  }
+  if (!own) await getDb().insert(assets).values({ productId, variantId, kind: "caja" }).onConflictDoNothing();
+  return { wait: true };
+}
+
+/** «Generar caja» desde el lote: la caja que falló se repite sola y queda como embalaje al terminar. */
+export async function retryAutoPackaging(user: AuthUser, productId: number, variantId: number | null) {
+  const product = await getProductFor(user, productId);
+  if (product.kind === "cancion") throw new HttpError(400, "Una canción no tiene embalaje.");
+  await packagingRequest(user, product, variantId);
+  const [own] = await getDb().select().from(assets).where(and(eq(assets.productId, productId), eq(assets.kind, "caja"), sql`coalesce(${assets.variantId}, 0) = ${variantId ?? 0}`));
+  if (own?.error?.startsWith("Envío incierto:")) throw new HttpError(409, own.error);
+  if (own && ["pendiente", "enviado"].includes(own.status)) return;
+  const values = { status: "pendiente", jobId: null, photoId: null, error: null, attempts: 0, packagingReview: null, updatedAt: new Date() };
+  if (own) await getDb().update(assets).set(values).where(eq(assets.id, own.id));
+  else await getDb().insert(assets).values({ productId, variantId, kind: "caja", ...values }).onConflictDoNothing();
+}

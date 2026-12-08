@@ -1,6 +1,6 @@
 import { releaseStopPatch, stopPatch, readStop, classifyRecovery, stopQuestion, batchStopPatch, repairAnalysis, BLOCK_REWRITE } from "./paradas";
 import { referenceReady } from "./reference-state";
-import { generateVariantPackaging, packagingOf, videoMissingPackaging } from "@/server/packaging";
+import { autoPackaging, packagingOf, retryAutoPackaging, videoMissingPackaging } from "@/server/packaging";
 import { PERSON_AVATAR_PENDING } from "@/server/videos/avatar-assignment";
 import { preferredChoice } from "@/server/videos/aprendizaje/preferencias";
 import { captureVideoSignals } from "@/server/videos/aprendizaje/senales";
@@ -661,9 +661,12 @@ async function askRow(user: AuthUser, row: Row, photos: PhotoInfo[], linkFailed:
 
   const missingBox = await videoMissingPackaging(user, video, row.analyses.find((a) => a.status === "done")?.result ?? null);
   if (missingBox) {
+    // La caja se genera sola en los recursos: si está en marcha o se puede hacer, se espera (BecherWacht, 08/12/2026).
+    const box = await autoPackaging(user, video.productId, missingBox.variantId);
+    if (box.wait) return { state: "waiting" };
     const candidate = (await packagingOf(user, video.productId)).find((p) => p.variantId === missingBox.variantId && p.packagingReview);
-    return ask([{ key: "sys:embalaje", kind: "articulo", text: candidate ? `Caja de la variante ${missingBox.name} solicitada. Revisa la propuesta en el producto o sube una foto.` : missingBox.text,
-      options: candidate ? [] : [{ value: "generar", label: "Generar caja" }], freeText: false, href: `/productos/${video.productId}` }]);
+    return ask([{ key: "sys:embalaje", kind: "articulo", text: candidate ? `Caja de la variante ${missingBox.name} solicitada. Revisa la propuesta en el producto o sube una foto.` : box.text ?? missingBox.text,
+      options: candidate || box.text ? [] : [{ value: "generar", label: "Generar caja" }], freeText: false, href: `/productos/${video.productId}` }]);
   }
 
   const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(video);
@@ -803,7 +806,7 @@ export async function answerQuestion(user: AuthUser, batchId: number, input: { v
   } else if (question.key === "sys:embalaje") {
     if (value !== "generar" || !question.options.some((o) => o.value === value)) throw new HttpError(400, BAD_ANSWER);
     const missing = await videoMissingPackaging(user, video);
-    if (missing) await generateVariantPackaging(user, video.productId, missing.variantId);
+    if (missing) await retryAutoPackaging(user, video.productId, missing.variantId);
   } else if (question.kind === "cumplimiento") {
     if (/modelo|Motion Transfer|Genjutsu/i.test(question.text)) {
       const selected = /seedance/i.test(value) ? SEEDANCE : /wan/i.test(value) ? "wan3_0_prime" : /object swap/i.test(value) ? "hf_mult_replace_object" : /genjutsu|motion transfer/i.test(value) ? "hf_mult_motion_control" : null;
