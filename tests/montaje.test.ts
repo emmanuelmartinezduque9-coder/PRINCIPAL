@@ -522,6 +522,11 @@ describe("la nube monta", () => {
     expect(played.headers.get("location")).toMatch(/^\/api\/objetos\/montajes\//);
     const download = await editVideoRoute(new Request("http://localhost/x?descargar=1"), params(video.id));
     expect(download.headers.get("location")).toContain("n=EisWerk");
+    // «Guardar en Fotos» del iPhone: el archivo entero desde esta web, sin redirigir al almacén.
+    const direct = await editVideoRoute(new Request("http://localhost/x?descargar=1&directo=1"), params(video.id));
+    expect(direct.status).toBe(200);
+    expect(direct.headers.get("content-type")).toBe("video/mp4");
+    expect(Buffer.from(await direct.arrayBuffer()).equals(mp4)).toBe(true);
     // «Volver a montar»: versión 2, ahora con el clip de Higgsfield (sin copia propia).
     await getDb().delete(schema.storedMedia);
     await startEdit(dueno, video.id);

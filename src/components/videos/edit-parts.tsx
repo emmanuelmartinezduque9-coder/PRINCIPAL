@@ -1,6 +1,7 @@
 "use client";
 
 import { reviewLabel } from "@/lib/video-review";
+import { SaveToPhotos, useSavesToPhotos } from "./save-to-photos";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, Download, Loader2, RotateCcw, Scissors, Sparkles, VideoOff } from "lucide-react";
 import { useState } from "react";
@@ -152,7 +153,10 @@ export function EditPlayer({ videoId, edit, className }: { videoId: number; edit
 
 /** Descargar la última versión montada. */
 export function EditDownload({ videoId, edit, className }: { videoId: number; edit: EditJson; className?: string }) {
+  const phone = useSavesToPhotos();
   if (!edit.latest) return null;
+  // En el iPhone, a la galería (y AirDrop) en vez de a Archivos.
+  if (phone) return <SaveToPhotos className={cn("h-11", className)} videos={[{ url: editDownloadUrl(videoId, edit.latest.version), fileName: `video-${videoId}.mp4` }]} />;
   return (
     <a href={editDownloadUrl(videoId, edit.latest.version)} download className={cn(buttonVariants(), "h-11 gap-2", className)}>
       <Download data-icon="inline-start" />

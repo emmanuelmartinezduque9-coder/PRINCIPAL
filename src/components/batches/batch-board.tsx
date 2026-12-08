@@ -26,6 +26,7 @@ import { avatarImageUrl } from "@/components/avatars/labels";
 import { CardInstructions } from "@/components/batches/card-instructions";
 import { AVATAR_MODE_LABELS, KIND_LABELS } from "@/components/videos/brief-labels";
 import { creditsLabel } from "@/components/videos/labels";
+import { SaveToPhotos, useSavesToPhotos } from "@/components/videos/save-to-photos";
 import { EditChange, EditDownload, editDownloadUrl, EditNotice, EditPlayer, SelfCheck, StartEditButton, useStartEdit } from "@/components/videos/edit-parts";
 import { useReferenceUploads } from "@/components/videos/upload-provider";
 import { requestLink, useMac } from "@/components/videos/use-mac";
@@ -514,6 +515,7 @@ export function BatchBoard({ batchId }: { batchId: number }) {
   const client = useQueryClient();
   const mac = useMac();
   const mobile = useIsMobile();
+  const phone = useSavesToPhotos();
   const { uploads } = useReferenceUploads();
   const uploading = Object.values(uploads).some((upload) => upload.kind === "uploading");
   const query = useQuery({
@@ -852,7 +854,9 @@ export function BatchBoard({ batchId }: { batchId: number }) {
                       <div role="group" aria-label={`Acciones de ${row.title}`} className={cn("flex flex-wrap items-center gap-0.5", className)}>
                         <ReferenceLinks video={row} compact />
                         {/* Descargar: el vídeo listo para subir (con la edición); el clip en bruto, en el vídeo. */}
-                        {row.edit.latest ? (
+                        {row.edit.latest && phone ? (
+                          <SaveToPhotos iconOnly size="icon" variant="ghost" className="size-11 text-muted-foreground" videos={[{ url: editDownloadUrl(row.id, row.edit.latest.version), fileName: `${row.title}.mp4` }]} label={`Guardar ${row.title} en Fotos`} />
+                        ) : row.edit.latest ? (
                           <Tooltip>
                             <TooltipTrigger asChild>
                               <a
