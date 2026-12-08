@@ -213,6 +213,13 @@ function stillMayArrive(gen: Generation, now: Date = new Date()): boolean {
   return (gen.error === TIMED_OUT || gen.error === JOB_NOT_FOUND) && gen.recheckUntil !== null && gen.recheckUntil > now;
 }
 
+/** Las tres últimas, `not_sent` con el mismo rechazo de Higgsfield (no el de saldo, que pausa el lote). */
+export function repeatedRejection(list: readonly Pick<Generation, "status" | "error">[], times = 3): boolean {
+  const tail = list.slice(-times);
+  const error = tail[0]?.error;
+  return tail.length === times && !!error?.startsWith("Higgsfield no ha aceptado la petición") && tail.every((g) => g.status === "not_sent" && g.error === error);
+}
+
 function retryable(list: readonly Generation[]): boolean {
   const last = list.at(-1);
   if (!last || (last.status !== "failed" && last.status !== "not_sent") || last.rejectReason) return false;
@@ -222,6 +229,9 @@ function retryable(list: readonly Generation[]): boolean {
     // Los bloqueos no agotan rondas: los saneadores rehacen el prompt antes de repetir.
     return true;
   }
+  // El mismo rechazo seguro de Higgsfield (validación, 422…) tres veces seguidas no se arregla repitiendo:
+  // se para con su motivo (MuffelGrün vídeo 18, 08/12/2026: 552 envíos en 9 horas con el prompt demasiado largo).
+  if (repeatedRejection(list)) return false;
   return list.filter((g) => SPENT.includes(g.status) && !g.ownerOverride).length < 1 + MAX_REGENERATIONS;
 }
 
