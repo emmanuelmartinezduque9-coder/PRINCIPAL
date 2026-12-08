@@ -611,6 +611,8 @@ export interface VideoView {
   places?: import("@/server/videos/tramos").PlaceFrameView[];
   /** El clip, igual que `frame`. */
   clip: GenerationView;
+  /** Qué se está rehaciendo por una corrección del dueño y en qué paso va (`null` sin corrección en marcha). */
+  redo: import("@/lib/redo-progress").RedoProgress | null;
   /** Lo que lleva costado el vídeo: créditos de Higgsfield enviados y Claude de todos sus desgloses. */
   costs: VideoCosts;
   /** El montaje en el Mac (`edits.ts`). */
@@ -867,6 +869,7 @@ export async function videoView(user: AuthUser, videoId: number): Promise<VideoV
     frame: await generationView(video, "frame", user.id),
     places: await (await import("@/server/videos/tramos")).placeFrameViews(video, user.id),
     clip: await generationView(video, "clip", user.id),
+    redo: await (await import("@/server/videos/redo-progress")).redoProgressOf(video),
     costs: await costsOfVideo(video),
     ...(await editParts(user, video)),
     translationLanguage: (await getProductFor(user, video.productId)).language,

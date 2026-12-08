@@ -17,7 +17,7 @@ function ToggleGroup({
     <ToggleGroupPrimitive.Root
       data-slot="toggle-group"
       className={cn(
-        "inline-flex h-9 w-fit items-center gap-0.5 rounded-lg bg-sunken p-0.5 ring-1 ring-border ring-inset",
+        "inline-flex h-9 max-md:h-11 max-w-full w-fit items-center gap-0.5 rounded-lg bg-sunken p-0.5 ring-1 ring-border ring-inset",
         className
       )}
       {...props}

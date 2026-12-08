@@ -16,7 +16,12 @@ import { ensurePersonalizedSong } from "@/server/videos/canciones";
 import { dubDialogueOf } from "@/server/videos/doblaje";
 import { variantName } from "@/server/variants";
 import { localizeText, marketOf } from "@/server/videos/localization";
-import { getObjectStore } from "@/lib/object-store";
+import { getObjectStore, type ObjectStore } from "@/lib/object-store";
+import { createReadStream } from "node:fs";
+import { mkdtemp, rm, stat } from "node:fs/promises";
+import { Readable } from "node:stream";
+import os from "node:os";
+import path from "node:path";
 import { downloadableClip, servableClipUrl } from "@/server/videos/clip";
 import { canChooseSong, effectiveEditReferenceUrl, getVideoFor, hookTiming, latestDoneAnalysis, type Video } from "@/server/videos/videos";
 
@@ -1053,7 +1058,7 @@ export async function editVideoResponse(
   user: AuthUser,
   videoId: number,
   rangeHeader: string | null,
-  options: { download?: boolean; version?: number | null } = {},
+  options: { download?: boolean; version?: number | null; passthrough?: boolean } = {},
 ): Promise<Response> {
   const video = await getVideoFor(user, videoId);
   const where =
@@ -1086,6 +1091,9 @@ export async function editVideoResponse(
     const store = getObjectStore();
     if (!store) throw new HttpError(503, "El almacén de archivos no está disponible ahora mismo.");
     const location = await store.signedUrl(edit.storageKey, { expiresIn: 60 * 60, ...(filename ? { downloadName: filename } : {}) });
+    // «Guardar en Fotos» del iPhone: la página necesita el archivo entero desde esta misma web (el almacén no deja
+    // leerlo desde otra). Se baja a un temporal y se sirve en flujo; el temporal se borra al terminar.
+    if (options.passthrough) return await passthroughFromStore(store, edit.storageKey, common);
     return new Response(null, { status: 302, headers: { Location: location, "Cache-Control": "private, max-age=600" } });
   }
   // La descarga va entera; el reproductor pide trozos.
@@ -1126,4 +1134,20 @@ function streamEdit(editId: number, start: number, length: number): ReadableStre
       controller.enqueue(new Uint8Array(slice.data));
     },
   });
+}
+
+/** Sirve un archivo del almacén desde esta web (para «Guardar en Fotos» del iPhone, que no puede leerlo de otra). */
+async function passthroughFromStore(store: ObjectStore, key: string, headers: Record<string, string>): Promise<Response> {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "fotos-"));
+  const file = path.join(dir, "video.mp4");
+  try {
+    await store.download(key, file);
+  } catch {
+    await rm(dir, { recursive: true, force: true });
+    throw new HttpError(502, "No se pudo leer el vídeo del almacén.");
+  }
+  const { size } = await stat(file);
+  const stream = createReadStream(file);
+  stream.on("close", () => void rm(dir, { recursive: true, force: true }));
+  return new Response(Readable.toWeb(stream) as ReadableStream, { status: 200, headers: { ...headers, "Content-Type": "video/mp4", "Content-Length": String(size) } });
 }

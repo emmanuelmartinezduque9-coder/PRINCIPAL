@@ -7,6 +7,7 @@ import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { SaveToPhotos, useSavesToPhotos } from "@/components/videos/save-to-photos";
 
 /** Un vídeo terminado tal como lo da `/api/lotes/[id]/editados`. */
 interface EditFileJson {
@@ -51,6 +52,7 @@ export function FinishedDownloads({ batchId, editedCount, total, finished }: { b
     enabled: editedCount > 0,
   });
   const [loose, setLoose] = useState<{ key: string; done: number; total: number } | null>(null);
+  const phone = useSavesToPhotos();
   if (editedCount === 0) return null;
   const files = query.data?.files ?? [];
   const accounts = [...new Map(files.map((file) => [file.productId, file.account])).entries()].map(([id, name]) => ({
@@ -94,11 +96,12 @@ export function FinishedDownloads({ batchId, editedCount, total, finished }: { b
           </div>
         </div>
         <div className="flex flex-wrap gap-2">
-          <a href={batchZipUrl(batchId)} download className={cn(buttonVariants({ size: "lg" }), "h-10 gap-2 px-5")}>
+          <SaveToPhotos size="lg" className="h-11 px-5" videos={files} label={files.length === 1 ? "Guardar en Fotos" : `Guardar los ${files.length} en Fotos`} />
+          <a hidden={phone} href={batchZipUrl(batchId)} download className={cn(buttonVariants({ size: "lg" }), "h-10 gap-2 px-5")}>
             <FolderDown data-icon="inline-start" />
             Descargar todos (ZIP{totalSize ? ` · ${mb(totalSize)}` : ""})
           </a>
-          <Button variant="outline" className="h-10 gap-2 px-4" disabled={loose !== null || files.length === 0} onClick={() => void downloadLoose("todos", files)}>
+          <Button hidden={phone} variant="outline" className="h-10 gap-2 px-4" disabled={loose !== null || files.length === 0} onClick={() => void downloadLoose("todos", files)}>
             {loose?.key === "todos" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Download data-icon="inline-start" />}
             {looseLabel("todos", files.length || editedCount)}
           </Button>
@@ -116,13 +119,14 @@ export function FinishedDownloads({ batchId, editedCount, total, finished }: { b
                   {account.name} <span className="font-normal text-muted-foreground">· {account.files.length === 1 ? "1 vídeo" : `${account.files.length} vídeos`}</span>
                 </span>
                 <span className="flex flex-wrap gap-1.5">
-                  {accounts.length > 1 ? (
+                  {accounts.length > 1 ? <SaveToPhotos size="sm" videos={account.files} label={`${account.files.length} a Fotos`} /> : null}
+                  {accounts.length > 1 && !phone ? (
                     <a href={batchZipUrl(batchId, account.id)} download className={cn(buttonVariants({ variant: "outline", size: "sm" }), "gap-1.5")}>
                       <FolderDown data-icon="inline-start" />
                       ZIP de {account.name}
                     </a>
                   ) : null}
-                  <Button variant="outline" size="sm" className="gap-1.5" disabled={loose !== null} onClick={() => void downloadLoose(`p${account.id}`, account.files)}>
+                  <Button hidden={phone} variant="outline" size="sm" className="gap-1.5" disabled={loose !== null} onClick={() => void downloadLoose(`p${account.id}`, account.files)}>
                     {loose?.key === `p${account.id}` ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Download data-icon="inline-start" />}
                     {loose?.key === `p${account.id}` ? looseLabel(`p${account.id}`, account.files.length) : "Sueltos"}
                   </Button>
@@ -131,6 +135,9 @@ export function FinishedDownloads({ batchId, editedCount, total, finished }: { b
               <ul className="flex flex-wrap gap-1.5">
                 {account.files.map((file) => (
                   <li key={file.videoId}>
+                    {phone ? (
+                      <SaveToPhotos size="sm" variant="secondary" videos={[file]} label={file.fileName.replace(/\.mp4$/, "")} />
+                    ) : (
                     <a
                       href={file.url}
                       download
@@ -140,6 +147,7 @@ export function FinishedDownloads({ batchId, editedCount, total, finished }: { b
                       <FileVideo className="size-3.5" aria-hidden />
                       {file.fileName.replace(/\.mp4$/, "")}
                     </a>
+                    )}
                   </li>
                 ))}
               </ul>
@@ -150,8 +158,9 @@ export function FinishedDownloads({ batchId, editedCount, total, finished }: { b
 
       <p className="flex items-start gap-2 text-xs text-muted-foreground">
         <Smartphone className="mt-0.5 size-3.5 shrink-0" aria-hidden />
-        Para el iPhone: abre el ZIP con doble clic (sale una carpeta con los vídeos, una por cuenta), selecciónalos y AirDrop. Con «sueltos», los vídeos
-        llegan directamente a Descargas.
+        {phone
+          ? "En el iPhone: toca «Guardar en Fotos», espera a que se preparen y, en la hoja que se abre, elige «Guardar vídeos» (van a la galería) o AirDrop. Si hay más de 8, salen de 8 en 8."
+          : "Para el iPhone: abre el ZIP con doble clic (sale una carpeta con los vídeos, una por cuenta), selecciónalos y AirDrop. Desde el propio iPhone, abre esta página allí: el botón «Guardar en Fotos» los manda directamente a la galería."}
       </p>
     </section>
   );
