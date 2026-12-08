@@ -14,7 +14,7 @@ import { z } from "zod";
 import type { HfMediaRef, HfUpscaleRequest, HfVideoRequest } from "@/connectors/higgsfield";
 import { getDb, schema } from "@/db/client";
 import { imagePart, textPart, type LlmContent } from "@/llm/content";
-import { SEEDANCE, WAN_PRIME, resolveVideoClipModel } from "@/lib/clip-models";
+import { MOTION_TRANSFER, OBJECT_SWAP, SEEDANCE, SOURCE_LIMITS, WAN_PRIME, resolveVideoClipModel } from "@/lib/clip-models";
 import type { AutoPersonAvatar, ReferencePerson } from "@/lib/video-people";
 import type { AuthUser } from "@/server/auth";
 import { readAvatarImage } from "@/server/avatars";
@@ -866,6 +866,23 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const shotPrompt = wan ? withoutClipLength(withoutCardPlan(shot.videoPrompt)) : shot.videoPrompt;
   const single = `${resolvePlaceholders(shotPrompt, manifest, personTag).trim()}${timing}${isDesdeCero(video) ? "" : spoken}`;
   const action = pair ? pairShotPrompt(originalShot, pair, manifest, personTag) + cardOrders : scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${wan ? wanTimedAction(withoutCuts(single), used, wanClipSeconds(durationMs), (shot.peopleIds ?? []).length > 0) : single}${cardOrders}`;
+  // La corrección del dueño pide Genjutsu para esta toma (vídeo 75 de EisWerk, 08/12/2026: «vuelve a generar el gancho
+  // usando gentjutsu motion transfer, el resto déjalo igual»): esa toma sale con Genjutsu desde su imagen aprobada y el
+  // tramo de la referencia sin sonido (la canción de la referencia nunca entra en el montaje); las demás no se tocan.
+  const askedModel = isDesdeCero(video) && reason ? requestedShotModel(reason) : null;
+  if (askedModel) {
+    if (withoutReference(video) || !video.referenceStorageKey) throw new HttpError(409, "Genjutsu copia el movimiento del vídeo de referencia y este vídeo no tiene. ¿Con qué modelo rehago la toma?", "GENJUTSU_NO_REFERENCE");
+    const range = { startMs: Math.round(shot.startS * 1000), endMs: Math.round(shot.startS * 1000) + durationMs };
+    const { croppedReplicaMedia } = await import("./clip");
+    const motion = await croppedReplicaMedia(video, deps, range, Math.max(SOURCE_LIMITS[askedModel].min * 1000, durationMs), { silent: true });
+    const roles = rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame"), cast, true);
+    const genjutsuPrompt = `${correction ? `${correction}\n\n` : ""}${genjutsuShotPreamble(durationMs)} ${roles} ${physicalReferences.join(" ")}\n\n${single}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers. ${NO_SOURCE_TEXT_GENJUTSU} ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}`;
+    const genjutsuMedias: HfMediaRef[] = [];
+    for (const item of manifest) genjutsuMedias.push({ role: "image_references", value: item.source.kind === "approved_frame" ? startJob : await mediaOf(user, video, item.source, deps) });
+    genjutsuMedias.push({ role: "video_references", value: motion });
+    const genjutsu: HfVideoRequest = { model: askedModel, prompt: genjutsuPrompt, resolution: video.clipResolution as HfVideoRequest["resolution"], medias: genjutsuMedias };
+    return { request: Object.assign(genjutsu, isolated ? { correctionNote: reason, isolatedShot: index } : {}), count: 1, snapshot: { ...snapshot, clipResolution: video.clipResolution } };
+  }
   // Método Wan: el tramo de la referencia con la acción (solo con referencia), y el idioma para las risas y voces.
   const actionVideo = wan ? await wanActionReference(video, deps, shot, index, (result as { referenceTakes?: import("./tomas").ReferenceTake[] } | null)?.referenceTakes) : null;
   const wanAudio = wan ? { language: wanLanguage(await productLanguage(video)) } : undefined;
@@ -1018,3 +1035,21 @@ export function pairShotPrompt(first: ShotPlace, second: ShotPlace, manifest: Ma
   const working = manifest.filter(m => m.role === "funcionamiento").map(m => `${m.tag} is only a texture/result reference AFTER the action. Do not use its objects, people, drawings, packaging or text.`).join(" ");
   return `${PAIR_SHOT_BLOCK}\n\n${working}\n\nShot 1, 0–${split} s: ${shot(first)}\n\nHard cut.\n\nShot 2, ${split}–${total} s: Same place, same people/hands and same object; show the result of shot 1. ${shot(second)}`;
 }
+
+/**
+ * El modelo que pide una corrección del dueño para una toma de «Desde cero», o `null` (se queda el de la tarjeta). Solo
+ * Genjutsu: copia el movimiento del tramo de la referencia. Acepta cómo lo escribe él («gentjutsu», «motion transfer»).
+ */
+export function requestedShotModel(text: string): typeof MOTION_TRANSFER | typeof OBJECT_SWAP | null {
+  const plain = text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (/object\s*swap|replace\s*object|cambio\s+de\s+objeto/.test(plain)) return OBJECT_SWAP;
+  if (/\bg[ae]n?t?[sj]?[uo]?tsu\b|genjutsu|motion\s*(transfer|control)/.test(plain)) return MOTION_TRANSFER;
+  return null;
+}
+
+/** El arranque del prompt de una toma rehecha con Genjutsu: copiar el movimiento, nunca el sitio ni las personas. */
+export function genjutsuShotPreamble(durationMs: number): string {
+  return `Copy exactly the motion, camera movement and timing of the supplied source video (this shot, ${Math.round(durationMs / 10) / 100} s; any frozen tail only meets the provider minimum). Image [1] is the approved first frame: start exactly from it and keep its place, people, clothes and product in every frame; never the source's place, people or product.`;
+}
+
+const NO_SOURCE_TEXT_GENJUTSU = "Do not reproduce any text, captions, emojis or stickers of the source video; only copy its motion. No text overlays, no captions, no music.";
