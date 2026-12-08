@@ -1,5 +1,6 @@
 import { changesAppearance } from "./correccion-tramo";
 import { withoutReference } from "./reference-state";
+import { CONTINUITY_NOT_PRODUCT, productCorrectionSentence, productFirstParagraph } from "./producto-fiel";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -398,7 +399,10 @@ function shotRefs(shot: ShotPlace, refs: ManifestRefs, video: Video, pinterest: 
     out.push(avatarId ? { source: { kind: "avatar", avatarId }, role: "avatar", personId: id } : { source: { kind: "avatar_pending" }, role: "avatar", personId: id });
   }
   const showsProduct = shot.productVisible !== false || shot.workingVisible === true;
-  if (showsProduct) for (const photoId of photosFor(refs, "articulo")) out.push({ source: { kind: "photo", photoId }, role: "articulo" });
+  // En la imagen, las fotos del producto van las primeras (MuffelGrün vídeo 22, 08/12/2026: detrás de las personas,
+  // el modelo inventaba otra figura); en el clip el orden no cambia (`@Image1` es el primer fotograma).
+  if (showsProduct && !forClip) out.unshift(...photosFor(refs, "articulo").map((photoId) => ({ source: { kind: "photo" as const, photoId }, role: "articulo" as const })));
+  else if (showsProduct) for (const photoId of photosFor(refs, "articulo")) out.push({ source: { kind: "photo", photoId }, role: "articulo" });
   if (shot.packagingVisible) for (const photoId of photosFor(refs, "embalaje").slice(0, forClip ? 1 : 2)) out.push({ source: { kind: "photo", photoId }, role: "embalaje" });
   if (shot.workingVisible) for (const photoId of photosFor(refs, "funcionamiento").slice(0, 1)) out.push({ source: { kind: "photo", photoId }, role: "funcionamiento" });
   if (!forClip) for (const sha256 of pinterest) out.push({ source: { kind: "pinterest", sha256 }, role: "pinterest" });
@@ -681,9 +685,16 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     if (manifest.some((m) => m.source.kind === "avatar_pending")) throw new HttpError(409, "Aún no está elegida la persona real de esta toma.");
     const personTag = new Map(manifest.filter((m) => m.person).map((m) => [m.person!.id, m.tag]));
     const { reason } = await lastReject(video.id, kind);
-    const correction = reason ? `Correction from the owner for this new image (it overrides everything else, including appearance and continuity): ${reason.replace(/^Corrección automática: (del dueño: )?/, "")}\n\n` : "";
+    const articleTags = manifest.filter((m) => m.role === "articulo").map((m) => m.tag);
+    const { getProductFor } = await import("@/server/products");
+    const { physicalFactsFor } = await import("@/server/videos/product-physics");
+    const facts = physicalFactsFor(await getProductFor(user, video.productId).catch(() => ({ physicalFacts: null })), result as never);
+    const ownerReason = reason ? reason.replace(/^Corrección automática: (del dueño: )?/, "") : "";
+    const productFix = ownerReason ? productCorrectionSentence(ownerReason, articleTags, facts) : "";
+    const correction = reason ? `Correction from the owner for this new image (it overrides everything else, including appearance and continuity): ${ownerReason}${productFix ? ` ${productFix}` : ""}\n\n` : "";
+    const productFirst = productFirstParagraph(articleTags, facts);
     const { NO_PEOPLE_PICTURES } = await import("@/server/videos/frame");
-    let prompt = `${correction}${resolvePlaceholders(shot.imagePrompt, manifest, personTag).trim()}\n\n${rolesParagraph(manifest, cast, false)} ${PHONE_LOOK} Vertical 9:16, no text overlays. ${NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}${await learnedSuffix("frame", video.productId)}`;
+    let prompt = `${correction}${productFirst ? `${productFirst}\n\n` : ""}${resolvePlaceholders(shot.imagePrompt, manifest, personTag).trim()}\n\n${rolesParagraph(manifest, cast, false)} ${PHONE_LOOK} Vertical 9:16, no text overlays. ${NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}${await learnedSuffix("frame", video.productId)}`;
     const errors = checkImagePrompt(prompt, manifest).filter((issue) => issue.level === "error");
     if (errors.length > 0) throw new HttpError(400, errors.map((issue) => issue.message).join(" "), PROMPT_ERROR);
     const { getImageModel } = await import("@/server/videos/frame");
@@ -697,7 +708,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
         const approved = previousScene === 0 ? video.approvedFrameResultId : video.tramoApprovals?.[`frame:${previousScene}`] ?? null;
         const job = await approvedJobId(video.id, shotKind("frame", previousScene), approved);
         if (!job) continue;
-        prompt += `\nimage ${medias.length + 1} is ONLY a continuity reference for shared identities or the same place; never copy its action, object or framing. The scene prompt, real people, product photos and Pinterest above remain authoritative.`;
+        prompt += `\nimage ${medias.length + 1} is ONLY a continuity reference for shared identities or the same place; never copy its action, object or framing. ${CONTINUITY_NOT_PRODUCT} The scene prompt, real people, product photos and Pinterest above remain authoritative.`;
         medias.push({ role: "image_references", value: job });
         break;
       }
