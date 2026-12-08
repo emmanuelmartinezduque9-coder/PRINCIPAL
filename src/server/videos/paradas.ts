@@ -37,6 +37,9 @@ export function completedRedoPatch(pending: { afterId: number }, generation: { i
   return { ownerRedo: null };
 }
 /** La apertura auxiliar de una corrección falló: se cierra la petición con una parada visible. */
+/** Un cambio de modo o modelo pedido en la corrección sustituye la petición por tomas pendiente (`cambio-modo.ts`). */
+export function replacedRedoPatch() { return { ownerRedo: null }; }
+
 export function failedRedoPatch(text: string) {
   return { ownerRedo: null, ...stopPatch("fallo_con_coste", text) };
 }
