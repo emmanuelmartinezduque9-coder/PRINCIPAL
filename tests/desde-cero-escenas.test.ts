@@ -33,6 +33,7 @@ vi.mock("@/server/higgsfield", () => ({ ensureMedia: state.media }));
 vi.mock("@/server/videos/frame", () => ({ getImageModel: async () => "nano_banana_pro", NO_PEOPLE_PICTURES: "" }));
 vi.mock("@/server/videos/mejoras/corrections", () => ({ learnedSuffix: async () => "" }));
 vi.mock("@/server/videos/prompt-check", () => ({ checkImagePrompt: () => [], checkVideoPrompt: () => [], PROMPT_BLACKLIST: [], PROMPT_ERROR: "prompt" }));
+vi.mock("@/server/products", () => ({ getProductFor: async () => ({ physicalFacts: { lengthCm: null, widthCm: null, heightCm: null, comparisonObject: "Mano adulta: se sostiene entera con una sola mano", mountingPoint: null, source: "prueba" } }) }));
 
 import { buildDesdeCeroRequest, shotVideo } from "@/server/videos/desde-cero";
 const shot = (i: number, sceneIndex?: number, extra: Partial<ShotPlace> = {}): ShotPlace => ({
@@ -86,6 +87,12 @@ describe("Desde cero: imágenes por escena (05/12/2026)", () => {
     await buildDesdeCeroRequest(user, { ...video, environmentPhotoId: 44 }, "frame", {});
     expect(state.pins).toHaveBeenCalledWith(video.id, 0);
   });
+  it("las fotos del producto van las primeras, con la orden de copiarlo 1:1 y su tamaño (MuffelGrün vídeo 22)", async () => {
+    const built = await buildDesdeCeroRequest(user, video, "frame:1", {});
+    expect(built.request.medias[0]).toEqual({ role: "image_references", value: "media-10" });
+    expect(built.request.prompt).toMatch(/^THE PRODUCT COMES FIRST\. image 1 is a photo of the exact product/);
+    expect(built.request.prompt).toMatch(/twice as tall as a coffee mug/);
+  });
   it("adjunta una escena anterior aprobada solo para continuidad de sitio", async () => {
     const shots = state.result.places as ShotPlace[];
     shots[2].place = shots[0].place;
@@ -93,6 +100,7 @@ describe("Desde cero: imágenes por escena (05/12/2026)", () => {
     const built = await buildDesdeCeroRequest(user, video, "frame:1", {});
     expect(built.request.medias).toContainEqual({ role: "image_references", value: "previous-scene" });
     expect(built.request.prompt).toContain("ONLY a continuity reference");
+    expect(built.request.prompt).toContain("Never take the product from it");
     expect(built.request.medias.some(m => m.role === "start_image")).toBe(false);
   });
   it("adjunta la persona real asignada y conserva su aprobación por escena", async () => {
