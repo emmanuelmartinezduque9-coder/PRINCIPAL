@@ -191,7 +191,7 @@ export const JOB_NOT_FOUND = "Higgsfield no encuentra este trabajo. Lo seguiremo
 export const TIMED_OUT = "Higgsfield no ha terminado este trabajo en cuatro horas; se sigue mirando por si llega.";
 
 export const NO_CREDITS = "No tienes créditos suficientes en Higgsfield. ¿Puedes recargar y pulsar «Seguir»?";
-export const isCreditRejection = (reason: string) => /insufficient (credits|balance)|not enough credits|no tienes créditos suficientes|saldo insuficiente|sin (saldo|créditos)|request failed \(402\)/i.test(reason);
+export const isCreditRejection = (reason: string) => /insufficient (credits|balance)|not enough credits|out of credits|no tienes créditos suficientes|saldo insuficiente|sin (saldo|créditos)|request failed \(402\)/i.test(reason);
 const rejectedBy = (reason: string) => isCreditRejection(reason) ? NO_CREDITS : `Higgsfield no ha aceptado la petición: ${reason}`;
 
 // ───────────────────────── Constructores de peticiones ─────────────────────────
