@@ -15,6 +15,7 @@ import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { AuthUser } from "@/server/auth";
 import { AutoQuestion } from "./auto-status";
+import { RedoBanner } from "./redo-banner";
 import { CostSummary } from "./cost-summary";
 import { RUNNING_STATUSES, type FlowStep, type ProductPhoto, type VideoViewJson } from "./labels";
 import { StepBreakdown, type PromptDraft } from "./step-breakdown";
@@ -50,6 +51,8 @@ function pollEvery(view: VideoViewJson | undefined): number | false {
   // Un montaje en la cola o montándose.
   if (view.edit.review && ["pendiente", "reparando"].includes(view.edit.review.status)) return 5000;
   if (view.edit.status === "en_cola" || view.edit.status === "montando") return 5000;
+  // Una corrección suya en marcha: cada paso nuevo se ve en cuanto llega.
+  if (view.redo) return 4000;
   // El flujo automático va a pedir lo siguiente (desglose, imagen, clip o montaje).
   if (view.auto.state === "working" || view.auto.state === "off") return 3000;
   return false;
@@ -224,6 +227,8 @@ function FlowBody({
       ) : null}
 
       <Stepper steps={steps} current={current} onSelect={select} />
+      {/* Una corrección suya en marcha, en cualquier paso: qué se rehace y en qué va (lo de abajo es lo anterior). */}
+      {data.redo ? <RedoBanner progress={data.redo} /> : null}
 
       {/* La única pregunta obligatoria con la que se paró (en Imagen y Clip va junto al resultado). */}
       {current !== "imagen" && current !== "clip" && current !== "montaje" ? <AutoQuestion view={data} /> : null}

@@ -41,7 +41,7 @@ import { clipManifest, clipPromptFor, genjutsuToSeedanceTags, remapPeopleReferen
 const MAX_FUNCTIONAL_FRAMES = 4;
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { NO_FLOATING_LOGOS } from "@/server/videos/localization";
-import { checkAdaptationPrompt, checkClipPrompt, checkVideoPrompt, PROMPT_ERROR, withoutBlacklist } from "@/server/videos/prompt-check";
+import { checkAdaptationPrompt, checkClipPrompt, checkVideoPrompt, PROMPT_ERROR, withoutAddresses, withoutBlacklist } from "@/server/videos/prompt-check";
 import { clipPromptFromAnalysis } from "@/server/videos/clip-manifest";
 import { tramosOf, shortPlacePrompt } from "@/server/videos/tramos";
 import {
@@ -345,7 +345,7 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   const owned = await ownerCorrections(video.id, "clip");
   const correction = correctionsPrompt(owned, "clip");
   if (correction) paragraphs.push(correction);
-  if (lastClip?.reason && !owned.includes(lastClip.reason.trim()) && !lastClip.reason.startsWith(OWNER_CORRECTION_PREFIX)) paragraphs.push(`Correction for this new clip: ${lastClip.reason}`);
+  if (lastClip?.reason && !owned.includes(lastClip.reason.trim()) && !lastClip.reason.startsWith(OWNER_CORRECTION_PREFIX)) paragraphs.push(`Correction for this new clip: ${withoutAddresses(lastClip.reason)}`);
   const settingPrompt = paragraphs.length ? `\n\n${paragraphs.join("\n\n")}` : "";
   if (manifest.some((item) => item.source.kind === "avatar_pending")) throw new HttpError(409, NO_AUTO_AVATAR);
   // Correcciones aprendidas de los reportes («Mejoras», `src/server/videos/mejoras/`): van literales al final.

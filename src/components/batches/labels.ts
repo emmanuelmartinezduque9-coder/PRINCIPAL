@@ -231,6 +231,8 @@ export function pollEvery(view: BatchViewJson | undefined, uploading: boolean): 
   for (const row of view.rows) {
     if (row.edit.review && ["pendiente", "reparando"].includes(row.edit.review.status)) return 5000;
     if (pendingLink(row)) links = true;
+    // Una corrección suya en marcha: la fila enseña cada paso según llega (imagen, clip, calidad, montaje).
+    if (row.redo) links = true;
     if (row.referenceStatus === "processing") return 3000;
     const analysis = row.analysis?.status;
     if (analysis === "queued" || analysis === "running") return 3000;

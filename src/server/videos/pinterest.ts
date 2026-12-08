@@ -1,3 +1,4 @@
+import { withoutAddresses } from "@/server/videos/prompt-check";
 import { requirementTag } from "@/lib/avatar-choice";
 import { batchPaused, ownerRedoPending } from "@/server/videos/batch-pause";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
@@ -824,7 +825,8 @@ export async function lastSystemReason(videoId: number, kind: string): Promise<s
 }
 
 /** El párrafo del prompt de Higgsfield con las correcciones acumuladas (una sola: la frase de siempre). */
-export function correctionsPrompt(list: string[], what: "image" | "clip"): string {
+export function correctionsPrompt(raw: string[], what: "image" | "clip"): string {
+  const list = raw.map(withoutAddresses).filter(Boolean);
   if (!list.length) return "";
   if (list.length === 1) return `Owner correction for this new ${what}: ${list[0]}`;
   return `Owner corrections for this ${what}, in the order he gave them. Keep EVERY earlier correction applied in this new ${what}; if two contradict, the later one wins:\n${list.map((c, i) => `${i + 1}. ${c}`).join("\n")}`;
