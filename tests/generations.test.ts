@@ -1400,6 +1400,19 @@ describe("rehacer a mano desde la tarjeta del dueño", () => {
     expect((await getVideoFor(dueno, v.id)).autoSkipped).toBe(false);
   });
 
+  it("pedir otro modo y modelo cambia el vídeo como la tarjeta, conserva su imagen y no rehace las tomas viejas (Vídeo 80, 08/12/2026)", async () => {
+    const batchId = await cardVideo("clip", false);
+    await getPool().query("update videos set kind = 'desde_cero', clip_model = 'wan3_0_prime', reference_status = 'ready' where id = $1", [v.id]);
+    const before = (await getVideoFor(dueno, v.id)).approvedFrameResultId;
+    const { rows: prev } = await getPool().query("select count(*)::int n from generations where video_id = $1", [v.id]);
+    await redoFromCard(dueno, batchId, v.id, "clip", "No me gustó el video mejor vuélvelo a generar en el modo replicar con WAN 3.0 prime", deps);
+    const after = await getVideoFor(dueno, v.id);
+    expect(after).toMatchObject({ kind: "replicar", clipModel: "wan3_0_prime", ownerRedo: null, approvedFrameResultId: before });
+    const { rows } = await getPool().query("select kind, reject_reason from generations where video_id = $1 order by id", [v.id]);
+    expect(rows).toHaveLength(prev[0].n);
+    expect(rows.filter((g: { kind: string }) => g.kind === "clip").every((g: { reject_reason: string | null }) => g.reject_reason !== null)).toBe(true);
+  });
+
   it("varias peticiones manuales conservan las regeneraciones automáticas disponibles", async () => {
     const batchId = await cardVideo("frame", false);
     for (let i = 0; i < 8; i++) {
