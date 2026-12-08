@@ -48,6 +48,11 @@ La regla de no anticipar un reveal rige el comienzo del VÍDEO, no esta referenc
 - Una acción por toma, encuadre de móvil y fondos legibles.
 - Entrar con el gesto ya empezado y cortar cuando el espectador entiende su consecuencia.
 
+## Ritmo rápido y enérgico (queja de Emmanuel, 08/12/2026: «los movimientos son lentos y poco dopamínicos»)
+- La acción y la cámara van a la velocidad real de su toma de la referencia, que en los anuncios virales casi siempre es rápida: la acción empieza ya en marcha y ocurre deprisa y con decisión; la cámara del móvil se mueve rápida y con intención (push-in rápido, giro, barrido).
+- No escribir para el movimiento «slowly», «slow push-in», «gently», «gentle push-in», «calm», «smoothly», «steady» ni «drifts» (la auditoría del 08/12/2026 los encontró en la mitad de los clips de «Desde cero»), salvo que la tarjeta, la corrección del dueño o la toma de la referencia pidan de verdad algo lento.
+- En «Desde cero» la aplicación lo aplica sola al pedir el clip (`withEnergy` y `ENERGY_PACING` en `src/server/videos/desde-cero.ts`).
+
 ## Adaptación al nicho a partir de un tutorial (05/11/2026)
 Antes de nuevas réplicas con variante, desglosar la acción completa por toma y adaptarla con referencias de entorno, vestuario y avatares congruentes con el comprador, el problema y el mercado. Explicitar apertura, revelado, manipulación y presentación de las piezas exactas. Reservar espacio para los textos posteriores.
 
