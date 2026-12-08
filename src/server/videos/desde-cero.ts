@@ -31,6 +31,7 @@ import { localizationGuide, NO_FLOATING_LOGOS, type Market } from "@/server/vide
 import type { ManifestItem, ManifestRefs } from "@/server/videos/manifest";
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { correctionsPrompt, ownerCorrections, PHONE_LOOK, PLACE_IS_REFERENCE, readPinterestImage, readyPinterestRefs, requirePinterestRefs } from "@/server/videos/pinterest";
+import { fitPrompt } from "@/server/videos/prompt-limit";
 import { checkImagePrompt, checkVideoPrompt, PROMPT_BLACKLIST, PROMPT_ERROR, withoutAddresses, withoutBlacklist } from "@/server/videos/prompt-check";
 import type { Video } from "@/server/videos/videos";
 import { ISOLATED_SHOT_BASE, normalizeScenes, sceneIndexOf, sceneStartIndex, MAX_SHOTS, pairAt, shotSourceIndex, ideaTimeline, multiShotsOf, normalizeShots, shotClipSeconds, type BodyScene, type ShotPlace } from "@/server/videos/tomas";
@@ -205,8 +206,97 @@ No escribas «image 3», «@Image2» ni ningún número: solo los marcadores. Un
 export function wanDesgloseRules(noReference: boolean): string {
   return `
 
-CON WAN 3.0 PRIME (método aprobado del dueño): cada toma es UN SOLO PLANO CONTINUO de cámara, sin cortes dentro. No uses continuesFrom (nunca parejas antes/después) y no escribas en videoPrompt cortes, «cut to», «hard cut», secuencias editadas, varios planos ni cambios de ángulo: una acción continua de principio a fin. No escribas en videoPrompt cuánto dura el clip ni rellenos («the clip lasts 4 s», «the rest continues…»): cada toma dura lo que SU toma de la referencia y la app pone esa duración. Si en la toma se ven cajas del producto (una estantería llena, cajas apiladas, una caja en la mesa), packagingVisible es true y el prompt dice que son las cajas exactas de {PACKAGING}.${noReference ? "" : " actionFromReference: true SOLO si la acción de esta toma copia un gesto concreto que se ve en SU toma de la referencia (p. ej. presionar la cabeza del muñeco → levanta las dos manos → risas); false en el gancho, aperturas, revelaciones, sacar algo de la caja y planos de ambiente."}`;
+CON WAN 3.0 PRIME (método aprobado del dueño): cada toma es UN SOLO PLANO CONTINUO de cámara, sin cortes dentro. No uses continuesFrom (nunca parejas antes/después) y no escribas en videoPrompt cortes, «cut to», «hard cut», secuencias editadas, varios planos ni cambios de ángulo: una acción continua de principio a fin. No escribas en videoPrompt cuánto dura el clip ni rellenos («the clip lasts 4 s», «the rest continues…»): cada toma dura lo que SU toma de la referencia y la app pone esa duración. Si en la toma se ven cajas del producto (una estantería llena, cajas apiladas, una caja en la mesa), packagingVisible es true y el prompt dice que son las cajas exactas de {PACKAGING}.${noReference ? "" : " actionFromReference: true SOLO si la acción de esta toma copia un gesto concreto que se ve en SU toma de la referencia (p. ej. presionar la cabeza del muñeco → levanta las dos manos → risas), también en el gancho y en las tomas cortas; false en aperturas, revelaciones, sacar algo de la caja y planos de ambiente."}`;
 }
+
+/**
+ * Orden del dueño (08/12/2026): «los movimientos son lentos y poco dopamínicos». Los desgloses escribían «slowly»,
+ * «gentle push-in», «drifts» o «smooth pan» en 162 de 332 clips de Seedance y la mitad de los de Wan (vídeos 233, 253,
+ * 256, 264, 299, 314), aunque la toma de la referencia fuera rápida. El desglose pide ahora la velocidad real y, al
+ * pedir el clip, esas palabras se cambian por su versión rápida, salvo que la tarjeta o SU toma de la referencia pidan
+ * algo lento.
+ */
+export const ENERGY_RULE =
+  "Ritmo: rápido y enérgico, a la velocidad real de la toma (anuncio viral, dopamínico): la acción empieza ya en marcha y ocurre deprisa y con decisión, las personas se mueven con energía y la cámara del móvil se mueve rápida y con intención (push-in rápido, giro rápido, barrido). Nunca escribas slowly, slow, gently, gentle, calm, smoothly, steady ni drifts para el movimiento, salvo que la idea del dueño o SU toma de la referencia sean de verdad lentas.";
+
+/** La frase de ritmo que va en cada clip de «Desde cero» (salvo que se pida algo lento). */
+export const ENERGY_PACING =
+  "Pacing: energetic, dopamine-driven short-form rhythm at real-time speed. The action is already in motion from the first frame and happens fast and decisively; people move with quick, lively energy; the handheld phone camera moves quickly and purposefully. Never slow motion, never a slow drift or a lingering push-in.";
+
+/** ¿La tarjeta o la toma de la referencia piden de verdad algo lento? Entonces no se fuerza el ritmo rápido. */
+const SLOW_ASKED = /\b(?:slow(?:ly|[- ]motion)?|lent[oa]s?|lentamente|despacio|zeitlupe|langsam|con calma)\b/i;
+export function slowRequested(...texts: Array<string | null | undefined>): boolean {
+  return texts.some((text) => !!text && SLOW_ASKED.test(text));
+}
+
+const MOTION = "(?=(?:,?\\s+[a-z]+)?[ -]+(?:push(?:es|ing)?|push-in|pull(?:s|ing)?|pull-out|pans?|panning|tilts?|dolly|track(?:s|ing)?|orbits?|glides?|camera|motion|movements?|moves?|drifts?|zoom(?:s|ing)?|arcs?|reveals?|sweeps?|turns?|rotation|spins?|walks?|approach(?:es)?|shots?|handheld|framing|sways?|swaying)\\b)";
+const SLOW_WORDS: Array<[RegExp, string]> = [
+  [/\bslow[- ]motion\b/gi, "real-time speed"],
+  [/\bslowly\b/gi, "quickly"],
+  [new RegExp(`\\bslow${MOTION}`, "gi"), "fast"],
+  [/\bgently\b/gi, "briskly"],
+  [new RegExp(`\\bgentle${MOTION}`, "gi"), "quick"],
+  [/\bcalmly\b/gi, "energetically"],
+  [new RegExp(`\\bcalm${MOTION}`, "gi"), "lively"],
+  [/\bsmoothly\b/gi, "swiftly"],
+  [new RegExp(`\\bsmooth${MOTION}`, "gi"), "fast"],
+  [/\bsteadily\b/gi, "rapidly"],
+  [new RegExp(`\\bsteady${MOTION}`, "gi"), "fast-moving"],
+  [/\bdrifts\b/gi, "sweeps"],
+  [/\bdrifting\b/gi, "sweeping"],
+  [/\bdrift\b/gi, "sweep"],
+];
+
+/** Cambia las palabras de movimiento lento de un prompt por su versión rápida (conserva la mayúscula inicial). */
+export function withEnergy(text: string): string {
+  let out = text;
+  for (const [pattern, fast] of SLOW_WORDS) out = out.replace(pattern, (word) => (word[0] === word[0].toUpperCase() ? fast[0].toUpperCase() + fast.slice(1) : fast));
+  return out;
+}
+
+/**
+ * Las frases que citan una foto que no se adjunta («image 5» con 3 adjuntos; «@Image6» en un clip de 4) se quitan en
+ * código: rehacer el desglose con el error como corrección no lo arreglaba (vídeos 226 y 237: el mismo «image 5 no
+ * existe» cada media hora).
+ */
+export function withoutMissingImages(text: string, count: number, clip: boolean): string {
+  const cites = clip ? /@Image(\d+)/g : /(?<![\p{L}\p{N}_])image\s*\[?\s*(\d+)\s*\]?/giu;
+  const missing = (sentence: string) => [...sentence.matchAll(cites)].some((m) => Number(m[1]) > count || Number(m[1]) < 1);
+  if (!missing(text)) return text;
+  return text
+    .split(/\n\s*\n/)
+    .map((paragraph) => paragraph.split(/(?<=[.!?])\s+/).filter((sentence) => !missing(sentence)).join(" ").trim())
+    .filter(Boolean)
+    .join("\n\n");
+}
+
+/**
+ * Las 10 maneras distintas de pedir un clip (o una imagen) que Higgsfield bloqueó por su filtro, en el orden de
+ * `BLOCKED_NOTES` del lote (orden de Emmanuel, 08/12/2026, MuffelGrün 18 y 20). En «Desde cero» no se rehace el
+ * desglose: cada reintento lleva la manera que le toca (antes, los 10 llevaban la misma frase y daban 10 bloqueos,
+ * lote 48: 277 bloqueos en 4 h).
+ */
+export const BLOCKED_WAYS = [
+  "No brand names, logos, shop names or third-party products anywhere; no copyrighted characters (cartoons, films, games) and no famous people: everything is generic. Every third-party logo or brand sign visible in the scene (clothes, packages, posters) is removed or neutral; our product, its packaging and its own print stay.",
+  "No brand, logo, brand lettering or recognisable company uniform of any other company in any part of the scene (replace them with plain unbranded equivalents); neutral, discreet clothing; nobody resembles a known character or person.",
+  "The product is described only by its shape, material, size and colour as in its photo: a plain object, never associated with any character, creature, figure or trade name.",
+  "Do not describe faces, expressions or features of the product: it is simply the product in the attached image, and the image defines it. Only the action, the camera movement and the place matter.",
+  "Any hand gesture is neutral and friendly (a playful pose with a raised hand); no rude or offensive gesture, no insult, mockery or swear word in any language.",
+  "Keep it short and simple: one main action from start to end, no comparisons, no cultural references (holidays, films, memes).",
+  "People are described only by their role (customer, employee, friend), clothing and posture: no specific age, no body features, no resemblance to anyone; no children or babies.",
+  "Describe the scene as the phone camera sees it, in time order (first, then, finally), with simple physical verbs (holds, turns, shows, smiles), without interpreting emotions or intentions.",
+  "No text, signs, labels, prices or screens anywhere in the scene (the TV is off-screen), and no mention of shops, cities or special dates.",
+  "The most neutral version: only what is essential for the action and the product of the image to be seen; everything else is left out.",
+] as const;
+
+/** La frase del intento `n` (1–10) tras un bloqueo del filtro de Higgsfield; pasados los 10, la última. */
+export function blockedWay(n: number): string {
+  const way = BLOCKED_WAYS[Math.min(Math.max(1, n), BLOCKED_WAYS.length) - 1];
+  return `Higgsfield blocked the previous attempt with its content filter (attempt ${Math.max(1, n)}): ask for it in a different way. ${way} Keep the people, the action and our product.`;
+}
+
+/** Desde el 6.º intento, el prompt de la toma va acortado a su primer párrafo (la 6.ª y la 10.ª maneras). */
+export const shortForBlock = (text: string, n: number) => (n === 6 || n >= 10 ? text.split(/\n\s*\n/)[0] : text);
 
 export function desdeCeroInstructions(brief: Brief, market: Market, noReference = false): string {
   const referenceIntro = noReference
@@ -214,7 +304,7 @@ export function desdeCeroInstructions(brief: Brief, market: Market, noReference 
     : "El vídeo de referencia NO se copia: solo aporta el ritmo y la edición (cuántos planos, cuánto dura cada uno, dónde caen los cortes y con ellos el drop de la canción, y el estilo de los rótulos). Nada de lo que se ve en sus fotogramas (personas, producto, sitio, objetos, textos) pasa a nuestro vídeo.";
   const timing = noReference
     ? "Decide sus duraciones desde la idea, sin ajustar a ningún corte de referencia. Por defecto 1–2 s por plano y 8–15 s totales; respeta cualquier duración explícita del dueño. Ninguna toma dura menos de 0,8 s."
-    : "Usa el desglose referenceTakes verificado que se entrega: UNA toma de la idea por cada toma real de referencia, en orden, con EXACTAMENTE su desdeS/hastaS y duración. Si ambos números coinciden, correspondencia uno a uno. Si no, reparte las acciones en orden lo más parecido posible sobre esos planos, sin inventar cortes ni duraciones, sin acortar ninguna toma y sin preguntar; anota el ajuste internamente. En cada videoPrompt describe exclusivamente esa escena adaptada, con sujeto, acción física completa, sitio, producto exacto por sus fotos y el tipo de plano y movimiento de cámara de SU toma de referencia. No copies el contenido de referencia. Usa una ventana local 0–duración de esa toma, acción inmediata y estado final visible.";
+    : "Usa el desglose referenceTakes verificado que se entrega: UNA toma de la idea por cada toma real de referencia, en orden, con EXACTAMENTE su desdeS/hastaS y duración. Si ambos números coinciden, correspondencia uno a uno. Si no, reparte las acciones en orden lo más parecido posible sobre esos planos, sin inventar cortes ni duraciones, sin acortar ninguna toma y sin preguntar; anota el ajuste internamente. En cada videoPrompt describe exclusivamente esa escena adaptada, con sujeto, acción física completa, sitio, producto exacto por sus fotos y el tipo de plano y movimiento de cámara de SU toma de referencia, a la velocidad real de esa toma (en los anuncios virales casi siempre rápida y enérgica). No copies el contenido de referencia. Usa una ventana local 0–duración de esa toma, acción inmediata y estado final visible.";
   return `Tipo de vídeo: DESDE CERO. El dueño ha escrito su idea entera en <adaptacion> (dentro de <indicaciones_del_encargo>): es el guion del vídeo y se cumple TAL CUAL, toma a toma, sin quitar, añadir ni cambiar nada de lo que pide (personas, sitio, acción, orden, número de tomas, momento del día). ${referenceIntro}
 
 Aplica las reglas que se entregan arriba («Imágenes con Nano Banana», «Vídeo con Seedance 2.5» y «Localización por país»), con esta diferencia: aquí NO hay «image 1» de composición ni @Video1. Cada imagen se crea desde cero con fotos reales (personas, producto, Pinterest) y cada clip sale de su imagen aprobada como primer fotograma.
@@ -231,7 +321,7 @@ Devuelve, con la forma pedida:
    - imagePrompt: SOLO en la primera toma de cada escena (en las demás, vacío): una imagen de inicio por escena. Es el prompt de esa imagen (Nano Banana), en inglés, en prosa y párrafos corridos, de 2.500 a 4.500 caracteres. Es una foto vertical real de iPhone 17 Pro Max (cámara principal a 1x, balance de blancos neutro, colores vivos y fieles, HDR limpio, nítida, piel real con poros; nunca amarillenta, apagada ni con aspecto de IA). El sitio ES el de las fotos de Pinterest ({PLACE}): mismo estilo, materiales, colores y orden, igual de bonito; no inventes otro. Describe la escena completa en su estado inicial: el encuadre y el ángulo (primera persona si la toma lo es), quién está y dónde, qué hace con las manos, la ropa (según el público del producto: deportistas con ropa técnica, etc.), el producto exacto ({ARTICLE}/{ARTICLES}) con su forma, color, piezas y escala reales en la mano, la caja ({PACKAGING}) solo si se ve, el producto funcionando ({WORKING}) si se ve, y el sitio a partir de {PLACE} localizado a ${market.countryEs}. Si la toma pide muchas unidades (p. ej. «muchas cajas del producto»), di cuántas y cómo están colocadas: todas son la caja exacta de {PACKAGING}. Si algo está tapado (una manta encima de las cajas), en la imagen sigue TAPADO: la imagen es el primer fotograma, antes de la acción. Cada persona se cita por su marcador {PERSON:id}, con su cara exacta de esa foto. Sin texto sobreimpreso; ningún cuadro ni póster con caras;
    - continuesFrom: índice BASE CERO de la toma inmediatamente anterior SOLO si ambas son la misma escena (mismo sitio, mismas personas/manos y objeto) y la segunda muestra el resultado de la primera tras un corte, por ejemplo terminar de colorear → corte → secador hincha pintura. No marques cambios de sitio ni acciones independientes. No encadenes parejas; suma máxima 15 s. Se generan juntas con exactamente dos planos y un corte visible, cada una conserva su duración de montaje.
    - speech y speakers: lo que la idea dice que las personas dicen en voz alta en esa toma (p. ej. «1, 2, 3, vamos a ver cómo sale»), TRADUCIDO al idioma del anuncio con naturalidad (alemán: «Eins, zwei, drei – mal sehen, wie es aussieht!»), corto para que quepa en la toma, y quién lo dice; si nadie habla, speech vacío. No inventes frases que la idea no pida;
-   - videoPrompt: el prompt del clip de la toma para Seedance 2.5, en inglés, en párrafos (nunca títulos en mayúsculas), de menos de 2.500 caracteres. {START} es el primer fotograma aprobado de SU escena, compartido por todas sus tomas. No cambies las manos, mesa, personas ni producto de esa imagen; describe la acción física completa y su resultado visible, el movimiento de cámara (uno) y el estado final. Si la toma dura menos de 4 s, el clip dura 4 s pero solo se usan sus primeros segundos: la acción entera ocurre en esos segundos, empieza ya en marcha, y el resto solo mantiene el final. Una acción por toma; si hay una cuenta atrás o un gesto coordinado (p. ej. «1, 2, 3» y quitan la manta), escríbelo con sus tiempos. Cita al producto ({ARTICLE}), la caja ({PACKAGING}) y a cada persona ({PERSON:id}) con sus marcadores. Si la toma tiene speech, escribe que esas personas dicen EXACTAMENTE esa frase en voz alta, en ese idioma, con la boca sincronizada y en qué momento; si no, nadie habla. Nunca música, subtítulos ni texto en pantalla (la canción se pone después en el montaje).
+   - videoPrompt: el prompt del clip de la toma para Seedance 2.5, en inglés, en párrafos (nunca títulos en mayúsculas), de menos de 2.500 caracteres. {START} es el primer fotograma aprobado de SU escena, compartido por todas sus tomas. No cambies las manos, mesa, personas ni producto de esa imagen; describe la acción física completa y su resultado visible, el movimiento de cámara (uno) y el estado final. ${ENERGY_RULE} Si la toma dura menos de 4 s, el clip dura 4 s pero solo se usan sus primeros segundos: la acción entera ocurre en esos segundos, empieza ya en marcha, y el resto solo mantiene el final. Una acción por toma; si hay una cuenta atrás o un gesto coordinado (p. ej. «1, 2, 3» y quitan la manta), escríbelo con sus tiempos. Cita al producto ({ARTICLE}), la caja ({PACKAGING}) y a cada persona ({PERSON:id}) con sus marcadores. Si la toma tiene speech, escribe que esas personas dicen EXACTAMENTE esa frase en voz alta, en ese idioma, con la boca sincronizada y en qué momento; si no, nadie habla. Nunca música, subtítulos ni texto en pantalla (la canción se pone después en el montaje).
 3. people: las personas distintas que salen con cara, con id, gender (mujer u hombre), approxAge y notes (cómo son y qué ropa llevan). Elígelas según el público del producto y lo que pide la idea (p. ej. ciclistas → personas atléticas con ropa de ciclismo). La aplicación pone una persona REAL para cada una (nunca una cara inventada); tú no describes su cara, solo su complexión, su ropa y su papel. En las tomas en primera persona no hace falta persona.
 4. angleAudience: el público que pide la idea, si pide uno; si no, null.
 5. localization: lo que haya que adaptar al país (lugar, tienda, moneda, carteles, matrículas…), como {kind, original, target}; lista vacía si no hay nada.
@@ -513,7 +603,7 @@ export function wanClipSeconds(durationMs: number): number {
  * El bloque de referencias del prompt aprobado: la imagen de la escena es el primer fotograma exacto, las fotos del
  * producto lo fijan idéntico y el vídeo de referencia solo aporta la acción.
  */
-export function wanSceneBlock(manifest: ManifestItem[], withVideo: boolean): string {
+export function wanSceneBlock(manifest: ManifestItem[], withVideo: boolean, actionWindow?: { startS: number; endS: number } | null): string {
   const product = manifest.filter((m) => m.role === "articulo").map((m) => m.tag);
   const boxes = manifest.filter((m) => m.role === "embalaje").map((m) => m.tag);
   return [
@@ -521,6 +611,7 @@ export function wanSceneBlock(manifest: ManifestItem[], withVideo: boolean): str
     product.length ? `${join(product)} ${product.length === 1 ? "shows" : "show"} the exact product: keep it identical (shape, colours, print, size and every detail) in every frame; never invent another product or toy.` : "",
     boxes.length ? `${join(boxes)} ${boxes.length === 1 ? "is" : "are"} the exact product box: every box, package or stack of boxes in the scene (on a shelf, a table or the floor) is this exact product box, identical in print and colours; a shelf of boxes is completely full of these stacked product boxes; never generic, plain or brown boxes.` : "",
     withVideo ? "Video 1 shows only the action to copy (its movement and timing), not its people, its room or its objects." : "",
+    withVideo && actionWindow ? `In Video 1 this shot's action is only its ${secs(actionWindow.startS)}–${secs(actionWindow.endS)} s part, at that exact speed; the rest of Video 1 is surrounding context, never copied, and any cut inside Video 1 is ignored.` : "",
     WAN_ONE_SHOT,
   ].filter(Boolean).join(" ");
 }
@@ -585,6 +676,27 @@ export function withoutCardPlan(text: string): string {
 /** Lo mínimo que acepta el proveedor como vídeo de referencia de la acción. */
 export const WAN_REFERENCE_MIN_MS = 2000;
 
+/**
+ * El tramo de la referencia que recibe Wan como vídeo de la acción de una toma. Si la toma sin cortes dura 2 s o más,
+ * es ese tramo tal cual (`action` nulo). Si dura menos (en los anuncios virales casi todas: 0,6–1,8 s), antes iba sin
+ * vídeo y Wan inventaba un tempo pausado (vídeo 314: 0 de 6 tomas con vídeo; 14 de 45 clips en 7 días): ahora se
+ * alarga a 2 s con lo que la rodea, centrado en la toma y dentro de la referencia, y `action` dice qué segundos del
+ * tramo son la acción de esta toma (el prompt se lo dice a Wan). Nunca se congela un fotograma para rellenar.
+ */
+export function wanActionRange(shot: Pick<ShotPlace, "startS" | "endS">, cutsMs: number[], totalMs: number | null, minMs = WAN_REFERENCE_MIN_MS): { range: { startMs: number; endMs: number }; action: { startS: number; endS: number } | null } | null {
+  const startMs = Math.round(shot.startS * 1000);
+  const endMs = Math.round(shot.endS * 1000);
+  const free = cutFreeRange(startMs, endMs, cutsMs);
+  if (free.endMs - free.startMs >= minMs) return { range: free, action: null };
+  const total = totalMs ?? endMs;
+  if (total < minMs) return null;
+  const need = minMs - (free.endMs - free.startMs);
+  let from = Math.max(0, free.startMs - Math.ceil(need / 2));
+  const to = Math.min(total, from + minMs);
+  from = Math.max(0, to - minMs);
+  return { range: { startMs: from, endMs: to }, action: { startS: (free.startMs - from) / 1000, endS: (free.endMs - from) / 1000 } };
+}
+
 /** El idioma del anuncio del producto del vídeo (para el audio de Wan); `null` si no se puede leer. */
 async function productLanguage(video: Video): Promise<string | null> {
   try {
@@ -607,15 +719,17 @@ export function textBandsIn(takes: import("./tomas").ReferenceTake[] | undefined
 /**
  * El tramo de la referencia con la acción de la toma, como `video_references` de Wan; `null` sin referencia. Nunca se
  * rellena congelando el último fotograma (Wan veía la acción y luego una imagen fija, y la hacía más lenta): si el tramo
- * sin cortes es más corto que lo que acepta el proveedor, la toma va sin vídeo de referencia y la acción la describe
- * el prompt. Los rótulos de la referencia van difuminados.
+ * sin cortes es más corto que lo que acepta el proveedor, se alarga con lo que la rodea (`wanActionRange`) y el prompt
+ * dice qué segundos son la acción. Los rótulos de la referencia van difuminados.
  */
 async function wanActionReference(video: Video, deps: GenDeps, shot: ShotPlace, index: number, takes?: import("./tomas").ReferenceTake[]): Promise<string | null> {
-  // Solo la acción concreta de una toma de la referencia; nunca en el gancho ni sin `actionFromReference` (caja, apertura…).
-  if (index === 0 || shot.actionFromReference !== true) return null;
+  void index;
+  // Solo la acción concreta de una toma de la referencia (también el gancho); nunca sin `actionFromReference` (caja, apertura…).
+  if (shot.actionFromReference !== true) return null;
   if (withoutReference(video) || !video.referenceStorageKey) return null;
-  const range = cutFreeRange(Math.round(shot.startS * 1000), Math.round(shot.endS * 1000), video.cutsMs ?? []);
-  if (range.endMs - range.startMs < WAN_REFERENCE_MIN_MS) return null;
+  const window = wanActionRange(shot, video.cutsMs ?? [], video.segmentDurationMs ?? null);
+  if (!window) return null;
+  const { range } = window;
   const { croppedReplicaMedia } = await import("./clip");
   const bands = textBandsIn(takes, range);
   return croppedReplicaMedia(video, deps, range, undefined, bands.length ? { blurBands: bands } : undefined);
@@ -676,6 +790,28 @@ async function lastReject(videoId: number, kind: GenerationKind): Promise<{ reas
   return { reason: last?.reason ?? null, blocked: last?.status === "failed" && last.error === BLOCKED };
 }
 
+/** Cuántos intentos seguidos de este tipo (con el mismo modelo) bloqueó el filtro de Higgsfield, el último incluido. */
+async function blockedInARow(video: Pick<Video, "id" | "ownerAnswers">, kind: GenerationKind): Promise<number> {
+  // Al volver a incluir el vídeo en el lote, los bloqueos de antes ya no cuentan (como en `lote.ts`).
+  const since = Number((video.ownerAnswers ?? []).find((answer) => answer.key === "sys:bloqueos-desde")?.answer ?? 0);
+  const videoId = video.id;
+  const rows = await getDb()
+    .select({ id: schema.generations.id, status: schema.generations.status, error: schema.generations.error, request: schema.generations.request })
+    .from(schema.generations)
+    .where(and(eq(schema.generations.videoId, videoId), eq(schema.generations.kind, kind)))
+    .orderBy(desc(schema.generations.id))
+    .limit(30);
+  const { BLOCKED } = await import("@/server/videos/generations");
+  const modelOf = (row: { request: unknown }) => (row.request as { model?: string } | null)?.model ?? null;
+  const model = rows[0] ? modelOf(rows[0]) : null;
+  let n = 0;
+  for (const row of rows) {
+    if (row.id <= since || row.status !== "failed" || row.error !== BLOCKED || modelOf(row) !== model) break;
+    n += 1;
+  }
+  return Math.max(1, n);
+}
+
 const SANITIZE =
   "Higgsfield blocked the previous attempt with its content filter: no brand names, logos, characters or famous people anywhere in the scene; keep the people, the action and our product.";
 
@@ -732,7 +868,8 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     const manifest: ManifestItem[] = list.map((ref, i) => ({ index: i + 1, tag: `image ${i + 1}`, source: ref.source, role: ref.role, ...(ref.personId ? { person: cast.find((p) => p.id === ref.personId) } : {}) }) as ManifestItem);
     if (manifest.some((m) => m.source.kind === "avatar_pending")) throw new HttpError(409, "Aún no está elegida la persona real de esta toma.");
     const personTag = new Map(manifest.filter((m) => m.person).map((m) => [m.person!.id, m.tag]));
-    const { reason } = await lastReject(video.id, kind);
+    const { reason, blocked: frameBlocked } = await lastReject(video.id, kind);
+    const frameBlocks = frameBlocked ? await blockedInARow(video, kind) : 0;
     const articleTags = manifest.filter((m) => m.role === "articulo").map((m) => m.tag);
     const { getProductFor } = await import("@/server/products");
     const { physicalFactsFor } = await import("@/server/videos/product-physics");
@@ -744,7 +881,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     const { NO_PEOPLE_PICTURES } = await import("@/server/videos/frame");
     // Las palabras vetadas se cambian por su equivalente permitido: rehacer el desglose no las quita (vídeo 77 de
     // EisWerk, 08/12/2026: 20 desgloses por «shallow depth of field» y la toma 6 sin pedir nunca).
-    let prompt = withoutBlacklist(`${correction}${productFirst ? `${productFirst}\n\n` : ""}${resolvePlaceholders(shot.imagePrompt, manifest, personTag).trim()}\n\n${rolesParagraph(manifest, cast, false)} ${PHONE_LOOK} Vertical 9:16, no text overlays. ${NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}${await learnedSuffix("frame", video.productId)}`);
+    let prompt = withoutBlacklist(`${correction}${productFirst ? `${productFirst}\n\n` : ""}${withoutMissingImages(resolvePlaceholders(frameBlocks ? shortForBlock(shot.imagePrompt, frameBlocks) : shot.imagePrompt, manifest, personTag).trim(), manifest.length, false)}\n\n${rolesParagraph(manifest, cast, false)} ${PHONE_LOOK} Vertical 9:16, no text overlays. ${NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}${await learnedSuffix("frame", video.productId)}${frameBlocks ? `\n\n${blockedWay(frameBlocks)}` : ""}`);
     const errors = checkImagePrompt(prompt, manifest).filter((issue) => issue.level === "error");
     if (errors.length > 0) throw new HttpError(400, errors.map((issue) => issue.message).join(" "), PROMPT_ERROR);
     const { getImageModel } = await import("@/server/videos/frame");
@@ -844,7 +981,9 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   // Con varias correcciones suyas a esta toma, todas en orden (orden de Emmanuel, 29/11/2026); si no, la de siempre.
   const owned = await ownerCorrections(video.id, kind);
   const correction = owned.length > 1 ? correctionsPrompt(owned, "clip") : reason ? `Owner correction for this new clip: ${withoutAddresses(reason.replace(/^Corrección automática: (del dueño: )?/, ""))}` : "";
-  const extra = blocked ? SANITIZE : "";
+  // Un bloqueo del filtro: la manera distinta que toca a este intento (nunca la misma frase diez veces).
+  const blocks = blocked ? await blockedInARow(video, kind) : 0;
+  const extra = blocks ? blockedWay(blocks) : blocked ? SANITIZE : "";
   // Una frase dicha: el clip lleva el audio nativo de Seedance (la voz se separa y se mezcla sobre la canción al montar).
   const speech = scenes ? scenes.map((scene) => scene.speech?.trim() ?? "").filter(Boolean).join(" ") : shot.speech?.trim() ?? "";
   const who = (shot.speakers ?? []).map((id) => personTag.get(id)).filter(Boolean) as string[];
@@ -866,9 +1005,13 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   // Wan: cada clip lleva las órdenes de la tarjeta y SOLO el segmento de su toma, no el plan entero con todas las tomas
   // (vídeo 80: cada clip llevaba las 8 tomas y Wan mezclaba acciones de otras), ni otra duración de clip del desglose.
   const cardOrders = scenes || wan ? `${phaseOrders(scopedPlan, "clip")}\n${bodyContract}` : `\n${bodyContract}`;
-  const shotPrompt = wan ? withoutClipLength(withoutCardPlan(shot.videoPrompt)) : shot.videoPrompt;
-  const single = `${resolvePlaceholders(shotPrompt, manifest, personTag).trim()}${timing}${isDesdeCero(video) ? "" : spoken}`;
-  const action = pair ? pairShotPrompt(originalShot, pair, manifest, personTag) + cardOrders : scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${wan ? wanTimedAction(withoutCuts(single), used, wanClipSeconds(durationMs), (shot.peopleIds ?? []).length > 0) : single}${cardOrders}`;
+  // Ritmo rápido y enérgico (orden del dueño, 08/12/2026), salvo que la tarjeta o SU toma de la referencia pidan algo lento.
+  const takes = (result as { referenceTakes?: import("./tomas").ReferenceTake[] } | null)?.referenceTakes;
+  const energetic = isDesdeCero(video) && !slowRequested(video.adaptation, video.note, reason, ...owned, takes?.[index]?.camara, takes?.[index]?.queSeVe);
+  const energize = (text: string) => (energetic ? withEnergy(text) : text);
+  const shotPrompt = energize(shortForBlock(wan ? withoutClipLength(withoutCardPlan(shot.videoPrompt)) : shot.videoPrompt, blocks));
+  const single = `${withoutMissingImages(resolvePlaceholders(shotPrompt, manifest, personTag).trim(), manifest.length, true)}${timing}${isDesdeCero(video) ? "" : spoken}${energetic ? ` ${ENERGY_PACING}` : ""}`;
+  const action = pair ? pairShotPrompt({ ...originalShot, videoPrompt: energize(originalShot.videoPrompt) }, { ...pair, videoPrompt: energize(pair.videoPrompt) }, manifest, personTag) + (energetic ? `\n\n${ENERGY_PACING}` : "") + cardOrders : scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${wan ? wanTimedAction(withoutCuts(single), used, wanClipSeconds(durationMs), (shot.peopleIds ?? []).length > 0) : single}${cardOrders}`;
   // La corrección del dueño pide Genjutsu para esta toma (vídeo 75 de EisWerk, 08/12/2026: «vuelve a generar el gancho
   // usando gentjutsu motion transfer, el resto déjalo igual»): esa toma sale con Genjutsu desde su imagen aprobada y el
   // tramo de la referencia sin sonido (la canción de la referencia nunca entra en el montaje); las demás no se tocan.
@@ -892,9 +1035,10 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     return { request: Object.assign(genjutsu, isolated ? { correctionNote: reason, isolatedShot: index } : {}), count: 1, snapshot: { ...snapshot, clipResolution: video.clipResolution } };
   }
   // Método Wan: el tramo de la referencia con la acción (solo con referencia), y el idioma para las risas y voces.
-  const actionVideo = wan ? await wanActionReference(video, deps, shot, index, (result as { referenceTakes?: import("./tomas").ReferenceTake[] } | null)?.referenceTakes) : null;
+  const actionVideo = wan ? await wanActionReference(video, deps, shot, index, takes) : null;
+  const actionWindow = actionVideo ? wanActionRange(shot, video.cutsMs ?? [], video.segmentDurationMs ?? null)?.action ?? null : null;
   const wanAudio = wan ? { language: wanLanguage(await productLanguage(video)) } : undefined;
-  const prompt = withoutBlacklist(`${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME ? `${wan ? wanSceneBlock(manifest, !!actionVideo) : "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below."}\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag, wanAudio)}` : ""}${wan && pair ? `\n\n${wanAmbientAudio(wanAudio!.language, (shot.peopleIds ?? []).length > 0)}` : ""}`);
+  const prompt = withoutBlacklist(`${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME ? `${wan ? wanSceneBlock(manifest, !!actionVideo, actionWindow) : "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below."}\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag, wanAudio)}` : ""}${wan && pair ? `\n\n${wanAmbientAudio(wanAudio!.language, (shot.peopleIds ?? []).length > 0)}` : ""}`);
   const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
   if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
   const medias: HfMediaRef[] = [];
@@ -908,7 +1052,8 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   });
   if (actionVideo) medias.push({ role: "video_references", value: actionVideo });
   const request: HfVideoRequest = model === WAN_PRIME ? {
-    model, prompt, resolution: video.clipResolution as HfVideoRequest["resolution"],
+    // Wan admite 20 000 caracteres: con más, 422 y el vídeo parado (ya hubo uno de 25 523 en «Desde cero»).
+    model, prompt: fitPrompt(prompt), resolution: video.clipResolution as HfVideoRequest["resolution"],
     duration: wan ? wanClipSeconds(durationMs) : Math.max(2, Math.min(30, Math.round(clipSeconds))),
     aspectRatio: "9:16", generateAudio: true, enableThinking: false, medias,
   } : {
