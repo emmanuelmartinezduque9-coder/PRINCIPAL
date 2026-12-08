@@ -2,7 +2,8 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { AuthUser } from "@/server/auth";
 import type { Video } from "@/server/videos/videos";
 
-const mocks = vi.hoisted(() => ({ product: vi.fn(), refs: vi.fn(), analysis: vi.fn(), variants: vi.fn() }));
+const mocks = vi.hoisted(() => ({ product: vi.fn(), refs: vi.fn(), analysis: vi.fn(), variants: vi.fn(), photos: vi.fn() }));
+vi.mock("@/server/photos", () => ({ listProductPhotos: mocks.photos }));
 vi.mock("@/server/products", () => ({ getProductFor: mocks.product }));
 vi.mock("@/server/variants", () => ({ listVariants: mocks.variants }));
 vi.mock("@/server/videos/videos", () => ({ manifestRefsFor: mocks.refs, latestDoneAnalysis: mocks.analysis }));
@@ -17,11 +18,20 @@ beforeEach(() => {
   mocks.product.mockResolvedValue({ kind: "producto" });
   mocks.analysis.mockResolvedValue({ result: box });
   mocks.variants.mockResolvedValue([{ id: 3, name: "Blanco" }]);
+  mocks.photos.mockResolvedValue([]);
 });
 
 describe("protección de caja ausente", () => {
-  it("sin variante permite una escena con caja aunque no haya foto de embalaje", async () => {
+  // MuffelGrün (08/12/2026): sin variantes ni caja guardada, la imagen se inventaba la caja. Orden de Emmanuel:
+  // «tiene que mantener las referencias de las cajas de los productos… que no se vuelva a repetir este error».
+  it("sin variante y sin foto de embalaje, una escena con caja pregunta por la caja del producto", async () => {
     mocks.refs.mockResolvedValue({ variant: null, variantId: null, photos: [] });
+    expect(await videoMissingPackaging(user, video)).toMatchObject({ variantId: null, name: "del producto" });
+  });
+
+  it("sin variante pero con foto de embalaje del producto, sigue con esa caja", async () => {
+    mocks.refs.mockResolvedValue({ variant: null, variantId: null, photos: [] });
+    mocks.photos.mockResolvedValue([{ id: 9, role: "embalaje" }]);
     expect(await videoMissingPackaging(user, video)).toBeNull();
   });
 

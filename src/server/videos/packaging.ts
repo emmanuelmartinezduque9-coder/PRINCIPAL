@@ -42,7 +42,13 @@ export async function videoMissingPackaging(user: AuthUser, video: Video, result
   const analysis = result === undefined ? (await latestDoneAnalysis(video))?.result : result;
   if (!sceneShowsPackaging(analysis)) return null;
   const refs = await manifestRefsFor(user, video, { forAnalysis: true });
-  if (!refs.variant || refs.variant.packagingPhotoId !== null) return null;
+  if (!refs.variant) {
+    // Producto sin variantes (MuffelGrün, 08/12/2026): sin caja guardada, la imagen se inventaba otra caja.
+    // Con la escena mostrando cajas y ninguna foto de embalaje, se pregunta como con las variantes.
+    if ((await listProductPhotos(user, video.productId)).some((photo) => photo.role === "embalaje")) return null;
+    return { variantId: null, name: "del producto", text: "Falta la caja del producto: ¿la genero o subes una foto?" };
+  }
+  if (refs.variant.packagingPhotoId !== null) return null;
   const variants = await listVariants(user, video.productId);
   const variant = variants.find((v) => v.id === refs.variantId);
   // Orden del dueño (03/12/2026): «solamente tienes que usar las cajas de ensamble que ya existen». Si el
