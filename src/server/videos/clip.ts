@@ -5,6 +5,7 @@ import { productPhysicsPrompt, physicalFactsFor, checkProductPhysicsPrompt, type
 import { modelForPart, segmentAudioProblem, segmentPrompt } from "@/server/videos/segment-plan";
 import { adaptationCheckOptions } from "@/server/videos/adaptation-validation";
 import { cardPlanOf, phaseOrders } from "@/server/videos/card-plan";
+import { fitPrompt } from "@/server/videos/prompt-limit";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -492,7 +493,7 @@ export function wanPrompt(prompt: string): string {
 function clipRequest(model: ClipModel, video: Video, prompt: string, medias: HfMediaRef[]): HfVideoRequest {
   const resolution = video.clipResolution as HfVideoRequest["resolution"];
   if (model === "wan3_0_prime") {
-    return { model, prompt: wanPrompt(prompt), resolution, duration: wanDurationSeconds(video.segmentDurationMs!), aspectRatio: "auto", generateAudio: true, enableThinking: false, medias };
+    return { model, prompt: fitPrompt(wanPrompt(prompt)), resolution, duration: wanDurationSeconds(video.segmentDurationMs!), aspectRatio: "auto", generateAudio: true, enableThinking: false, medias };
   }
   if (model === "hf_mult_motion_control" || model === "hf_mult_replace_object") return { model, prompt, resolution, medias };
   return {
