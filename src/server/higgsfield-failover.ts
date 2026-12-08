@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, gt, inArray, or } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import {
   accountKey,
@@ -10,7 +10,6 @@ import {
 import { createHiggsfieldPort } from "@/connectors/higgsfield/adapter";
 import { credentialStatus } from "@/server/credentials";
 import { forgetUploads } from "@/server/higgsfield";
-import { hasPendingGenerations } from "@/server/videos/pending-generations";
 
 /**
  * Cambio solo de cuenta de Higgsfield al quedarse sin saldo (orden de Emmanuel, 08/12/2026):
@@ -21,10 +20,11 @@ import { hasPendingGenerations } from "@/server/videos/pending-generations";
  * envió. El envío rechazado queda `not_sent` y el lote lo vuelve a pedir ya con la cuenta nueva.
  * Solo si ninguna tiene saldo se para con la pregunta de saldo.
  *
- * Si quien envió tiene trabajos aún en Higgsfield, no se cambia todavía (se consultan con la
+ * Si quien envió tiene trabajos ya enviados a Higgsfield, no se cambia todavía (se consultan con la
  * cuenta con la que se enviaron): se reintenta en el siguiente envío, sin parar el lote.
  */
 export const MIN_CREDITS_TO_SWITCH = 50;
+export const ACCOUNT_SWITCHED = "Se pasó a otra cuenta de Higgsfield con saldo; se vuelve a pedir con ella.";
 
 export type FailoverResult =
   | { outcome: "switched"; from: HiggsfieldAccount; to: HiggsfieldAccount; credits: number }
@@ -89,7 +89,16 @@ export async function switchAccountForCredits(userId: number, deps: FailoverDeps
 
   const switched = await getDb().transaction(async (tx) => {
     await tx.select({ id: schema.users.id }).from(schema.users).where(eq(schema.users.id, userId)).for("update");
-    if (await hasPendingGenerations(tx, userId)) return false;
+    // Solo cuenta lo que ya llegó a Higgsfield (o puede haber llegado). Los envíos aún en cola (`intent`) no han
+    // salido: se descartan y el lote los vuelve a pedir con la cuenta nueva (sus subidas eran de la anterior).
+    const g = schema.generations;
+    const [sent] = await tx.select({ id: g.id }).from(g).where(and(eq(g.userId, userId), or(
+      inArray(g.status, ["submitting", "submitted", "unknown"]),
+      gt(g.recheckUntil, new Date()),
+    ))).limit(1);
+    if (sent) return false;
+    await tx.update(g).set({ status: "not_sent", error: ACCOUNT_SWITCHED, finishedAt: new Date() })
+      .where(and(eq(g.userId, userId), eq(g.status, "intent")));
     const table = schema.higgsfieldAssignments;
     if (target.account.slot) {
       await tx.insert(table).values({ userId, ownerId: found.ownerId, slot: target.account.slot })

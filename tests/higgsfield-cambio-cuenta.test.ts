@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb, schema } from "@/db/client";
+import { eq } from "drizzle-orm";
 import { completeAuth, resetOAuthCache, startAuth } from "@/connectors/higgsfield/oauth";
 import { accountKey, higgsfieldAccountFor, personalAccount, sharedAccount, type HiggsfieldAccount } from "@/connectors/higgsfield/account";
 import { assignHiggsfield } from "@/server/higgsfield-assignments";
@@ -65,6 +66,16 @@ describe("cambio solo de cuenta al quedarse sin saldo", () => {
     const r = await switchAccountForCredits(owner.id, balances({ [accountKey(sharedAccount(owner.id, 2))]: 18513 }));
     expect(r.outcome).toBe("busy");
     expect(await higgsfieldAccountFor(owner.id)).toEqual(personalAccount(owner.id));
+  });
+
+  it("los envíos aún en cola no bloquean: se descartan para pedirlos con la cuenta nueva", async () => {
+    const product = await makeProduct(owner);
+    const [video] = await getDb().insert(schema.videos).values({ productId: product.id, createdBy: owner.id, title: "V" }).returning();
+    const [gen] = await getDb().insert(schema.generations).values({ videoId: video.id, userId: owner.id, kind: "clip", round: 1, status: "intent", request: {}, count: 1, quotedCredits: 0 }).returning();
+    const r = await switchAccountForCredits(owner.id, balances({ [accountKey(sharedAccount(owner.id, 2))]: 18513 }));
+    expect(r.outcome).toBe("switched");
+    const [after] = await getDb().select().from(schema.generations).where(eq(schema.generations.id, gen.id));
+    expect(after.status).toBe("not_sent");
   });
 
   it("un colaborador del hueco 1 pasa al hueco 2, nunca a la cuenta personal del dueño", async () => {
