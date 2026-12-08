@@ -110,3 +110,12 @@ lo vuelve a pedir con la cuenta nueva, sin pararse. Solo si ninguna tiene saldo 
   enviaron. Se vuelve a intentar en el siguiente envío, sin parar el lote.
 - Al cambiar se olvidan las subidas (`forgetUploads`): se vuelven a subir a la cuenta nueva.
 - Pruebas: `tests/higgsfield-cambio-cuenta.test.ts`.
+
+## Trabajos citados de otra cuenta (08/12/2026)
+
+Un trabajo de Higgsfield solo se puede citar por su `job_id` desde la cuenta donde se generó. Tras pasar a otra
+cuenta por saldo, los clips citaban la imagen aprobada de la cuenta anterior: «Medio de entrada no encontrado» (404).
+Ahora cada generación guarda su cuenta (`generations.hf_account`, migración `0087_generaciones_cuenta`) y, al preparar
+un envío, `portableRequest` (`src/server/videos/medios-cuenta.ts`) descarga lo citado de otra cuenta y lo sube a la
+actual. Las generaciones antiguas del dueño sin ese dato cuentan como de su cuenta personal.
+Pruebas: `tests/medios-otra-cuenta.test.ts`.
