@@ -586,7 +586,7 @@ async function stopForCredits(row: Generation): Promise<void> {
  * vuelve a pedir el envío con ella. Solo si ninguna cuenta tiene saldo se para con la pregunta de saldo.
  */
 async function onCreditRejection(row: Generation): Promise<void> {
-  const { switchAccountForCredits } = await import("@/server/higgsfield-failover");
+  const { switchAccountForCredits } = await import("@/server/videos/higgsfield-failover");
   const result = await switchAccountForCredits(row.userId).catch((error) => {
     console.error(`[generaciones] No se pudo cambiar de cuenta tras quedarse sin saldo (envío ${row.id}):`, error);
     return { outcome: "none" as const };

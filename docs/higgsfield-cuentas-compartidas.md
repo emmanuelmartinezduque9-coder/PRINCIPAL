@@ -98,7 +98,7 @@ créditos. No se ha hecho commit ni push.
 
 Orden: «cuando se acaben los créditos de una cuenta automáticamente use los de la otra».
 Cuando Higgsfield rechaza un envío por saldo (`isCreditRejection`), `switchAccountForCredits`
-(`src/server/higgsfield-failover.ts`) mira el saldo de las demás cuentas conectadas del dueño
+(`src/server/videos/higgsfield-failover.ts`) mira el saldo de las demás cuentas conectadas del dueño
 y pasa a quien envió a la que más créditos tenga (mínimo 50). El envío queda `not_sent` y el lote
 lo vuelve a pedir con la cuenta nueva, sin pararse. Solo si ninguna tiene saldo sale la pregunta de saldo.
 

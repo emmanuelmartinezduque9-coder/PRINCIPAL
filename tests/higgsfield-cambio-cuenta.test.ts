@@ -4,7 +4,7 @@ import { eq } from "drizzle-orm";
 import { completeAuth, resetOAuthCache, startAuth } from "@/connectors/higgsfield/oauth";
 import { accountKey, higgsfieldAccountFor, personalAccount, sharedAccount, type HiggsfieldAccount } from "@/connectors/higgsfield/account";
 import { assignHiggsfield } from "@/server/higgsfield-assignments";
-import { switchAccountForCredits } from "@/server/higgsfield-failover";
+import { switchAccountForCredits } from "@/server/videos/higgsfield-failover";
 import type { AuthUser } from "@/server/auth";
 import { makeProduct, makeUser } from "./helpers/fixtures";
 import { createFakeHiggsfieldAuth } from "./helpers/fake-higgsfield";
