@@ -657,6 +657,19 @@ describe("clip bloqueado por el filtro de Higgsfield", () => {
     await advanceBatch(batchId, deps);
     expect((await generations()).filter((g) => g.kind === "frame").map((g) => g.status)).toEqual(["done"]);
     expect((await clips()).length).toBe(MAX_BLOCKED_RETRIES + 1);
+
+    // «Continuar» repite el clip, nunca rehace su imagen aprobada aunque lo último generado sea una imagen
+    // (MuffelGrün 18 y 20, 08/12/2026).
+    await getPool().query(
+      `insert into generations (video_id, kind, round, user_id, request, count, quoted_credits, status, reject_reason)
+       select video_id, kind, round + 1, user_id, request, count, quoted_credits, 'failed', 'Rechazada antes' from generations where video_id = $1 and kind = 'frame' limit 1`,
+      [videos[0].id],
+    );
+    await answerQuestion(ana, batchId, { videoId: videos[0].id, key: "sys:parada", value: "continuar" });
+    const after = await getVideoFor(ana, videos[0].id);
+    expect(after.approvedFrameResultId).toBe(approved);
+    expect((await generations()).filter((g) => g.kind === "frame")).toHaveLength(2);
+    expect((await clips()).length).toBe(MAX_BLOCKED_RETRIES + 2);
   });
 });
 

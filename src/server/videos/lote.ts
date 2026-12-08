@@ -748,7 +748,10 @@ export async function answerQuestion(user: AuthUser, batchId: number, input: { v
     if (value !== "continuar") throw new HttpError(400, BAD_ANSWER);
     if (readStop(video.autoStop)?.type === "fallo_con_coste") {
       const generations = await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, video.id)).orderBy(desc(schema.generations.id));
-      const last = generations.find(g => baseKindOf(g.kind) !== "upscale");
+      // Nunca rehace una imagen que él aprobó: «Continuar» repite el clip (MuffelGrün 18 y 20, 08/12/2026: rehízo la
+      // imagen aprobada porque era lo último generado, y gastó créditos).
+      const approvedImage = (kind: string) => baseKindOf(kind) === "frame" && (kind === "frame" ? video.approvedFrameResultId !== null : !!video.tramoApprovals?.[kind]);
+      const last = generations.find(g => baseKindOf(g.kind) !== "upscale" && !approvedImage(g.kind));
       if (last) {
         if (last.status === "done" && !last.rejectReason) await rejectRound(user, video.id, last.kind as GenerationKind, readStop(video.autoStop)!.text.slice(0, 300));
         await requestGeneration(user, video.id, last.kind as GenerationKind, { ownerOverride: user.role === "dueno" });
