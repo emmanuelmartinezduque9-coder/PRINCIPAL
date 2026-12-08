@@ -216,8 +216,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   /** Punto en «Lotes» mientras hay un borrador de lote sin enviar. */
   const dot = (href: string) =>
     href === "/lotes" && hasDraft ? <span className="size-1.5 shrink-0 rounded-full bg-warning" role="img" aria-label="Borrador sin enviar" /> : null;
-  /** Con un borrador sin enviar, «Lotes» lleva directamente a él: el trabajo está donde se dejó. */
-  const hrefOf = (href: string) => (href === "/lotes" && hasDraft && pathname !== "/lotes/nuevo" ? "/lotes/nuevo" : href);
+  /**
+   * «Lotes» lleva siempre a la lista de lotes (terminados, en marcha y el borrador como «Continuar lote»), nunca
+   * directamente a un borrador (orden de Emmanuel, 08/12/2026).
+   */
+  const hrefOf = (href: string) => href;
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
   return (
