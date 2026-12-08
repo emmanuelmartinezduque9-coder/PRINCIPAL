@@ -1,5 +1,6 @@
 "use client";
 
+import { RedoBanner } from "@/components/videos/redo-banner";
 import { ReferenceLinks } from "@/components/videos/reference-links";
 
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -443,6 +444,7 @@ function EditCell({ row, state, onDone }: { row: BatchRowJson; state: StepState;
           <DialogHeader>
             <DialogTitle>{row.title}</DialogTitle>
           </DialogHeader>
+          {row.redo ? <RedoBanner progress={row.redo} /> : null}
           <div className="grid items-start gap-5 sm:grid-cols-[minmax(0,320px)_1fr]">
             <EditPlayer videoId={row.id} edit={row.edit} />
             <div className="flex flex-col gap-3">
@@ -753,14 +755,16 @@ export function BatchBoard({ batchId }: { batchId: number }) {
                   const upload = uploadOf(row);
                   // Solo dos columnas (regla del dueño, 24/11/2026): Imagen y Vídeo (el listo para subir).
                   // Referencia, desglose, clip y montaje van por dentro; sus fallos salen en la fila.
+                  // Una corrección suya en marcha manda sobre el «Rechazado» y el montaje viejo: se ve que se rehace.
+                  const redoing: StepState = { label: row.redo?.stalled ? "Corrección parada" : "Corrigiendo…", tone: row.redo?.stalled ? "error" : "busy" };
                   const states = [
-                    generationState(row.frame, "frame"),
+                    row.redo?.what.startsWith("la imagen") ? redoing : generationState(row.frame, "frame"),
                     // Mientras se hace el clip, «Vídeo» enseña su avance; después, el montaje.
-                    row.edit.status === "none" ? generationState(row.clip, "clip") : editState(row.edit),
+                    row.redo && !row.redo.what.startsWith("la imagen") ? redoing : row.edit.status === "none" ? generationState(row.clip, "clip") : editState(row.edit),
                   ];
                   // El error de la última acción en bloque y, si no hay, el del enlace o el del paso que falló.
                   const notice = notices[row.id];
-                  const failure = rowProblem(row, [referenceState(row, upload), ...states]);
+                  const failure = row.redo ? null : rowProblem(row, [referenceState(row, upload), ...states]);
                   const problem = (notice && notice.at === rowState(row) ? notice.message : null) ?? failure?.message ?? null;
                   const retryUrl = problem !== null && problem === failure?.message ? failure.link : null;
                   // «Enlace no disponible»: un estado neutro, con «Reintentar» y «Cambiar enlace» al lado.
@@ -793,6 +797,7 @@ export function BatchBoard({ batchId }: { batchId: number }) {
                         ) : null}
                         <RowTranslation batchId={batchId} row={row} />
                         <CardInstructions row={row} />
+                        {row.redo ? <RedoBanner progress={row.redo} compact className="max-w-md" /> : null}
                         {problem && linkDown ? (
                           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
                             <p role="status" className="flex items-start gap-1 text-xs text-muted-foreground">
