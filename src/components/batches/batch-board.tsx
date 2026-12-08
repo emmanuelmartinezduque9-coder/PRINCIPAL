@@ -27,6 +27,7 @@ import { avatarImageUrl } from "@/components/avatars/labels";
 import { CardInstructions } from "@/components/batches/card-instructions";
 import { AVATAR_MODE_LABELS, KIND_LABELS } from "@/components/videos/brief-labels";
 import { creditsLabel } from "@/components/videos/labels";
+import { SaveToPhotos, useSavesToPhotos } from "@/components/videos/save-to-photos";
 import { EditChange, EditDownload, editDownloadUrl, EditNotice, EditPlayer, SelfCheck, StartEditButton, useStartEdit } from "@/components/videos/edit-parts";
 import { useReferenceUploads } from "@/components/videos/upload-provider";
 import { requestLink, useMac } from "@/components/videos/use-mac";
@@ -34,6 +35,7 @@ import { api, ApiError } from "@/lib/api";
 import { linkLabel } from "@/lib/links";
 import { formatUsd } from "@/lib/money";
 import { cn } from "@/lib/utils";
+import { useIsMobile } from "@/lib/use-mobile";
 import { AutoAction, AutoStepper, PauseBanner, SendBatchButton } from "./auto-send";
 import type { VariantJson } from "./batch-fields";
 import { FrameCountPicker, GroupHeader, RowActions, RowTranslation } from "./board-parts";
@@ -514,6 +516,8 @@ function BoardSkeleton() {
 export function BatchBoard({ batchId }: { batchId: number }) {
   const client = useQueryClient();
   const mac = useMac();
+  const mobile = useIsMobile();
+  const phone = useSavesToPhotos();
   const { uploads } = useReferenceUploads();
   const uploading = Object.values(uploads).some((upload) => upload.kind === "uploading");
   const query = useQuery({
@@ -745,168 +749,230 @@ export function BatchBoard({ batchId }: { batchId: number }) {
           return (
             <section key={group.productId} aria-label={group.name} className="panel overflow-hidden">
               <GroupHeader batchId={batchId} group={group} editable={data.batch.mine} variants={variants} />
-              {/*
-                Columnas fijas: las tablas de todos los productos quedan alineadas. Cada columna tiene el ancho de lo que
-                lleva dentro y nada se sale de su celda (queja de Emmanuel, 29/11/2026: «Volver a generar» tapaba
-                «Rechazada», el coste se mezclaba con «Volver a incluir» y los iconos caían encima de las etiquetas).
-                Cabe sin barra horizontal desde un portátil de 1280 px (58rem de tabla).
-              */}
-              <Table className="min-w-[58rem] table-fixed">
-                <TableHeader>
-                  <TableRow className="bg-sunken/50 hover:bg-sunken/50">
-                    <TableHead className="w-16 pl-5" />
-                    <TableHead className="w-56">Vídeo</TableHead>
-                    <TableHead className="w-16">Quién</TableHead>
-                    <TableHead className="w-16">Música</TableHead>
-                    <TableHead className="w-34">Imagen</TableHead>
-                    <TableHead className="w-32">Vídeo</TableHead>
-                    <TableHead className="w-20 text-right">Coste</TableHead>
-                    <TableHead className="w-32 pr-4">
-                      <span className="sr-only">Acciones</span>
-                    </TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {groupRows.map((row) => {
-                    const upload = uploadOf(row);
-                    // Solo dos columnas (regla del dueño, 24/11/2026): Imagen y Vídeo (el listo para subir).
-                    // Referencia, desglose, clip y montaje van por dentro; sus fallos salen en la fila.
-                    // Una corrección suya en marcha manda sobre el «Rechazado» y el montaje viejo: se ve que se rehace.
-                    const redoing: StepState = { label: row.redo?.stalled ? "Corrección parada" : "Corrigiendo…", tone: row.redo?.stalled ? "error" : "busy" };
-                    const states = [
-                      row.redo?.what.startsWith("la imagen") ? redoing : generationState(row.frame, "frame"),
-                      // Mientras se hace el clip, «Vídeo» enseña su avance; después, el montaje.
-                      row.redo && !row.redo.what.startsWith("la imagen") ? redoing : row.edit.status === "none" ? generationState(row.clip, "clip") : editState(row.edit),
-                    ];
-                    // El error de la última acción en bloque y, si no hay, el del enlace o el del paso que falló.
-                    const notice = notices[row.id];
-                    const failure = row.redo ? null : rowProblem(row, [referenceState(row, upload), ...states]);
-                    const problem = (notice && notice.at === rowState(row) ? notice.message : null) ?? failure?.message ?? null;
-                    const retryUrl = problem !== null && problem === failure?.message ? failure.link : null;
-                    // «Enlace no disponible»: un estado neutro, con «Reintentar» y «Cambiar enlace» al lado.
-                    const linkDown = problem !== null && problem === failure?.message && failure.neutral === true;
-                    // Aparte, y sin ser un fallo de la fila: un enlace nuevo que no llegó sobre una referencia que sigue lista.
-                    const aside = linkNotice(row);
-                    return (
-                      <TableRow key={row.id} className="group/tr">
-                        <TableCell className="py-3 pl-5">
-                          <Link href={videoHref(row)} tabIndex={-1} aria-hidden className="block transition-transform duration-150 group-hover/tr:-translate-y-px">
-                            <RowThumb row={row} busy={upload.kind === "uploading"} className="h-20 w-[2.8rem] rounded-lg shadow-card" />
+              {(() => {
+                /** Lo que enseña cada fila, una vez: en el ordenador va en columnas; en el móvil, en una tarjeta. */
+                const partsOf = (row: BatchRowJson) => {
+                  const upload = uploadOf(row);
+                  // Solo dos columnas (regla del dueño, 24/11/2026): Imagen y Vídeo (el listo para subir).
+                  // Referencia, desglose, clip y montaje van por dentro; sus fallos salen en la fila.
+                  // Una corrección suya en marcha manda sobre el «Rechazado» y el montaje viejo: se ve que se rehace.
+                  const redoing: StepState = { label: row.redo?.stalled ? "Corrección parada" : "Corrigiendo…", tone: row.redo?.stalled ? "error" : "busy" };
+                  const states = [
+                    row.redo?.what.startsWith("la imagen") ? redoing : generationState(row.frame, "frame"),
+                    // Mientras se hace el clip, «Vídeo» enseña su avance; después, el montaje.
+                    row.redo && !row.redo.what.startsWith("la imagen") ? redoing : row.edit.status === "none" ? generationState(row.clip, "clip") : editState(row.edit),
+                  ];
+                  // El error de la última acción en bloque y, si no hay, el del enlace o el del paso que falló.
+                  const notice = notices[row.id];
+                  const failure = row.redo ? null : rowProblem(row, [referenceState(row, upload), ...states]);
+                  const problem = (notice && notice.at === rowState(row) ? notice.message : null) ?? failure?.message ?? null;
+                  const retryUrl = problem !== null && problem === failure?.message ? failure.link : null;
+                  // «Enlace no disponible»: un estado neutro, con «Reintentar» y «Cambiar enlace» al lado.
+                  const linkDown = problem !== null && problem === failure?.message && failure.neutral === true;
+                  // Aparte, y sin ser un fallo de la fila: un enlace nuevo que no llegó sobre una referencia que sigue lista.
+                  const aside = linkNotice(row);
+                  const pending = pendingAction(row);
+                  return {
+                    thumb: (className: string) => (
+                      <Link href={videoHref(row)} tabIndex={-1} aria-hidden className="block transition-transform duration-150 group-hover/tr:-translate-y-px">
+                        <RowThumb row={row} busy={upload.kind === "uploading"} className={className} />
+                      </Link>
+                    ),
+                    main: (
+                      <>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                          <Link href={videoHref(row)} className="rounded font-medium outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50">
+                            {row.title}
                           </Link>
-                        </TableCell>
-                        <TableCell className="min-w-0 whitespace-normal">
-                          <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                            <Link href={videoHref(row)} className="rounded font-medium outline-none hover:underline focus-visible:ring-3 focus-visible:ring-ring/50">
-                              {row.title}
-                            </Link>
-                            <KindChip row={row} />
-                            <RowModel row={row} onDone={refresh} />
-                            <Link href={`/comprobacion?video=${row.id}`} className="text-xs text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground">
-                              Comprobación
-                            </Link>
+                          <KindChip row={row} />
+                          <RowModel row={row} onDone={refresh} />
+                          <Link href={`/comprobacion?video=${row.id}`} className="text-xs text-muted-foreground underline decoration-dotted underline-offset-2 hover:text-foreground max-md:inline-flex max-md:min-h-11 max-md:items-center">
+                            Comprobación
+                          </Link>
+                        </div>
+                        {row.link ? (
+                          <div className="mt-0.5 flex min-w-0">
+                            <LinkSource url={row.link.url} />
                           </div>
-                          {row.link ? (
-                            <div className="mt-0.5 flex min-w-0">
-                              <LinkSource url={row.link.url} />
+                        ) : null}
+                        <RowTranslation batchId={batchId} row={row} />
+                        <CardInstructions row={row} />
+                        {row.redo ? <RedoBanner progress={row.redo} compact className="max-w-md" /> : null}
+                        {problem && linkDown ? (
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <p role="status" className="flex items-start gap-1 text-xs text-muted-foreground">
+                              <Link2Off className="mt-px size-3.5 shrink-0" aria-hidden />
+                              {problem}
+                            </p>
+                            {retryUrl ? <RetryLink row={row} url={retryUrl} onDone={refresh} /> : null}
+                            {canChangeLink(row) ? <ChangeLink row={row} onDone={refresh} inline /> : null}
+                          </div>
+                        ) : problem ? (
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <p role="alert" className="flex items-start gap-1 text-xs text-destructive">
+                              <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
+                              {problem}
+                            </p>
+                            {retryUrl ? <RetryLink row={row} url={retryUrl} onDone={refresh} /> : null}
+                          </div>
+                        ) : null}
+                        {aside ? (
+                          <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
+                            <p role="status" className="flex items-start gap-1 text-xs text-muted-foreground">
+                              <Link2Off className="mt-px size-3.5 shrink-0" aria-hidden />
+                              {aside.message}
+                            </p>
+                            {aside.link ? <RetryLink row={row} url={aside.link} onDone={refresh} /> : null}
+                          </div>
+                        ) : null}
+                      </>
+                    ),
+                    correction:
+                      row.mine && !row.skipped ? (
+                        <div id={`correction-${row.id}`} className="mt-3 min-w-0">
+                          <CardCorrection batchId={batchId} row={row} kind={row.frame.approvedResultId !== null && row.clip.current ? "clip" : "frame"} />
+                        </div>
+                      ) : null,
+                    who: (
+                      <div className="flex items-center gap-2">
+                        <AvatarCell row={row} />
+                        <VariantCell row={row} variants={variants} coverPhotoId={group.coverPhotoId} />
+                      </div>
+                    ),
+                    music: <MusicPicker compact value={row.song} readOnly={!row.songEditable} onChange={(song) => void chooseSong(row.id, song?.id ?? null)} />,
+                    // Imagen: su estado y, debajo, «Volver a generar» si está rechazada (cada uno en su línea).
+                    image: (
+                      <div className="flex flex-col items-start gap-1.5">
+                        <StepChip state={states[0]} />
+                        {data.batch.mine && row.mine ? <RegenerateFrame batchId={batchId} row={row} className="h-7 gap-1 px-2 text-xs" /> : null}
+                      </div>
+                    ),
+                    video: (
+                      <div className="flex min-w-0 flex-col items-start gap-2">
+                        <EditCell row={row} state={states[1]} onDone={refresh} />
+                        {!row.skipped && pending !== "Escribir corrección" && pending ? <Link href={pending === "Revisar imagen" ? `/lotes/${batchId}/revisar` : videoHref(row)} className="text-sm text-brand-ink underline max-md:inline-flex max-md:min-h-11 max-md:items-center">{pending}</Link> : null}
+                        {pending === "Escribir corrección" && row.clip.current?.rejectReason ? <Button variant="outline" className="h-auto whitespace-normal" onClick={() => document.getElementById(`correction-${row.id}`)?.querySelector<HTMLTextAreaElement>("[data-correction]")?.focus()}>Escribir corrección</Button> : null}
+                      </div>
+                    ),
+                    cost: <CostCell row={row} />,
+                    actions: (className: string) => (
+                      <div role="group" aria-label={`Acciones de ${row.title}`} className={cn("flex flex-wrap items-center gap-0.5", className)}>
+                        <ReferenceLinks video={row} compact />
+                        {/* Descargar: el vídeo listo para subir (con la edición); el clip en bruto, en el vídeo. */}
+                        {row.edit.latest && phone ? (
+                          <SaveToPhotos iconOnly size="icon" variant="ghost" className="size-11 text-muted-foreground" videos={[{ url: editDownloadUrl(row.id, row.edit.latest.version), fileName: `${row.title}.mp4` }]} label={`Guardar ${row.title} en Fotos`} />
+                        ) : row.edit.latest ? (
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <a
+                                href={editDownloadUrl(row.id, row.edit.latest.version)}
+                                download
+                                aria-label={`Descargar ${row.title}`}
+                                className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "size-8 text-muted-foreground max-md:size-11")}
+                              >
+                                <Download aria-hidden />
+                              </a>
+                            </TooltipTrigger>
+                            <TooltipContent>Descargar</TooltipContent>
+                          </Tooltip>
+                        ) : null}
+                        {canChangeLink(row) && !linkDown ? <ChangeLink row={row} onDone={refresh} /> : null}
+                        {row.mine && rowSupportsEditReference(row) ? <EditReferenceCell row={row} onDone={refresh} /> : null}
+                        {data.batch.mine && row.mine ? <RowActions batchId={batchId} row={row} /> : null}
+                        <Link
+                          href={videoHref(row)}
+                          aria-label={`Abrir ${row.title}`}
+                          className="grid size-8 place-items-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50 max-md:size-11"
+                        >
+                          <ChevronRight className="size-4 transition-transform duration-150 group-hover/tr:translate-x-0.5" aria-hidden />
+                        </Link>
+                      </div>
+                    ),
+                  };
+                };
+
+                if (mobile) {
+                  // Móvil: una tarjeta por vídeo, apilada, con lo mismo que la fila de la tabla.
+                  return (
+                    <ul aria-label={`Vídeos de ${group.name}`} className="divide-y">
+                      {groupRows.map((row) => {
+                        const parts = partsOf(row);
+                        return (
+                          <li key={row.id} className="flex min-w-0 flex-col gap-3 px-4 py-4">
+                            <div className="flex min-w-0 gap-3">
+                              <div className="shrink-0">{parts.thumb("h-24 w-[3.4rem] rounded-lg shadow-card")}</div>
+                              <div className="min-w-0 flex-1 text-sm break-words">{parts.main}</div>
                             </div>
-                          ) : null}
-                          <RowTranslation batchId={batchId} row={row} />
-                          <CardInstructions row={row} />
-                          {row.redo ? <RedoBanner progress={row.redo} compact className="max-w-md" /> : null}
-                          {problem && linkDown ? (
-                            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-                              <p role="status" className="flex items-start gap-1 text-xs text-muted-foreground">
-                                <Link2Off className="mt-px size-3.5 shrink-0" aria-hidden />
-                                {problem}
-                              </p>
-                              {retryUrl ? <RetryLink row={row} url={retryUrl} onDone={refresh} /> : null}
-                              {canChangeLink(row) ? <ChangeLink row={row} onDone={refresh} inline /> : null}
+                            <dl className="grid grid-cols-2 gap-3 rounded-xl bg-sunken/60 p-3 text-sm">
+                              <div className="flex min-w-0 flex-col gap-1.5">
+                                <dt className="text-xs font-medium text-muted-foreground">Imagen</dt>
+                                <dd className="min-w-0">{parts.image}</dd>
+                              </div>
+                              <div className="flex min-w-0 flex-col gap-1.5">
+                                <dt className="text-xs font-medium text-muted-foreground">Vídeo</dt>
+                                <dd className="min-w-0">{parts.video}</dd>
+                              </div>
+                            </dl>
+                            <div className="flex flex-wrap items-center gap-3 text-sm">
+                              {parts.who}
+                              {parts.music}
+                              <span className="ml-auto text-right">{parts.cost}</span>
                             </div>
-                          ) : problem ? (
-                            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-                              <p role="alert" className="flex items-start gap-1 text-xs text-destructive">
-                                <CircleAlert className="mt-px size-3.5 shrink-0" aria-hidden />
-                                {problem}
-                              </p>
-                              {retryUrl ? <RetryLink row={row} url={retryUrl} onDone={refresh} /> : null}
-                            </div>
-                          ) : null}
-                          {aside ? (
-                            <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1">
-                              <p role="status" className="flex items-start gap-1 text-xs text-muted-foreground">
-                                <Link2Off className="mt-px size-3.5 shrink-0" aria-hidden />
-                                {aside.message}
-                              </p>
-                              {aside.link ? <RetryLink row={row} url={aside.link} onDone={refresh} /> : null}
-                            </div>
-                          ) : null}
-                          {row.mine && !row.skipped ? <div id={`correction-${row.id}`} className="mt-3 min-w-0">
-                            <CardCorrection batchId={batchId} row={row} kind={row.frame.approvedResultId !== null && row.clip.current ? "clip" : "frame"} />
-                          </div> : null}
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex items-center gap-2">
-                            <AvatarCell row={row} />
-                            <VariantCell row={row} variants={variants} coverPhotoId={group.coverPhotoId} />
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <MusicPicker compact value={row.song} readOnly={!row.songEditable} onChange={(song) => void chooseSong(row.id, song?.id ?? null)} />
-                        </TableCell>
-                        {/* Imagen: su estado y, debajo, «Volver a generar» si está rechazada (cada uno en su línea). */}
-                        <TableCell>
-                          <div className="flex flex-col items-start gap-1.5">
-                            <StepChip state={states[0]} />
-                            {data.batch.mine && row.mine ? <RegenerateFrame batchId={batchId} row={row} className="h-7 gap-1 px-2 text-xs" /> : null}
-                          </div>
-                        </TableCell>
-                        <TableCell>
-                          <div className="flex min-w-0 flex-col items-start gap-2">
-                            <EditCell row={row} state={states[1]} onDone={refresh} />
-                            {!row.skipped && pendingAction(row) !== "Escribir corrección" && pendingAction(row) ? <Link href={pendingAction(row) === "Revisar imagen" ? `/lotes/${batchId}/revisar` : videoHref(row)} className="text-sm text-brand-ink underline">{pendingAction(row)}</Link> : null}
-                            {pendingAction(row) === "Escribir corrección" && row.clip.current?.rejectReason ? <Button variant="outline" className="h-auto whitespace-normal" onClick={() => document.getElementById(`correction-${row.id}`)?.querySelector<HTMLTextAreaElement>("[data-correction]")?.focus()}>Escribir corrección</Button> : null}
-                          </div>
-                        </TableCell>
-                        <TableCell className="text-right whitespace-normal">
-                          <CostCell row={row} />
-                        </TableCell>
-                        {/* Acciones de la fila en su propio grupo: si no caben en una línea, pasan a la siguiente. */}
-                        <TableCell className="pr-4 whitespace-normal">
-                          <div role="group" aria-label={`Acciones de ${row.title}`} className="flex flex-wrap items-center justify-end gap-0.5">
-                            <ReferenceLinks video={row} compact />
-                            {/* Descargar: el vídeo listo para subir (con la edición); el clip en bruto, en el vídeo. */}
-                            {row.edit.latest ? (
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <a
-                                    href={editDownloadUrl(row.id, row.edit.latest.version)}
-                                    download
-                                    aria-label={`Descargar ${row.title}`}
-                                    className={cn(buttonVariants({ variant: "ghost", size: "icon" }), "size-8 text-muted-foreground")}
-                                  >
-                                    <Download aria-hidden />
-                                  </a>
-                                </TooltipTrigger>
-                                <TooltipContent>Descargar</TooltipContent>
-                              </Tooltip>
-                            ) : null}
-                            {canChangeLink(row) && !linkDown ? <ChangeLink row={row} onDone={refresh} /> : null}
-                            {row.mine && rowSupportsEditReference(row) ? <EditReferenceCell row={row} onDone={refresh} /> : null}
-                            {data.batch.mine && row.mine ? <RowActions batchId={batchId} row={row} /> : null}
-                            <Link
-                              href={videoHref(row)}
-                              aria-label={`Abrir ${row.title}`}
-                              className="grid size-8 place-items-center rounded-md text-muted-foreground outline-none transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-3 focus-visible:ring-ring/50"
-                            >
-                              <ChevronRight className="size-4 transition-transform duration-150 group-hover/tr:translate-x-0.5" aria-hidden />
-                            </Link>
-                          </div>
-                        </TableCell>
+                            {parts.correction ? <div className="-mt-3 min-w-0">{parts.correction}</div> : null}
+                            {parts.actions("justify-start gap-1 border-t pt-2")}
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  );
+                }
+
+                return (
+                  /*
+                    Columnas fijas: las tablas de todos los productos quedan alineadas. Cada columna tiene el ancho de lo que
+                    lleva dentro y nada se sale de su celda (queja de Emmanuel, 29/11/2026: «Volver a generar» tapaba
+                    «Rechazada», el coste se mezclaba con «Volver a incluir» y los iconos caían encima de las etiquetas).
+                    Cabe sin barra horizontal desde un portátil de 1280 px (58rem de tabla).
+                  */
+                  <Table className="min-w-[58rem] table-fixed">
+                    <TableHeader>
+                      <TableRow className="bg-sunken/50 hover:bg-sunken/50">
+                        <TableHead className="w-16 pl-5" />
+                        <TableHead className="w-56">Vídeo</TableHead>
+                        <TableHead className="w-16">Quién</TableHead>
+                        <TableHead className="w-16">Música</TableHead>
+                        <TableHead className="w-34">Imagen</TableHead>
+                        <TableHead className="w-32">Vídeo</TableHead>
+                        <TableHead className="w-20 text-right">Coste</TableHead>
+                        <TableHead className="w-32 pr-4">
+                          <span className="sr-only">Acciones</span>
+                        </TableHead>
                       </TableRow>
-                    );
-                  })}
-                </TableBody>
-              </Table>
+                    </TableHeader>
+                    <TableBody>
+                      {groupRows.map((row) => {
+                        const parts = partsOf(row);
+                        return (
+                          <TableRow key={row.id} className="group/tr">
+                            <TableCell className="py-3 pl-5">{parts.thumb("h-20 w-[2.8rem] rounded-lg shadow-card")}</TableCell>
+                            <TableCell className="min-w-0 whitespace-normal">
+                              {parts.main}
+                              {parts.correction}
+                            </TableCell>
+                            <TableCell>{parts.who}</TableCell>
+                            <TableCell>{parts.music}</TableCell>
+                            <TableCell>{parts.image}</TableCell>
+                            <TableCell>{parts.video}</TableCell>
+                            <TableCell className="text-right whitespace-normal">{parts.cost}</TableCell>
+                            {/* Acciones de la fila en su propio grupo: si no caben en una línea, pasan a la siguiente. */}
+                            <TableCell className="pr-4 whitespace-normal">{parts.actions("justify-end")}</TableCell>
+                          </TableRow>
+                        );
+                      })}
+                    </TableBody>
+                  </Table>
+                );
+              })()}
             </section>
           );
         })
