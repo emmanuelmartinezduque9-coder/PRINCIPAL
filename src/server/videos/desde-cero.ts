@@ -205,7 +205,7 @@ No escribas «image 3», «@Image2» ni ningún número: solo los marcadores. Un
 export function wanDesgloseRules(noReference: boolean): string {
   return `
 
-CON WAN 3.0 PRIME (método aprobado del dueño): cada toma es UN SOLO PLANO CONTINUO de cámara, sin cortes dentro. No uses continuesFrom (nunca parejas antes/después) y no escribas en videoPrompt cortes, «cut to», «hard cut», secuencias editadas, varios planos ni cambios de ángulo: una acción continua de principio a fin. Si en la toma se ven cajas del producto (una estantería llena, cajas apiladas, una caja en la mesa), packagingVisible es true y el prompt dice que son las cajas exactas de {PACKAGING}.${noReference ? "" : " actionFromReference: true SOLO si la acción de esta toma copia un gesto concreto que se ve en SU toma de la referencia (p. ej. presionar la cabeza del muñeco → levanta las dos manos → risas); false en el gancho, aperturas, revelaciones, sacar algo de la caja y planos de ambiente."}`;
+CON WAN 3.0 PRIME (método aprobado del dueño): cada toma es UN SOLO PLANO CONTINUO de cámara, sin cortes dentro. No uses continuesFrom (nunca parejas antes/después) y no escribas en videoPrompt cortes, «cut to», «hard cut», secuencias editadas, varios planos ni cambios de ángulo: una acción continua de principio a fin. No escribas en videoPrompt cuánto dura el clip ni rellenos («the clip lasts 4 s», «the rest continues…»): cada toma dura lo que SU toma de la referencia y la app pone esa duración. Si en la toma se ven cajas del producto (una estantería llena, cajas apiladas, una caja en la mesa), packagingVisible es true y el prompt dice que son las cajas exactas de {PACKAGING}.${noReference ? "" : " actionFromReference: true SOLO si la acción de esta toma copia un gesto concreto que se ve en SU toma de la referencia (p. ej. presionar la cabeza del muñeco → levanta las dos manos → risas); false en el gancho, aperturas, revelaciones, sacar algo de la caja y planos de ambiente."}`;
 }
 
 export function desdeCeroInstructions(brief: Brief, market: Market, noReference = false): string {
@@ -469,7 +469,7 @@ export function shotClipContract(shot: ShotPlace, personTag: Map<string, string>
   const audio = speech
     ? `${who.length ? join(who) : "The person filming"} must say exactly once, with synchronized mouths: "${speech}". No other words, voices or countdowns; no music.`
     : wan
-    ? wanAmbientAudio(wan.language)
+    ? wanAmbientAudio(wan.language, (shot.peopleIds ?? []).length > 0)
     : "No speech, no voices, no dialogue, no countdown, no voiceover. Only ambient sound; no music.";
   return `This shot starts immediately in its own action and place: ${shot.place}. Only these people may appear: ${(shot.peopleIds ?? []).join(", ") || "no visible faces; only hands if described"}. No transition from another scene, no opening-scene lead-in. Complete the action within the first ${Math.round((shot.endS - shot.startS) * 1000) / 1000} seconds, the exact shot duration used in the edit; hold the final state afterwards. ${audio} No text, titles, captions, subtitles, emojis, UI or text overlays inside the video. Preserve the exact product and packaging markings from their photos.`;
 }
@@ -486,17 +486,27 @@ const WAN_LANGUAGE: Record<string, string> = {
 };
 export const wanLanguage = (code: string | null | undefined): string => WAN_LANGUAGE[(code ?? "").toLowerCase()] ?? "the language of the target country";
 
-/** Audio de una toma de Wan sin frase: solo ambiente, risas y reacciones en el idioma del país; nunca música. */
-export const wanAmbientAudio = (language: string) =>
-  `No scripted dialogue and no voiceover. Sound: only the natural ambient sound of the place, laughter and short spontaneous reactions in ${language}; no music, no song, no countdown.`;
+/**
+ * Audio de una toma de Wan sin frase: solo ambiente, y risas y reacciones en el idioma del país solo si en la toma salen
+ * personas (vídeo 80 de EisWerk: risas pedidas en tomas de solo manos); nunca música.
+ */
+export const wanAmbientAudio = (language: string, people = true) => people
+  ? `No scripted dialogue and no voiceover. Sound: only the natural ambient sound of the place, laughter and short spontaneous reactions in ${language}; no music, no song, no countdown.`
+  : "No dialogue, no voices and no voiceover. Sound: only the natural ambient sound of the place and of the action itself; no music, no song, no countdown.";
+
+/** Lo mínimo y lo máximo que se pide a Wan por clip. */
+export const WAN_MIN_CLIP_S = 3;
+export const WAN_MAX_CLIP_S = 15;
 
 /**
- * Segundos que se piden a Wan (3–6 s, como en lo aprobado): la toma y margen para que la acción empiece ya en marcha y
- * acabe con la reacción; el montaje recorta después a la acción (`montar_auto.py`, `metodoWan`).
+ * Segundos que se piden a Wan: la toma redondeada hacia arriba y un segundo de margen (nunca menos de 3). Es la misma
+ * duración que dice el prompt (`wanTimedAction`): la acción va a la velocidad real de la toma en sus primeros segundos y
+ * el resto solo es el estado final (o la reacción si hay personas); el montaje recorta el clip a lo que dura la toma
+ * desde que arranca la acción. Antes se pedían 6 s para una toma de 3,8 s, el prompt decía 3,8 s y el desglose 4 s:
+ * Wan repartía la acción en los 6 s, 1,6 veces más lenta (vídeo 80 de EisWerk).
  */
 export function wanClipSeconds(durationMs: number): number {
-  const need = Math.ceil(durationMs / 1000);
-  return Math.max(3, Math.min(Math.max(6, need), need + 2));
+  return Math.max(WAN_MIN_CLIP_S, Math.min(WAN_MAX_CLIP_S, Math.ceil(Math.round(durationMs) / 1000) + 1));
 }
 
 /**
@@ -542,17 +552,38 @@ export function cutFreeRange(startMs: number, endMs: number, cutsMs: number[]): 
   return { startMs, endMs: inside.length ? Math.min(...inside) : endMs };
 }
 
-/** La acción con tiempos, ya en movimiento desde el primer fotograma y con la reacción al final (prompts aprobados). */
-export function wanTimedAction(action: string, durationS: number): string {
-  const d = Math.max(2, Math.round(durationS * 10) / 10);
-  const react = Math.round(Math.max(d * 0.7, d - 1.2) * 10) / 10;
+/**
+ * La acción con tiempos: dura EXACTAMENTE lo que su toma (sin alargar las cortas a 2 s), a la velocidad real, ya en
+ * marcha desde el primer fotograma, dentro de un clip de `clipS` segundos (los que se piden a Wan, `wanClipSeconds`).
+ * Lo que sobra del clip es la reacción si en la toma salen personas o, si no, el estado final quieto; nunca otra acción
+ * ni la misma repetida (vídeo 80 de EisWerk).
+ */
+export function wanTimedAction(action: string, durationS: number, clipS = wanClipSeconds(durationS * 1000), people = true): string {
+  const d = Math.max(0.1, Math.round(durationS * 10) / 10);
   return [
-    `In this scene (${secs(d)} s, with timings):`,
-    "0–0.5 s: the action is already in motion from the very first frame; never a still hand, a pause or a static pose at the start.",
-    `0.5–${secs(react)} s: ${action.trim()}`,
-    `${secs(react)}–${secs(d)} s: the natural reaction right after it (laughs, surprised looks, short exclamations); the final state stays visible.`,
+    `This clip lasts ${secs(clipS)} s. The action of this shot takes exactly ${secs(d)} s at the real speed of its reference shot: never slower, never stretched to fill the clip, never repeated. Timings:`,
+    `0–${secs(d)} s: the action is already in motion from the very first frame (never a still hand, a pause or a static pose at the start): ${action.trim()}`,
+    people
+      ? `${secs(d)}–${secs(clipS)} s: only the natural reaction right after it (laughs, surprised looks, short exclamations); no new action and no repetition of the action; the final state stays visible.`
+      : `${secs(d)}–${secs(clipS)} s: the final state stays still and visible; no new action and no repetition of the action.`,
   ].join("\n");
 }
+
+/** Frases del desglose que fijan otra duración del clip o un relleno («The clip lasts 4 s; … the rest continues …»). */
+const CLIP_LENGTH_SENTENCE = /[^.!?\n]*\b(?:(?:the )?clip (?:lasts|is|runs)(?: about| exactly)? \d+(?:\.\d+)? ?(?:s|sec|seconds)\b|the rest (?:of the clip )?(?:continues|holds|keeps))[^.!?\n]*[.!?]?/gi;
+export function withoutClipLength(text: string): string {
+  return text.replace(CLIP_LENGTH_SENTENCE, "").replace(/[ \t]{2,}/g, " ").trim();
+}
+
+/** El plan de la tarjeta que los desgloses antiguos pegaban entero en cada toma (las 8 tomas en cada clip). */
+const CARD_PLAN_MARK = "\n\nPLAN DE LA TARJETA — ÓRDENES OBLIGATORIAS";
+export function withoutCardPlan(text: string): string {
+  const at = text.indexOf(CARD_PLAN_MARK);
+  return at < 0 ? text : text.slice(0, at);
+}
+
+/** Lo mínimo que acepta el proveedor como vídeo de referencia de la acción. */
+export const WAN_REFERENCE_MIN_MS = 2000;
 
 /** El idioma del anuncio del producto del vídeo (para el audio de Wan); `null` si no se puede leer. */
 async function productLanguage(video: Video): Promise<string | null> {
@@ -562,15 +593,32 @@ async function productLanguage(video: Video): Promise<string | null> {
   } catch { return null; }
 }
 
-/** El tramo de la referencia con la acción de la toma, como `video_references` de Wan; `null` sin referencia. */
-async function wanActionReference(video: Video, deps: GenDeps, shot: ShotPlace, index: number): Promise<string | null> {
+/**
+ * Las franjas con rótulos de la referencia dentro de un tramo (de su desglose verificado, `referenceTakes[].rotulos`),
+ * para taparlas antes de dar el tramo a Wan: Wan copiaba los rótulos aunque el prompt dijera «no text» (vídeo 80).
+ */
+export function textBandsIn(takes: import("./tomas").ReferenceTake[] | undefined, range: { startMs: number; endMs: number }): Array<{ top: number; bottom: number }> {
+  return (takes ?? [])
+    .filter((take) => take.desdeS * 1000 < range.endMs && take.hastaS * 1000 > range.startMs)
+    .flatMap((take) => take.rotulos ?? [])
+    .filter((band) => band.bottom > band.top);
+}
+
+/**
+ * El tramo de la referencia con la acción de la toma, como `video_references` de Wan; `null` sin referencia. Nunca se
+ * rellena congelando el último fotograma (Wan veía la acción y luego una imagen fija, y la hacía más lenta): si el tramo
+ * sin cortes es más corto que lo que acepta el proveedor, la toma va sin vídeo de referencia y la acción la describe
+ * el prompt. Los rótulos de la referencia van difuminados.
+ */
+async function wanActionReference(video: Video, deps: GenDeps, shot: ShotPlace, index: number, takes?: import("./tomas").ReferenceTake[]): Promise<string | null> {
   // Solo la acción concreta de una toma de la referencia; nunca en el gancho ni sin `actionFromReference` (caja, apertura…).
   if (index === 0 || shot.actionFromReference !== true) return null;
   if (withoutReference(video) || !video.referenceStorageKey) return null;
   const range = cutFreeRange(Math.round(shot.startS * 1000), Math.round(shot.endS * 1000), video.cutsMs ?? []);
-  if (range.endMs <= range.startMs) return null;
+  if (range.endMs - range.startMs < WAN_REFERENCE_MIN_MS) return null;
   const { croppedReplicaMedia } = await import("./clip");
-  return croppedReplicaMedia(video, deps, range, Math.max(2000, range.endMs - range.startMs));
+  const bands = textBandsIn(takes, range);
+  return croppedReplicaMedia(video, deps, range, undefined, bands.length ? { blurBands: bands } : undefined);
 }
 
 // ───────────────────────── Peticiones ─────────────────────────
@@ -812,13 +860,16 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const scopedPlan = cardPlan ? { ...cardPlan, segments: [], orders: cardPlan.orders.filter((order) => !segments.length || bodyOrderIds.has(order.id)) } : undefined;
   const baseTime = isDesdeCero(video) ? shot.startS : !opening && segments.length ? Math.min(...segments.map((segment) => segment.startS)) : 0;
   const bodyContract = segmentPrompt(segments.map((segment) => ({ ...segment, startS: segment.startS - baseTime, endS: segment.endS - baseTime })), isDesdeCero(video) ? undefined : "body");
-  const cardOrders = scenes ? `${phaseOrders(scopedPlan, "clip")}\n${bodyContract}` : `\n${bodyContract}`;
-  const single = `${resolvePlaceholders(shot.videoPrompt, manifest, personTag).trim()}${timing}${isDesdeCero(video) ? "" : spoken}`;
-  const action = pair ? pairShotPrompt(originalShot, pair, manifest, personTag) + cardOrders : scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${wan ? wanTimedAction(withoutCuts(single), used) : single}${cardOrders}`;
+  // Wan: cada clip lleva las órdenes de la tarjeta y SOLO el segmento de su toma, no el plan entero con todas las tomas
+  // (vídeo 80: cada clip llevaba las 8 tomas y Wan mezclaba acciones de otras), ni otra duración de clip del desglose.
+  const cardOrders = scenes || wan ? `${phaseOrders(scopedPlan, "clip")}\n${bodyContract}` : `\n${bodyContract}`;
+  const shotPrompt = wan ? withoutClipLength(withoutCardPlan(shot.videoPrompt)) : shot.videoPrompt;
+  const single = `${resolvePlaceholders(shotPrompt, manifest, personTag).trim()}${timing}${isDesdeCero(video) ? "" : spoken}`;
+  const action = pair ? pairShotPrompt(originalShot, pair, manifest, personTag) + cardOrders : scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${wan ? wanTimedAction(withoutCuts(single), used, wanClipSeconds(durationMs), (shot.peopleIds ?? []).length > 0) : single}${cardOrders}`;
   // Método Wan: el tramo de la referencia con la acción (solo con referencia), y el idioma para las risas y voces.
-  const actionVideo = wan ? await wanActionReference(video, deps, shot, index) : null;
+  const actionVideo = wan ? await wanActionReference(video, deps, shot, index, (result as { referenceTakes?: import("./tomas").ReferenceTake[] } | null)?.referenceTakes) : null;
   const wanAudio = wan ? { language: wanLanguage(await productLanguage(video)) } : undefined;
-  const prompt = `${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME ? `${wan ? wanSceneBlock(manifest, !!actionVideo) : "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below."}\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag, wanAudio)}` : ""}${wan && pair ? `\n\n${wanAmbientAudio(wanAudio!.language)}` : ""}`;
+  const prompt = `${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME ? `${wan ? wanSceneBlock(manifest, !!actionVideo) : "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below."}\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag, wanAudio)}` : ""}${wan && pair ? `\n\n${wanAmbientAudio(wanAudio!.language, (shot.peopleIds ?? []).length > 0)}` : ""}`;
   const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
   if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
   const medias: HfMediaRef[] = [];

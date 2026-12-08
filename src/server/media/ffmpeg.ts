@@ -257,6 +257,60 @@ export async function detectCuts(filePath: string, limitMs?: number): Promise<nu
 }
 
 /**
+ * Cuánto cambia cada fotograma respecto al anterior (`scene` de ffmpeg, 0–1), en ms. Sirve para colocar cada corte de
+ * la referencia en su fotograma exacto (`refineCuts` en `tomas.ts`); con `minScore` solo los que pasan de ahí.
+ */
+export async function sceneScores(filePath: string, limitMs?: number, minScore = 0.02): Promise<Array<{ ms: number; score: number }>> {
+  const demuxer = await fileDemuxer(filePath);
+  const limit = limitMs !== undefined && Number.isFinite(limitMs) && limitMs > 0 ? ["-t", toSeconds(limitMs)] : [];
+  const { stderr } = await run("ffmpeg", [
+    "-nostdin", "-threads", "2",
+    ...limit,
+    ...inputArgs(demuxer, filePath),
+    "-an",
+    "-vf", "scale=-2:240,select='gte(scene,0)',metadata=print:key=lavfi.scene_score",
+    "-f", "null", "-",
+  ], UNREADABLE);
+  const out: Array<{ ms: number; score: number }> = [];
+  let time: number | null = null;
+  for (const line of stderr.toString().split("\n")) {
+    const t = /pts_time:([0-9.]+)/.exec(line);
+    if (t) { time = Number(t[1]); continue; }
+    const s = /lavfi\.scene_score=([0-9.]+)/.exec(line);
+    if (s && time !== null) {
+      const score = Number(s[1]);
+      if (score >= minScore) out.push({ ms: Math.round(time * 1000), score });
+      time = null;
+    }
+  }
+  return out;
+}
+
+/**
+ * Difumina franjas horizontales del vídeo (0 arriba, 1 abajo), con un margen: los rótulos de la referencia no llegan al
+ * modelo (Wan los copiaba). Devuelve la cadena de filtros que va detrás de `[entrada]` y deja `[salida]`.
+ */
+export function blurBandsFilter(input: string, output: string, bands: Array<{ top: number; bottom: number }>): string {
+  const clean = bands
+    .map((b) => ({ top: Math.max(0, Math.min(1, b.top - BAND_MARGIN)), bottom: Math.max(0, Math.min(1, b.bottom + BAND_MARGIN)) }))
+    .filter((b) => b.bottom - b.top > 0.01);
+  if (!clean.length) return `[${input}]null[${output}]`;
+  const steps: string[] = [];
+  let current = input;
+  clean.forEach((b, i) => {
+    const next = i === clean.length - 1 ? output : `bb${i}`;
+    const h = (b.bottom - b.top).toFixed(4);
+    const y = b.top.toFixed(4);
+    steps.push(`[${current}]split=2[bm${i}][bs${i}]`);
+    steps.push(`[bs${i}]crop=iw:trunc(ih*${h}/2)*2:0:trunc(ih*${y}/2)*2,boxblur=luma_radius=min(w\\,h)/3:luma_power=4:chroma_radius=min(cw\\,ch)/3:chroma_power=4[bt${i}]`);
+    steps.push(`[bm${i}][bt${i}]overlay=0:trunc(H*${y}/2)*2[${next}]`);
+    current = next;
+  });
+  return steps.join(";");
+}
+const BAND_MARGIN = 0.02;
+
+/**
  * MP4 H.264, sin audio, lado largo ≤ 1280, 30 fps, desde 0 (o `startMs`) y `durationMs` como mucho.
  * Con `padToMs`, si queda más corto, se congela su último fotograma hasta esa duración (el vídeo
  * fuente de un sitio corto: ver `tramos.ts`).
@@ -529,7 +583,7 @@ export async function makePreviewVideo(filePath: string, outPath: string, maxSid
 }
 
 /** Recorta planos y los concatena en orden, también el audio; nunca copia fotogramas excluidos. */
-export async function spliceVideoRanges(filePath: string, outPath: string, ranges: Array<{ startMs: number; endMs: number }>, options: { padToMs?: number } = {}): Promise<void> {
+export async function spliceVideoRanges(filePath: string, outPath: string, ranges: Array<{ startMs: number; endMs: number }>, options: { padToMs?: number; blurBands?: Array<{ top: number; bottom: number }> } = {}): Promise<void> {
   if (!ranges.length || ranges.some((r) => !Number.isSafeInteger(r.startMs) || !Number.isSafeInteger(r.endMs) || r.startMs < 0 || r.endMs <= r.startMs)) throw new MediaError(UNREADABLE);
   assertSafePath(outPath);
   const demuxer = await fileDemuxer(filePath);
@@ -544,7 +598,11 @@ export async function spliceVideoRanges(filePath: string, outPath: string, range
   const padMs = Math.max(0, (options.padToMs ?? totalMs) - totalMs);
   // Los mínimos del proveedor se rellenan congelando SOLO el final de la toma pedida.
   // No se incorporan segundos de otra toma; el empalme elimina este relleno.
-  const filter = `${chains.join(";")};${inputs}concat=n=${ranges.length}:v=1:a=${audio ? 1 : 0}${padMs ? `[joined]${audio ? "[sound]" : ""};[joined]tpad=stop_mode=clone:stop_duration=${toSeconds(padMs)}[v]${audio ? `;[sound]apad,atrim=duration=${toSeconds(totalMs + padMs)}[a]` : ""}` : `[v]${audio ? "[a]" : ""}`}`;
+  // Rótulos de la referencia tapados (vídeo 80): el vídeo final sale de las franjas difuminadas.
+  const blur = options.blurBands?.length ? options.blurBands : null;
+  const vOut = blur ? "vraw" : "v";
+  const joined = `${chains.join(";")};${inputs}concat=n=${ranges.length}:v=1:a=${audio ? 1 : 0}${padMs ? `[joined]${audio ? "[sound]" : ""};[joined]tpad=stop_mode=clone:stop_duration=${toSeconds(padMs)}[${vOut}]${audio ? `;[sound]apad,atrim=duration=${toSeconds(totalMs + padMs)}[a]` : ""}` : `[${vOut}]${audio ? "[a]" : ""}`}`;
+  const filter = blur ? `${joined};${blurBandsFilter("vraw", "v", blur)}` : joined;
   await run("ffmpeg", ["-v", "error", "-nostdin", "-y", "-threads", "2", ...inputArgs(demuxer, filePath), "-filter_complex", filter,
     "-map", "[v]", ...(audio ? ["-map", "[a]", "-c:a", "aac"] : ["-an"]), "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-movflags", "+faststart", "-f", "mp4", `file:${outPath}`], UNREADABLE);
 }

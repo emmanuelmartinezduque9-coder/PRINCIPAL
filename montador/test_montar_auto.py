@@ -629,6 +629,43 @@ class MetodoWan(unittest.TestCase):
         self.assertEqual(plan['audio']['product_shown'], {})      # el drop al empezar el cuerpo
         self.assertIn('Método Wan: prueba', plan['notas'])
 
+    @unittest.skipUnless(HAS_NUMPY, 'sin numpy')
+    def test_tomas_de_la_referencia_cada_clip_dura_su_toma_desde_la_accion(self):
+        # Vídeo 80 de EisWerk: 13,075 s de referencia; antes salía de 21,5 s (gancho de 2 s y cuerpos de 2–3,6 s).
+        durs = [3833, 1334, 1000, 833, 1333, 959, 1333, 2450]
+        acts = [self.curva((0.1, 1.0), (5.0, 4.0), (0.1, 1.0))] + [self.curva((0.1, 0.5), (5.0, 2.0), (0.1, 1.5)) for _ in durs[1:]]
+        ventanas = ma.ventanas_tomas_referencia(list(zip(durs, acts)))
+        self.assertEqual(sum(b - a for a, b in ventanas), round(13075 * FPS / 1000))
+        for (a, b), d in zip(ventanas, durs):
+            self.assertLessEqual(abs((b - a) - d * FPS / 1000), 1)
+        self.assertAlmostEqual(ventanas[0][0] / FPS, 1.0, delta=3 / FPS)   # empieza cuando arranca la acción
+        self.assertAlmostEqual(ventanas[1][0] / FPS, 0.5, delta=3 / FPS)
+
+    @unittest.skipUnless(HAS_NUMPY, 'sin numpy')
+    def test_tomas_de_la_referencia_sin_pasar_del_final_del_clip(self):
+        # La acción arranca tarde: el tramo se adelanta para caber entero en el clip; un clip corto entra entero.
+        (a, b), = ma.ventanas_tomas_referencia([(2000, self.curva((0.1, 2.5), (5.0, 0.5)))])
+        self.assertEqual(b - a, 2 * FPS)
+        self.assertLessEqual(b, 3 * FPS - ma.WAN_COLA_F)
+        (a, b), = ma.ventanas_tomas_referencia([(4000, self.curva((5.0, 2.0)))])
+        self.assertEqual((a, b), (0, 2 * FPS))
+
+    def test_tomas_de_la_referencia_planos_por_tramo_y_tomas_cortas(self):
+        spec = dict(SPEC, kind='desde_cero', metodoWan=True, tomasReferencia=True, hookMs=3833,
+                    song=dict(path='/tmp/c.mp3', dropMs=8000, startMs=0),
+                    clips=[dict(role='hook', path='/tmp/h.mp4', durationMs=3833),
+                           dict(role='body', path='/tmp/b1.mp4', durationMs=500, trim=dict(fromS=0.5, toS=1.0))])
+        with patch.object(ma.m, 'video_frames', return_value=4 * FPS):
+            plan, _ = ma.construir_plan(spec, [('hook', '/tmp/h.mp4'), ('body', '/tmp/b1.mp4')], '/tmp/w', 'f.ttf', gancho=(0, 92))
+        self.assertTrue(plan['planos_por_tramo'])
+        self.assertEqual((plan['clips'][1]['in_frame'], plan['clips'][1]['out_frame']), (12, 24))
+
+    def test_escenas_salida_por_tramo_no_cuenta_cortes_internos(self):
+        segs = [dict(out_first=0, in_frame=0, out_frame=92, path='/tmp/h.mp4'), dict(out_first=92, in_frame=0, out_frame=60, path='/tmp/b.mp4')]
+        with patch.object(ma.m, 'analyze_clip', return_value=dict(cortes_internos_f=[40])):
+            self.assertEqual(ma.m.escenas_salida(segs), [0.0, ma.m.r4(40 / FPS), ma.m.r4(92 / FPS), ma.m.r4(132 / FPS)])
+            self.assertEqual(ma.m.escenas_salida(segs, solo_tramos=True), [0.0, ma.m.r4(92 / FPS)])
+
     def test_sin_metodo_wan_no_cambia_la_mezcla(self):
         spec = dict(SPEC, clips=[dict(role='hook', path='/tmp/h.mp4'), dict(role='body', path='/tmp/b.mp4')])
         plan, _ = ma.construir_plan(spec, [('hook', '/tmp/h.mp4'), ('body', '/tmp/b.mp4')], '/tmp/w', 'f.ttf', gancho=(0, 72))

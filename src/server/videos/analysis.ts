@@ -172,7 +172,7 @@ function withCardPlan(result: Analysis, cardPlan: CardPlan): Analysis {
  */
 /** Antes de adaptar la idea, Claude verifica TODOS los planos sobre fotogramas fechados. */
 async function verifyDesdeCeroReference(deps: { gateway?: LlmGateway }, ctx: JobContext, callKey: string, video: Video) {
-  const [{ default: fs }, { default: os }, { default: path }, { getObjectStore }, { extractFrames, detectCuts }, { referenceTimeline }] = await Promise.all([
+  const [{ default: fs }, { default: os }, { default: path }, { getObjectStore }, { extractFrames, detectCuts, sceneScores }, { referenceTimeline, CUT_CANDIDATE_SCORE }] = await Promise.all([
     import("node:fs/promises"), import("node:os"), import("node:path"), import("@/lib/object-store"), import("@/server/media/ffmpeg"), import("./tomas"),
   ]);
   const store = getObjectStore();
@@ -182,7 +182,10 @@ async function verifyDesdeCeroReference(deps: { gateway?: LlmGateway }, ctx: Job
     const file = path.join(dir, "reference.mp4");
     await store.download(video.referenceStorageKey, file);
     const duration = video.segmentDurationMs;
-    const cuts = await detectCuts(file, duration);
+    // Cortes candidatos con umbral bajo (0,15): con el de siempre (0,30) solo salían 2 de los 7 cortes del vídeo 80 de
+    // EisWerk. Los cambios de cada fotograma colocan después cada corte en su fotograma real (`refineCuts`).
+    const scores = await sceneScores(file, duration).catch(() => []);
+    const cuts = scores.length ? scores.filter((s) => s.score >= CUT_CANDIDATE_SCORE && s.ms > 0).map((s) => s.ms) : await detectCuts(file, duration);
     // 2 fps y muestras junto a cada candidato: conservan la precisión del corte de ffmpeg.
     const times = [...new Set([0, ...Array.from({ length: Math.ceil(duration / 500) }, (_, i) => i * 500), ...cuts.flatMap(ms => [ms - 40, ms, ms + 40])])].filter(ms => ms >= 0 && ms < duration).sort((a,b) => a-b);
     const frames = await extractFrames(file, times);
@@ -190,11 +193,11 @@ async function verifyDesdeCeroReference(deps: { gateway?: LlmGateway }, ctx: Job
     for (const frame of frames) content.push(textPart(`Fotograma ${frame.timeMs / 1000} s`), imagePart(frame.jpeg, "image/jpeg"));
     const result = await (deps.gateway ?? getGateway()).call({
       rules: [], tier: "medium", stepKey: `${callKey}:reference-takes`, userId: ctx.userId, productId: ctx.productId,
-      instructions: "Desglosa SOLO la referencia, antes de cualquier adaptación. Inspecciona todos los fotogramas cronológicos: confirma, añade o quita cortes de ffmpeg. Un cambio de dibujo/acción/encuadre puede ser un corte aunque ffmpeg no lo vea. Devuelve TODAS las tomas consecutivas desde 0 hasta el final, con desdeS, hastaS, duracionS, queSeVe y camara (tipo de plano, altura, ángulo y movimiento). Para un corte añadido usa la marca del primer fotograma de la nueva toma. Para candidatos confirmados usa su fotograma exacto. No confundas movimiento continuo con corte.",
+      instructions: "Desglosa SOLO la referencia, antes de cualquier adaptación. Inspecciona todos los fotogramas cronológicos: confirma, añade o quita cortes de ffmpeg. Un cambio de dibujo/acción/encuadre puede ser un corte aunque ffmpeg no lo vea. Devuelve TODAS las tomas consecutivas desde 0 hasta el final, con desdeS, hastaS, duracionS, queSeVe y camara (tipo de plano, altura, ángulo y movimiento). Para un corte añadido usa la marca del primer fotograma de la nueva toma. Para candidatos confirmados usa su fotograma exacto. No confundas movimiento continuo con corte. En rotulos, las franjas de cada toma (top y bottom, 0 arriba y 1 abajo) donde hay texto superpuesto en edición (rótulos, subtítulos, stickers de texto), también si está en el centro; vacío si no hay. El texto que es parte de la escena (envases, carteles) no cuenta.",
       content, maxTokens: MAX_TOKENS,
-      schema: z.object({ takes: z.array(z.object({ desdeS: z.number().nonnegative(), hastaS: z.number().positive(), duracionS: z.number().positive(), queSeVe: z.string().min(1), camara: z.string().min(1) })).min(1) }),
+      schema: z.object({ takes: z.array(z.object({ desdeS: z.number().nonnegative(), hastaS: z.number().positive(), duracionS: z.number().positive(), queSeVe: z.string().min(1), camara: z.string().min(1), rotulos: z.array(z.object({ top: z.number().min(0).max(1), bottom: z.number().min(0).max(1) })).max(6).default([]) })).min(1) }),
     });
-    return referenceTimeline(result.data!.takes, duration, times);
+    return referenceTimeline(result.data!.takes, duration, times, scores);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
