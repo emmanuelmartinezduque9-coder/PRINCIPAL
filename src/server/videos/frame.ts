@@ -129,7 +129,7 @@ async function mediaOf(user: AuthUser, video: Video, item: ManifestItem, deps: G
   if (source.kind === "reference_frame") {
     const frame = video.adaptedFrom
       ? await (await import("@/server/videos/adaptation-context")).readAdaptationComposition(video, deps.fetch ?? fetch)
-      : await readVideoFrame(user, video.id, 0);
+      : await (await import("@/server/videos/referencia-sin-rotulos")).referenceFrameWithoutCaptions(video, await readVideoFrame(user, video.id, 0));
     return ensureMedia(user.id, { bytes: frame.data, filename: `fotograma-${video.id}.jpg`, contentType: frame.mime, type: "image" }, deps);
   }
   if (source.kind === "photo") {

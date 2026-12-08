@@ -287,13 +287,20 @@ export async function sceneScores(filePath: string, limitMs?: number, minScore =
 }
 
 /**
- * Difumina franjas horizontales del vídeo (0 arriba, 1 abajo), con un margen: los rótulos de la referencia no llegan al
- * modelo (Wan los copiaba). Devuelve la cadena de filtros que va detrás de `[entrada]` y deja `[salida]`.
+ * Una franja con texto superpuesto (0 arriba, 1 abajo). Con `fromMs`/`toMs` solo se tapa en esa ventana del vídeo que
+ * se procesa; sin ellos, en todo el vídeo (o desde/hasta el borde que falte).
  */
-export function blurBandsFilter(input: string, output: string, bands: Array<{ top: number; bottom: number }>): string {
+export interface TextBand { top: number; bottom: number; fromMs?: number; toMs?: number }
+
+/**
+ * Difumina franjas horizontales del vídeo (0 arriba, 1 abajo), con un margen: los rótulos de la referencia no llegan al
+ * modelo (Wan y Motion Transfer los copiaban). Cada franja con ventana de tiempo se tapa solo en esa ventana. Devuelve la
+ * cadena de filtros que va detrás de `[entrada]` y deja `[salida]`.
+ */
+export function blurBandsFilter(input: string, output: string, bands: TextBand[]): string {
   const clean = bands
-    .map((b) => ({ top: Math.max(0, Math.min(1, b.top - BAND_MARGIN)), bottom: Math.max(0, Math.min(1, b.bottom + BAND_MARGIN)) }))
-    .filter((b) => b.bottom - b.top > 0.01);
+    .map((b) => ({ ...b, top: Math.max(0, Math.min(1, b.top - BAND_MARGIN)), bottom: Math.max(0, Math.min(1, b.bottom + BAND_MARGIN)) }))
+    .filter((b) => b.bottom - b.top > 0.01 && !(b.fromMs !== undefined && b.toMs !== undefined && b.toMs <= b.fromMs));
   if (!clean.length) return `[${input}]null[${output}]`;
   const steps: string[] = [];
   let current = input;
@@ -301,12 +308,58 @@ export function blurBandsFilter(input: string, output: string, bands: Array<{ to
     const next = i === clean.length - 1 ? output : `bb${i}`;
     const h = (b.bottom - b.top).toFixed(4);
     const y = b.top.toFixed(4);
+    const from = b.fromMs !== undefined && b.fromMs > 0 ? toSeconds(b.fromMs) : null;
+    const to = b.toMs !== undefined ? toSeconds(b.toMs) : null;
+    const enable = from !== null && to !== null ? `:enable='between(t,${from},${to})'` : from !== null ? `:enable='gte(t,${from})'` : to !== null ? `:enable='lte(t,${to})'` : "";
     steps.push(`[${current}]split=2[bm${i}][bs${i}]`);
     steps.push(`[bs${i}]crop=iw:trunc(ih*${h}/2)*2:0:trunc(ih*${y}/2)*2,boxblur=luma_radius=min(w\\,h)/3:luma_power=4:chroma_radius=min(cw\\,ch)/3:chroma_power=4[bt${i}]`);
-    steps.push(`[bm${i}][bt${i}]overlay=0:trunc(H*${y}/2)*2[${next}]`);
+    steps.push(`[bm${i}][bt${i}]overlay=0:trunc(H*${y}/2)*2${enable}[${next}]`);
     current = next;
   });
   return steps.join(";");
+}
+
+/**
+ * Las franjas de la referencia (tiempos de la referencia) pasadas al vídeo que sale de recortar y empalmar `ranges`:
+ * cada ventana se mueve a su sitio en la salida. Una franja que sigue visible al final de un tramo queda abierta hasta el
+ * final (el relleno congelado repite ese último fotograma, con su rótulo).
+ */
+export function bandsForRanges(bands: TextBand[], ranges: Array<{ startMs: number; endMs: number }>): TextBand[] {
+  const out: TextBand[] = [];
+  let offset = 0;
+  ranges.forEach((r, i) => {
+    const last = i === ranges.length - 1;
+    for (const b of bands) {
+      const from = b.fromMs ?? 0;
+      const to = b.toMs ?? Number.POSITIVE_INFINITY;
+      if (to <= r.startMs || from >= r.endMs) continue;
+      const start = Math.max(from, r.startMs) - r.startMs + offset;
+      const reachesEnd = to >= r.endMs;
+      const end = Math.min(to, r.endMs) - r.startMs + offset;
+      const band: TextBand = { top: b.top, bottom: b.bottom };
+      if (start > 0) band.fromMs = start;
+      if (!(reachesEnd && last)) band.toMs = end;
+      out.push(band);
+    }
+    offset += r.endMs - r.startMs;
+  });
+  return out;
+}
+
+/** Difumina las franjas de una imagen (el fotograma de la referencia que va a la imagen inicial). Devuelve un JPEG. */
+export async function blurImageBands(image: Buffer, bands: TextBand[]): Promise<Buffer> {
+  if (!bands.length) return image;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "franjas-"));
+  try {
+    const input = path.join(dir, "entrada");
+    const output = path.join(dir, "salida.jpg");
+    await fs.writeFile(input, image);
+    const still = bands.map((b) => ({ top: b.top, bottom: b.bottom }));
+    await run("ffmpeg", ["-v", "error", "-nostdin", "-y", "-i", `file:${input}`, "-filter_complex", `[0:v:0]format=yuvj444p[src];${blurBandsFilter("src", "v", still)}`, "-map", "[v]", "-frames:v", "1", "-q:v", "2", "-f", "image2", "-c:v", "mjpeg", `file:${output}`], UNREADABLE);
+    return await fs.readFile(output);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
 }
 const BAND_MARGIN = 0.02;
 
@@ -319,13 +372,17 @@ export async function normalizeClip(
   filePath: string,
   outPath: string,
   durationMs: number,
-  options: { startMs?: number; padToMs?: number } = {},
+  options: { startMs?: number; padToMs?: number; blurBands?: TextBand[] } = {},
 ): Promise<void> {
   const demuxer = await fileDemuxer(filePath);
   assertSafePath(outPath);
   const start = options.startMs && options.startMs > 0 ? ["-ss", toSeconds(options.startMs)] : [];
   const padMs = options.padToMs !== undefined ? Math.max(0, options.padToMs - durationMs) : 0;
   const pad = padMs > 0 ? `,tpad=stop_mode=clone:stop_duration=${toSeconds(padMs)}` : "";
+  const base = `${scaleFilter(1280)},fps=30,format=yuv420p${pad}`;
+  // Rótulos de la referencia tapados: sus ventanas van en tiempos de la salida (desde `startMs`).
+  const bands = options.blurBands?.length ? bandsForRanges(options.blurBands, [{ startMs: options.startMs ?? 0, endMs: (options.startMs ?? 0) + durationMs }]) : [];
+  const video = bands.length ? ["-filter_complex", `[0:v:0]${base}[vraw];${blurBandsFilter("vraw", "v", bands)}`, "-map", "[v]"] : ["-vf", base];
   try {
     await run("ffmpeg", [
       "-v", "error", "-nostdin", "-y", "-threads", "2",
@@ -333,7 +390,7 @@ export async function normalizeClip(
       "-t", toSeconds(durationMs),
       ...inputArgs(demuxer, filePath),
       "-an",
-      "-vf", `${scaleFilter(1280)},fps=30,format=yuv420p${pad}`,
+      ...video,
       "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
       "-movflags", "+faststart",
       "-f", "mp4",
@@ -583,7 +640,7 @@ export async function makePreviewVideo(filePath: string, outPath: string, maxSid
 }
 
 /** Recorta planos y los concatena en orden, también el audio; nunca copia fotogramas excluidos. */
-export async function spliceVideoRanges(filePath: string, outPath: string, ranges: Array<{ startMs: number; endMs: number }>, options: { padToMs?: number; blurBands?: Array<{ top: number; bottom: number }>; silent?: boolean } = {}): Promise<void> {
+export async function spliceVideoRanges(filePath: string, outPath: string, ranges: Array<{ startMs: number; endMs: number }>, options: { padToMs?: number; blurBands?: TextBand[]; silent?: boolean } = {}): Promise<void> {
   if (!ranges.length || ranges.some((r) => !Number.isSafeInteger(r.startMs) || !Number.isSafeInteger(r.endMs) || r.startMs < 0 || r.endMs <= r.startMs)) throw new MediaError(UNREADABLE);
   assertSafePath(outPath);
   const demuxer = await fileDemuxer(filePath);
@@ -599,8 +656,10 @@ export async function spliceVideoRanges(filePath: string, outPath: string, range
   const padMs = Math.max(0, (options.padToMs ?? totalMs) - totalMs);
   // Los mínimos del proveedor se rellenan congelando SOLO el final de la toma pedida.
   // No se incorporan segundos de otra toma; el empalme elimina este relleno.
-  // Rótulos de la referencia tapados (vídeo 80): el vídeo final sale de las franjas difuminadas.
-  const blur = options.blurBands?.length ? options.blurBands : null;
+  // Rótulos de la referencia tapados (vídeo 80): el vídeo final sale de las franjas difuminadas, cada una en su ventana
+  // (tiempos de la referencia pasados a los de la salida).
+  const mapped = options.blurBands?.length ? bandsForRanges(options.blurBands, ranges) : [];
+  const blur = mapped.length ? mapped : null;
   const vOut = blur ? "vraw" : "v";
   const joined = `${chains.join(";")};${inputs}concat=n=${ranges.length}:v=1:a=${audio ? 1 : 0}${padMs ? `[joined]${audio ? "[sound]" : ""};[joined]tpad=stop_mode=clone:stop_duration=${toSeconds(padMs)}[${vOut}]${audio ? `;[sound]apad,atrim=duration=${toSeconds(totalMs + padMs)}[a]` : ""}` : `[${vOut}]${audio ? "[a]" : ""}`}`;
   const filter = blur ? `${joined};${blurBandsFilter("vraw", "v", blur)}` : joined;
