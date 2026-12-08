@@ -44,6 +44,21 @@ export function failedRedoPatch(text: string) {
   return { ownerRedo: null, ...stopPatch("fallo_con_coste", text) };
 }
 
+/** Lo que precede a una corrección interna guardada en `owner_answers`: el desglose y el plan la leen como aviso, no como orden suya. */
+export const INTERNAL_NOTICE = "Aviso interno de la aplicación (no es una respuesta ni una orden del dueño): ";
+export const INTERNAL_QUESTION = "Aviso interno de la aplicación (no es del dueño)";
+
+/**
+ * El texto que se guarda de una corrección interna. Sin las preguntas que llevaba el error: «Motion Transfer no genera
+ * voz. ¿Lo hago con Seedance?» se guardaba como respuesta suya y el plan siguiente la leía como si él lo hubiera
+ * pedido (vídeo 301, 08/12/2026, desde cero con Wan). Una pregunta del sistema nunca es una respuesta del dueño.
+ */
+export function internalRepairText(reason: string): string {
+  const statement = reason.replace(/¿[^?]*\?/g, " ").replace(/\s{2,}/g, " ").trim();
+  const body = statement || reason.replace(/[¿?]/g, "").trim();
+  return `${INTERNAL_NOTICE}${body}${/[.!:;]$/.test(body) ? "" : "."} Resuélvelo sin cambiar nada de lo que pidió el dueño en la tarjeta ni en sus respuestas.`;
+}
+
 /** Corrección interna persistida, sin tocar ni cerrar la petición manual. Comparte la espera de 30 minutos. */
 export async function repairAnalysis(user: import("@/server/auth").AuthUser, videoId: number, reason: string, key = "sys:reparacion-interna"): Promise<boolean> {
   const { getDb, schema } = await import("@/db/client");
@@ -55,7 +70,8 @@ export async function repairAnalysis(user: import("@/server/auth").AuthUser, vid
   const analyses = await db.select().from(schema.videoAnalyses).where(eq(schema.videoAnalyses.videoId, videoId)).orderBy(desc(schema.videoAnalyses.id));
   const latest = analyses[0];
   if (latest && ["queued", "running", "paused"].includes(latest.status)) return true;
-  const existing = video.ownerAnswers.find(a => a.key === key && a.answer === reason);
+  const text = internalRepairText(reason);
+  const existing = video.ownerAnswers.find(a => a.key === key && (a.answer === text || a.answer === reason));
   if (existing && latest?.status === "done") {
     const { staleness, withProductNotes } = await import("./videos");
     if (!staleness(latest, await withProductNotes(video)).staleReason) return false;
@@ -66,7 +82,7 @@ export async function repairAnalysis(user: import("@/server/auth").AuthUser, vid
     await db.transaction(async tx => {
       const [current] = await tx.select().from(schema.videos).where(eq(schema.videos.id, videoId)).for("update");
       if (!current) return;
-      await tx.update(schema.videos).set({ ownerAnswers: [...current.ownerAnswers.filter(a => a.key !== key), { key, question: "Corrección interna del desglose", answer: reason, inBrief: true }], updatedAt: new Date() }).where(and(eq(schema.videos.id, videoId)));
+      await tx.update(schema.videos).set({ ownerAnswers: [...current.ownerAnswers.filter(a => a.key !== key), { key, question: INTERNAL_QUESTION, answer: text, inBrief: true }], updatedAt: new Date() }).where(and(eq(schema.videos.id, videoId)));
     });
   }
   await requestAnalysis(user, videoId);
