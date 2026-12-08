@@ -24,7 +24,7 @@ import { PINTEREST_PENDING } from "@/server/videos/pinterest";
 import { approveFrame } from "@/server/videos/frame";
 import { tramoKind } from "@/server/videos/tramos";
 import { sceneIndexOf, shotSourceIndex, multiShotsOf } from "@/server/videos/tomas";
-import { baseKindOf, type BaseGenerationKind, BLOCKED, JOB_NOT_FOUND, MAX_REGENERATIONS, NO_CREDITS, TIMED_OUT, rejectRound, SYSTEM_REJECT_PREFIX, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
+import { baseKindOf, type BaseGenerationKind, BLOCKED, JOB_NOT_FOUND, MAX_REGENERATIONS, NEVER_ARRIVED, NO_CREDITS, TIMED_OUT, rejectRound, SYSTEM_REJECT_PREFIX, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
 import { BRIEF_CHANGED, clipModelProblem, getVideoFor, NO_AUTO_AVATAR, setVideoSong, referenceOutdated, REFERENCE_OUTDATED, staleness, updateVideoChoices, withProductNotes, type Video } from "@/server/videos/videos";
 import { CLIP_MODEL_LABEL, CLIP_MODELS, resolveVideoClipModel, SEEDANCE, sourceProblem } from "@/lib/clip-models";
 import { isPromptProblem, PROMPT_ERROR } from "@/server/videos/prompt-check";
@@ -213,25 +213,62 @@ function stillMayArrive(gen: Generation, now: Date = new Date()): boolean {
   return (gen.error === TIMED_OUT || gen.error === JOB_NOT_FOUND) && gen.recheckUntil !== null && gen.recheckUntil > now;
 }
 
-/** Las tres últimas, `not_sent` con el mismo rechazo de Higgsfield (no el de saldo, que pausa el lote). */
-export function repeatedRejection(list: readonly Pick<Generation, "status" | "error">[], times = 3): boolean {
-  const tail = list.slice(-times);
-  const error = tail[0]?.error;
-  return tail.length === times && !!error?.startsWith("Higgsfield no ha aceptado la petición") && tail.every((g) => g.status === "not_sent" && g.error === error);
+/** El detalle que devolvió Higgsfield en un envío que no llegó a aceptarse (su respuesta guardada), recortado. */
+export function failureDetail(gen: { raw?: unknown }): string {
+  if (gen.raw === null || gen.raw === undefined) return "";
+  const text = typeof gen.raw === "string" ? gen.raw : JSON.stringify(gen.raw);
+  return (text ?? "").replace(/\s+/g, " ").slice(0, 400);
 }
 
-function retryable(list: readonly Generation[]): boolean {
+/**
+ * Las tres últimas, `not_sent` con el mismo rechazo de Higgsfield (no el de saldo, que pausa el lote). También el envío
+ * que «no llegó a recibir» Higgsfield con la misma respuesta de error las tres veces: el vídeo 123 se reenvió 400 veces
+ * en 3 días con «Medio de entrada no encontrado» porque ese error se guarda como `NEVER_ARRIVED` y no lo frenaba nada.
+ */
+export function repeatedRejection(list: readonly (Pick<Generation, "status" | "error"> & { raw?: unknown })[], times = 3): boolean {
+  const tail = list.slice(-times);
+  const error = tail[0]?.error;
+  if (tail.length !== times || !error || !tail.every((g) => g.status === "not_sent" && g.error === error)) return false;
+  if (error.startsWith("Higgsfield no ha aceptado la petición")) return true;
+  const detail = failureDetail(tail[0]);
+  return error === NEVER_ARRIVED && detail !== "" && tail.every((g) => failureDetail(g) === detail);
+}
+
+/** ¿Higgsfield no encuentra un medio citado (una foto o un vídeo subido antes, de otra cuenta o caducado)? */
+export function missingMedia(gen: { error?: string | null; raw?: unknown }): boolean {
+  const text = `${gen.error ?? ""} ${failureDetail(gen)}`;
+  return /(?:media|medio|input|entrada|image|imagen|video|vídeo)[^.]{0,40}(?:not found|no encontrad|does not exist|no existe)|\b404\b/i.test(text);
+}
+
+/** Clave de la respuesta interna que guarda hasta qué envío se volvieron a subir los medios (una vez por racha). */
+const MEDIA_REUPLOADED = "sys:medios-resubidos";
+const reuploadedAfter = (video: Pick<Video, "ownerAnswers">) => Number(video.ownerAnswers.find((a) => a.key === MEDIA_REUPLOADED)?.answer ?? 0);
+
+/** Bloqueos seguidos del filtro al final de la lista (desde que el vídeo volvió al lote, si volvió). */
+function trailingBlocks(list: readonly Generation[], since = 0): number {
+  let n = 0;
+  for (let i = list.length - 1; i >= 0 && list[i].id > since; i--) {
+    if (list[i].status !== "failed" || list[i].error !== BLOCKED) break;
+    n += 1;
+  }
+  return n;
+}
+
+export function retryable(list: readonly Generation[], video?: Pick<Video, "ownerAnswers">): boolean {
   const last = list.at(-1);
   if (!last || (last.status !== "failed" && last.status !== "not_sent") || last.rejectReason) return false;
   // Vencido o «no encontrado» todavía puede llegar (se sigue mirando): regenerarlo sería pagarlo dos veces.
   if (stillMayArrive(last)) return false;
   if (last.error === BLOCKED) {
-    // Los bloqueos no agotan rondas: los saneadores rehacen el prompt antes de repetir.
-    return true;
+    // Los bloqueos no agotan rondas (cada reintento se pide de otra manera), pero tienen su tope: antes, en «Desde
+    // cero» y en las imágenes, se repetían sin fin (lote 48: 277 bloqueos en 4 h; vídeo 259: 36 imágenes).
+    const since = Number(video?.ownerAnswers.find((answer) => answer.key === BLOCKS_SINCE)?.answer ?? 0);
+    return trailingBlocks(list, since) <= MAX_BLOCKED_RETRIES;
   }
   // El mismo rechazo seguro de Higgsfield (validación, 422…) tres veces seguidas no se arregla repitiendo:
   // se para con su motivo (MuffelGrün vídeo 18, 08/12/2026: 552 envíos en 9 horas con el prompt demasiado largo).
-  if (repeatedRejection(list)) return false;
+  // Tras volver a subir los medios, la racha empieza de nuevo.
+  if (repeatedRejection(video ? list.filter((g) => g.id > reuploadedAfter(video)) : list)) return false;
   return list.filter((g) => SPENT.includes(g.status) && !g.ownerOverride).length < 1 + MAX_REGENERATIONS;
 }
 
@@ -343,6 +380,9 @@ const BLOCKED_IMAGE_NOTE =
  * no nombrar personajes ni marcas y la imagen se pide con el prompt nuevo. `true` mientras el desglose nuevo no esté listo.
  */
 async function sanitizeFrameAfterBlock(user: AuthUser, row: Row): Promise<boolean> {
+  // «Desde cero»: la imagen se repite con la manera de pedirla que toca (`blockedWay` en `desde-cero.ts`), sin rehacer
+  // el desglose entero (tomas, personas y plan) por un bloqueo.
+  if (row.video.kind === "desde_cero") return false;
   const last = row.frames.at(-1);
   if (!last || last.status !== "failed" || last.error !== BLOCKED) return false;
   const [latest] = row.analyses;
@@ -1071,6 +1111,18 @@ const isPinterestWait = (message: string) =>
 
 /** Desgloses que se rehacen solos por un prompt con errores antes de parar (cada uno cuesta en Claude). */
 export const MAX_PROMPT_REDOS = 2;
+
+/** Desgloses rehechos con el MISMO fallo de la comprobación antes de dejar de repetirlo y preguntar. */
+export const MAX_SAME_CHECK_ERROR = 2;
+const CHECK_ERROR_COUNT = "sys:texto-generacion-veces";
+
+/** Cuántas veces seguidas se ha rehecho ya el desglose por este mismo fallo (0 si es otro o el primero). */
+export function sameCheckError(video: Pick<Video, "ownerAnswers">, message: string): number {
+  const saved = video.ownerAnswers.find((answer) => answer.key === CHECK_ERROR_COUNT)?.answer ?? "";
+  const at = saved.indexOf("|");
+  if (at < 0) return 0;
+  return saved.slice(at + 1) === message.slice(0, 600) ? Number(saved.slice(0, at)) || 0 : 0;
+}
 const INTERNAL_CHECK_PREFIX = "Comprobación interna: ";
 
 /**
@@ -1086,6 +1138,17 @@ async function redoPrompt(user: AuthUser, row: Row, message = ""): Promise<boole
   const last = row.analyses[0];
   if (recent > MAX_PROMPT_REDOS && last && Date.now() - last.createdAt.getTime() < ANALYSIS_BACKOFF_MS) return true;
   if (message) {
+    // El mismo error tras rehacer el desglose con él como corrección: repetirlo no lo arregla (vídeos 241, 238 y 301:
+    // 48, 42 y 23 desgloses, unas 46 h de Claude, con la misma palabra o la misma «image 5 no existe»). Se para con UNA
+    // pregunta en vez de rehacerlo cada media hora para siempre.
+    const repeats = sameCheckError(row.video, message);
+    if (repeats >= MAX_SAME_CHECK_ERROR) {
+      await stopForPaidFailure(row.video, `El texto de generación sale siempre con el mismo fallo de la comprobación tras rehacer el desglose ${repeats} veces («${message.slice(0, 200)}»); no se rehace más.`);
+      // Si responde «Continuar», vuelve a tener sus intentos.
+      await saveAnswer(row.video.id, { key: CHECK_ERROR_COUNT, question: "Veces seguidas con el mismo fallo del texto", answer: `0|${message.slice(0, 600)}`, inBrief: false });
+      return true;
+    }
+    await saveAnswer(row.video.id, { key: CHECK_ERROR_COUNT, question: "Veces seguidas con el mismo fallo del texto", answer: `${repeats + 1}|${message.slice(0, 600)}`, inBrief: false });
     await saveAnswer(row.video.id, {
       key: "sys:texto-generacion",
       question: "Corrección automática del texto de generación",
@@ -1277,6 +1340,25 @@ function analysisRetryDue(row: Row, now: Date = new Date()): boolean {
 }
 
 /** Un fallo de generación agotado requiere autorizar otro intento de pago; el vídeo sigue incluido. */
+/**
+ * Higgsfield responde que no encuentra un medio citado tres veces seguidas: la caché de subidas de Higgsfield
+ * guarda un `media_id` de otra cuenta o caducado y se reenviaba igual sin fin (vídeo 123, lote 15: 400 envíos con
+ * «Medio de entrada no encontrado» en 3 días). Se olvidan esos medios para que el siguiente envío los vuelva a subir, una
+ * sola vez por racha. `true` si los olvidó (el lote lo repite); `false` si no toca (ya se hizo, u otro error).
+ */
+async function reuploadMissingMedia(row: Row, list: readonly Generation[]): Promise<boolean> {
+  const after = reuploadedAfter(row.video);
+  const streak = list.filter((g) => g.id > after);
+  const last = streak.at(-1);
+  if (!last || !repeatedRejection(streak) || !missingMedia(last)) return false;
+  if (after > 0) return false; // Ya se volvieron a subir una vez: ahora toca la pregunta.
+  const medias = ((last.request as { medias?: Array<{ value?: unknown }> } | null)?.medias ?? []).map((m) => m.value).filter((v): v is string => typeof v === "string");
+  await (await import("@/server/higgsfield")).forgetMedia(row.video.createdBy, medias);
+  await saveAnswer(row.video.id, { key: MEDIA_REUPLOADED, question: "Medios que Higgsfield no encontraba", answer: String(last.id), inBrief: false });
+  console.warn(`[lotes] Vídeo ${row.video.id}: Higgsfield no encuentra un medio (${failureDetail(last).slice(0, 120)}); se vuelven a subir y se repite una vez.`);
+  return true;
+}
+
 async function stopForPaidFailure(video: Video, reason: string): Promise<void> {
   await getDb().update(schema.videos).set({ ...stopPatch("fallo_con_coste", `${reason} ¿Quieres volver a intentarlo? El nuevo intento cuesta créditos.`) }).where(eq(schema.videos.id, video.id));
   console.warn(`[lotes] Vídeo ${video.id} espera una decisión de pago en el lote ${video.batchId}: ${reason}`);
@@ -1429,13 +1511,22 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
     const list = kind === "frame" ? row.frames : row.clips;
     // Un trabajo vencido que Higgsfield aún puede entregar se espera (ni se repite ni se saca el vídeo).
     if (s === "failed" && list.at(-1) && stillMayArrive(list.at(-1)!)) return false;
-    if (s === "failed" && !retryable(list) && list.at(-1)?.error !== BLOCKED) {
-      const blockedAgain = kind === "clip" && list.at(-1)?.error === BLOCKED;
+    // Un medio que Higgsfield ya no encuentra: se vuelve a subir UNA vez (la caché de subidas guarda el de otra cuenta
+    // o uno caducado) y se repite; si vuelve a fallar igual, se para con una pregunta (vídeo 123: 400 envíos en 3 días).
+    if (s === "failed" && (await reuploadMissingMedia(row, list))) return false;
+    const last = list.at(-1);
+    // Agotados los reintentos de un bloqueo (las 10 maneras) o el mismo error tres veces seguidas: UNA pregunta.
+    const blockedOut = last?.error === BLOCKED && (kind === "frame" || row.video.kind === "desde_cero" || (row.tramo ?? 0) > 0);
+    if (s === "failed" && !retryable(list, row.video) && (last?.error !== BLOCKED || blockedOut)) {
+      const blockedAgain = last?.error === BLOCKED;
+      const detail = last ? failureDetail(last) : "";
       await stopForPaidFailure(
         row.video,
         blockedAgain
-          ? `Higgsfield bloquea el clip por su filtro de contenido o de marcas también con el prompt reescrito (${MAX_BLOCKED_RETRIES} reintentos, sin coste).`
-          : (list.at(-1)?.error ?? "Higgsfield no ha podido generarlo."),
+          ? `Higgsfield bloquea ${KIND_WORD[kind]} por su filtro de contenido o de marcas también pedido de ${MAX_BLOCKED_RETRIES} maneras distintas (sin coste).`
+          : repeatedRejection(list.filter((g) => g.id > reuploadedAfter(row.video)))
+          ? `Higgsfield rechaza ${KIND_WORD[kind]} siempre con el mismo error (${(detail || last?.error || "sin detalle").slice(0, 300)}); no se repite más.`
+          : (last?.error ?? "Higgsfield no ha podido generarlo."),
       );
       return true;
     }
@@ -1519,7 +1610,7 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
         if (row.video.ownerRedo || readStop(row.video.autoStop)) break;
         // Al rehacer el desglose (también tras responder), el clip espera al texto nuevo.
         if (kind === "clip" && row.analyses[0] && ACTIVE_ANALYSIS.includes(row.analyses[0].status)) continue;
-        const wants = (s: Stage, list: Generation[]) => s === "need" || (s === "failed" && retryable(list));
+        const wants = (s: Stage, list: Generation[]) => s === "need" || (s === "failed" && retryable(list, row.video));
         // Solo la primera toma de cada escena solicita su imagen, sin esperar aprobaciones previas.
         if (kind === "frame" && (partsOf(row).find(p => (p.frameIndex ?? 0) === (part.frameIndex ?? 0)) !== part || !wants(partFrameStage(part, batch), part.frames) || waitingAnalysis.has(row.video.id))) continue;
         if (kind === "clip" && (frameStage(row, batch) !== "approved" || !wants(partClipStage(part, batch), part.clips))) continue;
