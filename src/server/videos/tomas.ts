@@ -93,17 +93,60 @@ export interface ReferenceTake {
   duracionS: number;
   queSeVe: string;
   camara: string;
+  /** Franjas (0 arriba, 1 abajo) con rótulos superpuestos en esta toma: se difuminan antes de dar el tramo a Wan. */
+  rotulos?: Array<{ top: number; bottom: number }>;
 }
 
-/** La verificación visual es la autoridad: puede añadir y quitar candidatos de ffmpeg. */
-export function referenceTimeline(takes: ReferenceTake[], segmentMs: number, frameTimesMs: number[]): ReferenceTake[] {
-  const snap = (s: number) => frameTimesMs.reduce((best, ms) => Math.abs(ms - s * 1000) < Math.abs(best - s * 1000) ? ms : best, frameTimesMs[0] ?? 0);
+/** Cuánto cambia cada fotograma respecto al anterior (`scene` de ffmpeg), para colocar los cortes en su fotograma. */
+export interface SceneScore { ms: number; score: number }
+
+/** Distancia máxima entre un corte de la verificación (sobre la rejilla de 0,5 s) y el cambio de plano real. */
+export const CUT_REFINE_MS = 500;
+/** Lo mínimo que tiene que cambiar un fotograma para contar como el corte real (ffmpeg, `scene`). */
+export const CUT_REFINE_MIN_SCORE = 0.1;
+/** Umbral de los cortes candidatos que se dan a la verificación visual (más bajo que el 0,30 de `detectCuts`). */
+export const CUT_CANDIDATE_SCORE = 0.15;
+
+/**
+ * El corte real más cercano a cada corte de la verificación: el fotograma con más cambio de escena a ≤ `CUT_REFINE_MS`,
+ * sin pasar de los cortes vecinos ni repetir uno ya usado. Sin cambio claro, el corte se queda donde estaba. Vídeo 80
+ * de EisWerk: los cortes 6,0 / 6,5 / 8,0 / 9,0 / 10,5 s (la rejilla) eran en realidad 6,167 / 7,0 / 8,333 / 9,292 /
+ * 10,625 s, y los tramos de la referencia mezclaban dos tomas.
+ */
+export function refineCuts(cutsMs: number[], scores: SceneScore[], segmentMs: number): number[] {
+  const sorted = cutsMs.toSorted((a, b) => a - b);
+  const used = new Set<number>();
+  const out: number[] = [];
+  for (const [i, cut] of sorted.entries()) {
+    const lo = Math.max(out.at(-1) ?? 0, cut - CUT_REFINE_MS);
+    const next = sorted[i + 1] ?? segmentMs;
+    const best = scores
+      .filter((s) => s.ms > lo && s.ms <= cut + CUT_REFINE_MS && s.ms < next &&s.ms > 0 && s.ms < segmentMs && s.score >= CUT_REFINE_MIN_SCORE && !used.has(s.ms))
+      .reduce<SceneScore | null>((b, s) => (!b || s.score > b.score || (s.score === b.score && Math.abs(s.ms - cut) < Math.abs(b.ms - cut)) ? s : b), null);
+    const ms = best ? best.ms : cut;
+    if (best) used.add(best.ms);
+    if (ms > (out.at(-1) ?? 0)) out.push(ms);
+  }
+  return out;
+}
+
+/**
+ * La verificación visual es la autoridad: puede añadir y quitar candidatos de ffmpeg. Cada corte se coloca después en
+ * el fotograma real del cambio de plano (`refineCuts`), no en la rejilla de fotogramas que vio la verificación.
+ */
+export function referenceTimeline(takes: Array<Omit<ReferenceTake, "rotulos"> & { rotulos?: ReferenceTake["rotulos"] }>, segmentMs: number, frameTimesMs: number[], scores: SceneScore[] = []): ReferenceTake[] {
   const ordered = takes.toSorted((a, b) => a.desdeS - b.desdeS);
-  const starts = [...new Set([0, ...ordered.slice(1).map(t => snap(t.desdeS)).filter(ms => ms > 0 && ms < segmentMs)])].sort((a,b) => a-b);
+  const snap = (s: number) => scores.length ? Math.round(s * 1000) : frameTimesMs.reduce((best, ms) => Math.abs(ms - s * 1000) < Math.abs(best - s * 1000) ? ms : best, frameTimesMs[0] ?? 0);
+  const raw = [...new Set(ordered.slice(1).map(t => snap(t.desdeS)).filter(ms => ms > 0 && ms < segmentMs))].sort((a, b) => a - b);
+  const refined = scores.length ? refineCuts(raw, scores, segmentMs) : raw;
+  const starts = [0, ...refined];
   return starts.map((ms, i) => {
-    const end = starts[i+1] ?? segmentMs;
-    const source = ordered.reduce((best, t) => Math.abs(t.desdeS * 1000-ms) < Math.abs(best.desdeS * 1000-ms) ? t : best, ordered[0]);
-    return { desdeS: ms/1000, hastaS: end/1000, duracionS: (end-ms)/1000, queSeVe: source.queSeVe, camara: source.camara };
+    const end = starts[i + 1] ?? segmentMs;
+    // La toma de la verificación de la que sale: la del corte sin refinar.
+    const anchor = i === 0 ? 0 : raw[i - 1] ?? ms;
+    const source = ordered.reduce((best, t) => Math.abs(t.desdeS * 1000 - anchor) < Math.abs(best.desdeS * 1000 - anchor) ? t : best, ordered[0]);
+    const bands = (source.rotulos ?? []).map((b) => ({ top: Math.max(0, Math.min(1, b.top)), bottom: Math.max(0, Math.min(1, b.bottom)) })).filter((b) => b.bottom > b.top);
+    return { desdeS: ms / 1000, hastaS: end / 1000, duracionS: (end - ms) / 1000, queSeVe: source.queSeVe, camara: source.camara, ...(bands.length ? { rotulos: bands } : {}) };
   });
 }
 

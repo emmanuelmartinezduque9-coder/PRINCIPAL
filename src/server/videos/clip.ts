@@ -462,7 +462,7 @@ async function referenceMediaForAccount(video: Video, deps: GenDeps): Promise<st
 }
 
 /** Recorta el original ANTES de subirlo y presupuestarlo; nunca usa la fuente entera como sustituto. */
-export async function croppedReplicaMedia(video: Video, deps: GenDeps, range?: { startMs: number; endMs: number }, padToMs?: number): Promise<string> {
+export async function croppedReplicaMedia(video: Video, deps: GenDeps, range?: { startMs: number; endMs: number }, padToMs?: number, options: { blurBands?: Array<{ top: number; bottom: number }> } = {}): Promise<string> {
   const store = getObjectStore();
   if (!store || !video.referenceStorageKey) throw new HttpError(409, "Falta el original para recortar la réplica. Vuelve a subir la referencia.");
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "replica-parcial-"));
@@ -470,7 +470,7 @@ export async function croppedReplicaMedia(video: Video, deps: GenDeps, range?: {
     const source = path.join(dir, "source.mp4");
     const target = path.join(dir, "prefix.mp4");
     await store.download(video.referenceStorageKey, source);
-    if (range) await spliceVideoRanges(source, target, [range], { padToMs });
+    if (range) await spliceVideoRanges(source, target, [range], { padToMs, ...(options.blurBands?.length ? { blurBands: options.blurBands } : {}) });
     else await normalizeClip(source, target, video.segmentDurationMs!);
     return await ensureMedia(video.createdBy, { bytes: await fs.readFile(target), filename: `referencia-${video.id}-hasta-${video.segmentDurationMs}.mp4`, contentType: "video/mp4", type: "video" }, deps);
   } finally {

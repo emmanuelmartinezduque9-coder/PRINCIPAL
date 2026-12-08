@@ -239,20 +239,21 @@ aplicación funcione de la misma manera siempre». Desde ahora, todo vídeo `kin
 
 **Clips** (`buildDesdeCeroRequest`, `desde-cero.ts`), uno por toma o pareja:
 
-- 720p, 9:16, `generate_audio: true`, **3–6 s** (`wanClipSeconds`: la toma y hasta 2 s de margen; si la toma o pareja
-  pasa de 6 s, lo que dure). El margen es para que la acción empiece ya en marcha y termine con la reacción: el
-  montaje recorta después.
+- 720p, 9:16, `generate_audio: true`, **la toma + 1 s, mínimo 3 s** (`wanClipSeconds`; desde el 08/12/2026, vídeo 80).
+  El prompt dice esa misma duración y que la acción dura exactamente lo que su toma, a la velocidad real.
 - **Modo referencias**: `image_references` = imagen aprobada de la escena (siempre la primera) + fotos del producto
   (artículo y caja si se ven) + personas. Con referencia de vídeo, `video_references` = el tramo de la referencia con
-  la acción de esa toma (`croppedReplicaMedia`, al menos 2 s). Sin referencia («Crear desde cero»), sin vídeo.
+  la acción de esa toma (`croppedReplicaMedia`), con los rótulos de la referencia difuminados y sin relleno congelado:
+  si el tramo sin cortes dura menos de 2 s, la toma va sin vídeo. Sin referencia («Crear desde cero»), sin vídeo.
 - `start_image` solo si la imagen aprobada basta (ni producto, ni personas, ni acción que copiar). Con `start_image`
   y sin la foto del producto, Wan inventó otro muñeco (clip de la caja del 296).
 - Prompt (`wanSceneBlock` + `wanTimedAction`): «@Image1 … is the exact first frame and scene… keep the same room,
   people, clothes and positions»; «@ImageN show the exact product: keep it identical…»; «Video 1 shows only the
-  action to copy (not its people, its room or its objects)»; y «In this scene» con tiempos: 0–0,5 s la acción ya en
-  movimiento (nunca la mano parada), luego la acción de la toma y al final la reacción natural.
-- Audio: sin frase pedida, solo ambiente, risas y reacciones cortas en el idioma del país (`wanAmbientAudio`,
-  `wanLanguage`); con frase, la frase exacta. Nunca música ni texto.
+  action to copy (not its people, its room or its objects)»; y «This clip lasts D s» con tiempos: de 0 a la duración de
+  la toma, la acción ya en movimiento (nunca la mano parada) y a su velocidad real; el resto, la reacción natural si en
+  la toma salen personas o, si no, el estado final quieto; nunca otra acción ni la misma repetida.
+- Audio: sin frase pedida, solo ambiente y, si salen personas, risas y reacciones cortas en el idioma del país
+  (`wanAmbientAudio`, `wanLanguage`); con frase, la frase exacta. Nunca música ni texto.
 
 **Montaje** (`edits.ts` → `metodoWan`; `montador/montar_auto.py` y `montador.py`):
 
@@ -272,9 +273,14 @@ aplicación funcione de la misma manera siempre». Desde ahora, todo vídeo `kin
   hecha dentro del montador y no encima de su salida. `audio_propio.py` y las voces de ElevenLabs no intervienen en
   este tipo (el clip ya trae su voz).
 
-**Por qué no se siguen los segundos de la referencia en Wan**: la regla del 04/12 (cada toma con la duración del
-plano de la referencia) sigue para Seedance. En Wan, Emmanuel aprobó el 07/12 un montaje recortado a la acción de cada
-clip (ficha del 296: gancho 3,5 s; caja 0,95–2,95; gestos 1,0–4,3, 1,0–4,6 y 1,3–4,8; total 15,9 s).
+**Con vídeo de referencia, los mismos segundos que la referencia (08/12/2026, vídeo 80 de EisWerk)**: la regla del
+04/12 («ajustar los mismos segundos») vale también en Wan. Con referencia, la ficha lleva `tomasReferencia` y en cada
+clip `durationMs` (lo que dura su toma). El montador (`preparar_tomas_referencia`, `ventanas_tomas_referencia`)
+recorta el gancho y cada cuerpo a esa duración exacta desde que arranca la acción (sin «revelación» y sin el mínimo de
+2 s), el total es la duración de la referencia y los planos del montaje son los tramos (`planos_por_tramo`), así que el
+CTA cae en el borde de las dos últimas tomas. El recorte a la acción de 2,0–3,6 s y el gancho de ~3,5 s hasta la
+revelación siguen solo en «Crear desde cero» sin referencia (lo aprobado el 07/12, ficha del 296: gancho 3,5 s; caja
+0,95–2,95; gestos 1,0–4,3, 1,0–4,6 y 1,3–4,8; total 15,9 s).
 
 Pruebas: `tests/desde-cero-wan.test.ts` (modo referencias con foto del producto, vídeo de la acción, `start_image`,
 duración, idioma, ficha de montaje) y `montador/test_montar_auto.py` (`MetodoWan`: recorte a la acción, gancho hasta
@@ -307,3 +313,25 @@ El coordinador regeneró el 296 con el método automático (vídeo 297) y no cum
 Pruebas: `tests/desde-cero-wan.test.ts` («Arreglos del vídeo 297») y `montador/test_montar_auto.py`
 (`test_cuantas_veces_se_repite_la_cancion`, `test_cancion_corta_se_repite_en_bucle_y_no_falla`,
 `test_sin_metodo_wan_una_cancion_corta_sigue_fallando`).
+
+### Arreglos del vídeo 80 (lote 63, EisWerk, 08/12/2026): «tal cual» con referencia
+
+El vídeo salió de 21,5 s con una referencia de 13,075 s, el gancho se cortaba antes de coger la caja, las escenas iban
+lentas, se repetían movimientos y un clip traía los rótulos de la referencia con los del montaje encima. Cambios:
+
+1. **Duración y cortes iguales a la referencia** (ver arriba): el montaje recorta cada clip a su toma desde que empieza
+   la acción. Reproducido en local con los clips del vídeo 80: 13,08 s, cortes en 3,833 / 5,167 / 6,167 / 7,0 / 8,333 /
+   9,292 / 10,625 s y el gancho (1,17–5,0 s del clip) llega a meter la caja en el carro y levantarla a cámara.
+2. **Una sola duración para Wan**: `wanClipSeconds`, `wanTimedAction` y el contrato dicen lo mismo; las tomas cortas no
+   se alargan a 2 s; del `videoPrompt` del desglose se quitan las frases de otra duración o de relleno
+   (`withoutClipLength`) y el desglose ya no las escribe; la reacción con risas solo si en la toma salen personas.
+3. **Cortes exactos**: la verificación de tomas recibe candidatos de ffmpeg con umbral 0,15 (antes 0,30: solo veía 2 de
+   7 cortes) y cada corte se coloca en el fotograma con más cambio de escena a ≤ 0,5 s (`sceneScores`, `refineCuts`),
+   no en la rejilla de 0,5 s. Cada clip de Wan lleva solo el segmento de su toma: se quita el plan con las 8 tomas que
+   los desgloses pegaban en cada `videoPrompt` (`withoutCardPlan`) y van las órdenes de la tarjeta una vez.
+4. **Sin rótulos de la referencia**: la verificación devuelve las franjas con texto superpuesto de cada toma
+   (`referenceTakes[].rotulos`) y el tramo que recibe Wan las lleva difuminadas (`blurBandsFilter`). Los desgloses
+   anteriores no tienen franjas: con ellos el tramo va sin difuminar.
+
+Pruebas: `tests/desde-cero-tal-cual.test.ts`, `tests/desde-cero-wan.test.ts` y `montador/test_montar_auto.py`
+(`test_tomas_de_la_referencia_*`, `test_escenas_salida_por_tramo_no_cuenta_cortes_internos`).
