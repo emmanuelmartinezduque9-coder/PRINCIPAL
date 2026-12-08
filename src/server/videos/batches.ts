@@ -642,6 +642,8 @@ export interface BatchRow {
   ownerCanRedo: boolean;
   /** Hay un «Rehacer» o «Volver a generar» del dueño en marcha (aún sin su ronda nueva, p. ej. buscando en Pinterest). */
   redoPending: boolean;
+  /** Qué se está rehaciendo ahora y en qué paso va (`null` sin corrección en marcha). */
+  redo: import("@/lib/redo-progress").RedoProgress | null;
   createdAt: Date;
   updatedAt: Date;
   referenceUrl: string | null;
@@ -823,6 +825,7 @@ export async function batchView(user: AuthUser, batchId: number): Promise<BatchV
         mine: video.createdBy === user.id,
         ownerCanRedo: video.createdBy === user.id && user.role === "dueno",
         redoPending: video.ownerRedo != null,
+        redo: await (await import("@/server/videos/redo-progress")).redoProgressOf(video),
         createdAt: video.createdAt,
         updatedAt: video.updatedAt,
         referenceUrl: video.referenceUrl,
