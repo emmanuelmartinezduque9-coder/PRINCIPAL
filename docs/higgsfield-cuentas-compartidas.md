@@ -93,3 +93,20 @@ No se ha podido comprobar el resultado de las pruebas ni aplicar la migración e
 la base de pruebas. Debe ejecutarse el mismo comando en un entorno que permita
 arrancar el PostgreSQL embebido. No se ha conectado ninguna cuenta real ni gastado
 créditos. No se ha hecho commit ni push.
+
+## Cambio solo de cuenta al quedarse sin saldo (Emmanuel, 08/12/2026)
+
+Orden: «cuando se acaben los créditos de una cuenta automáticamente use los de la otra».
+Cuando Higgsfield rechaza un envío por saldo (`isCreditRejection`), `switchAccountForCredits`
+(`src/server/videos/higgsfield-failover.ts`) mira el saldo de las demás cuentas conectadas del dueño
+y pasa a quien envió a la que más créditos tenga (mínimo 50). El envío queda `not_sent` y el lote
+lo vuelve a pedir con la cuenta nueva, sin pararse. Solo si ninguna tiene saldo sale la pregunta de saldo.
+
+- El dueño puede pasar entre su cuenta personal y los dos huecos. Se guarda como una fila propia en
+  `higgsfield_assignments` (él mismo como titular). Sin esa fila usa su cuenta personal.
+- Un colaborador asignado a un hueco solo pasa al otro hueco, nunca a la cuenta personal del dueño.
+  Un colaborador con su propia conexión no cambia.
+- Si hay trabajos aún en Higgsfield, no se cambia todavía: se consultan con la cuenta con la que se
+  enviaron. Se vuelve a intentar en el siguiente envío, sin parar el lote.
+- Al cambiar se olvidan las subidas (`forgetUploads`): se vuelven a subir a la cuenta nueva.
+- Pruebas: `tests/higgsfield-cambio-cuenta.test.ts`.

@@ -581,6 +581,19 @@ async function stopForCredits(row: Generation): Promise<void> {
   });
 }
 
+/**
+ * Sin saldo: primero se pasa sola a otra cuenta del dueño con créditos (orden de Emmanuel, 08/12/2026) y el lote
+ * vuelve a pedir el envío con ella. Solo si ninguna cuenta tiene saldo se para con la pregunta de saldo.
+ */
+async function onCreditRejection(row: Generation): Promise<void> {
+  const { switchAccountForCredits } = await import("@/server/videos/higgsfield-failover");
+  const result = await switchAccountForCredits(row.userId).catch((error) => {
+    console.error(`[generaciones] No se pudo cambiar de cuenta tras quedarse sin saldo (envío ${row.id}):`, error);
+    return { outcome: "none" as const };
+  });
+  if (result.outcome === "none") await stopForCredits(row);
+}
+
 /** Lo que pasó con la llamada que gasta, una vez se sabe (aunque llegue tarde). */
 async function settleSend(row: Generation, outcome: { value: HfSubmitResult } | { error: unknown }, deps: GenDeps): Promise<boolean> {
   const finishedAt = clock(deps);
@@ -589,13 +602,13 @@ async function settleSend(row: Generation, outcome: { value: HfSubmitResult } | 
     if (sent.jobIds.length > 0) return recordSubmitted(row, sent, deps);
     const reason = sent.rejected.join(" · ") || "sin motivo";
     await settleNotSent(row.id, { error: rejectedBy(reason), raw: trimRaw(sent.raw), finishedAt });
-    if (isCreditRejection(reason)) await stopForCredits(row);
+    if (isCreditRejection(reason)) await onCreditRejection(row);
     return false;
   }
   const error = outcome.error;
   if (error instanceof HiggsfieldRejectedError) {
     await settleNotSent(row.id, { error: rejectedBy(error.reason), raw: trimRaw(error.raw), finishedAt });
-    if (isCreditRejection(error.reason)) await stopForCredits(row);
+    if (isCreditRejection(error.reason)) await onCreditRejection(row);
   } else if (error instanceof HiggsfieldAuthError || error instanceof HiggsfieldNotConnectedError || error instanceof HiggsfieldConnectError) {
     await settleNotSent(row.id, { error: error.message, finishedAt });
   } else {
