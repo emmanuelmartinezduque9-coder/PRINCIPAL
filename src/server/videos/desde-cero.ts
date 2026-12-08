@@ -31,7 +31,7 @@ import { localizationGuide, NO_FLOATING_LOGOS, type Market } from "@/server/vide
 import type { ManifestItem, ManifestRefs } from "@/server/videos/manifest";
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
 import { correctionsPrompt, ownerCorrections, PHONE_LOOK, PLACE_IS_REFERENCE, readPinterestImage, readyPinterestRefs, requirePinterestRefs } from "@/server/videos/pinterest";
-import { checkImagePrompt, checkVideoPrompt, PROMPT_BLACKLIST, PROMPT_ERROR } from "@/server/videos/prompt-check";
+import { checkImagePrompt, checkVideoPrompt, PROMPT_BLACKLIST, PROMPT_ERROR, withoutAddresses } from "@/server/videos/prompt-check";
 import type { Video } from "@/server/videos/videos";
 import { ISOLATED_SHOT_BASE, normalizeScenes, sceneIndexOf, sceneStartIndex, MAX_SHOTS, pairAt, shotSourceIndex, ideaTimeline, multiShotsOf, normalizeShots, shotClipSeconds, type BodyScene, type ShotPlace } from "@/server/videos/tomas";
 
@@ -689,7 +689,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     const { getProductFor } = await import("@/server/products");
     const { physicalFactsFor } = await import("@/server/videos/product-physics");
     const facts = physicalFactsFor(await getProductFor(user, video.productId).catch(() => ({ physicalFacts: null })), result as never);
-    const ownerReason = reason ? reason.replace(/^Corrección automática: (del dueño: )?/, "") : "";
+    const ownerReason = reason ? withoutAddresses(reason.replace(/^Corrección automática: (del dueño: )?/, "")) : "";
     const productFix = ownerReason ? productCorrectionSentence(ownerReason, articleTags, facts) : "";
     const correction = reason ? `Correction from the owner for this new image (it overrides everything else, including appearance and continuity): ${ownerReason}${productFix ? ` ${productFix}` : ""}\n\n` : "";
     const productFirst = productFirstParagraph(articleTags, facts);
@@ -793,7 +793,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   }
   // Con varias correcciones suyas a esta toma, todas en orden (orden de Emmanuel, 29/11/2026); si no, la de siempre.
   const owned = await ownerCorrections(video.id, kind);
-  const correction = owned.length > 1 ? correctionsPrompt(owned, "clip") : reason ? `Owner correction for this new clip: ${reason.replace(/^Corrección automática: (del dueño: )?/, "")}` : "";
+  const correction = owned.length > 1 ? correctionsPrompt(owned, "clip") : reason ? `Owner correction for this new clip: ${withoutAddresses(reason.replace(/^Corrección automática: (del dueño: )?/, ""))}` : "";
   const extra = blocked ? SANITIZE : "";
   // Una frase dicha: el clip lleva el audio nativo de Seedance (la voz se separa y se mezcla sobre la canción al montar).
   const speech = scenes ? scenes.map((scene) => scene.speech?.trim() ?? "").filter(Boolean).join(" ") : shot.speech?.trim() ?? "";

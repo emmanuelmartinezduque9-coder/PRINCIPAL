@@ -225,3 +225,12 @@
     box-shadow: 0 0 0 2px var(--background), 0 0 0 4px var(--brand);
   }
 }
+
+/* Barra de «Corrigiendo…» (`redo-banner.tsx`): el tramo del paso de ahora va y viene. */
+@keyframes redo-slide {
+  0% { transform: translateX(-100%); }
+  100% { transform: translateX(200%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .animate-\[redo-slide_1\.4s_ease-in-out_infinite\] { animation: none; width: 100%; opacity: 0.6; }
+}
