@@ -417,7 +417,11 @@ export async function requestGeneration(
   nextRound(await rowsOf(getDb(), video.id, kind), input.ownerOverride || reviewOverride || sceneCorrection);
 
   const preparedAccount = accountKey(await higgsfieldAccountFor(video.createdBy));
-  const { request, count, snapshot } = await buildRequest(user, video, kind, deps, input.ownerOverride);
+  const built = await buildRequest(user, video, kind, deps, input.ownerOverride);
+  const { count, snapshot } = built;
+  // Lo citado de otra cuenta de Higgsfield (p. ej. la imagen aprobada antes de pasar a otra por saldo) se sube a esta.
+  const { portableRequest } = await import("@/server/videos/medios-cuenta");
+  const request = (await portableRequest(video.createdBy, preparedAccount, built.request as unknown as { medias: [] }, { higgsfield: deps.higgsfield })) as unknown as typeof built.request;
   let generationId: number;
   try {
     generationId = await getDb().transaction(async (tx) => {
@@ -448,7 +452,7 @@ export async function requestGeneration(
       const round = nextRound(await rowsOf(tx, video.id, kind), input.ownerOverride || reviewOverride || sceneCorrection);
       const [row] = await tx
         .insert(generations)
-        .values({ videoId: video.id, kind, round, ownerOverride: input.ownerOverride === true, status: "intent", userId: video.createdBy, request, count, quotedCredits: 0, intentAt: clock(deps) })
+        .values({ videoId: video.id, kind, round, ownerOverride: input.ownerOverride === true, status: "intent", userId: video.createdBy, hfAccount: preparedAccount, request, count, quotedCredits: 0, intentAt: clock(deps) })
         .returning({ id: generations.id });
       return row.id;
     });

@@ -610,6 +610,13 @@
       "when": 1796310000008,
       "tag": "0086_cerebro_documentos_libres",
       "breakpoints": true
+    },
+    {
+      "idx": 87,
+      "version": "7",
+      "when": 1796310000009,
+      "tag": "0087_generaciones_cuenta",
+      "breakpoints": true
     }
   ]
 }

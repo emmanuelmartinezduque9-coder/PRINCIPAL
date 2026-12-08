@@ -915,6 +915,8 @@ export const generations = pgTable(
     status: text("status").notNull().default("intent"),
     /** Quien paga (con su Higgsfield): siempre quien creó el vídeo. */
     userId: bigint("user_id", { mode: "number" }).notNull(),
+    /** La cuenta de Higgsfield con la que se preparó y envió (`userId:kind`); sus trabajos solo se citan desde ella. */
+    hfAccount: text("hf_account"),
     /** La petición tal cual se presupuestó y se envía (`HfImageRequest` o `HfVideoRequest`). */
     request: jsonb("request").notNull(),
     count: integer("count").notNull(),
