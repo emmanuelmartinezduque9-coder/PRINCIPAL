@@ -1,4 +1,5 @@
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { replacedRedoPatch } from "./paradas";
 import { getDb, schema } from "@/db/client";
 import { MOTION_TRANSFER, OBJECT_SWAP, SEEDANCE, WAN_PRIME, type ClipModel } from "@/lib/clip-models";
 import type { AuthUser } from "@/server/auth";
@@ -78,7 +79,7 @@ export async function applyModeChange(user: AuthUser, video: Video, change: Mode
     .where(and(eq(schema.editRuns.videoId, video.id), inArray(schema.editRuns.status, ["queued", "running"])));
   await updateVideoChoices(user, video.id, { ...(change.kind ? { kind: change.kind } : {}), ...(change.clipModel ? { clipModel: change.clipModel } : {}) });
   // Se queda solo la primera imagen aprobada; las aprobaciones por toma o escena eran del modo anterior.
-  await db.update(schema.videos).set({ ownerRedo: null, tramoApprovals: {}, approvedClipResultId: null, editStatus: null, editRunId: null, autoSkipped: false, updatedAt: new Date() })
+  await db.update(schema.videos).set({ ...replacedRedoPatch(), tramoApprovals: {}, approvedClipResultId: null, editStatus: null, editRunId: null, autoSkipped: false, updatedAt: new Date() })
     .where(eq(schema.videos.id, video.id));
   if (video.batchId !== null) {
     await db.update(schema.batches).set({ status: "clips", pause: null })
