@@ -583,12 +583,13 @@ export async function makePreviewVideo(filePath: string, outPath: string, maxSid
 }
 
 /** Recorta planos y los concatena en orden, también el audio; nunca copia fotogramas excluidos. */
-export async function spliceVideoRanges(filePath: string, outPath: string, ranges: Array<{ startMs: number; endMs: number }>, options: { padToMs?: number; blurBands?: Array<{ top: number; bottom: number }> } = {}): Promise<void> {
+export async function spliceVideoRanges(filePath: string, outPath: string, ranges: Array<{ startMs: number; endMs: number }>, options: { padToMs?: number; blurBands?: Array<{ top: number; bottom: number }>; silent?: boolean } = {}): Promise<void> {
   if (!ranges.length || ranges.some((r) => !Number.isSafeInteger(r.startMs) || !Number.isSafeInteger(r.endMs) || r.startMs < 0 || r.endMs <= r.startMs)) throw new MediaError(UNREADABLE);
   assertSafePath(outPath);
   const demuxer = await fileDemuxer(filePath);
   const { stdout } = await run("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "csv=p=0", ...inputArgs(demuxer, filePath)]);
-  const audio = stdout.toString().trim().length > 0;
+  // `silent`: sin el sonido de la referencia (una toma rehecha con Genjutsu no lleva su canción al montaje).
+  const audio = !options.silent && stdout.toString().trim().length > 0;
   const chains = ranges.flatMap((r, i) => [
     `[0:v:0]trim=start=${toSeconds(r.startMs)}:end=${toSeconds(r.endMs)},setpts=PTS-STARTPTS,${scaleFilter(1280)},fps=30,setsar=1,format=yuv420p[v${i}]`,
     ...(audio ? [`[0:a:0]atrim=start=${toSeconds(r.startMs)}:end=${toSeconds(r.endMs)},asetpts=PTS-STARTPTS,apad,atrim=duration=${toSeconds(r.endMs - r.startMs)}[a${i}]`] : []),
