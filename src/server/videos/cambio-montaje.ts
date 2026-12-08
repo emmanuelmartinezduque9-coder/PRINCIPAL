@@ -331,10 +331,10 @@ async function applyEditChangeInner(input: EditChangeInput): Promise<EditChangeR
   };
   if (asked.kind === "question") result.notApplied = [result.notApplied, asked.question].filter(Boolean).join(" ");
   // Un cambio que no cambia nada no se da por aplicado (vídeo 299, montaje 567: «que no se oiga la música de la
-  // referencia» con la canción ya sola): se dice que no cambió nada y por qué.
-  if (!input.clipDone && changesNothing(input, result)) {
+  // referencia» con la canción ya sola): se dice que no cambió nada y por qué, salvo que ya se diga lo que no se pudo.
+  if (!input.clipDone && !result.notApplied && changesNothing(input, result)) {
     const why = input.song ? `ya suena solo la canción «${input.song.title}» (el montaje no mezcla el audio de la referencia)` : "la ficha del montaje queda igual";
-    result.notApplied = [result.notApplied, `Este cambio no cambia nada del montaje: ${why}.`].filter(Boolean).join(" ");
+    result.notApplied = `Este cambio no cambia nada del montaje: ${why}.`;
   }
   return result;
 }
