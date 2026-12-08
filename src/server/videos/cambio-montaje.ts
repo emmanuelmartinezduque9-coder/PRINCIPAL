@@ -8,7 +8,7 @@ import { getGateway, type LlmGateway } from "@/llm/gateway";
 import type { AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
 import { getProductFor } from "@/server/products";
-import { listSongs } from "@/server/songs";
+import { listSongs, type SongInfo } from "@/server/songs";
 import type { ReferenceCue } from "@/server/videos/edicion-referencia";
 import { queueEdit } from "@/server/videos/edits";
 import { createReport } from "@/server/videos/mejoras/reports";
@@ -109,6 +109,9 @@ export async function requestEditChange(user: AuthUser, videoId: number, instruc
   if (!text) throw new HttpError(400, "Escribe qué quieres cambiar.");
   if (text.length > MAX_CHANGE_CHARS) throw new HttpError(400, `Como mucho ${MAX_CHANGE_CHARS.toLocaleString("es-ES")} caracteres.`);
   assertSupportedEditChange(text);
+  // «La canción navideña 5» es el nº 5 que él ve en la app (vídeo 299): se resuelve en código; si no está claro, se pregunta.
+  const asked = resolveSongRequest(text, await listSongs());
+  if (asked.kind === "question") throw new HttpError(409, asked.question);
   const video = await getVideoFor(user, videoId);
   if (video.editStatus === "en_marcha") throw new HttpError(409, "Ya se está montando este vídeo: espera a que termine.");
   const owner = user.role === "dueno";
@@ -152,8 +155,12 @@ const answerSchema = z.object({
   cta: z.string().min(1).max(MAX_EDIT_TEXT),
   /** `true` solo si el cambio pide otra música. */
   cambia_cancion: z.boolean(),
-  /** Con `cambia_cancion`: el id de la canción de la lista, o `null` para el audio original de la referencia. */
+  /** Con `cambia_cancion`: la ref de la canción de la lista, o `null` para el audio original de la referencia. */
   cancion_id: z.number().int().positive().nullable(),
+  /** Con `cambia_cancion`: el nº que ve el dueño en la app (el que va delante en la lista); manda sobre `cancion_id`. */
+  cancion_numero: z.number().int().positive().nullable().optional(),
+  /** `true` solo si este cambio (o uno anterior) dice expresamente dónde va el CTA (en qué plano o segundo). */
+  cta_posicion_pedida: z.boolean().optional(),
   doblar: z.enum(["igual", "si", "no"]),
   /** Rehacer la voz doblada con indicaciones (género, energía, notas) por hablante; `null` si el cambio no habla de la voz. */
   voz: z
@@ -185,10 +192,10 @@ export const EDIT_CHANGE_INSTRUCTIONS = `Eres el editor del montaje de un anunci
 
 - Conserva fase y motivo de cada rótulo: el problema termina al aparecer producto/caja/solución; ningún cambio de música o doblaje puede prolongarlo sobre la solución.
 - rotulos: los rótulos de la referencia, en orden, con desde_s (segundo desde el que se ven) y si son la llamada a la acción (cta). Cambia el texto, el orden, los tiempos, los emojis o quita/añade uno solo si el cambio lo pide. Si la ficha no trae rótulos de la referencia ni mapa del montaje, devuelve la lista vacía y el cambio va en texto_principal o cta.
-- Mapa del montaje (si te lo paso): la duración del vídeo montado y sus planos (n, desde_s, hasta_s), tal como se ven. Con él, TODOS los rótulos que devuelves van en segundos del VÍDEO MONTADO (no de la referencia) y cada uno puede llevar plano: el plano en el que empieza (1 = el primero; −1 = el último, −3 = el antepenúltimo). «En los últimos 3 clips» → plano −3; «en el clip 2» → plano 2; «al final» → plano −1. Pon plano siempre que el cambio hable de clips o planos; si habla de segundos, plano null y desde_s exacto. desde_s es SIEMPRE el inicio de ese plano en el mapa (nunca 0 si el plano no es el primero). Cada frase que pide es un rótulo propio y el CTA va siempre solo en el suyo: «añade X y luego el CTA» son DOS rótulos seguidos (X en el plano anterior al del CTA), nunca uno con las dos frases. Si la ficha no trae rótulos, constrúyelos: el principal (texto_principal) desde el 0 y el CTA donde toque, más los que pida el cambio. Los rótulos de la ficha que marco como «tiempos de la referencia» pásalos a segundos del vídeo montado (el principal sigue en el 0).
+- Mapa del montaje (si te lo paso): la duración del vídeo montado y sus planos (n, desde_s, hasta_s), tal como se ven. Con él, TODOS los rótulos que devuelves van en segundos del VÍDEO MONTADO (no de la referencia) y cada uno puede llevar plano: el plano en el que empieza (1 = el primero; −1 = el último, −3 = el antepenúltimo). «En los últimos 3 clips» → plano −3; «en el clip 2» → plano 2; «al final» → plano −1. Pon plano siempre que el cambio hable de clips o planos; si habla de segundos, plano null y desde_s exacto. El CTA va SIEMPRE en el penúltimo plano (plano −2, y sigue en el último) salvo que el cambio diga expresamente dónde va el CTA (regla aprobada del dueño, 07/12/2026: el CTA en los 2 últimos clips); entonces donde diga y cta_posicion_pedida true. desde_s es SIEMPRE el inicio de ese plano en el mapa (nunca 0 si el plano no es el primero). Cada frase que pide es un rótulo propio y el CTA va siempre solo en el suyo: «añade X y luego el CTA» son DOS rótulos seguidos (X en el plano anterior al del CTA), nunca uno con las dos frases. Si la ficha no trae rótulos, constrúyelos: el principal (texto_principal) desde el 0 y el CTA en el penúltimo plano, más los que pida el cambio. Los rótulos de la ficha que marco como «tiempos de la referencia» pásalos a segundos del vídeo montado (el principal sigue en el 0).
 - texto_principal y cta: los rótulos de siempre del montaje (se usan si no hay rótulos de la referencia). Cámbialos solo si el cambio los pide o si no hay rótulos de la referencia.
 - Los rótulos van en el idioma del anuncio, natural, aunque el cambio venga en español: «que diga que es en Berlín» → «…in Berlin…». El producto se nombra como en la ficha. Las marcas, tiendas y personajes de terceros se pueden nombrar (marketing orgánico): si el cambio pide una tienda o una marca, escríbela tal cual («que diga Lidl» → «…LIDL…», con las mayúsculas del rótulo), y una tienda nunca se cambia por el nombre del producto.
-- Música: cambia_cancion true solo si el cambio pide otra música; entonces cancion_id es el id de la canción de la lista que mejor encaje, o null para el audio original de la referencia. Si no, cambia_cancion false y cancion_id null.
+- Música: cambia_cancion true solo si el cambio pide otra música; entonces cancion_numero es el nº de la canción de la lista (el número que ve el dueño en la app y que va delante: «la canción 5» o «la navideña 5» es el nº 5, nunca la ref) y cancion_id su ref, o los dos null para el audio original de la referencia. Si no, cambia_cancion false y los dos null.
 - doblar: «si» o «no» solo si el cambio pide doblar o no doblar el diálogo (o poner o quitar la voz original); si no, «igual». Poner «si» cuando ya se dobla NO cambia nada: no sirve para rehacer la voz.
 - voz: si el cambio habla de cómo suena la voz doblada (de hombre o de mujer, susurrada, sin emoción, que imite a la referencia, más o menos energía…), devuelve las indicaciones por hablante: hablante es quién habla en la referencia («mujer», «hombre» o «todos» si no lo distingue); genero, la voz que tiene que tener el doblaje (null: la de la referencia); energia «alta» (emocionada, gritando de alegría), «normal» o «calma» (null: la de la referencia); notas, lo demás que pide, en una frase («que no susurre, que imite la emoción de la referencia»). La voz de esas frases se vuelve a generar con esas indicaciones. Si el cambio no habla de la voz, voz null. Solo se puede rehacer la voz si el diálogo se dobla.
 - separacion_fuerte: true si el cambio dice que la música o la canción suena distorsionada, que no se separa bien la música del diálogo o que debajo del doblaje se oye la voz original; entonces se rehace la mezcla del doblaje con el separador fuerte (otra pasada sobre la música y sin saturar). Si no, false. Solo vale si el diálogo se dobla.
@@ -207,7 +214,7 @@ export interface EditChangeInput {
   productId: number;
   product: { name: string; language: string; description?: string };
   instruction: string;
-  cues: ReferenceCue[];
+  cues: Array<ReferenceCue & { plano?: number | null; posicionPedida?: boolean }>;
   texts: { main: string; cta: string };
   song: { id: number; title: string } | null;
   dub: boolean;
@@ -227,7 +234,7 @@ export interface EditChangeInput {
 }
 
 export interface EditChangeResult {
-  cues: Array<ReferenceCue & { plano?: number | null }>;
+  cues: Array<ReferenceCue & { plano?: number | null; posicionPedida?: boolean }>;
   /** Los tiempos de `cues` son del vídeo montado (había mapa): el montador los respeta tal cual. */
   cuesInOutput: boolean;
   texts: { main: string; cta: string };
@@ -256,7 +263,9 @@ export async function applyEditChange(input: EditChangeInput): Promise<EditChang
 }
 
 async function applyEditChangeInner(input: EditChangeInput): Promise<EditChangeResult> {
-  const songs = (await listSongs()).slice(0, 80);
+  // Todas: con un tope, las canciones nuevas no se podían elegir (F5 de la auditoría de canciones).
+  const songs = await listSongs();
+  const asked = resolveSongRequest(input.instruction, songs);
   const ficha = {
     producto: input.product.name,
     ...(input.product.description ? { que_es: input.product.description } : {}),
@@ -265,7 +274,7 @@ async function applyEditChangeInner(input: EditChangeInput): Promise<EditChangeR
     ...(input.map ? { tiempos_de_los_rotulos: input.cuesInOutput ? "vídeo montado" : "tiempos de la referencia (pásalos al vídeo montado)" } : {}),
     texto_principal: input.texts.main,
     cta: input.texts.cta,
-    musica: input.song ? `canción «${input.song.title}» (id ${input.song.id})` : "audio original de la referencia",
+    musica: input.song ? `canción ${songLabel(songs.find((s) => s.id === input.song!.id) ?? { ...input.song, number: null })}` : "audio original de la referencia",
     doblaje: input.dub ? "el diálogo se dobla al idioma del anuncio" : "sin doblar",
     ...(input.onlyPhrases?.length ? { doblado_solo: input.onlyPhrases.map((f) => `«${f.texto}» (${f.desde_s}–${f.hasta_s} s)`) } : {}),
   };
@@ -284,7 +293,7 @@ async function applyEditChangeInner(input: EditChangeInput): Promise<EditChangeR
       ...(input.dialogue?.length
         ? [textPart(`Frases que se oyen en la referencia (n: tiempos en la referencia, tipo, texto original):\n${input.dialogue.map((f, i) => `${i + 1}: ${f.desde}–${f.hasta} s, ${f.tipo ?? "?"}, «${f.texto}»`).join("\n")}`)]
         : []),
-      textPart(`Canciones de la biblioteca (id: título):\n${songs.map((s) => `${s.id}: ${s.title}`).join("\n") || "(ninguna)"}`),
+      textPart(`Canciones de la biblioteca (nº que ve el dueño · título (ref)):\n${songs.map(songLabel).join("\n") || "(ninguna)"}`),
       ...(input.previous?.length
         ? [textPart(`Cambios que ya pidió antes en este vídeo, en orden, y que YA están aplicados en la ficha (consérvalos todos; si el nuevo contradice uno, manda el nuevo):\n${input.previous.map((c, i) => `${i + 1}. ${c}`).join("\n")}`)]
         : []),
@@ -299,13 +308,19 @@ async function applyEditChangeInner(input: EditChangeInput): Promise<EditChangeR
   const data = answer.data;
   if (!data) throw new Error("Claude no devolvió la ficha cambiada.");
   const known = new Set(songs.map((s) => s.id));
-  const songId = !data.cambia_cancion ? undefined : data.cancion_id !== null && known.has(data.cancion_id) ? data.cancion_id : data.cancion_id === null ? null : undefined;
-  return {
-    cues: [...data.rotulos]
-      .sort((a, b) => a.desde_s - b.desde_s)
-      .map((row) => ({ startS: row.desde_s, source: "", text: row.texto.trim(), es: "", cta: row.cta, phase: row.fase ?? input.cues.find((c) => c.startS === row.desde_s)?.phase, reason: row.motivo ?? input.cues.find((c) => c.startS === row.desde_s)?.reason, plano: (input.map || input.cuesInOutput) && row.plano ? row.plano : null })),
+  const byNumber = data.cancion_numero != null ? songs.find((s) => s.number === data.cancion_numero)?.id : undefined;
+  const picked = byNumber ?? data.cancion_id;
+  let songId = !data.cambia_cancion ? undefined : picked !== null && known.has(picked) ? picked : picked === null ? null : undefined;
+  // Lo que pide con número o título lo traduce el código, no Claude (vídeo 299: «navideña 5» acabó en la ref 5 = nº 6).
+  if (asked.kind === "song" && data.cambia_cancion) songId = asked.id;
+  const ctaRequested = data.cta_posicion_pedida === true || input.cues.some((c) => c.cta && "posicionPedida" in c && c.posicionPedida === true);
+  const withPlanes = !!input.map || !!input.cuesInOutput;
+  const rows = [...data.rotulos].sort((a, b) => a.desde_s - b.desde_s).map((row) => ({ startS: row.desde_s, source: "", text: row.texto.trim(), es: "", cta: row.cta, phase: row.fase ?? input.cues.find((c) => c.startS === row.desde_s)?.phase, reason: row.motivo ?? input.cues.find((c) => c.startS === row.desde_s)?.reason, plano: withPlanes && row.plano ? row.plano : null, ...(row.cta && ctaRequested ? { posicionPedida: true } : {}) }));
+  const cues = withPlanes ? ctaInLastTwo(rows).map((c) => (c.cta && c.plano === -2 && input.map && input.map.planos.length >= 2 ? { ...c, startS: input.map.planos[input.map.planos.length - 2].desdeS } : c)).sort((a, b) => a.startS - b.startS) : rows;
+  const result: EditChangeResult = {
+    cues,
     // Sin mapa esta vez, los rótulos que ya estaban en tiempos del vídeo montado siguen en ellos (con sus planos).
-    cuesInOutput: (!!input.map || !!input.cuesInOutput) && data.rotulos.length > 0,
+    cuesInOutput: withPlanes && data.rotulos.length > 0,
     texts: { main: data.texto_principal.trim(), cta: data.cta.trim() },
     songId: songId === (input.song?.id ?? null) ? undefined : songId,
     dub: data.doblar === "igual" || (data.doblar === "si") === input.dub ? undefined : data.doblar === "si",
@@ -314,6 +329,60 @@ async function applyEditChangeInner(input: EditChangeInput): Promise<EditChangeR
     ...onlyPhrasesOf(data, input),
     summary: data.resumen.trim(),
   };
+  if (asked.kind === "question") result.notApplied = [result.notApplied, asked.question].filter(Boolean).join(" ");
+  // Un cambio que no cambia nada no se da por aplicado (vídeo 299, montaje 567: «que no se oiga la música de la
+  // referencia» con la canción ya sola): se dice que no cambió nada y por qué.
+  if (!input.clipDone && changesNothing(input, result)) {
+    const why = input.song ? `ya suena solo la canción «${input.song.title}» (el montaje no mezcla el audio de la referencia)` : "la ficha del montaje queda igual";
+    result.notApplied = [result.notApplied, `Este cambio no cambia nada del montaje: ${why}.`].filter(Boolean).join(" ");
+  }
+  return result;
+}
+
+/** Cómo ve Claude cada canción: el nº que ve el dueño en la app, el título y su ref interna. */
+export function songLabel(song: Pick<SongInfo, "id" | "title" | "number">): string {
+  return `${song.number === null ? "sin nº" : `nº ${song.number}`} · ${song.title} (ref ${song.id})`;
+}
+
+const foldSong = (text: string) => text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/\s+/g, "");
+
+/**
+ * La canción que pide el texto con su número («la canción 5», «la canción navideña 5», «nº 5»): el nº que él ve en la app
+ * (`songs.number`), nunca la ref interna. Si el número también es parte de un título («navideña 2» = el nº 2 o la
+ * canción titulada «navideña2»), si hay títulos repetidos o si no existe ese nº, se pregunta cuál.
+ */
+export function resolveSongRequest(text: string, songs: Array<Pick<SongInfo, "id" | "title" | "number">>): { kind: "none" } | { kind: "song"; id: number } | { kind: "question"; question: string } {
+  const match = /\bcanci[oó]n(?:\s+(navide[nñ]a))?\s+(?:n[º°o]\.?\s*|n[uú]mero\s+)?(\d{1,3})\b(?!\s*(?:s\b|seg|%))/i.exec(text) ?? /\b(navide[nñ]a)\s*(\d{1,3})\b(?!\s*(?:s\b|seg|%))/i.exec(text);
+  if (!match) return { kind: "none" };
+  const n = Number(match[2]);
+  const byNumber = songs.filter((s) => s.number === n);
+  const byTitle = match[1] ? songs.filter((s) => foldSong(s.title) === foldSong(`${match[1]}${n}`)) : [];
+  const options = [...byNumber, ...byTitle.filter((s) => !byNumber.some((b) => b.id === s.id))];
+  if (byNumber.length === 1 && byTitle.length === 0) return { kind: "song", id: byNumber[0].id };
+  if (options.length === 0) return { kind: "question", question: `¿Qué canción? En la biblioteca no hay ninguna con el nº ${n}.` };
+  if (options.length === 1) return { kind: "song", id: options[0].id };
+  return { kind: "question", question: `¿Qué canción es «${match[0]}»? Puede ser ${options.map((s) => `${s.number === null ? "" : `nº ${s.number} · `}${s.title}`).join(", o ")}.` };
+}
+
+/**
+ * El CTA en los 2 últimos planos también tras un cambio de montaje (regla aprobada del dueño, 07/12/2026,
+ * `cta_dos_ultimos`): un CTA fijado en el último plano (plano −1) pasa al penúltimo (−2), salvo que él pidiera esa posición
+ * (`posicionPedida`) u otro rótulo suyo ocupe ya los 2 últimos planos. Vídeos 283, 302 y 303: cualquier cambio (aunque
+ * fuera solo del texto del CTA) lo dejaba clavado en el último plano, a veces 1,1 s.
+ */
+export function ctaInLastTwo<T extends { cta: boolean; plano?: number | null; posicionPedida?: boolean }>(cues: T[]): T[] {
+  const i = cues.findIndex((c) => c.cta);
+  if (i < 0 || cues[i].posicionPedida || cues[i].plano !== -1) return cues;
+  if (cues.some((c, k) => k !== i && (c.plano === -1 || c.plano === -2))) return cues;
+  return cues.map((c, k) => (k === i ? { ...c, plano: -2 } : c));
+}
+
+/** ¿La ficha queda exactamente igual que antes del cambio? */
+export function changesNothing(input: Pick<EditChangeInput, "cues" | "texts">, result: EditChangeResult): boolean {
+  const key = (c: { startS: number; text: string; cta: boolean; plano?: number | null }) => `${Math.round(c.startS * 100)}|${c.text.trim()}|${c.cta}|${c.plano ?? ""}`;
+  const sameCues = result.cues.length === input.cues.length && result.cues.every((c, i) => key(c) === key(input.cues[i] as typeof c));
+  return sameCues && result.texts.main === input.texts.main.trim() && result.texts.cta === input.texts.cta.trim() &&
+    result.songId === undefined && result.dub === undefined && result.voice === undefined && !result.strongSeparation && result.onlyPhrases === undefined;
 }
 
 /** El esquema de edición no ejecuta cortes: rechazarlos antes de pedir una ficha que fingiría aplicarlos. */
@@ -383,7 +452,7 @@ export async function saveEditChange(videoId: number, override: EditOverride, re
   const next: EditOverride = {
     // Lo demás que guarde el vídeo (hasta dónde va el gancho, las indicaciones de voz…) se conserva.
     ...override,
-    rotulos: keepCues || result.cuesInOutput ? result.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, fase: c.phase, motivo: c.reason, ...(c.plano ? { plano: c.plano } : {}) })) : override.rotulos,
+    rotulos: keepCues || result.cuesInOutput ? result.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, fase: c.phase, motivo: c.reason, ...(c.plano ? { plano: c.plano } : {}), ...(c.posicionPedida ? { posicionPedida: true } : {}) })) : override.rotulos,
     ...(keepCues || result.cuesInOutput ? { rotulosEnSalida: result.cuesInOutput } : {}),
     cambios: done ? [...override.cambios, { ...done, resumen: `${done.clip ? `Clip generado otra vez con la corrección «${done.clip}». ` : ""}${changeSummary(result)}` }].slice(-30) : override.cambios,
     pendiente: null,
