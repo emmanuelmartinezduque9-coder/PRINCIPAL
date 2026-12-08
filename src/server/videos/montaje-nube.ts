@@ -568,7 +568,7 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
     }
 
     // 2. Clips, canción, audio de la referencia y fuente.
-    const clips: Array<{ role: string; path: string; trim?: { fromS: number; toS: number } }> = [];
+    const clips: Array<{ role: string; path: string; trim?: { fromS: number; toS: number }; durationMs?: number }> = [];
     const sceneCuts = new Map<string, number[]>();
     for (const [i, clip] of spec.clips.entries()) {
       const target = path.join(dir, `clip-${i}.mp4`);
@@ -621,7 +621,7 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
           return proposed;
         });
       }
-      clips.push({ role: clip.role, path: target, ...(trim ? { trim } : {}) });
+      clips.push({ role: clip.role, path: target, ...(trim ? { trim } : {}), ...(clip.durationMs ? { durationMs: clip.durationMs } : {}) });
     }
     let song: (NonNullable<EditSpec["song"]> & { path: string }) | null = null;
     if (spec.song) {

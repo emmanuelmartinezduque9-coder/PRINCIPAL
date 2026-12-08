@@ -242,12 +242,51 @@ def ventana_gancho(cambio, act, fps=FPS, objetivo_s=WAN_GANCHO_S):
     return max(0, fin - obj), fin
 
 
+def inicio_accion(act):
+    """Fotograma en que el movimiento de un clip de Wan ya está en marcha (el mismo umbral que `ventana_accion`); 0 sin
+    movimiento claro."""
+    import numpy as np
+    n = len(act)
+    usable = max(1, n - WAN_COLA_F)
+    if n < 3:
+        return 0
+    a = _suave(act)
+    a[0] = a[1]
+    base, pico = float(np.percentile(a[1:], 20)), float(np.percentile(a[1:], 95))
+    if pico - base < 0.3:
+        return 0
+    on = base + 0.35 * (pico - base)
+    return next((i for i in range(1, usable) if a[i] >= on), 0)
+
+
+def ventanas_tomas_referencia(clips_con_act):
+    """«Desde cero» con referencia (regla del dueño del 04/12/2026: «ajustar los mismos segundos»): cada clip dura
+    EXACTAMENTE lo que su toma de la referencia, desde que empieza la acción. Los bordes se cuentan acumulados para que
+    el total sea el de la referencia sin deriva de redondeo. `clips_con_act`: [(duración_ms, actividad)]. Devuelve
+    [(inicio, fin)] en fotogramas."""
+    out, acumulado_ms = [], 0
+    for dur_ms, act in clips_con_act:
+        n = round((acumulado_ms + dur_ms) * FPS / 1000) - round(acumulado_ms * FPS / 1000)
+        acumulado_ms += dur_ms
+        n = max(1, n)
+        usable = max(1, len(act) - WAN_COLA_F)
+        if usable <= n:
+            out.append((0, min(len(act), n)))
+            continue
+        a = min(inicio_accion(act), usable - n)
+        out.append((int(a), int(a + n)))
+    return out
+
+
 def preparar_metodo_wan(spec, norm):
     """Los recortes del método Wan: el gancho (in/out) y un `trim` por cuerpo, decididos por el movimiento de cada
     clip. Devuelve la ficha con los `trim` puestos, el gancho y una nota con lo decidido."""
     hooks = [p for r, p in norm if r == 'hook']
     if not hooks:
         raise Fallo('El método Wan necesita el clip de la primera escena como gancho')
+    clips_spec = [c for c in spec.get('clips') or [] if c.get('role') in ('hook', 'body')]
+    if spec.get('tomasReferencia') and clips_spec and all((c.get('durationMs') or 0) > 0 for c in clips_spec):
+        return preparar_tomas_referencia(spec, norm)
     fr = m.gray_frames(hooks[0])
     d1, _ = m.motion_curves(fr)
     gancho = ventana_gancho(cambio_composicion(fr), d1)
@@ -263,6 +302,30 @@ def preparar_metodo_wan(spec, norm):
         cortes.append(f"{c['trim']['fromS']}–{c['trim']['toS']}")
     nota = (f"Método Wan: gancho {round(gancho[0] / FPS, 2)}–{round(gancho[1] / FPS, 2)} s (hasta la revelación); "
             f"cuerpos recortados a la acción: {', '.join(cortes) or 'ninguno'}")
+    return dict(spec, clips=clips), gancho, nota
+
+
+def preparar_tomas_referencia(spec, norm):
+    """Método Wan con tomas verificadas de la referencia (vídeo 80 de EisWerk, 08/12/2026: el gancho se cortaba en
+    una «revelación» falsa a los 2 s y los cuerpos no bajaban de 2 s; el vídeo duraba 21,5 s con una referencia de
+    13,07): el gancho y cada cuerpo duran lo mismo que su toma, desde que arranca la acción, y el total es la duración
+    de la referencia."""
+    rutas = [p for r, p in norm if r in ('hook', 'body')]
+    clips = [dict(c) for c in spec.get('clips') or []]
+    con_dur = [c for c in clips if c.get('role') in ('hook', 'body')]
+    acts = []
+    for p in rutas:
+        d1, _ = m.motion_curves(m.gray_frames(p))
+        acts.append(d1)
+    ventanas = ventanas_tomas_referencia([(float(c['durationMs']), a) for c, a in zip(con_dur, acts)])
+    gancho = ventanas[0]
+    cortes = []
+    for c, (a, b) in zip(con_dur[1:], ventanas[1:]):
+        c['trim'] = dict(fromS=round(a / FPS, 3), toS=round(b / FPS, 3))
+        cortes.append(f"{c['trim']['fromS']}–{c['trim']['toS']}")
+    total = sum(b - a for a, b in ventanas) / FPS
+    nota = (f"Tomas de la referencia: gancho {round(gancho[0] / FPS, 2)}–{round(gancho[1] / FPS, 2)} s y cuerpos "
+            f"{', '.join(cortes) or 'ninguno'}, cada uno con la duración de su toma ({round(total, 2)} s en total)")
     return dict(spec, clips=clips), gancho, nota
 
 
@@ -473,7 +536,7 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
                 plan_clips.append(dict(role='body', auto=True, path=p))
             else:
                 a, b = trim['fromS'], trim['toS']
-                if not (math.isfinite(a) and math.isfinite(b) and 0 <= a < b and b - a >= 0.5):
+                if not (math.isfinite(a) and math.isfinite(b) and 0 <= a < b and b - a >= (0.2 if spec.get('tomasReferencia') else 0.5)):
                     raise Fallo('Tramo de cuerpo inválido')
                 end = round(b * m.FPS)
                 if end > m.video_frames(p):
@@ -591,6 +654,9 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
                  lines=lineas(cta_ref['texto']) if cta_ref else None)],
         narrativa=(edicion or {}).get('narrativa'),
         zoom=dict(enabled=False), ritmo=ritmo, font=font, notas=notas,
+        # Con las tomas de la referencia, cada clip es UN plano continuo: los planos del montaje son sus tramos (un corte
+        # falso dentro de un clip adelantaba el CTA sobre otro rótulo, vídeo 80 de EisWerk).
+        **({'planos_por_tramo': True} if spec.get('tomasReferencia') and spec.get('metodoWan') else {}),
         work_dir=str(Path(work) / 'montador'), revision_dir=str(Path(work) / 'revision'),
         output=str(Path(work) / SALIDA))
     if personalized and spec.get('lyrics'):

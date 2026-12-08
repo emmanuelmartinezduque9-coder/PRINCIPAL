@@ -94,7 +94,9 @@ describe("Desde cero con Wan Prime", () => {
     expect(checkVideoPrompt(built.request.prompt, manifest).filter(issue => issue.level === "error")).toEqual([]);
     expect(built.request).not.toHaveProperty("mode");
     expect(built.request).not.toHaveProperty("bitrateMode");
-    expect(built.request).toHaveProperty("duration", 4);
+    // Una toma de 2 s: 3 s a Wan (la toma + 1 s), la misma duración que dice el prompt.
+    expect(built.request).toHaveProperty("duration", 3);
+    expect(built.request.prompt).toContain("This clip lasts 3.0 s. The action of this shot takes exactly 2.0 s");
   });
   it("pone la corrección del dueño antes del anclaje de @Image1", async () => {
     state.jobs.push([{ jobId: "approved-scene" }]); state.correction = "Move more slowly";
@@ -136,9 +138,11 @@ describe("Método Wan aprobado (MuffelGrün 264 y 296, 07/12/2026)", () => {
     expect(request.prompt).toContain("it is the exact first frame and scene. Start exactly from it and keep the same room, people, clothes and positions");
     expect(request.prompt).toMatch(/@Image2 shows the exact product: keep it identical/);
     expect(request.prompt).toMatch(/@Image3 is the exact product box/);
-    expect(request.prompt).toContain("0–0.5 s: the action is already in motion from the very first frame");
-    expect(request.prompt).toMatch(/the natural reaction right after it/);
-    expect(request.prompt).toContain("laughter and short spontaneous reactions");
+    expect(request.prompt).toContain("0–2.0 s: the action is already in motion from the very first frame");
+    // Toma sin personas (solo manos): sin reacción ni risas (vídeo 80 de EisWerk).
+    expect(request.prompt).not.toMatch(/the natural reaction right after it/);
+    expect(request.prompt).not.toContain("laughter");
+    expect(request.prompt).toContain("2.0–3.0 s: the final state stays still and visible; no new action and no repetition of the action.");
     expect(request.prompt).not.toContain("No speech, no voices");
     expect(request.prompt).not.toContain("Only the first");
     expect(request).toMatchObject({ resolution: "720p", aspectRatio: "9:16", generateAudio: true });
@@ -146,9 +150,10 @@ describe("Método Wan aprobado (MuffelGrün 264 y 296, 07/12/2026)", () => {
   it("con referencia, añade el tramo de la acción (sin cruzar cortes) como vídeo de referencia y lo cita solo para la acción", async () => {
     (state.result.places as ShotPlace[])[1].actionFromReference = true;
     state.jobs.push([{ jobId: "approved-scene" }]);
-    const withReference = { ...video, clipModel: WAN_PRIME, referenceStatus: "ready", referenceStorageKey: "ref/9.mp4", cutsMs: [2000, 3200, 4000] } as unknown as Video;
+    const withReference = { ...video, clipModel: WAN_PRIME, referenceStatus: "ready", referenceStorageKey: "ref/9.mp4", cutsMs: [2000, 4000] } as unknown as Video;
     const built = await buildDesdeCeroRequest(user, withReference, "clip:1", {});
-    expect(state.crop).toHaveBeenCalledWith(withReference, {}, { startMs: 2000, endMs: 3200 }, 2000);
+    // Sin relleno congelado: el tramo tal cual (vídeo 80).
+    expect(state.crop).toHaveBeenCalledWith(withReference, {}, { startMs: 2000, endMs: 4000 }, undefined, undefined);
     expect(built.request.medias.at(-1)).toEqual({ role: "video_references", value: "reference-action" });
     expect(built.request.prompt).toContain("Video 1 shows only the action to copy (its movement and timing), not its people, its room or its objects.");
   });
@@ -165,16 +170,19 @@ describe("Método Wan aprobado (MuffelGrün 264 y 296, 07/12/2026)", () => {
     const built = await buildDesdeCeroRequest(user, { ...video, clipModel: WAN_PRIME }, "clip", {});
     expect(built.request.medias).toEqual([{ role: "start_image", value: "approved-scene" }]);
   });
-  it("pide 3–6 s a Wan y el audio en el idioma del país", () => {
-    expect([500, 1000, 2000, 3000, 4000, 5500, 8000].map(wanClipSeconds)).toEqual([3, 3, 4, 5, 6, 6, 8]);
+  it("pide a Wan la toma + 1 s (mínimo 3) y el audio en el idioma del país", () => {
+    expect([500, 1000, 2000, 3000, 3833, 5500, 8000, 20000].map(wanClipSeconds)).toEqual([3, 3, 3, 4, 5, 7, 9, 15]);
     expect(wanLanguage("de")).toBe("German");
     expect(wanLanguage("ita")).toBe("Italian");
     expect(wanLanguage(null)).toBe("the language of the target country");
-    const lines = wanTimedAction("She opens the box.", 3).split("\n");
-    expect(lines[0]).toBe("In this scene (3.0 s, with timings):");
-    expect(lines[1]).toMatch(/^0–0\.5 s: /);
-    expect(lines[2]).toBe("0.5–2.1 s: She opens the box.");
-    expect(lines[3]).toMatch(/^2\.1–3\.0 s: /);
+    const lines = wanTimedAction("She opens the box.", 3, 4).split("\n");
+    expect(lines[0]).toBe("This clip lasts 4.0 s. The action of this shot takes exactly 3.0 s at the real speed of its reference shot: never slower, never stretched to fill the clip, never repeated. Timings:");
+    expect(lines[1]).toMatch(/^0–3\.0 s: the action is already in motion .*: She opens the box\.$/);
+    expect(lines[2]).toMatch(/^3\.0–4\.0 s: only the natural reaction right after it/);
+    // Una toma corta no se alarga a 2 s y sin personas no hay reacción.
+    const short = wanTimedAction("Cream pours.", 0.5, 3, false).split("\n");
+    expect(short[0]).toContain("takes exactly 0.5 s");
+    expect(short[2]).toBe("0.5–3.0 s: the final state stays still and visible; no new action and no repetition of the action.");
   });
   it("Seedance no cambia: sigue con start_image y su contrato de solo ambiente", async () => {
     state.jobs.push([{ jobId: "approved-scene" }]);
@@ -210,7 +218,7 @@ describe("Arreglos del vídeo 297 (método Wan)", () => {
     expect(built.request.prompt).not.toMatch(/edited sequence|Hard cut|Shot 2/i);
     expect(built.request.prompt).toContain("She opens the box.");
     expect(built.request.prompt).toContain("Then she laughs.");
-    expect((built.request as { duration: number }).duration).toBe(4);
+    expect((built.request as { duration: number }).duration).toBe(3);
   });
   it("withoutCuts quita las frases de cortes y secuencias", () => {
     expect(withoutCuts("This must be a clearly edited sequence of exactly two shots. She presses the head. Hard cut. The toy raises both hands.")).toBe("She presses the head. The toy raises both hands.");
@@ -238,7 +246,7 @@ describe("Arreglos del vídeo 297 (método Wan)", () => {
     expect(state.crop).not.toHaveBeenCalled();
     state.jobs.push([{ jobId: "approved-scene" }]);
     const built = await buildDesdeCeroRequest(user, withRef, "clip:2", {});
-    expect(state.crop).toHaveBeenCalledWith(withRef, {}, { startMs: 4000, endMs: 6000 }, 2000);
+    expect(state.crop).toHaveBeenCalledWith(withRef, {}, { startMs: 4000, endMs: 6000 }, undefined, undefined);
     expect(built.request.medias.at(-1)).toEqual({ role: "video_references", value: "reference-action" });
   });
   it("el tramo nunca cruza un corte de la referencia", () => {

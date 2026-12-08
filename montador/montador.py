@@ -511,13 +511,15 @@ def wrap(text, font=FONT):
     return balanced_lines(measured, text)
 
 
-def escenas_salida(segs):
+def escenas_salida(segs, solo_tramos=False):
     """Dónde empieza cada plano que se VE en el vídeo montado (s): el inicio de cada tramo y los cortes que traen los
     propios clips dentro de su tramo (un cuerpo de la biblioteca con varias tomas). Es el mapa con el que se anclan los
     rótulos del dueño («en los últimos 3 clips», vídeo 172)."""
     starts = []
     for s in segs:
         starts.append(s['out_first'] / FPS)
+        if solo_tramos:
+            continue
         try:
             cortes = analyze_clip(s['path'], CACHE / 'analisis_clips').get('cortes_internos_f') or []
         except (Exception, SystemExit):
@@ -1150,7 +1152,7 @@ def main():
         cuts = [s['out_first'] / FPS for s in segs[1:]]
         # Sin tiempos en los rótulos (p. ej. gancho fijo + cuerpo con tramo fijado: ningún clip «auto»), se
         # calculan como en el modo normal en vez de romper (KeyError 'start', KreuzKapuze 14 y 16).
-        escenas = escenas_salida(segs)
+        escenas = escenas_salida(segs, bool(plan.get('planos_por_tramo')))
         if v1 or any('start' not in t or t.get('fijo') or (t.get('fase') and 'end' not in t) for t in plan.get('texts', [])):
             cues_t = text_timing(plan.get('texts', []), cuts, dur, P, escenas)
         else:

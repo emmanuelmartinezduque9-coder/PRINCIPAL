@@ -82,6 +82,11 @@ export interface EditSpec {
     jobId: string | null;
     url: string;
     trim?: { fromS: number; toS: number };
+    /**
+     * «Desde cero» con Wan y tomas verificadas de la referencia: lo que dura su toma (o sus tomas) en la referencia. El
+     * montador recorta el clip a esa duración exacta desde que arranca la acción (`tomasReferencia`).
+     */
+    durationMs?: number;
     /** Una escena del clip de Seedance de varias escenas: sus segundos previstos en el clip (el montaje los ajusta a sus cortes). */
     scene?: { startS: number; endS: number };
     /** Una toma generada con una frase dicha (va hablada sobre la canción, `voces-desde-cero.ts`). */
@@ -105,6 +110,11 @@ export interface EditSpec {
    * mezcla el audio de los clips con la canción más fuerte.
    */
   metodoWan?: boolean;
+  /**
+   * Método Wan con referencia (regla del dueño del 04/12/2026, «ajustar los mismos segundos»; vídeo 80 de EisWerk): el
+   * gancho y cada cuerpo duran lo que su toma de la referencia (`clips[].durationMs`) y el total, lo que la referencia.
+   */
+  tomasReferencia?: boolean;
   /** Con «Solo gancho», lo que dura de verdad el gancho (el clip generado puede ser más largo). */
   hookMs: number | null;
   /** El gancho entra entero de 0 a `hookMs` (el tramo replicado de un vídeo con tomas generadas). */
@@ -203,18 +213,25 @@ export async function readReferenceAudio(videoId: number): Promise<{ mime: strin
  * uno por generación (una pareja antes/después comparte clip y entra una vez). Los recortes los decide el montador.
  */
 export async function wanMethodClips(
-  plan: Array<{ index: number; sourceIndex?: number }>,
+  plan: Array<{ index: number; sourceIndex?: number; durationMs?: number }>,
   find: (index: number) => Promise<{ jobId: string | null; url: string } | null>,
+  options: { referenceTakes?: boolean } = {},
 ): Promise<EditSpec["clips"]> {
   const clips: EditSpec["clips"] = [];
-  const seen = new Set<number>();
+  const bySource = new Map<number, EditSpec["clips"][number]>();
   for (const part of plan) {
     const source = part.sourceIndex ?? part.index;
-    if (seen.has(source)) continue;
-    seen.add(source);
+    const seen = bySource.get(source);
+    if (seen) {
+      // Con las tomas de la referencia, un clip que cubre varias tomas dura lo que todas ellas.
+      if (options.referenceTakes && seen.durationMs !== undefined) seen.durationMs += part.durationMs ?? 0;
+      continue;
+    }
     const found = await find(source);
     if (!found) throw new HttpError(409, NO_CLIP);
-    clips.push({ role: clips.length === 0 ? "hook" : "body", jobId: found.jobId, url: found.url });
+    const clip: EditSpec["clips"][number] = { role: clips.length === 0 ? "hook" : "body", jobId: found.jobId, url: found.url, ...(options.referenceTakes && part.durationMs ? { durationMs: part.durationMs } : {}) };
+    bySource.set(source, clip);
+    clips.push(clip);
   }
   return clips;
 }
@@ -251,6 +268,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   if (!clip) throw new HttpError(409, NO_CLIP);
   const clips: EditSpec["clips"] = [];
   let wanMethod = false;
+  let wanTakes = false;
   // Cualquier tipo cuya tarjeta pide generar el resto (vídeos 125, 143 y 144): el tramo replicado y detrás sus tomas de
   // Seedance, en su orden y cada una con lo que dura, en lugar de los cuerpos de la biblioteca.
   const { currentShots } = await import("@/server/videos/desde-cero");
@@ -292,7 +310,8 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
       // Método Wan aprobado (07/12/2026, MuffelGrün 264 y 296): el clip de la primera toma es el gancho y los demás,
       // cuerpos enteros; el montador recorta cada uno a su acción (inicio del movimiento → fin de la reacción) y el
       // gancho a ~3,5 s hasta la revelación (`montar_auto.py`, `metodoWan`).
-      clips.push(...await wanMethodClips(plan, (index) => downloadableClip(video, index)));
+      wanTakes = !withoutReference(video) && !!video.segmentDurationMs;
+      clips.push(...await wanMethodClips(plan, (index) => downloadableClip(video, index), { referenceTakes: wanTakes }));
       wanMethod = true;
     }
     const parts: NonNullable<EditSpec["clips"][number]["parts"]> = [];
@@ -339,7 +358,8 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     // Con tomas generadas, el tramo replicado entra entero y exacto (el clip ya viene recortado a él).
     ...(generated ? { hookExact: true } : {}),
     ...(wanMethod ? { metodoWan: true } : {}),
-    hookMs: wanMethod ? WAN_HOOK_MS : generated
+    ...(wanMethod && wanTakes ? { tomasReferencia: true } : {}),
+    hookMs: wanMethod ? (wanTakes && clips[0]?.durationMs ? clips[0].durationMs : WAN_HOOK_MS) : generated
       ? (replicaLimit != null ? Math.round(replicaLimit * 1000) : video.kind === "solo_gancho" ? hookTiming(video)?.hookMs ?? null : video.segmentDurationMs)
       : video.kind === "adaptacion_concepto" && clips.some((clip) => clip.role === "body")
       ? (video.editOverride?.ganchoHastaS ? Math.round(video.editOverride.ganchoHastaS * 1000) : video.segmentDurationMs)
