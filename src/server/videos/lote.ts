@@ -286,7 +286,13 @@ const BLOCKS_SINCE = "sys:bloqueos-desde";
  * Reintentos solos de un clip bloqueado por el filtro de Higgsfield (`nsfw` / `ip_detected`). Como
  * en Codex («Rephrase»: sin marcas, personajes ni personas reales), cada uno con el prompt reescrito.
  */
-export const MAX_BLOCKED_RETRIES = 2;
+/**
+ * Orden expresa de Emmanuel (08/12/2026, MuffelGrün vídeos 18 y 20): «cuando los vídeos sean rechazados se cambien los
+ * prompts para pedirlo de diferentes maneras sin que mencione marcas, no regenerar una imagen [...] se puede hacer cambios
+ * tantas veces hasta que funcione ya que los vídeos rechazados no me consumen créditos». Un intento por cada manera
+ * distinta de pedirlo (`BLOCKED_NOTES`); la imagen aprobada nunca se toca.
+ */
+export const MAX_BLOCKED_RETRIES = 10;
 
 /** Un clip bloqueado con reintentos libres vuelve a pedirse (con el prompt saneado) en vez de parar el lote. */
 const clipStage = (row: Row, batch: Batch): Stage => worstStage(partsOf(row).map((part) => partClipStage(part, batch)));
@@ -317,6 +323,14 @@ export const APPROVED_FRAME_BLOCKED =
 const BLOCKED_NOTES = [
   "Higgsfield bloqueó el clip por su filtro de contenido o de marcas (nsfw / ip_detected). Reescribe los dos prompts sin marcas comerciales, logotipos ni nombres de tiendas o productos ajenos, sin personajes con derechos (dibujos, películas, juegos) y sin personas famosas: descríbelos de forma genérica. Pide que se quiten o neutralicen todos los logotipos y rótulos de marcas ajenas visibles en la escena (ropa, envases, carteles), conservando nuestro producto, su embalaje y su marca. Nada sexual ni sugerente.",
   "Higgsfield volvió a bloquear el clip por su filtro de contenido o de marcas. Además de lo anterior: ninguna marca, logotipo, texto de marca ni uniforme reconocible de ninguna empresa ajena en ninguna toma (sustitúyelos por equivalentes genéricos sin marca), ropa neutra y discreta, ningún parecido con personajes ni personas conocidas. Conserva la acción, los cortes y nuestro producto.",
+  "Tercer bloqueo. Pídelo de otra manera: describe nuestro producto solo por su forma, material, tamaño y color (p. ej. «un muñeco de peluche verde con pelo suave»), sin palabras que lo asocien a ningún personaje, criatura o figura conocida, ni a su nombre comercial.",
+  "Cuarto bloqueo. Pídelo de otra manera: no describas caras, expresiones ni rasgos del producto; refiérete a él solo como «el producto de la imagen adjunta» y deja que la imagen lo defina. Describe únicamente la acción, el movimiento de cámara y el sitio.",
+  "Quinto bloqueo. Pídelo de otra manera: cualquier gesto de manos que pueda leerse como ofensivo o grosero (p. ej. un dedo levantado) se describe de forma neutra como «una pose divertida con la mano levantada», sin nombrar el gesto. Nada de insultos, burlas ni palabras malsonantes en ningún idioma.",
+  "Sexto bloqueo. Pídelo de otra manera: escribe el prompt más corto y sencillo, un solo párrafo con la acción principal de principio a fin; quita adjetivos, comparaciones y referencias culturales (fiestas, películas, memes).",
+  "Séptimo bloqueo. Pídelo de otra manera: describe a las personas solo por su papel (clienta, empleado, amigo), ropa y postura, sin edad concreta, sin rasgos del cuerpo y sin parecido con nadie; ningún niño ni bebé.",
+  "Octavo bloqueo. Pídelo de otra manera: describe la escena como la vería la cámara del móvil, en orden temporal (primero, después, al final), con verbos físicos simples (coge, gira, enseña, sonríe), sin interpretar emociones ni intenciones.",
+  "Noveno bloqueo. Pídelo de otra manera: quita cualquier texto, cartel, rótulo, precio o pantalla de la escena descrita (también la tele), y cualquier mención a tiendas, ciudades o fechas especiales.",
+  "Décimo bloqueo. Pídelo de la forma más neutra posible: solo lo imprescindible para que la acción y el producto de la imagen se vean; todo lo demás se omite.",
 ];
 
 /** La indicación para el desglose cuando Higgsfield bloquea la IMAGEN (personajes o marcas en el prompt). */
