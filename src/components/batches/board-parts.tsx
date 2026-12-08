@@ -273,7 +273,7 @@ export function FrameCountPicker({ batchId, value, editable }: { batchId: number
     }
   }
   return (
-    <div className="flex h-9 items-center gap-2.5 px-1 text-sm text-muted-foreground">
+    <div className="flex h-9 items-center gap-2.5 px-1 text-sm text-muted-foreground max-md:h-auto">
       <span>Imágenes por vídeo</span>
       <Segmented
         label="Imágenes por vídeo"

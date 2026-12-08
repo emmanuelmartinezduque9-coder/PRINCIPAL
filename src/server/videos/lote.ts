@@ -21,7 +21,7 @@ import { getBatchFor, type Batch } from "@/server/videos/batches";
 import { briefOf, type OwnerAnswer } from "@/server/videos/brief";
 import { PINTEREST_PENDING } from "@/server/videos/pinterest";
 // Registra el constructor de la imagen inicial (`frame`) en las generaciones.
-import { approveFrame, rejectFrame } from "@/server/videos/frame";
+import { approveFrame } from "@/server/videos/frame";
 import { tramoKind } from "@/server/videos/tramos";
 import { sceneIndexOf, shotSourceIndex, multiShotsOf } from "@/server/videos/tomas";
 import { baseKindOf, type BaseGenerationKind, BLOCKED, JOB_NOT_FOUND, MAX_REGENERATIONS, NO_CREDITS, TIMED_OUT, rejectRound, SYSTEM_REJECT_PREFIX, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
@@ -300,21 +300,19 @@ const partClipStage = (row: Row, batch: Batch): Stage => {
   // intenta una vez más con ella. En «Desde cero» la toma se repite con el prompt saneado (`desde-cero.ts`).
   const blocked = blockedClips(row);
   if (row.video.kind === "desde_cero" || (row.tramo ?? 0) > 0) return blocked <= MAX_BLOCKED_RETRIES ? "need" : stage;
-  // Bloqueos 1..MAX: prompt reescrito; el siguiente: imagen rehecha (si se puede) y un intento más con ella.
+  // Bloqueos 1..MAX: prompt reescrito; el siguiente: una pregunta suya, con su imagen aprobada intacta.
   return blocked <= MAX_BLOCKED_RETRIES + 1 ? "need" : stage;
 };
 
-/** ¿Ya se rehízo alguna vez la imagen de este vídeo por un clip bloqueado? (una sola vez por vídeo). */
-const imageRedoneAfterBlock = (row: Row) => row.video.ownerAnswers.some((answer) => answer.key.startsWith("sys:imagen-bloqueada-"));
 
 /**
  * La indicación interna para el desglose tras un bloqueo del filtro de Higgsfield, copiada de Codex
  * (`higgsfield-generate`: «nsfw / ip_detected — content policy. Rephrase»; evitar personas reales,
  * contenido sexual, marcas y personajes con marca). La segunda vez, más estricta.
  */
-/** La indicación para el desglose cuando se rehace la imagen de un clip bloqueado. */
-const BLOCKED_FRAME_NOTE =
-  "Higgsfield bloqueó el clip por su filtro de marcas y personas conocidas: la imagen inicial llevaba en la pared un cuadro o póster con una persona. En la imagen nueva no puede haber ningún cuadro, póster, foto, ilustración ni figura con personas, personajes o caras en paredes, espejos o fondos: paredes lisas o con decoración sin personas, y nada de marcas ajenas.";
+/** La pregunta cuando Higgsfield sigue bloqueando el clip con la imagen que él aprobó (su aprobación se queda). */
+export const APPROVED_FRAME_BLOCKED =
+  "Higgsfield bloquea el clip por su filtro de contenido o de marcas con la imagen que aprobaste, también con el prompt reescrito (sin coste). Tu imagen aprobada se queda; si prefieres otro modelo de clip, cámbialo en la tarjeta.";
 
 const BLOCKED_NOTES = [
   "Higgsfield bloqueó el clip por su filtro de contenido o de marcas (nsfw / ip_detected). Reescribe los dos prompts sin marcas comerciales, logotipos ni nombres de tiendas o productos ajenos, sin personajes con derechos (dibujos, películas, juegos) y sin personas famosas: descríbelos de forma genérica. Pide que se quiten o neutralicen todos los logotipos y rótulos de marcas ajenas visibles en la escena (ropa, envases, carteles), conservando nuestro producto, su embalaje y su marca. Nada sexual ni sugerente.",
@@ -375,26 +373,11 @@ async function sanitizeAfterBlock(user: AuthUser, row: Row): Promise<boolean> {
     }
     return true;
   }
-  // 2) Último recurso, una vez por vídeo: la imagen aprobada puede llevar lo que bloquea (23/11/2026, lote 3:
-  //    un póster con una persona famosa en la pared bloquea con cualquier prompt). Se rechaza con el motivo,
-  //    se rehace el desglose y la imagen nueva vuelve a su revisión; con ella el clip se intenta una vez más.
-  const frameKey = `sys:imagen-bloqueada-${row.video.approvedFrameResultId ?? 0}`;
-  if (!imageRedoneAfterBlock(row) && !Object.keys(row.video.tramoApprovals ?? {}).some((key) => key.startsWith("frame:")) && row.video.approvedFrameResultId !== null) {
-    await saveAnswer(row.video.id, { key: frameKey, question: "Higgsfield bloqueó el clip", answer: BLOCKED_FRAME_NOTE, inBrief: true });
-    try {
-      await rejectFrame(
-        user,
-        row.video.id,
-        // Rechazo de la aplicación (no del dueño): la imagen nueva sale sola, como hasta ahora.
-        `${SYSTEM_REJECT_PREFIX}Higgsfield bloqueó el clip también con el prompt reescrito: la imagen puede llevar un cuadro o póster con una persona o una figura reconocible; se rehace sin él.`,
-        "frame",
-      );
-      await requestAnalysis(user, row.video.id);
-    } catch (error) {
-      if (!(error instanceof HttpError)) throw error;
-      console.warn(`[lotes] Vídeo ${row.video.id}: no se pudo rehacer la imagen bloqueada: ${error.message}`);
-    }
-    console.warn(`[lotes] Vídeo ${row.video.id}: clip bloqueado también con el prompt reescrito; se rehace la imagen inicial sin cuadros ni pósteres con personas.`);
+  // 2) Agotados los reintentos sin coste: UNA pregunta suya, con su imagen aprobada intacta. Antes se rechazaba sola
+  //    la imagen que él había aprobado y se le volvía a pedir aprobar otra (orden de Emmanuel, 08/12/2026, MuffelGrün
+  //    vídeo 20: «que no vuelva a pasar nunca»). Una imagen aprobada por él no la rechaza nunca la aplicación.
+  if (row.video.approvedFrameResultId !== null) {
+    await stopForPaidFailure(row.video, APPROVED_FRAME_BLOCKED);
     return true;
   }
   return repairAnalysis(user, row.video.id, BLOCK_REWRITE, `sys:bloqueo-clip-${last.id}`);
@@ -1103,17 +1086,6 @@ async function redoPrompt(user: AuthUser, row: Row, message = ""): Promise<boole
   return true;
 }
 
-/** Pausa por un clip bloqueado cuya imagen aún no se ha rehecho sin el elemento sospechoso: se quita. */
-async function canStillSwitch(pause: NonNullable<Batch["pause"]>): Promise<boolean> {
-  if (pause.kindOf !== "clip" || pause.videoId === null || !pause.reason.includes("también con el prompt reescrito")) return false;
-  const [video] = await getDb()
-    .select({ frame: schema.videos.approvedFrameResultId, answers: schema.videos.ownerAnswers })
-    .from(schema.videos)
-    .where(eq(schema.videos.id, pause.videoId));
-  // Aún no se ha rehecho la imagen de ese clip: se quita la pausa y se rehace.
-  return video !== undefined && !video.answers.some((answer) => answer.key === `sys:imagen-bloqueada-${video.frame ?? 0}`);
-}
-
 /** ¿La pausa «máximo de regeneraciones» de un clip deja de serlo sin contar los bloqueos del filtro? */
 async function maxedOnlyByBlocks(pause: NonNullable<Batch["pause"]>): Promise<boolean> {
   if ((pause.kindOf !== "clip" && pause.kindOf !== "frame") || pause.videoId === null || !pause.reason.includes("llegado al máximo de")) return false;
@@ -1151,7 +1123,7 @@ async function resumePromptPauses(): Promise<void> {
     // También un clip bloqueado por el filtro de Higgsfield: ahora se reescribe y se repite solo. Y un
     // «máximo de regeneraciones» al que solo se llegó contando bloqueos (que no son rondas gastadas).
     const internal =
-      isPromptProblem(pause.reason) || pause.reason.includes(BLOCKED) || (await maxedOnlyByBlocks(pause)) || (await canStillSwitch(pause));
+      isPromptProblem(pause.reason) || pause.reason.includes(BLOCKED) || (await maxedOnlyByBlocks(pause));
     if (!internal) continue;
     const [resumed] = await getDb()
       .update(schema.batches)

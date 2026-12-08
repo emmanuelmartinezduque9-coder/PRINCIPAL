@@ -1,10 +1,11 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Brain, ClipboardCheck, Smartphone, BookOpen, Film, Layers, LogOut, Music, Package, Settings, TrendingUp, UserRound, Users, Wallet, type LucideIcon } from "lucide-react";
+import { Brain, ClipboardCheck, Smartphone, BookOpen, Film, Layers, LogOut, Menu, Music, Package, Settings, TrendingUp, UserRound, Users, Wallet, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
+import { Dialog as DialogPrimitive } from "radix-ui";
 import type { AuthUser } from "@/server/auth";
 import { api } from "@/lib/api";
 import { cn, initials } from "@/lib/utils";
@@ -207,6 +208,126 @@ function useContentColumn(pathname: string) {
   return column;
 }
 
+/** Las opciones que van siempre a la vista en la barra inferior del móvil; el resto, en «Más». */
+const MOBILE_BAR = ["/productos", "/lotes", "/biblioteca", "/canciones"];
+
+/**
+ * Menú del móvil: barra inferior fija (Productos, Lotes, Biblioteca, Canciones y «Más») y, al
+ * pulsar «Más», una hoja desde abajo con todas las opciones, el tema, el usuario y «Salir».
+ */
+function MobileNav({
+  items,
+  isActive,
+  hrefOf,
+  dot,
+  user,
+}: {
+  items: NavItem[];
+  isActive: (href: string) => boolean;
+  hrefOf: (href: string) => string;
+  dot: (href: string) => React.ReactNode;
+  user: AuthUser | null;
+}) {
+  const [open, setOpen] = useState(false);
+  const pathname = usePathname();
+  const bar = items.filter((item) => MOBILE_BAR.includes(item.href));
+  const moreActive = !bar.some((item) => isActive(item.href)) && items.some((item) => isActive(item.href));
+  // Al cambiar de pantalla la hoja se cierra sola.
+  const [lastPath, setLastPath] = useState(pathname);
+  if (lastPath !== pathname) {
+    setLastPath(pathname);
+    if (open) setOpen(false);
+  }
+  const tab = "flex h-16 min-w-0 flex-col items-center justify-center gap-1 text-xs transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50";
+  return (
+    <>
+      <nav
+        aria-label="Principal"
+        className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 pr-[env(safe-area-inset-right)] pb-[env(safe-area-inset-bottom)] pl-[env(safe-area-inset-left)] backdrop-blur md:hidden"
+      >
+        <ul className="mx-auto flex max-w-md">
+          {bar.map(({ href, label, icon: Icon }) => (
+            <li key={href} className="min-w-0 flex-1">
+              <Link
+                href={hrefOf(href)}
+                aria-current={isActive(href) ? "page" : undefined}
+                className={cn(tab, isActive(href) ? "font-semibold text-foreground" : "text-muted-foreground")}
+              >
+                <span className="relative">
+                  <Icon className={cn("size-5 shrink-0", isActive(href) && "text-brand")} aria-hidden />
+                  {dot(href) ? <span className="absolute -top-0.5 -right-1 flex">{dot(href)}</span> : null}
+                </span>
+                <span className="max-w-full truncate px-0.5">{label}</span>
+              </Link>
+            </li>
+          ))}
+          <li className="min-w-0 flex-1">
+            <button
+              type="button"
+              onClick={() => setOpen(true)}
+              aria-haspopup="dialog"
+              aria-expanded={open}
+              className={cn(tab, "w-full", moreActive ? "font-semibold text-foreground" : "text-muted-foreground")}
+            >
+              <Menu className={cn("size-5 shrink-0", moreActive && "text-brand")} aria-hidden />
+              <span className="max-w-full truncate px-0.5">Más</span>
+            </button>
+          </li>
+        </ul>
+      </nav>
+      <DialogPrimitive.Root open={open} onOpenChange={setOpen}>
+        <DialogPrimitive.Portal>
+          <DialogPrimitive.Overlay className="fixed inset-0 z-50 bg-black/30 data-open:animate-in data-open:fade-in-0 data-closed:animate-out data-closed:fade-out-0 md:hidden" />
+          <DialogPrimitive.Content
+            aria-describedby={undefined}
+            className="fixed inset-x-0 bottom-0 z-50 flex max-h-[85dvh] flex-col gap-4 overflow-y-auto overscroll-contain rounded-t-3xl bg-popover px-4 pt-3 pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(1rem+env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] text-popover-foreground shadow-raised ring-1 ring-border outline-none data-open:animate-in data-open:slide-in-from-bottom data-closed:animate-out data-closed:slide-out-to-bottom md:hidden"
+          >
+            <span aria-hidden className="mx-auto h-1.5 w-10 shrink-0 rounded-full bg-foreground/15" />
+            <div className="flex items-center justify-between">
+              <DialogPrimitive.Title className="text-base font-semibold">Menú</DialogPrimitive.Title>
+              <DialogPrimitive.Close className="grid size-11 place-items-center rounded-full text-muted-foreground outline-none hover:bg-muted focus-visible:ring-3 focus-visible:ring-ring/50">
+                <X className="size-5" aria-hidden />
+                <span className="sr-only">Cerrar</span>
+              </DialogPrimitive.Close>
+            </div>
+            <nav aria-label="Todas las secciones">
+              <ul className="grid grid-cols-3 gap-2">
+                {items.map(({ href, label, icon: Icon }) => {
+                  const active = isActive(href);
+                  return (
+                    <li key={href}>
+                      <Link
+                        href={hrefOf(href)}
+                        onClick={() => setOpen(false)}
+                        aria-current={active ? "page" : undefined}
+                        className={cn(
+                          "flex h-20 flex-col items-center justify-center gap-1.5 rounded-2xl px-1 text-center text-xs transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
+                          active ? "bg-card font-semibold text-foreground shadow-card ring-1 ring-border" : "bg-sunken text-muted-foreground",
+                        )}
+                      >
+                        <span className="relative">
+                          <Icon className={cn("size-5 shrink-0", active && "text-brand")} aria-hidden />
+                          {dot(href) ? <span className="absolute -top-0.5 -right-1 flex">{dot(href)}</span> : null}
+                        </span>
+                        <span className="max-w-full truncate">{label}</span>
+                      </Link>
+                    </li>
+                  );
+                })}
+              </ul>
+            </nav>
+            <ThemeToggle className="w-full" />
+            <div className="flex items-center gap-1 rounded-lg">
+              {user ? <CurrentUser user={user} /> : null}
+              <SignOutButton className="ml-auto h-11 px-3" label="Salir" />
+            </div>
+          </DialogPrimitive.Content>
+        </DialogPrimitive.Portal>
+      </DialogPrimitive.Root>
+    </>
+  );
+}
+
 export function AppShell({ children }: { children: React.ReactNode }) {
   const pathname = usePathname();
   const column = useContentColumn(pathname);
@@ -216,8 +337,11 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   /** Punto en «Lotes» mientras hay un borrador de lote sin enviar. */
   const dot = (href: string) =>
     href === "/lotes" && hasDraft ? <span className="size-1.5 shrink-0 rounded-full bg-warning" role="img" aria-label="Borrador sin enviar" /> : null;
-  /** Con un borrador sin enviar, «Lotes» lleva directamente a él: el trabajo está donde se dejó. */
-  const hrefOf = (href: string) => (href === "/lotes" && hasDraft && pathname !== "/lotes/nuevo" ? "/lotes/nuevo" : href);
+  /**
+   * «Lotes» lleva siempre a la lista de lotes (terminados, en marcha y el borrador como «Continuar lote»), nunca
+   * directamente a un borrador (orden de Emmanuel, 08/12/2026).
+   */
+  const hrefOf = (href: string) => href;
   const isActive = (href: string) => pathname === href || pathname.startsWith(`${href}/`);
 
   return (
@@ -260,49 +384,21 @@ export function AppShell({ children }: { children: React.ReactNode }) {
       </aside>
 
       <div ref={column} tabIndex={-1} className="flex min-w-0 flex-1 flex-col outline-none md:overflow-y-auto">
-        {/* Móvil: cabecera sencilla. */}
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between border-b bg-background/90 px-4 backdrop-blur md:hidden">
-          <HomeLink />
-          <div className="flex items-center gap-1">
-            <ReportButton target={{ stage: "pantalla" }} compact className="size-10 justify-center" />
-            <ThemeToggle />
-            <SignOutButton className="size-10 justify-center" />
+        {/* Móvil: cabecera sencilla, por debajo de la barra de estado del iPhone (pantalla de inicio). */}
+        <header className="sticky top-0 z-30 border-b bg-background/90 pt-[env(safe-area-inset-top)] pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] backdrop-blur md:hidden">
+          <div className="flex h-14 items-center justify-between px-4">
+            <HomeLink />
+            <ReportButton target={{ stage: "pantalla" }} compact className="size-11 justify-center" />
           </div>
         </header>
 
-        <main className="flex flex-1 flex-col px-4 pt-6 pb-28 md:px-10 md:pt-8 md:pb-10">
+        <main className="flex flex-1 flex-col px-[max(1rem,env(safe-area-inset-left))] pt-6 pb-[calc(7rem+env(safe-area-inset-bottom))] md:px-10 md:pt-8 md:pb-10">
           <div className="mx-auto flex w-full max-w-[1240px] flex-1 flex-col"><MacSessionWarning owner={data?.user?.role === "dueno"} />{children}</div>
         </main>
       </div>
 
-      {/* Móvil: barra inferior fija. */}
-      <nav
-        aria-label="Principal"
-        className="fixed inset-x-0 bottom-0 z-40 border-t bg-background/95 pb-[env(safe-area-inset-bottom)] backdrop-blur md:hidden"
-      >
-        <ul className="mx-auto flex max-w-md">
-          {items.map(({ href, label, icon: Icon }) => (
-            <li key={href} className="min-w-0 flex-1">
-              <Link
-                href={hrefOf(href)}
-                aria-current={isActive(href) ? "page" : undefined}
-                className={cn(
-                  // Con las siete opciones del dueño no caben a 12 px: letra algo menor y recorte, sin pisarse.
-                  "flex h-16 min-w-0 flex-col items-center justify-center gap-1 transition-colors",
-                  items.length > 5 ? "text-[11px] tracking-tight" : "text-xs",
-                  isActive(href) ? "font-semibold text-foreground" : "text-muted-foreground",
-                )}
-              >
-                <span className="relative">
-                  <Icon className={cn("size-5 shrink-0", isActive(href) && "text-brand")} aria-hidden />
-                  {dot(href) ? <span className="absolute -top-0.5 -right-1 flex">{dot(href)}</span> : null}
-                </span>
-                <span className="max-w-full truncate px-0.5">{label}</span>
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </nav>
+      {/* Móvil: barra inferior fija con lo de cada día y «Más» con el menú entero. */}
+      <MobileNav items={items} isActive={isActive} hrefOf={hrefOf} dot={dot} user={data?.user ?? null} />
     </div>
   );
 }
