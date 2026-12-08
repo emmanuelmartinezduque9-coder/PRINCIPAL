@@ -39,6 +39,7 @@ const row = (over: Partial<BatchRowJson> = {}): BatchRowJson => ({
   pinterest: null,
   ownerCanRedo: false,
   redoPending: false,
+  redo: null,
   id: 1,
   title: "Vídeo 1",
   productId: 1,

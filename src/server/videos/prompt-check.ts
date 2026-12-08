@@ -86,6 +86,17 @@ const BAD_TAG = "Escribe las referencias exactamente como @Video1 y @Image1 (may
 const ADDRESS = "No pongas direcciones ni identificadores en el prompt.";
 const VIDEO_TOO_LONG = "El prompt del clip es muy largo (más de 4.000 caracteres).";
 
+/**
+ * El texto del dueño sin enlaces ni identificadores: a veces pega el enlace del reel al principio de la corrección y
+ * el control de abajo rechazaba el prompt entero, en silencio y sin fin (Vídeo 75 del lote 62, 08/12/2026).
+ */
+export function withoutAddresses(text: string): string {
+  return text
+    .replace(/\b(?:https?:\/\/|www\.)\S+/gi, " ")
+    .replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/gi, " ")
+    .replace(/[ \t]+/g, " ").replace(/\s*\n\s*/g, "\n").trim();
+}
+
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /** La palabra o expresión entera, sin distinguir mayúsculas, con cualquier espacio entre palabras. */
