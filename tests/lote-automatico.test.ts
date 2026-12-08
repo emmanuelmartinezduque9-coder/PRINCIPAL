@@ -599,6 +599,20 @@ describe("presupuesto y dinero", () => {
   });
 });
 
+describe("una imagen aprobada por el dueño", () => {
+  it("la aplicación no puede rechazarla sola; él sí (MuffelGrün vídeo 20, 08/12/2026)", async () => {
+    const { batchId, videos } = await sentAndConfirmed(1);
+    await cycle(batchId, 1);
+    const approved = await firstCandidate(videos[0].id);
+    await approveFrame(ana, videos[0].id, approved);
+    const { rejectFrame, OWNER_APPROVED_FRAME } = await import("@/server/videos/frame");
+    await expect(rejectFrame(ana, videos[0].id, "Corrección automática: otra imagen sin pósteres")).rejects.toThrow(OWNER_APPROVED_FRAME);
+    expect((await getVideoFor(ana, videos[0].id)).approvedFrameResultId).toBe(approved);
+    await rejectFrame(ana, videos[0].id, "No me gusta la luz");
+    expect((await getVideoFor(ana, videos[0].id)).approvedFrameResultId).toBeNull();
+  });
+});
+
 describe("clip bloqueado por el filtro de Higgsfield", () => {
   const blockClip = async (id: number) => {
     await submitGeneration(id, deps);
@@ -607,7 +621,7 @@ describe("clip bloqueado por el filtro de Higgsfield", () => {
     await finalizeGeneration(id, deps);
   };
 
-  it("no pausa ni espera al dueño: repite el clip con el prompt reescrito y la MISMA imagen aprobada; solo al final rehace la imagen (orden de Emmanuel, 30/11/2026)", async () => {
+  it("no pausa ni espera al dueño: repite el clip con el prompt reescrito y la MISMA imagen aprobada; al agotarlos pregunta UNA vez y su imagen aprobada nunca se rechaza sola (órdenes de Emmanuel, 30/11 y 08/12/2026)", async () => {
     const { batchId, videos } = await sentAndConfirmed(1);
     await getPool().query("update batches set budget_credits = 1000 where id = $1", [batchId]);
     await cycle(batchId, 1);
@@ -634,14 +648,15 @@ describe("clip bloqueado por el filtro de Higgsfield", () => {
       await blockClip((await clips()).at(-1)!.id);
     }
 
-    // Tercer bloqueo: último recurso, la imagen se rehace (vuelve a la revisión del dueño).
+    // Tercer bloqueo: una sola pregunta; la imagen que él aprobó se queda y no se pide otra (MuffelGrün vídeo 20).
     await advanceBatch(batchId, deps);
     const video = await getVideoFor(ana, videos[0].id);
-    expect(video.approvedFrameResultId).toBeNull();
-    expect(video.ownerAnswers.find((a) => a.key.startsWith("sys:imagen-bloqueada-"))?.inBrief).toBe(true);
+    expect(video.approvedFrameResultId).toBe(approved);
+    expect(video.autoStop).toContain("con la imagen que aprobaste");
     await runQueuedAnalyses();
     await advanceBatch(batchId, deps);
-    expect((await generations()).filter((g) => g.kind === "frame").map((g) => g.status)).toEqual(["done", "intent"]);
+    expect((await generations()).filter((g) => g.kind === "frame").map((g) => g.status)).toEqual(["done"]);
+    expect((await clips()).length).toBe(MAX_BLOCKED_RETRIES + 1);
   });
 });
 
