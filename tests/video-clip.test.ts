@@ -1007,6 +1007,8 @@ describe("caso 329: envío de las tres generaciones", () => {
       expect(requests[1].prompt).toContain("Segment tail, 0–3.167");
       expect(requests[1].prompt).not.toContain("Segment body");
       expect(opening).toHaveBeenCalledWith(expect.anything(), expect.anything(), { startMs: 6042, endMs: 12583 }, expect.stringContaining("variante"), expect.anything(), deps, { referenceFrame: true });
+      // Vídeo 6 de BecherWacht: con la duración recortada al tramo, la imagen auxiliar daba «El gancho ha cambiado».
+      expect(opening.mock.calls[0][1]).toMatchObject({ segmentDurationMs: 15750 });
       expect(requests[0].medias.some(m => m.value === "body-start-adapted")).toBe(true);
       expect(requests[0].prompt).toContain("replicated body 6.042–12.583");
       const cropped = upload.mock.calls.map(call => call[1]).find(file => file.filename.includes("hasta-6541"))!;
