@@ -849,6 +849,10 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       notes.push(`Cambio pedido aplicado: ${changeSummary(changed)}`);
     }
 
+    // El CTA del rótulo, completo (lote 74 de MuffelGrün, 09/12/2026): si la tarjeta pedía «rótulo «Kommentiere „X“»»
+    // y la lectura dejó solo el principio del CTA, se pone el CTA entero del vídeo. Lo que dictó el dueño no se toca.
+    if (!ownerTexts && edicion) edicion = { ...edicion, cues: edicion.cues.map((cue) => ({ ...cue, text: completedCta(cue.text, spec.texts.cta) })) };
+
     // Ningún montaje sale mudo (orden del 24/11/2026): sin canción ni audio de la referencia guardado, el audio del
     // vídeo de referencia (el de la réplica o el de edición); si tampoco, una canción de la biblioteca. Y se avisa.
     if (!personalized && !spec.song && !referenceAudio && !spec.conceptVersion) {
@@ -1443,4 +1447,13 @@ export async function stopEditLoop(): Promise<void> {
 /** Solo para pruebas: espera a que terminen los montajes en marcha. */
 export async function waitForActiveEdits(): Promise<void> {
   await Promise.allSettled([...active.values()]);
+}
+
+const ctaCore = (text: string) => text.replace(/[„“”"«»‚‘’']/g, '"').replace(/[\s.!?…,\p{Extended_Pictographic}\uFE0F]+$/u, "").trim();
+
+/** Un rótulo que es solo el principio del CTA del vídeo («Kommentiere „Grinch“») pasa a ser el CTA entero; los demás, igual. */
+export function completedCta(text: string, cta: string): string {
+  const core = ctaCore(text);
+  const full = ctaCore(cta);
+  return core.length >= 8 && full.length > core.length && full.toLowerCase().startsWith(core.toLowerCase()) ? cta : text;
 }
