@@ -23,14 +23,16 @@ export const CORRECTION_OPENING_PENDING = "CORRECTION_OPENING_PENDING";
 interface OpeningMarker extends CorrectionRange { sourceGenerationId: number; reason: string; requestAfterId?: number }
 const pending = () => new HttpError(409, "Preparando la imagen corregida del tramo.", CORRECTION_OPENING_PENDING);
 
-async function previousFrame(video: Video, startMs: number, source: { url: string; jobId?: string }, deps: GenDeps): Promise<string> {
+async function previousFrame(video: Video, startMs: number, source: { url: string; jobId?: string }, deps: GenDeps, referenceFrame = false): Promise<string> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "correction-opening-"));
   try {
     const input = path.join(dir, "previous.mp4");
     const { storedOriginalKey } = await import("./archive");
     const store = getObjectStore();
     const key = source.jobId && store ? await storedOriginalKey(source.jobId) : null;
-    if (key && store) await store.download(key, input);
+    if (referenceFrame && (!store || !video.referenceStorageKey)) throw new HttpError(409, "Falta el original para preparar el inicio del tramo replicado.");
+    if (referenceFrame && store && video.referenceStorageKey) await store.download(video.referenceStorageKey, input);
+    else if (key && store) await store.download(key, input);
     else {
       const { openClipStream } = await import("./clip");
       const { body } = await openClipStream(source.url, { fetch: deps.fetch });
@@ -45,9 +47,9 @@ async function previousFrame(video: Video, startMs: number, source: { url: strin
 export async function correctionOpening(
   user: AuthUser, video: Video, range: CorrectionRange, reason: string,
   source: { generationId: number; url: string; jobId?: string }, deps: GenDeps = {},
-  options: { imageRequest?: () => Promise<HfImageRequest>; usePreviousFrame?: boolean } = {},
+  options: { imageRequest?: () => Promise<HfImageRequest>; usePreviousFrame?: boolean; referenceFrame?: boolean } = {},
 ): Promise<string> {
-  if (!changesAppearance(reason)) {
+  if (!changesAppearance(reason) && !options.referenceFrame) {
     if (range.startMs > 0 || options.usePreviousFrame) return previousFrame(video, range.startMs, source, deps);
     const [approved] = await getDb().select({ jobId: schema.generationResults.jobId }).from(schema.generationResults)
       .where(and(eq(schema.generationResults.id, video.approvedFrameResultId ?? 0), eq(schema.generationResults.ok, true)));
@@ -74,7 +76,7 @@ export async function correctionOpening(
   }
   // Construcción habitual: conserva producto, reparto y referencias reales de Pinterest.
   const request = options.imageRequest ? await options.imageRequest() : (await buildFrameRequest(user, { ...video, frameCount: 1 }, deps)).request as HfImageRequest;
-  const first = range.startMs > 0 || options.usePreviousFrame ? await previousFrame(video, range.startMs, source, deps) : null;
+  const first = range.startMs > 0 || options.usePreviousFrame || options.referenceFrame ? await previousFrame(video, range.startMs, source, deps, options.referenceFrame) : null;
   const imagePrompt = first
     ? `Edit ONLY the requested appearance in image [${request.medias.length + 1}], the exact first frame of this shot. Preserve its camera, background, composition and people except what the owner's correction changes. Other attached images are product and environment references. Do not reconstruct the video's opening.\n\n${request.prompt}`
     : request.prompt;

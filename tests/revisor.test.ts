@@ -75,7 +75,7 @@ describe("decisión de reparación con topes persistentes", () => {
       expect(decideRepair([{ ...defect, repararEn }], { [repararEn]: 1 })).toBeNull();
     }
     expect(decideRepair([{ ...defect, repararEn: "imagen" }], {})).toBeNull();
-    expect(decideRepair([defect, { ...defect, repararEn: "imagen" }], {})).toBeNull();
+    expect(decideRepair([defect, { ...defect, repararEn: "imagen" }], {})).toBe("montaje");
   });
 });
 
@@ -159,6 +159,20 @@ describe("revisor con PostgreSQL real; medidas y servicios externos simulados", 
     const review = (await getVideoFor(f.user, f.video.id)).review!;
     expect(review.status).toBe("no_cumple");
     expect(review.issues.map(i => i.detalle)).toContain(OWNER_CLIP_KEPT);
+  });
+  it("caso 329: un fallo de imagen no bloquea la reparación ejecutable del cierre Seedance", async () => {
+    const f = await fixture();
+    await getDb().update(schema.videos).set({ kind: "replicar", segmentDurationMs: 15750 }).where(eq(schema.videos.id, f.video.id));
+    const approvedBefore = (await getVideoFor(f.user, f.video.id)).approvedFrameResultId;
+    const repair = vi.fn(async () => {});
+    const image: Finding = { ...defect, tipo: "instruccion_no_cumplida", detalle: "El cartel de la imagen aprobada no es Lidl", repararEn: "imagen" };
+    const clip: Finding = { ...defect, tipo: "instruccion_no_cumplida", detalle: "La madre no da la cucharada al niño", segundo: 13, repararEn: "clip", correccion: "La madre da una cucharada de helado al niño en Lidl" };
+    await reviewVideo(f.video.id, f.run.id, f.ctx, { measure: async () => ({ ...good, durationS: 15.75 }), verdict: async () => ({ cumple: false, fallos: [image, clip] }), repair });
+    const after = await getVideoFor(f.user, f.video.id);
+    expect(after.review).toMatchObject({ status: "reparando", repairs: 1, action: { kind: "clip" } });
+    expect(after.review!.issues).toContainEqual(image);
+    expect(repair).toHaveBeenCalledWith(f.video.id, "clip", expect.stringContaining("cucharada de helado"));
+    expect(after.approvedFrameResultId).toBe(approvedBefore);
   });
   it("un fallo de imagen no genera nada", async () => {
     const f = await fixture();

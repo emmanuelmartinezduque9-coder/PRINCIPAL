@@ -264,6 +264,13 @@ async function referenceAudioSource(video: Video): Promise<"web" | { link: strin
   return null;
 }
 
+/** Cada clip vigente terminado debe estar representado en el montaje, también cuando usa Topaz. */
+export function assertClipCoverage(clips: EditSpec["clips"], active: Array<{ kind: string; clip: { jobId: string } }>): void {
+  const included = new Set(clips.flatMap(clip => [clip.jobId, ...(clip.parts ?? []).map(part => part.jobId)]));
+  const missing = active.filter(row => !included.has(row.clip.jobId));
+  if (missing.length) throw new HttpError(409, `Hay clips terminados fuera del montaje: ${missing.map(row => row.kind).join(", ")}`, "CLIP_OUTSIDE_SPEC");
+}
+
 /**
  * La ficha de montaje de `video`: los clips (409 si falta alguno o no se puede descargar), la
  * canción, los rótulos y el resto. Se calcula antes de abrir la transacción.
@@ -275,12 +282,13 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   // El plan vigente (el del desglose; si el desglose es anterior al plan, calculado una vez y guardado).
   const { currentCardPlan } = await import("@/server/videos/card-plan-current");
   const cardPlan = (await currentCardPlan(video))?.plan;
-  const limitMs = replicaLimitMs(replicaAnalysis?.replicarHastaS, video);
+  const openingPlan = (await import("./segment-plan")).replicaOpeningPlan(video.kind, cardPlan?.segments ?? [], resolveVideoClipModel(video));
+  const limitMs = openingPlan ? (await import("./segment-plan")).replicaRange(video.kind, cardPlan?.segments ?? [], resolveVideoClipModel(video), video.segmentDurationMs!).endMs : replicaLimitMs(replicaAnalysis?.replicarHastaS, video);
   const replicaLimit = limitMs != null ? limitMs / 1000 : null;
   if (replicaLimit != null && Number.isFinite(replicaLimit) && replicaLimit > 0) {
     video = { ...video, editOverride: { pendiente: null, rotulos: null, cambios: [], ...video.editOverride, ganchoHastaS: replicaLimit } };
   }
-  const clip = await downloadableClip(video);
+  const clip = await downloadableClip(video, openingPlan ? 2 : 0);
   if (!clip) throw new HttpError(409, NO_CLIP);
   const clips: EditSpec["clips"] = [];
   let wanMethod = false;
@@ -292,7 +300,8 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   const { currentShots } = await import("@/server/videos/desde-cero");
   const generated = video.kind !== "desde_cero" ? await currentShots(video) : null;
   const rest = generated?.[1];
-  const openingMs = generated && rest?.scenes?.length
+  // Con gancho Seedance aparte del tramo Motion Transfer (`replicaOpeningPlan`, vídeo 85) manda ese plan.
+  const openingMs = !openingPlan && generated && rest?.scenes?.length
     ? generatedOpeningMs({ segments: cardPlan?.segments, scenes: rest.scenes, generatedS: rest.endS - rest.startS, segmentMs: video.segmentDurationMs ?? 0, cutsMs: video.cutsMs ?? [], replicaLimited: replicaLimit != null })
     : null;
   if (generated && openingMs != null) {
@@ -304,10 +313,16 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     clips.push({ role: "hook", jobId: found.jobId, url: found.url, ...(said ? { speech: { text: said, gender: "hombre" as const } } : {}) });
     clips.push({ role: "body", jobId: clip.jobId, url: clip.url, trim: { fromS: openingMs / 1000, toS: (video.segmentDurationMs ?? 0) / 1000 } });
   } else if (generated || video.kind === "solo_gancho" || (video.kind === "adaptacion_concepto" && video.bodyClipIds.length > 0)) {
-    clips.push({ role: "hook", jobId: clip.jobId, url: clip.url });
+    clips.push({ role: "hook", jobId: clip.jobId, url: clip.url, ...(openingPlan ? { trim: { fromS: 0, toS: openingPlan.endMs / 1000 } } : {}) });
+    if (openingPlan) {
+      const base = await downloadableClip(video);
+      if (!base) throw new HttpError(409, NO_CLIP);
+      const range = (await import("./segment-plan")).replicaRange(video.kind, cardPlan?.segments ?? [], resolveVideoClipModel(video), video.segmentDurationMs!, limitMs ?? video.segmentDurationMs!);
+      clips.push({ role: "body", ...base, trim: { fromS: 0, toS: (range.endMs - range.startMs) / 1000 } });
+    }
     if (generated) {
       for (const [index, shot] of generated.entries()) {
-        if (index === 0) continue;
+        if (index === 0 || (openingPlan && index === 2)) continue;
         const found = await downloadableClip(video, index);
         if (!found) throw new HttpError(409, NO_CLIP);
         // El único clip de Seedance del resto: cada escena es un cuerpo con su tramo del clip, recortado al ritmo de la
@@ -315,7 +330,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
         if (shot.scenes?.length) {
           const { sceneTrims } = await import("@/server/videos/tomas");
           const hookS = generated[0].endS;
-          for (const trim of sceneTrims(shot.scenes, video.cutsMs ?? [], video.segmentDurationMs ?? 0, hookS)) {
+          for (const trim of sceneTrims(shot.scenes, video.cutsMs ?? [], video.segmentDurationMs ?? 0, hookS, !!openingPlan)) {
             clips.push({ role: "body", jobId: found.jobId, url: found.url, trim: { fromS: trim.fromS, toS: trim.toS }, scene: { startS: trim.sceneStartS, endS: trim.sceneEndS }, ...(trim.speech ? { speech: { text: trim.speech, gender: "hombre" as const } } : {}) });
           }
           continue;
@@ -355,6 +370,13 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   } else {
     clips.push({ role: "clip", jobId: clip.jobId, url: clip.url });
   }
+  // Comprobación de cobertura de las generaciones vigentes: versiones corregidas sustituyen a sus anteriores.
+  const done = openingPlan ? await getDb().select({ kind: schema.generations.kind }).from(schema.generations)
+    .innerJoin(schema.generationResults, eq(schema.generationResults.generationId, schema.generations.id))
+    .where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.status, "done"), eq(schema.generationResults.ok, true))) : [];
+  const active = await Promise.all([...new Set(done.map(row => row.kind).filter(kind => /^clip(?::\d+)?$/.test(kind)))].map(async kind => ({ kind, clip: await downloadableClip(video, kind === "clip" ? 0 : Number(kind.split(":")[1])) })));
+  if (active.some(row => !row.clip)) throw new HttpError(409, "Hay un clip terminado fuera del montaje que no se puede descargar.", "CLIP_OUTSIDE_SPEC");
+  assertClipCoverage(clips, active.filter((row): row is { kind: string; clip: { jobId: string; url: string } } => !!row.clip));
   const personalized = product.kind === "cancion";
   if (personalized && video.songId === null) {
     const songId = await ensurePersonalizedSong(video.id);
@@ -394,7 +416,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
       : {}),
     ...(wanMethod ? { metodoWan: true } : {}),
     ...(wanMethod && wanTakes ? { tomasReferencia: true } : {}),
-    hookMs: wanMethod ? (wanTakes && clips[0]?.durationMs ? clips[0].durationMs : WAN_HOOK_MS) : openingMs != null ? openingMs : generated
+    hookMs: openingPlan ? openingPlan.endMs : wanMethod ? (wanTakes && clips[0]?.durationMs ? clips[0].durationMs : WAN_HOOK_MS) : openingMs != null ? openingMs : generated
       ? (replicaLimit != null ? Math.round(replicaLimit * 1000) : video.kind === "solo_gancho" ? hookTiming(video)?.hookMs ?? null : video.segmentDurationMs)
       : video.kind === "adaptacion_concepto" && clips.some((clip) => clip.role === "body")
       ? (video.editOverride?.ganchoHastaS ? Math.round(video.editOverride.ganchoHastaS * 1000) : video.segmentDurationMs)

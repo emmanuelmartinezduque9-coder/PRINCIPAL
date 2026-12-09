@@ -213,6 +213,10 @@ async function buildRequest(user: AuthUser, video: Video, kind: GenerationKind, 
   // Y las tomas del cuerpo generado de un «Solo gancho» (`clip:N`, `upscale:N`; `tomas.ts`).
   // Regla 4 del dueño: una sola imagen por vídeo, en todos los tipos.
   if (kind.startsWith("frame:") && video.kind !== "desde_cero") throw new HttpError(409, "Este vídeo lleva una sola imagen");
+  if (video.kind === "replicar" && kind === "clip:2") {
+    const { buildReplicaOpeningRequest } = await import("./clip");
+    return buildReplicaOpeningRequest(user, video, deps);
+  }
   if (video.kind === "desde_cero" || kind.includes(":")) {
     const { buildDesdeCeroRequest } = await import("@/server/videos/desde-cero");
     return buildDesdeCeroRequest(user, video, kind, deps).catch(asHttp) as Promise<Awaited<ReturnType<RequestBuilder>>>;
@@ -412,7 +416,7 @@ export async function requestGeneration(
   if (video.ownerRedo && !input.ownerOverride && !sceneCorrection) throw new HttpError(409, BUSY);
   if (input.ownerOverride && user.role !== "dueno") throw new HttpError(403, "Solo el dueño puede rehacer a mano.");
   const reviewOverride = input.reviewRunId !== undefined;
-  const validReview = (v: Video) => v.review?.status === "reparando" && v.review.checkedEditRunId === input.reviewRunId && v.review.action?.kind === "clip" && [(v.review.action.clipKind ?? "clip"), (v.review.action.clipKind ?? "clip").replace(/^clip/, "upscale")].includes(kind) && (v.review.attempts?.clip ?? 0) <= 1 && !!v.approvedFrameResultId && !v.ownerRedo;
+  const validReview = (v: Video) => v.review?.status === "reparando" && v.review.checkedEditRunId === input.reviewRunId && v.review.action?.kind === "clip" && [(v.review.action.clipKind ?? "clip"), (v.review.action.clipKind ?? "clip").replace(/^clip/, "upscale")].includes(kind) && (v.review.clipAttempts ? (v.review.clipAttempts[v.review.action.clipKind ?? "clip"] ?? 0) : (v.review.attempts?.clip ?? 0)) <= 1 && !!v.approvedFrameResultId && !v.ownerRedo;
   if (reviewOverride && !validReview(video)) throw new HttpError(403, "No hay reparación de clip reservada por el revisor.");
   nextRound(await rowsOf(getDb(), video.id, kind), input.ownerOverride || reviewOverride || sceneCorrection);
 
@@ -908,7 +912,7 @@ export async function finalizeGeneration(generationId: number, deps: GenDeps = {
       jobs.map(async (job, index) => {
         if (savedOk.has(index)) return null;
         const ok = job.status === "done";
-        const composite = ok && row.kind === "clip" && job.urls[0]
+        const composite = ok && baseKindOf(row.kind) === "clip" && job.urls[0]
           ? await (await import("./correction-splice")).finalizeCorrectionSplice(row, { jobId: job.jobId, url: job.urls[0] }, deps) : null;
         const thumb = composite?.thumb ?? (ok ? await thumbnailOf(job.urls[0], row.kind, deps) : null);
         if (ok && baseKindOf(row.kind) === "frame") console.log(`[generaciones] Imagen del vídeo ${row.videoId} (ronda ${row.round}) lista: ${job.urls[0]}`);

@@ -1,3 +1,5 @@
+import { applyStoreIdentity } from "./localization";
+import { storeIdentityForVideo } from "./pinterest";
 import { changesAppearance } from "./correccion-tramo";
 import { withoutReference } from "./reference-state";
 import { CONTINUITY_NOT_PRODUCT, productCorrectionSentence, productFirstParagraph } from "./producto-fiel";
@@ -998,7 +1000,8 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const openingRole = model !== WAN_PRIME && !opening && openingRefs.length
     ? "@Image1 is an identity reference only; do not show this place, these people or this framing unless listed in this shot. Use only the identities explicitly listed for this shot; never recreate the opening scene. " : "";
   const cardPlan = cardPlanOf(result);
-  const segments = (cardPlan?.segments ?? []).filter((segment) => !segment.reuse && (isDesdeCero(video) ? segment.startS < shot.endS && segment.endS > shot.startS : segment.part === "body" || segment.part === "whole"));
+  const generatedPart = !isDesdeCero(video) && (cardPlan?.segments ?? []).some(s => s.part === "tail" && s.startS < shot.endS && s.endS > shot.startS) ? "tail" : "body";
+  const segments = (cardPlan?.segments ?? []).filter((segment) => !segment.reuse && (isDesdeCero(video) ? segment.startS < shot.endS && segment.endS > shot.startS : segment.part === generatedPart || segment.part === "whole"));
   const audioProblem = segmentAudioProblem(isDesdeCero(video) ? segments.map((segment) => ({ ...segment, effectiveModel: model })) : segments);
   if (audioProblem) throw new HttpError(409, audioProblem, "SEGMENT_AUDIO_CONFLICT");
   // Los modelos de planes antiguos no sustituyen la selección actual de la tarjeta.
@@ -1006,7 +1009,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const scopedPlan = cardPlan ? { ...cardPlan, segments: [], orders: cardPlan.orders.filter((order) => !segments.length || bodyOrderIds.has(order.id)) } : undefined;
   const baseTime = isDesdeCero(video) ? shot.startS : !opening && segments.length ? Math.min(...segments.map((segment) => segment.startS)) : 0;
   // «Desde cero»: la canción va en el montaje y la frase es la de la toma (una sola fuente, vídeos 299 y 301).
-  const bodyContract = segmentPrompt(segments.map((segment) => ({ ...segment, startS: segment.startS - baseTime, endS: segment.endS - baseTime })), isDesdeCero(video) ? undefined : "body", isDesdeCero(video) ? { songInEdit: true, spokenByShot: true } : {});
+  const bodyContract = segmentPrompt(segments.map((segment) => ({ ...segment, startS: (Math.round(segment.startS * 1000) - Math.round(baseTime * 1000)) / 1000, endS: (Math.round(segment.endS * 1000) - Math.round(baseTime * 1000)) / 1000 })), isDesdeCero(video) ? undefined : generatedPart, isDesdeCero(video) ? { songInEdit: true, spokenByShot: true } : {});
   // Wan: cada clip lleva las órdenes de la tarjeta y SOLO el segmento de su toma, no el plan entero con todas las tomas
   // (vídeo 80: cada clip llevaba las 8 tomas y Wan mezclaba acciones de otras), ni otra duración de clip del desglose.
   const cardOrders = scenes || wan ? `${phaseOrders(scopedPlan, "clip")}\n${bodyContract}` : `\n${bodyContract}`;
@@ -1043,7 +1046,8 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const actionVideo = wan ? await wanActionReference(video, deps, shot, index, takes) : null;
   const actionWindow = actionVideo ? wanActionRange(shot, video.cutsMs ?? [], video.segmentDurationMs ?? null)?.action ?? null : null;
   const wanAudio = wan ? { language: wanLanguage(await productLanguage(video)) } : undefined;
-  const prompt = withoutBlacklist(`${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME ? `${wan ? wanSceneBlock(manifest, !!actionVideo, actionWindow) : "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below."}\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag, wanAudio)}` : ""}${wan && pair ? `\n\n${wanAmbientAudio(wanAudio!.language, (shot.peopleIds ?? []).length > 0)}` : ""}`);
+  const rawPrompt = withoutBlacklist(`${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME ? `${wan ? wanSceneBlock(manifest, !!actionVideo, actionWindow) : "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below."}\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag, wanAudio)}` : ""}${wan && pair ? `\n\n${wanAmbientAudio(wanAudio!.language, (shot.peopleIds ?? []).length > 0)}` : ""}`);
+  const prompt = applyStoreIdentity(rawPrompt, await storeIdentityForVideo(video.id));
   const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
   if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
   const medias: HfMediaRef[] = [];

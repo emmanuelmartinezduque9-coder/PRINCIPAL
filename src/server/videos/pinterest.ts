@@ -1,3 +1,4 @@
+import { applyStoreIdentity, type StoreIdentity } from "./localization";
 import { withoutAddresses } from "@/server/videos/prompt-check";
 import { requirementTag } from "@/lib/avatar-choice";
 import { batchPaused, ownerRedoPending } from "@/server/videos/batch-pause";
@@ -363,6 +364,15 @@ export async function christmasTvSeen(videoId: number, tramo = 0): Promise<boole
   if (analysisId === null) return false;
   const run = await runOf(videoId, analysisId, tramo);
   return run?.status === "ready" && (run.scene as { christmasTv?: boolean } | null)?.christmasTv === true;
+}
+
+/** Identidad física pedida, sin cargar imágenes ni URLs de la vista. */
+export async function storeIdentityForVideo(videoId: number): Promise<StoreIdentity> {
+  const analysisId = await latestDoneAnalysisId(videoId);
+  if (analysisId === null) return {};
+  const [analysis] = await getDb().select({ result: schema.videoAnalyses.result }).from(schema.videoAnalyses).where(eq(schema.videoAnalyses.id, analysisId));
+  const run = await runOf(videoId, analysisId);
+  return { namedPlace: (run?.scene as PinterestScene | null)?.namedPlace, localization: (analysis?.result as { localization?: StoreIdentity["localization"] } | null)?.localization };
 }
 
 /** La búsqueda del último desglose hecho del vídeo, para la pantalla; `null` si no hay (o lleva entorno a mano). */
@@ -1066,7 +1076,7 @@ async function composeFramePrompt(
     ...(frameJpeg ? [textPart("image 1 — fotograma original (composición):"), imagePart(frameJpeg, "image/jpeg")] : []),
     textPart(
       store
-        ? `image {ROOM} — foto real del interior de la tienda que pide el dueño (${store}), fondo EXACTO. Como en el método aprobado: en environment escribe «The environment reference image {ROOM} supplies the real [tipo de tienda, p. ej. drugstore, cosmetics store, discount supermarket] retail space in [país]: [lo que ves: techo, luces, muebles, colores de la tienda, mercancía a la venta] and the genuine physical store signage exactly as in image {ROOM}. Reproject this environment to the source [checkout or aisle] angle, preserving all actor positions, camera height and movement space. Keep merchandise varied, real store shadows and casually stocked surfaces; no showroom rendering.»; en lighting empieza con «Use the attached real store photograph (image {ROOM}) as exposure authority: [las luces que ves]». NO escribas el nombre de la tienda ni de ninguna marca (Higgsfield bloquea los nombres de marca): la tienda se reconoce por image {ROOM}, «exactly as in image {ROOM}»:`
+        ? `image {ROOM} — foto real del interior de la tienda que pide el dueño (${store}), fondo EXACTO. Como en el método aprobado: en environment escribe «The environment reference image {ROOM} supplies the real [tipo de tienda, p. ej. drugstore, cosmetics store, discount supermarket] retail space in [país]: [lo que ves: techo, luces, muebles, colores de la tienda, mercancía a la venta]. Every visible physical store sign belongs to the requested store, with its authentic identity, even if image {ROOM} shows no sign; never the source store's sign from image 1. Reproject this environment to the source [checkout or aisle] angle, preserving all actor positions, camera height and movement space. Keep merchandise varied, real store shadows and casually stocked surfaces; no showroom rendering.»; en lighting empieza con «Use the attached real store photograph (image {ROOM}) as exposure authority: [las luces que ves]». La foto aporta arquitectura, mobiliario, mercancía, perspectiva y luz; NO supongas que muestra un cartel. ${applyStoreIdentity("", { namedPlace: store, localization: (people as { localization?: StoreIdentity["localization"] } | null)?.localization })}`
         : userSelected
           ? `image {ROOM} — Tu imagen de entorno (manda). Describe en inglés TODOS sus objetos uno a uno según los ves, visibles y reconocibles en su sitio. ${ownerEnvironmentParagraph("image {ROOM}")}`
           : "image {ROOM} — la sala elegida, fondo EXACTO:",

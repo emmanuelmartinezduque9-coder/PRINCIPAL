@@ -1,3 +1,5 @@
+import { cardPlanOf } from "./card-plan";
+import { replicaRange, replicaOpeningPlan } from "./segment-plan";
 import { replicaLimitMs, resolveVideoClipModel, SEEDANCE, WAN_PRIME } from "@/lib/clip-models";
 import type { AnalysisPlace } from "@/server/videos/analysis";
 
@@ -243,8 +245,8 @@ export function bodyScenesOf(result: Record<string, unknown> | null | undefined)
   const scale = wanted > SEEDANCE_MAX_S ? SEEDANCE_MAX_S / wanted : 1;
   let at = 0;
   const scenes = body.slice(0, MAX_SHOTS).map((shot, i) => {
-    const length = Math.round(asked[i] * scale * 100) / 100;
-    const scene = { ...shot, speech: shot.speech?.trim() ?? "", speakers: shot.speakers ?? [], startS: at, endS: Math.round((at + length) * 100) / 100 };
+    const length = Math.round(asked[i] * scale * 1000) / 1000;
+    const scene = { ...shot, speech: shot.speech?.trim() ?? "", speakers: shot.speakers ?? [], startS: at, endS: Math.round((at + length) * 1000) / 1000 };
     at = scene.endS;
     return scene;
   });
@@ -293,8 +295,15 @@ export function multiShotsOf(kind: string, result: Record<string, unknown> | nul
     // Método Wan (07/12/2026): una toma = un clip = un plano continuo; nunca parejas antes/después (vídeo 297).
     return shots && video && resolveVideoClipModel({ kind, clipModel: video.clipModel }) === WAN_PRIME ? withoutPairs(shots) : shots;
   }
-  const hookMs = replicaLimitMs(result?.replicarHastaS, { clipModel: video?.clipModel ?? SEEDANCE, cutsMs: video?.cutsMs, segmentDurationMs: segmentMs }) ?? segmentMs;
-  return bodyShotsOf(result, hookMs);
+  const segments = cardPlanOf(result)?.segments ?? [];
+  const fallback = resolveVideoClipModel({ kind, clipModel: video?.clipModel });
+  const opening = replicaOpeningPlan(kind, segments, fallback);
+  const range = replicaRange(kind, segments, fallback, segmentMs ?? 0, replicaLimitMs(result?.replicarHastaS, { clipModel: video?.clipModel ?? SEEDANCE, cutsMs: video?.cutsMs, segmentDurationMs: segmentMs }) ?? segmentMs ?? 0);
+  const shots = bodyShotsOf(result, range.endMs);
+  if (!opening) return shots;
+  if (!shots) throw new Error("Falta el cierre generado del plan de réplica con apertura independiente");
+  shots[0] = { ...shots[0], startS: range.startMs / 1000, endS: range.endMs / 1000 };
+  return [...shots, { startS: 0, endS: opening.endMs / 1000, place: "opening", action: "apertura pedida", keepObjects: [], ownerEnvironment: false, imagePrompt: "", videoPrompt: "" }];
 }
 
 /**
@@ -398,17 +407,19 @@ export function sceneTrims(
   cutsMs: number[],
   segmentMs: number,
   hookS: number,
+  exact = false,
 ): Array<{ fromS: number; toS: number; sceneStartS: number; sceneEndS: number; speech: string }> {
   const edges = [...cutsMs, segmentMs].filter((ms) => ms > hookS * 1000 + 100 && ms <= segmentMs).sort((a, b) => a - b);
   const planes = edges.map((end, i) => (end - (i === 0 ? hookS * 1000 : edges[i - 1])) / 1000);
   return scenes.map((scene, i) => {
     const length = scene.endS - scene.startS;
-    const lead = Math.min(0.25, length * 0.1);
+    const lead = exact ? 0 : Math.min(0.25, length * 0.1);
     const room = length - lead;
     // Un plano de la referencia muy corto (0,8 s en el 144) no deja ver una acción: como poco SCENE_MIN_S.
     const target = planes[i] !== undefined ? Math.min(Math.max(planes[i], SCENE_MIN_S), room) : room;
-    const fromS = Math.round((scene.startS + lead) * 100) / 100;
-    return { fromS, toS: Math.round((fromS + Math.max(0.5, target)) * 100) / 100, sceneStartS: scene.startS, sceneEndS: scene.endS, speech: scene.speech?.trim() ?? "" };
+    const precision = exact ? 1000 : 100;
+    const fromS = Math.round((scene.startS + lead) * precision) / precision;
+    return { fromS, toS: Math.round((fromS + Math.max(0.5, target)) * precision) / precision, sceneStartS: scene.startS, sceneEndS: scene.endS, speech: scene.speech?.trim() ?? "" };
   });
 }
 
