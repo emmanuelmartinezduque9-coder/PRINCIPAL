@@ -65,3 +65,13 @@ describe("vídeo 335: apertura independiente sin tail", () => {
     expect(shots[2]).toMatchObject({ startS: 0, endS: 5.45 });
   });
 });
+
+describe("vídeo 10 de BecherWacht: gancho de la referencia con Seedance y el resto con Wan 3.0 Prime, sin concepto ni cierre", () => {
+  it("planifica el cuerpo replicado y la apertura sin exigir un cuerpo generado", () => {
+    const base = replica329Analysis().cardPlan.segments[0];
+    const seg = (id: string, part: "opening" | "body", startS: number, endS: number, requestedModel: string) => ({ ...base, id, part, startS, endS, requestedModel });
+    const segments = [seg("s1", "opening", 0, 5.8, SEEDANCE), seg("s2", "body", 5.8, 7.35, WAN_PRIME), seg("s3", "body", 7.35, 12.383, WAN_PRIME), seg("s4", "body", 12.383, 16.929, WAN_PRIME)];
+    const shots = multiShotsOf("replicar", { ...replica329Analysis(), replicarHastaS: null, cardPlan: { ...replica329Analysis().cardPlan, segments }, generatedBody: null }, 16929, { clipModel: WAN_PRIME })!;
+    expect(shots.map(s => [s.startS, s.endS, !!s.disabled])).toEqual([[5.8, 16.929, false], [16.929, 16.929, true], [0, 5.8, false]]);
+  });
+});
