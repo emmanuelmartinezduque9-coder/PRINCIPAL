@@ -344,7 +344,7 @@ describe("alta desde un enlace", () => {
     const otro = JSON.stringify({ products: [{ title: "Mixer", handle: "mixer", images: [{ src: "https://cdn.shopify.com/mixer.png" }] }] });
     const ficha = JSON.stringify({ product: { title: "Grump Ball", handle: "the-grump-ball", images: [{ src: "https://cdn.shopify.com/ball.png" }, { src: "https://cdn.shopify.com/box.png" }] } });
     const pedidas: string[] = [];
-    const { d } = deps([claudeReply({ ...ANSWER, fotosTienda: [{ numero: 1, role: "otro" }], referencia: { tipo: "ninguna", numero: 0 }, fuentes: [{ url: "https://www.instagram.com/woofsy/", que: "Perfil" }], physicalFacts: { ...ANSWER.physicalFacts, source: "La ficha https://tienda.example/products/the-grump-ball no da medidas." } })], {
+    const { d } = deps([claudeReply({ ...ANSWER, fotosTienda: [{ numero: 1, role: "otro" }], referencia: { tipo: "ninguna", numero: 0 }, fuentes: [{ url: "https://www.instagram.com/woofsy/", que: "Perfil" }], physicalFacts: { ...ANSWER.physicalFacts!, source: "La ficha https://tienda.example/products/the-grump-ball no da medidas." } })], {
       fetchPublic: async (url) => {
         pedidas.push(url);
         if (url.startsWith("https://www.aliexpress.com/products.json")) return { bytes: Buffer.from(otro), type: "application/json" };
