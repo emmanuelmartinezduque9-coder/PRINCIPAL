@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MOTION_TRANSFER, OBJECT_SWAP, SEEDANCE, resolveVideoClipModel, resolveClipModel, type ClipModel } from "@/lib/clip-models";
+import { MOTION_TRANSFER, OBJECT_SWAP, SEEDANCE, WAN_PRIME, resolveVideoClipModel, resolveClipModel, type ClipModel } from "@/lib/clip-models";
 import { spokenText } from "@/server/videos/dialogue-contract";
 import { HttpError } from "@/server/http";
 
@@ -82,18 +82,21 @@ export function modelForPart(segments: NarrativeSegment[], part: "opening" | "bo
   return models[0] as ClipModel ?? fallback;
 }
 
-/** Apertura independiente, excluida del rango replicado. */
-export function replicaOpeningPlan(kind: string, segments: NarrativeSegment[], fallback: ClipModel): { startMs: number; endMs: number; model: ClipModel } | null {
+/**
+ * Apertura independiente, excluida del rango replicado. `bodyModel` es el modelo del cuerpo replicado: Genjutsu o Wan 3.0
+ * Prime («el gancho con Seedance 2.5 y el resto con Wan 3.0 Prime», vídeo 10 de BecherWacht).
+ */
+export function replicaOpeningPlan(kind: string, segments: NarrativeSegment[], fallback: ClipModel): { startMs: number; endMs: number; model: ClipModel; bodyModel: ClipModel } | null {
   if (kind !== "replicar") return null;
   const opening = segments.filter(s => !s.reuse && s.part === "opening");
   if (!opening.length) return null;
   const model = modelForPart(segments, "opening", fallback);
   const bodyModel = modelForPart(segments, "body", fallback);
   if (model === bodyModel) return null;
-  if (model !== SEEDANCE || bodyModel !== MOTION_TRANSFER) throw new HttpError(409, "El modelo pedido para la apertura y el cuerpo no admite esta combinación. ¿Qué modelo debe usarse?", "SEGMENT_MODEL_CONFLICT");
+  if (model !== SEEDANCE || (bodyModel !== MOTION_TRANSFER && bodyModel !== WAN_PRIME)) throw new HttpError(409, "El modelo pedido para la apertura y el cuerpo no admite esta combinación. ¿Qué modelo debe usarse?", "SEGMENT_MODEL_CONFLICT");
   const ordered = opening.toSorted((a, b) => a.startS - b.startS);
   if (ordered[0].startS !== 0 || ordered.some((s, i) => i > 0 && Math.abs(s.startS - ordered[i - 1].endS) > 0.001)) throw new HttpError(409, "La apertura debe ser un tramo continuo desde cero. ¿Qué tramo debe generarse?", "SEGMENT_MODEL_CONFLICT");
-  return { startMs: 0, endMs: Math.round(ordered.at(-1)!.endS * 1000), model };
+  return { startMs: 0, endMs: Math.round(ordered.at(-1)!.endS * 1000), model, bodyModel };
 }
 
 /** Rango absoluto de la referencia reservado al modelo replicado; excluye las piezas de otros modelos. */

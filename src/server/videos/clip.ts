@@ -243,7 +243,7 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   if (openingOnly && !openingPlan) throw new HttpError(409, "No hay apertura independiente en el plan");
   const range = replicaRange(video.kind, segments, resolveVideoClipModel(video), originalDurationMs, video.segmentDurationMs!);
   if (openingPlan && !openingOnly) video = { ...video, segmentDurationMs: range.endMs - range.startMs };
-  const model = openingPlan ? (openingOnly ? openingPlan.model : "hf_mult_motion_control") : modelForPart(segments, "opening", resolveVideoClipModel(video));
+  const model = openingPlan ? (openingOnly ? openingPlan.model : openingPlan.bodyModel) : modelForPart(segments, "opening", resolveVideoClipModel(video));
   if (openingOnly) video = { ...video, segmentDurationMs: openingPlan!.endMs };
   const conceptProduct = video.conceptSnapshot ? await getProductFor(user, video.productId) : null;
   const conceptProblem = conceptPreflight({ snapshot: video.conceptSnapshot, kind: video.kind, hookSeconds: video.hookSeconds, model, language: conceptProduct?.language ?? "", notes: [video.note, video.adaptation].filter(Boolean).join("\n"), productName: conceptProduct?.name, hasReference: !!video.referenceMediaId });
