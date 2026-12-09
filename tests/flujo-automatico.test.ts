@@ -16,7 +16,7 @@ import { resetLoginAttempts, type AuthUser } from "@/server/auth";
 import { addProductPhoto } from "@/server/photos";
 import type { Product } from "@/server/products";
 import { seedRules } from "@/server/rules";
-import { runAnalysis, type Analysis } from "@/server/videos/analysis";
+import { requestAnalysis, runAnalysis, type Analysis } from "@/server/videos/analysis";
 import { advanceVideo, armOnOpen, autoStatusOf, resumeVideo } from "@/server/videos/autopilot";
 import { addVideoToBatch, createBatch, getBatchFor } from "@/server/videos/batches";
 import { approveFrame, rejectFrame } from "@/server/videos/frame";
@@ -788,6 +788,82 @@ describe("desde cero: revisión de todas las escenas", () => {
     const { rows: latest } = await getPool().query("select r.id from generation_results r join generations g on g.id = r.generation_id where g.video_id = $1 and g.kind = 'frame:1' order by g.id desc limit 1", [id]);
     await approveFrame(ana, id, Number(latest[0].id), "frame:1");
     await advanceVideo(id, deps);
-    expect((await generations()).at(-1)?.kind).toBe("clip");
+    expect((await generations()).filter(g => g.kind.startsWith("clip")).map(g => g.kind)).toEqual(["clip", "clip:1", "clip:2"]);
+  });
+});
+
+
+describe("desde cero: velocidad y aislamiento", () => {
+  async function prepared() {
+    const id = await soloVideo();
+    await advanceVideo(id, deps);
+    await runQueuedAnalyses();
+    const places = Array.from({ length: 7 }, (_, i) => ({
+      sceneIndex: i, startS: i * 2, endS: i * 2 + 2,
+      place: "home table in Germany", action: "Hold the product", description: `Scene ${i}`,
+      keepObjects: [], ownerEnvironment: false, peopleIds: [], productVisible: true,
+      packagingVisible: false, workingVisible: false, search: "mesa casa Alemania", speech: "", speakers: [],
+      imagePrompt: "Real phone photo. Exact product from {ARTICLE}, at the real place from {PLACE}. No text overlays.",
+      videoPrompt: "{START} is the first frame. The hand holds {ARTICLE}, keeping its exact geometry. No text overlays.",
+    }));
+    await getPool().query("update videos set kind='desde_cero', adaptation='Siete escenas', clip_model='seedance_2_5', reference_duration_ms=14000, segment_duration_ms=14000 where id=$1", [id]);
+    await getPool().query("update video_analyses set kind='desde_cero', adaptation='Siete escenas', clip_model='seedance_2_5', result=$2::jsonb where video_id=$1", [id, JSON.stringify({ ...WITH_RISKS, people: [], places, risks: [], questions: [], frameUse: "start_image" })]);
+    return id;
+  }
+
+  it.each([false, true])("reserva las siete imágenes, clips y Topaz juntos sin duplicar (lote=%s)", async batched => {
+    const id = await prepared();
+    let batchId: number | null = null;
+    if (batched) {
+      const batch = await createBatch(ana, "Independientes"); batchId = batch.id;
+      await getPool().query("update videos set batch_id=$2 where id=$1", [id, batch.id]);
+      // Un hermano sin referencia ni desglose nunca retiene al vídeo preparado.
+      await addVideoToBatch(ana, batch.id, { productId: producto.id, avatarPhotoId: avatar, avatarMode: "elegido" });
+      await getPool().query("update batches set status='revision_imagenes' where id=$1", [batch.id]);
+    }
+    const advance = () => batchId ? advanceBatch(batchId, deps) : advanceVideo(id, deps);
+    await Promise.all([advance(), advance(), advance()]);
+    const kinds = (base: string) => [base, ...Array.from({ length: 6 }, (_, i) => `${base}:${i + 1}`)];
+    expect((await generations()).map(g => g.kind)).toEqual(kinds("frame"));
+    await sendAndFinish();
+    const { rows } = await getPool().query("select g.kind,r.id from generation_results r join generations g on g.id=r.generation_id where g.video_id=$1 order by g.id", [id]);
+    for (const row of rows) await approveFrame(ana, id, Number(row.id), row.kind);
+    await Promise.all([advance(), advance()]);
+    expect((await generations()).filter(g => g.kind.startsWith("clip")).map(g => g.kind)).toEqual(kinds("clip"));
+    await sendAndFinish();
+    await Promise.all([advance(), advance()]);
+    expect((await generations()).filter(g => g.kind.startsWith("upscale")).map(g => g.kind)).toEqual(kinds("upscale"));
+    expect((await getPool().query("select id from edit_runs where video_id=$1", [id])).rows).toHaveLength(0);
+  });
+
+  it("un desglose terminado se reutiliza incluso tras peticiones simultáneas y correcciones internas", async () => {
+    const id = await prepared();
+    const before = (await getPool().query("select id from video_analyses where video_id=$1", [id])).rows;
+    const requested = await Promise.all([requestAnalysis(ana, id), requestAnalysis(ana, id)]);
+    expect(requested.map(r => r.analysisId)).toEqual([before[0].id, before[0].id]);
+    await getPool().query("update videos set owner_answers=$2::jsonb where id=$1", [id, JSON.stringify([{ key: "sys:reparacion-interna", question: "Aviso interno de la aplicación (no es del dueño)", answer: "Aviso interno de la aplicación: Revisa el prompt.", inBrief: true }])]);
+    await requestAnalysis(ana, id);
+    expect((await getPool().query("select id from video_analyses where video_id=$1", [id])).rows).toEqual(before);
+    await getPool().query("update videos set adaptation='Otra idea' where id=$1", [id]);
+    await requestAnalysis(ana, id);
+    expect((await getPool().query("select id from video_analyses where video_id=$1", [id])).rows).toHaveLength(2);
+  });
+
+  it("tres fallos dejan una pregunta persistente y ningún cuarto intento aunque pasen horas", async () => {
+    const id = await prepared();
+    await getPool().query("update video_analyses set status='failed',error='[vigilante] Desglose sin señales de avance' where video_id=$1", [id]);
+    for (let attempt = 1; attempt < 3; attempt++) {
+      await requestAnalysis(ana, id);
+      await getPool().query("update video_analyses set status='failed',error='[vigilante] Desglose sin señales de avance',updated_at=now()-interval '24 hours' where video_id=$1", [id]);
+    }
+    for (let pass = 0; pass < 5; pass++) await expect(requestAnalysis(ana, id)).rejects.toMatchObject({ code: "DESDE_CERO_ANALYSIS_LIMIT" });
+    expect((await getPool().query("select id from video_analyses where video_id=$1", [id])).rows).toHaveLength(3);
+    expect((await getVideoFor(ana, id)).autoStop).toContain("tres intentos");
+    await resumeVideo(ana, id, deps);
+    expect((await getPool().query("select id from video_analyses where video_id=$1 and status='queued'", [id])).rows).toHaveLength(1);
+    await getPool().query("update video_analyses set status='failed' where video_id=$1", [id]);
+    await getPool().query("update videos set adaptation='Idea corregida',auto_stop=null where id=$1", [id]);
+    await requestAnalysis(ana, id);
+    expect((await getPool().query("select id from video_analyses where video_id=$1", [id])).rows).toHaveLength(5);
   });
 });
