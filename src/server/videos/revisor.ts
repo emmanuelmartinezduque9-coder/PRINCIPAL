@@ -16,6 +16,10 @@ import { HttpError } from "@/server/http";
 import { detectCuts, probeVideo, makeThumbnail } from "@/server/media/ffmpeg";
 import { runProgramOutput } from "@/server/media/programs";
 import { briefOf } from "./brief";
+import { cardPlanOf } from "./card-plan";
+import { replicaOpeningPlan } from "./segment-plan";
+import { bodyScenesOf } from "./tomas";
+import { resolveVideoClipModel } from "@/lib/clip-models";
 import { isOwnerText } from "@/lib/comprobacion";
 import { INTERNAL_QUESTION, internalRepairText } from "./paradas";
 import { withProductNotes } from "./videos";
@@ -38,6 +42,7 @@ export interface VideoReview {
   status: "pendiente" | "ok" | "reparando" | "no_cumple";
   checkedEditRunId: number; issues: Finding[]; repairs: number; at: string;
   attempts?: Counts;
+  clipAttempts?: Record<string, number>;
   action?: { kind: Repair; correction: string; sourceRunId: number; clipKind?: string; afterGenerationId?: number };
   notes?: string[];
 }
@@ -135,10 +140,33 @@ export function repairLine(f: Finding, kind: Repair | null): string {
   return `${f.segundo !== null ? `En el segundo ${f.segundo}: ` : ""}${unquote(f.detalle)}. ${unquote(f.correccion)}`;
 }
 
-/** Una acción por pasada. No gastar si existe un fallo imposible o una ruta agotada. */
+/** Una acción por pasada. Un fallo de imagen no impide reparar los clips que sí tienen solución. */
 export function decideRepair(issues: Finding[], counts: Counts): Repair | null {
-  if (!issues.length || issues.some(f => (counts[f.repararEn] ?? 0) >= limits[f.repararEn])) return null;
-  return (["desglose", "clip", "montaje"] as const).find(k => issues.some(f => f.repararEn === k)) ?? null;
+  return (["desglose", "clip", "montaje"] as const).find(k => (counts[k] ?? 0) < limits[k] && issues.some(f => f.repararEn === k)) ?? null;
+}
+
+/** En las réplicas el cierre y la sustitución del gancho tienen generaciones propias. */
+export function replicaRepairClipKind(second: number, openingEndMs: number | null, replicaEndS: number | null, hasTail: boolean): string {
+  if (openingEndMs !== null && second * 1000 < openingEndMs) return "clip:2";
+  if (hasTail && replicaEndS !== null && second >= replicaEndS) return "clip:1";
+  return "clip";
+}
+
+/** Los topes son por generación cuando una réplica tiene gancho y cierre independientes. */
+export function repairableReplicaIssues(issues: Finding[], review: Pick<VideoReview, "attempts" | "clipAttempts">, targetFor: (f: Finding) => string): Finding[] {
+  return issues.filter(f => f.repararEn !== "clip" || (review.clipAttempts ? review.clipAttempts[targetFor(f)] ?? 0 : review.attempts?.clip ?? 0) < limits.clip);
+}
+
+/** El cierre explícito fija el final del rango replicado, también sin el campo histórico de prefijo. */
+function replicaEndSecond(segmentDurationMs: number | null, result: Record<string, unknown>): number {
+  const tails = cardPlanOf(result)?.segments?.filter(s => !s.reuse && s.part === "tail") ?? [];
+  return Math.min(segmentDurationMs ? segmentDurationMs / 1000 : Infinity, tails.length ? Math.min(...tails.map(s => s.startS)) : typeof result.replicarHastaS === "number" ? result.replicarHastaS : Infinity);
+}
+
+/** Gancho, rango replicado y cierre se suman una sola vez. */
+export function expectedReplicaDuration(segmentDurationMs: number | null, result: Record<string, unknown>): number {
+  const prefix = replicaEndSecond(segmentDurationMs, result);
+  return prefix + (bodyScenesOf(result)?.totalS ?? 0);
 }
 
 export async function enqueueReview(videoId: number, editRunId: number): Promise<void> {
@@ -177,12 +205,18 @@ export async function reviewVideo(videoId: number, editRunId: number, ctx: JobCo
     if (!locked) return;
     const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
     const [run] = await getDb().select().from(schema.editRuns).where(eq(schema.editRuns.id, editRunId));
-    if (!video || !run || run.status !== "done" || video.editRunId !== editRunId || video.review?.checkedEditRunId !== editRunId || ["ok", "no_cumple"].includes(video.review.status)) return;
+    if (!video || !run || run.status !== "done" || video.editRunId !== editRunId || video.review?.checkedEditRunId !== editRunId || video.review.status === "ok") return;
     const [edit] = await getDb().select({ id: schema.edits.id, size: schema.edits.size, storageKey: schema.edits.storageKey, selfCheck: schema.edits.selfCheck }).from(schema.edits).where(and(eq(schema.edits.videoId, videoId), eq(schema.edits.taskId, editRunId))).limit(1);
     if (!edit) throw new Error("Falta el MP4 del montaje a revisar");
     const [analysis] = await getDb().select().from(schema.videoAnalyses).where(and(eq(schema.videoAnalyses.videoId, videoId), eq(schema.videoAnalyses.status, "done"))).orderBy(desc(schema.videoAnalyses.id)).limit(1);
     const spec = run.spec as EditSpec;
     const result = (analysis?.result ?? {}) as { places?: Array<{ startS: number; endS: number; speech?: string }>; replicarHastaS?: number };
+    if (video.review.status === "no_cumple") {
+      const opening = replicaOpeningPlan(video.kind, cardPlanOf(analysis?.result)?.segments ?? [], resolveVideoClipModel(video));
+      const hasTail = !!bodyScenesOf(analysis?.result as Record<string, unknown> | null);
+      const eligible = video.kind === "replicar" ? repairableReplicaIssues(video.review.issues, video.review, f => replicaRepairClipKind(f.segundo ?? 0, opening?.endMs ?? null, replicaEndSecond(video.segmentDurationMs, result), hasTail)) : video.review.issues;
+      if (!decideRepair(eligible, video.kind === "replicar" ? { ...video.review.attempts, clip: 0 } : video.review.attempts ?? {})) return;
+    }
     const segments = spec.cardPlan?.segments?.length ? spec.cardPlan.segments : result.places ?? [];
     const dialogue = spec.dialogueRequired?.length ? spec.dialogueRequired : requiredDialogue(spec.cardPlan);
     const dubs = await getDb().select({ raw: schema.dubs.raw }).from(schema.dubs).where(eq(schema.dubs.videoId, videoId)).orderBy(desc(schema.dubs.id));
@@ -192,7 +226,7 @@ export async function reviewVideo(videoId: number, editRunId: number, ctx: JobCo
     const referenceSilent = run.notes?.some(n => n.includes("la referencia no tiene diálogo hablado")) === true;
     const speechRequired = dialogue.length > 0 || segments.some(s => "speech" in s && !!s.speech) || (translation && !referenceSilent && (!reference || reference.some(f => !f.tipo) || !!referenceSpoken?.length));
     const expected: Expectations = {
-      durationS: ["desde_cero", "adaptacion_concepto"].includes(video.kind) && segments.length ? segments.reduce((n, s) => n + s.endS - s.startS, 0) : Math.min(video.segmentDurationMs ? video.segmentDurationMs / 1000 : Infinity, result.replicarHastaS ?? Infinity),
+      durationS: ["desde_cero", "adaptacion_concepto"].includes(video.kind) && segments.length ? segments.reduce((n, s) => n + s.endS - s.startS, 0) : expectedReplicaDuration(video.segmentDurationMs, result),
       shots: video.kind === "desde_cero" ? segments.length : undefined,
       language: spec.product.language, speechRequired, songLyrics: spec.lyrics?.words.map(w => w.word).join(" "),
       speechWindows: dialogue.length ? dialogue : translation && referenceSpoken?.length ? referenceSpoken.map(f => ({ startS: f.desde, endS: f.hasta })) : undefined,
@@ -233,8 +267,12 @@ export async function reviewVideo(videoId: number, editRunId: number, ctx: JobCo
       // No aplicar un veredicto viejo si el dueño pidió otro montaje mientras esperaba Claude.
       const [current] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
       if (current.editRunId !== editRunId || current.ownerRedo) return;
-      const kind = run.notes?.some(n => n.startsWith("Traducción con canción elegida:") && n.includes("queda la canción")) ? null : decideRepair(verdict.fallos, review.attempts ?? {});
-      const second = verdict.fallos.find(f => f.repararEn === "clip")?.segundo ?? 0;
+      const opening = video.kind === "replicar" ? replicaOpeningPlan(video.kind, cardPlanOf(analysis?.result)?.segments ?? [], resolveVideoClipModel(video)) : null;
+      const tail = (analysis?.result as { generatedBody?: unknown[] } | null)?.generatedBody;
+      const targetFor = (f: Finding) => replicaRepairClipKind(f.segundo ?? 0, opening?.endMs ?? null, replicaEndSecond(video.segmentDurationMs, result), !!tail?.length);
+      const repairable = video.kind === "replicar" ? repairableReplicaIssues(verdict.fallos, review, targetFor) : verdict.fallos;
+      const kind = run.notes?.some(n => n.startsWith("Traducción con canción elegida:") && n.includes("queda la canción")) ? null : decideRepair(repairable, video.kind === "replicar" ? { ...review.attempts, clip: 0 } : review.attempts ?? {});
+      const second = repairable.find(f => f.repararEn === "clip")?.segundo ?? 0;
       let shotIndex = video.kind === "desde_cero" ? Math.max(0, segments.findIndex(s => second >= s.startS && second < s.endS)) : 0;
       let sourceKind = shotIndex ? `clip:${shotIndex}` : "clip";
       if (video.kind === "desde_cero") {
@@ -248,10 +286,14 @@ export async function reviewVideo(videoId: number, editRunId: number, ctx: JobCo
           sourceKind = normal ? `clip:${normal}` : "clip";
         }
       }
-      const clipKind = shotIndex ? `clip:${shotIndex}` : "clip";
+      const clipKind = video.kind === "replicar"
+        ? replicaRepairClipKind(second, opening?.endMs ?? null, replicaEndSecond(video.segmentDurationMs, result), !!tail?.length)
+        : shotIndex ? `clip:${shotIndex}` : "clip";
+      if (video.kind === "replicar") sourceKind = clipKind;
       const [sourceClip] = await getDb().select({ id: schema.generations.id }).from(schema.generations).where(and(eq(schema.generations.videoId, videoId), inArray(schema.generations.kind, [clipKind, sourceKind]))).orderBy(desc(schema.generations.id)).limit(1);
-      const correction = verdict.fallos.filter(f => !kind || f.repararEn === kind).map(f => repairLine(f, kind)).join("\n");
+      const correction = verdict.fallos.filter(f => (!kind || f.repararEn === kind) && (kind !== "clip" || video.kind !== "replicar" || targetFor(f) === clipKind)).map(f => repairLine(f, kind)).join("\n");
       review = { ...review, status: verdict.cumple ? "ok" : kind ? "reparando" : "no_cumple", issues: verdict.fallos, at: new Date().toISOString(), notes,
+        ...(kind === "clip" && video.kind === "replicar" ? { clipAttempts: { ...review.clipAttempts, [clipKind]: (review.clipAttempts?.[clipKind] ?? 0) + 1 } } : {}),
         ...(kind ? { repairs: review.repairs + 1, attempts: { ...review.attempts, [kind]: (review.attempts?.[kind] ?? 0) + 1 }, action: { kind, correction, sourceRunId: editRunId, ...(kind === "clip" ? { clipKind, afterGenerationId: sourceClip?.id ?? 0 } : {}) } } : {}) };
       await getDb().transaction(async tx => {
         await tx.update(schema.videos).set({ review }).where(and(eq(schema.videos.id, videoId), eq(schema.videos.editRunId, editRunId)));

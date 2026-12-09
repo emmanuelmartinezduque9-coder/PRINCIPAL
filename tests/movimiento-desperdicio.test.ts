@@ -26,6 +26,7 @@ vi.mock("@/db/client", async (original) => {
 });
 vi.mock("@/server/videos/functional-dependency", () => ({ ensureVideoFunctionalKnowledge: async () => ({ ready: true }) }));
 vi.mock("@/server/videos/pinterest", () => ({
+  storeIdentityForVideo: async () => ({}),
   requirePinterestRefs: state.pins, readyPinterestRefs: state.readyPins,
   readPinterestImage: async (sha: string) => ({ data: Buffer.from(sha), mime: "image/jpeg" }),
   ownerCorrections: async () => [], correctionsPrompt: () => "", PHONE_LOOK: "Phone photo.", PLACE_IS_REFERENCE: () => "Use the real place.",

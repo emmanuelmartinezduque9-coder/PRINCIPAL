@@ -30,8 +30,8 @@ import {
 import { analysisImageManifest, assembleFramePrompt, resolveFrameCitations } from "@/server/videos/frame-manifest";
 import { imageManifest, type ManifestItem } from "@/server/videos/manifest";
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
-import { addApprovedToBank, approvedFramePrompt, christmasTvSeen, correctionsPrompt, hasManualEnvironment, lastSystemReason, ownerCorrections, readPinterestImage, requirePinterestRefs } from "@/server/videos/pinterest";
-import { NO_FLOATING_LOGOS } from "@/server/videos/localization";
+import { addApprovedToBank, approvedFramePrompt, storeIdentityForVideo, christmasTvSeen, correctionsPrompt, hasManualEnvironment, lastSystemReason, ownerCorrections, readPinterestImage, requirePinterestRefs } from "@/server/videos/pinterest";
+import { applyStoreIdentity, NO_FLOATING_LOGOS } from "@/server/videos/localization";
 import { checkAdaptationPrompt, checkFramePrompt, checkImagePrompt, PROMPT_ERROR, withoutBlacklist } from "@/server/videos/prompt-check";
 import {
   BRIEF_CHANGED,
@@ -257,6 +257,7 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
   let prompt = prioritizeCorrection(withoutBlacklist(`${core}${await learnedSuffix("frame", video.productId)}${(await preferencesFor("imagen", { videoId: video.id, tramo })).text}${phaseOrders(cardPlanOf((await latestDoneAnalysis(video))?.result), "imagen")}`), correction);
   // Cada orden de la tarjeta que tiene que verse en la imagen (personas incluidas) va en el texto antes de enviarlo (vídeos 116 y 122).
   prompt += missingImageOrders(prompt, cardPlanOf((await latestDoneAnalysis(video))?.result));
+  prompt = applyStoreIdentity(prompt, await storeIdentityForVideo(video.id));
   // Antes de gastar: vocabulario, y el prompt contra el manifiesto (números, papeles, frases incompatibles).
   // Lo que añaden las órdenes del dueño manda: ahí solo se comprueban los números.
   const errors = [

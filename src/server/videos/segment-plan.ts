@@ -12,7 +12,7 @@ export const narrativeSegmentSchema = z.object({
   requestedModel: z.string().nullable().optional(),
   references: z.array(z.string()), evidence: z.array(z.string()), dependencies: z.array(z.string()),
   visibleResult: z.string(), verification: z.string(), prompt: z.string(), audio: segmentAudioSchema,
-  part: z.enum(["opening", "body", "whole"]),
+  part: z.enum(["opening", "body", "tail", "whole"]),
   effectiveModel: z.string().optional(), modelReason: z.string().optional(),
   variantId: z.number().nullable().optional(), reuse: z.boolean().optional(),
 });
@@ -40,7 +40,7 @@ export function segmentAudioProblem(segments: NarrativeSegment[]): string | null
   return incompatible ? `El segmento «${incompatible.function}» exige diálogo y Motion Transfer no genera voz. ¿Lo hago con Seedance?` : null;
 }
 
-export function segmentPrompt(segments: NarrativeSegment[], part?: "opening" | "body"): string {
+export function segmentPrompt(segments: NarrativeSegment[], part?: "opening" | "body" | "tail"): string {
   return segments.filter(s => !s.reuse && (!part || s.part === part || s.part === "whole")).map(s =>
     `Segment ${s.id}, ${s.startS}–${s.endS}s: ${s.function}. Requirements (literal): ${s.requirements.join("; ")}. ${s.prompt} Visible result: ${s.visibleResult}. Selected variant ${s.variantId ?? "of the supplied product"} throughout this shot; keep product identity and geometry. Evidence: ${s.evidence.join("; ")}.\nAudio: ${s.audio.dialogue.map(d => d.silent ? `${d.speaker} remains silent (only this speaker).` : `${d.speaker} speaks audibly in ${d.language}: ${d.text}`).join(" ")} Ambience: ${s.audio.ambience}. Music: ${s.audio.music}.`
   ).join("\n\n");
@@ -55,8 +55,32 @@ export function resolveSegments(segments: NarrativeSegment[], input: {kind: stri
 }
 
 /** Una llamada cubre todas las tomas de una misma parte: nunca cambia de modelo a escondidas. */
-export function modelForPart(segments: NarrativeSegment[], part: "opening" | "body", fallback: ClipModel): ClipModel {
-  const models = [...new Set(segments.filter(s => !s.reuse && (s.part === part || s.part === "whole")).map(s => s.effectiveModel).filter(Boolean))];
+export function modelForPart(segments: NarrativeSegment[], part: "opening" | "body" | "tail", fallback: ClipModel): ClipModel {
+  const models = [...new Set(segments.filter(s => !s.reuse && (s.part === part || s.part === "whole")).map(s => s.requestedModel || s.effectiveModel).filter(Boolean))];
   if (models.length > 1) throw new HttpError(409, "Hay dos modelos expresos para la misma parte del vídeo. ¿Cuál debe usarse?", "SEGMENT_MODEL_CONFLICT");
   return models[0] as ClipModel ?? fallback;
+}
+
+/** Apertura independiente, excluida del rango replicado. */
+export function replicaOpeningPlan(kind: string, segments: NarrativeSegment[], fallback: ClipModel): { startMs: number; endMs: number; model: ClipModel } | null {
+  if (kind !== "replicar") return null;
+  const opening = segments.filter(s => !s.reuse && s.part === "opening");
+  if (!opening.length) return null;
+  const model = modelForPart(segments, "opening", fallback);
+  const bodyModel = modelForPart(segments, "body", fallback);
+  if (model === bodyModel) return null;
+  if (model !== SEEDANCE || bodyModel !== MOTION_TRANSFER) throw new HttpError(409, "El modelo pedido para la apertura y el cuerpo no admite esta combinación. ¿Qué modelo debe usarse?", "SEGMENT_MODEL_CONFLICT");
+  const ordered = opening.toSorted((a, b) => a.startS - b.startS);
+  if (ordered[0].startS !== 0 || ordered.some((s, i) => i > 0 && Math.abs(s.startS - ordered[i - 1].endS) > 0.001)) throw new HttpError(409, "La apertura debe ser un tramo continuo desde cero. ¿Qué tramo debe generarse?", "SEGMENT_MODEL_CONFLICT");
+  return { startMs: 0, endMs: Math.round(ordered.at(-1)!.endS * 1000), model };
+}
+
+/** Rango absoluto de la referencia reservado al modelo replicado; excluye las piezas de otros modelos. */
+export function replicaRange(kind: string, segments: NarrativeSegment[], fallback: ClipModel, durationMs: number, legacyEndMs = durationMs): { startMs: number; endMs: number } {
+  const ordered = kind === "replicar" ? segments.filter(s => !s.reuse && (s.requestedModel || s.effectiveModel || fallback) === fallback).toSorted((a, b) => a.startS - b.startS) : [];
+  if (!ordered.length) return { startMs: 0, endMs: legacyEndMs };
+  const startMs = Math.round(ordered[0].startS * 1000);
+  const endMs = Math.round(ordered.at(-1)!.endS * 1000);
+  if (endMs > durationMs || ordered.some((s, i) => i > 0 && Math.abs(s.startS - ordered[i - 1].endS) > 0.001) || segments.some(s => !s.reuse && (s.requestedModel || s.effectiveModel || fallback) !== fallback && s.startS * 1000 < endMs && s.endS * 1000 > startMs)) throw new HttpError(409, "El tramo replicado debe ser continuo y no solaparse con otros modelos.", "SEGMENT_MODEL_CONFLICT");
+  return { startMs, endMs };
 }
