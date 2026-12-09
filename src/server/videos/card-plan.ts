@@ -34,7 +34,9 @@ export async function ensureCardPlan(ctx: JobContext, video: { id: number; cutsM
     return { version: 1, orders: [], bodySource: brief.kind === "solo_gancho" || brief.openingWithBodies ? "library" : brief.kind === "desde_cero" ? "generated" : "reference" };
   }
   const content = JSON.stringify({ brief, cutsMs: video.cutsMs, durationMs: video.segmentDurationMs, functionalRevision: video.functionalRevision, functionalKnowledge: video.functionalKnowledge, conceptSnapshot: video.conceptSnapshot ? conceptLiteralContent(video.conceptSnapshot) : null, conceptLanguage: video.conceptLanguage, conceptDestination: video.conceptDestination });
-  const key = `video.plan-tarjeta:v2:${video.id}:${createHash("sha256").update(content).digest("hex")}`;
+  // v3 (09/12/2026, vídeo 6 de BecherWacht): un desglose nuevo nunca reutiliza un plan hecho con el código anterior
+  // (el de las 01:58 guardó «gentjutsu motion transfer» en texto y el gancho sin Seedance, y bloqueó el clip).
+  const key = `video.plan-tarjeta:v3:${video.id}:${createHash("sha256").update(content).digest("hex")}`;
   // La clave sigue siendo la de la tarjeta tal cual (los planes guardados no cambian); al redactor le llega con los
   // nombres de tienda corregidos (vídeo 195: «LDIL» se copió literal al prompt).
   const fixedBrief = { ...brief, note: fixStoreNames(brief.note), adaptation: fixStoreNames(brief.adaptation), answers: fixStoreNames(brief.answers), productNotes: fixStoreNames(brief.productNotes) };
@@ -100,8 +102,16 @@ export function allowsLibraryBody(plan: CardPlan | null | undefined): boolean {
 export function cardPlanOf(result: unknown): CardPlan | undefined {
   if (!result || typeof result !== "object") return undefined;
   const parsed = cardPlanSchema.safeParse((result as { cardPlan?: unknown }).cardPlan);
-  return parsed.success ? parsed.data : undefined;
+  if (!parsed.success) return undefined;
+  // Planes guardados antes de normalizar el modelo pedido: «gentjutsu motion transfer» en texto no era ningún modelo y
+  // `modelForPart` paraba el vídeo («no admite esta combinación», vídeo 6 de BecherWacht). Se lee ya como su id.
+  const segments = parsed.data.segments?.map((segment) => segment.requestedModel && !CLIP_MODEL_IDS.includes(segment.requestedModel)
+    ? { ...segment, requestedModel: requestedModelOf(segment.requestedModel) }
+    : segment);
+  return segments ? { ...parsed.data, segments } : parsed.data;
 }
+
+const CLIP_MODEL_IDS: string[] = [SEEDANCE, MOTION_TRANSFER, OBJECT_SWAP, WAN_PRIME];
 
 /** JSON con las claves ordenadas: un plan leído de `jsonb` (otro orden de claves) es el mismo plan. */
 function canonicalJson(value: unknown): string {

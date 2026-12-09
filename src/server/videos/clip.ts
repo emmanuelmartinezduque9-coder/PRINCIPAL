@@ -224,6 +224,9 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   const audioProblem = segmentAudioProblem(segments);
   if (audioProblem) throw new HttpError(409, audioProblem, "SEGMENT_AUDIO_CONFLICT");
   const originalDurationMs = video.segmentDurationMs;
+  // El vídeo tal cual: la imagen auxiliar del cuerpo se pide con él, no con la duración recortada al tramo (que daba
+  // «El gancho ha cambiado: vuelve a subir el vídeo de referencia», vídeo 6 de BecherWacht).
+  const fullVideo = video;
   const snapshot = videoSnapshot(video, CLIP_SNAPSHOT);
   const asked = (analysis.result as { replicarHastaS?: number | null } | null)?.replicarHastaS;
   if (asked != null && (!Number.isFinite(asked) || asked <= 0 || asked * 1000 > video.segmentDurationMs!)) throw new HttpError(409, "Repite el desglose: límite de réplica inválido.");
@@ -261,7 +264,7 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   } : undefined;
   if (openingPlan && !openingOnly) {
     // Imagen auxiliar desde la referencia en el inicio del cuerpo, sin tocar la apertura aprobada.
-    approvedJobId = await correctionOpening(user, video, range,
+    approvedJobId = await correctionOpening(user, fullVideo, range,
       `Sustituye el producto por el producto y la variante elegidos del dueño (variante ${video.variantId ?? "principal"}). Elimina todos los rótulos superpuestos. Conserva exclusivamente la acción, cámara y sitio de este fotograma del cuerpo, sin reconstruir el gancho. ${currentReason}`,
       { generationId: analysis.id, url: "" }, deps, { referenceFrame: true });
   }
