@@ -3,6 +3,7 @@ import path from "node:path";
 import { getElevenLabs, type ElevenLabsPort } from "@/connectors/elevenlabs";
 import { runProgram, runProgramOutput } from "@/server/media/programs";
 import type { DoblarResult } from "@/server/videos/doblaje";
+import { spokenText } from "@/server/videos/dialogue-contract";
 
 /**
  * Las frases habladas de «Desde cero» (orden de Emmanuel, 29/11/2026): lo que las personas dicen en la idea va hablado en
@@ -47,9 +48,15 @@ export async function buildVoiceTrack(input: {
       input.notes.push(`Desde cero: «${part.speech.text}» con la voz de Seedance`);
       continue;
     }
+    // Una acotación o una risa sin palabras («(ríe)», «Hahaha») no se lee en voz alta (vídeos 298 y 314).
+    const words = spokenText(part.speech.text);
+    if (!words) {
+      input.notes.push(`Desde cero: «${part.speech.text}» no tiene palabras que decir; no se sintetiza`);
+      continue;
+    }
     try {
       const mp3 = path.join(input.dir, `voz-${i}.mp3`);
-      await fs.writeFile(mp3, await (input.elevenlabs ?? getElevenLabs()).speech(input.userId, part.speech));
+      await fs.writeFile(mp3, await (input.elevenlabs ?? getElevenLabs()).speech(input.userId, { ...part.speech, text: words, languageCode: input.language }));
       voices.push({ file: mp3, offsetMs: part.offsetMs + 200 });
       input.notes.push(`Desde cero: «${part.speech.text}» con ElevenLabs (la voz de Seedance no salió clara)`);
     } catch (error) {

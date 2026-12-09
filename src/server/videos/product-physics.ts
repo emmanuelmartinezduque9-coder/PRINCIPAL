@@ -41,6 +41,37 @@ export function productPhysicsPrompt(facts: ProductPhysicalFacts | null, phase: 
   return `\n\n${scale}${comparison} In ${phase === "image" ? "this image, whenever visible" : "every appearance after every cut, including unboxing, installation and operation"}, keep the physical product at this real scale relative to the hand, fingers, wheel and retail box whenever present. Preserve these real proportions; framing may change but the product never grows to match the source object's size.${mounting}${shots}`;
 }
 
+/**
+ * El punto de montaje de la referencia viene en inglés y el del producto suele estar en español: «centre-console cup
+ * holder» y «el portavasos de la consola central» son el MISMO sitio. Sin esto, la comprobación lo daba por copiado y
+ * reescribía el prompt del clip sin fin (BecherWacht, vídeo 1 del lote 69, 09/12/2026).
+ */
+const MOUNT_PLACES: Array<[string, RegExp]> = [
+  ["portavasos", /cup[\s-]*holders?|cupholders?|bottle[\s-]*holders?|portavasos|portabotellas|getr[aä]nkehalter|becherhalter/i],
+  ["salpicadero", /dashboard|dash\b|salpicadero|tablero|armaturenbrett/i],
+  ["parabrisas", /windshield|windscreen|parabrisas|windschutzscheibe/i],
+  ["rejilla", /air[\s-]*vents?|\bvents?\b|rejillas?|salidas? de aire|l[uü]ftung/i],
+  ["volante", /steering[\s-]*wheel|volante|lenkrad/i],
+  ["reposacabezas", /head[\s-]*rests?|reposacabezas|kopfst[uü]tze/i],
+  ["parasol", /sun[\s-]*visors?|parasol|sonnenblende/i],
+  ["consola", /cent(?:re|er)[\s-]*console|consola central|mittelkonsole/i],
+  ["pared", /\bwalls?\b|pared|wand/i],
+  ["techo", /ceiling|techo|decke/i],
+  ["nevera", /fridge|refrigerator|nevera|frigor[ií]fico|k[uü]hlschrank/i],
+  ["escritorio", /\bdesk\b|escritorio|schreibtisch/i],
+  ["puerta", /\bdoors?\b|puerta|t[uü]r\b/i],
+  ["espejo", /mirror|espejo|spiegel/i],
+];
+const placesIn = (text: string) => new Set(MOUNT_PLACES.filter(([, re]) => re.test(text)).map(([name]) => name));
+/** El sitio de la referencia es el mismo que el real del producto (en cualquier idioma). */
+export function sameMountingPlace(source: string, target: string): boolean {
+  const a = placesIn(source);
+  if (a.size === 0) return false;
+  const affirmative = target.split(/\b(?:not|never|no|without|nunca|sin)\b/i)[0];
+  const b = placesIn(affirmative);
+  return [...a].every((place) => b.has(place));
+}
+
 /** Checks the written installation actions, not merely the presence of a correct appended rule. */
 export function checkProductPhysicsPrompt(prompt: string, facts: ProductPhysicalFacts | null, installations: InstallationShot[] = []): PromptIssue[] {
   const issues: PromptIssue[] = [];
@@ -50,7 +81,7 @@ export function checkProductPhysicsPrompt(prompt: string, facts: ProductPhysical
   for (const shot of installations) {
     const source = shot.referenceMountingPoint?.toLocaleLowerCase().trim();
     const affirmativeTarget = target.split(/\b(?:not|never|no|without)\b/i)[0];
-    if (!source || source === target || affirmativeTarget.includes(source)) continue;
+    if (!source || source === target || affirmativeTarget.includes(source) || sameMountingPlace(source, target)) continue;
     for (const sentence of prompt.split(/[.!?;\n]+/)) {
       if (!sentence.toLocaleLowerCase().includes(source)) continue;
       const beforeSource = sentence.slice(0, sentence.toLocaleLowerCase().indexOf(source));

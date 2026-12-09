@@ -479,7 +479,7 @@ def build_timeline(shots):
                          path=c['path'], sha256=c.get('_sha') or sha256(c['path']), src_frames=total,
                          in_frame=a, out_frame=b, speed=r4(speed), out_first=t, out_end=t + n_out,
                          start_s=r4(t / FPS), end_s=r4((t + n_out) / FPS), dur_s=r4(n_out / FPS),
-                         nota=c.get('nota', ''), en_beat=c.get('en_beat', False),
+                         nota=c.get('nota', ''), en_beat=c.get('en_beat', False), voz=bool(c.get('voz')),
                          dropped_src_frames=sorted(set(range(a, b)) - set(fmap)), _map=fmap))
         c['_sha'] = segs[-1]['sha256']
         t += n_out
@@ -692,7 +692,8 @@ SONG_SHORT_TOLERANCE_S = 2.0
 
 def build_song_mix(au, segs, dur, t_prod, work):
     song = au['song']
-    offset = float(au['drop']) - t_prod                    # inicio del fragmento = drop - t_producto
+    # inicio del fragmento = drop - t_producto (+ el ajuste para que los cortes fijos caigan en beat, `alinear_cancion`)
+    offset = float(au['drop']) - t_prod + float(au.get('song_shift_s') or 0.0)
     song_dur = float(probe(song)['format']['duration'])
     looped = None
     if au.get('mezcla_clips') and song_dur - offset < dur:
@@ -703,7 +704,9 @@ def build_song_mix(au, segs, dur, t_prod, work):
     # Hasta 2 s de diferencia se rellenan con silencio (apad): la canción personalizada dura lo que la
     # referencia y el clip de Genjutsu puede salir algo más largo (tarjeta 89). Más que eso es un fallo real.
     if song_dur - offset < dur - SONG_SHORT_TOLERANCE_S:
-        sys.exit('La canción se acaba antes que el vídeo con este desfase')
+        # Vídeo 297 (la «canción» 69 es un efecto de 14,5 s): no se repite sola fuera del método Wan; se pregunta.
+        sys.exit(f'La canción se acaba antes que el vídeo con este desfase: dura {song_dur:.1f} s y suena desde el '
+                 f'{max(0.0, offset):.1f} s, y el vídeo dura {dur:.1f} s. ¿Qué canción? Elige una más larga.')
     gm = float(au.get('music_gain_db', 0))
     start = f'atrim=start={offset:.6f},' if offset >= 0 else f'adelay={int(round(-offset * 1000))}:all=1,'
     graph = [f'[0:a]aresample=44100,aformat=channel_layouts=stereo,{start}asetpts=PTS-STARTPTS,'
@@ -711,6 +714,7 @@ def build_song_mix(au, segs, dur, t_prod, work):
     inputs, info = ['-i', song], dict(song=song, song_sha256=sha256(song), drop_saved_s=float(au['drop']),
                                       **({'song_used': looped, 'cancion_en_bucle': True} if looped else {}),
                                       product_shown_s=r4(t_prod), song_offset_s=r4(offset),
+                                      song_shift_s=r4(float(au.get('song_shift_s') or 0.0)),
                                       music_gain_db=gm, music_constant=True, ducking=False)
     mz = au.get('mezcla_clips')
     if mz:
@@ -766,16 +770,37 @@ def clip_has_audio(path):
     return bool(out.strip())
 
 
+# La canción baja mientras alguien habla en un clip de Wan (la voz por encima de la canción ×2,6).
+DUCKING = dict(threshold=0.02, ratio=8, attack=20, release=400, makeup=1)
+
+
 def wan_mix_graph(song_gain_db, clip_tracks, clips_gain, limit, dur):
     """Grafo de la mezcla del método Wan: [0] canción (ya colocada en `[m]`) × su ganancia y cada tramo de clip
-    `(entrada, desde_s, hasta_s, velocidad, en_s)` × `clips_gain`, sumados sin normalizar y con `alimiter`."""
+    `(entrada, desde_s, hasta_s, velocidad, en_s[, voz])` × `clips_gain`, sumados sin normalizar y con `alimiter`. Si
+    algún tramo es de una toma con diálogo (`voz`), la canción se comprime con esa voz de llave (ducking): baja cuando
+    hablan y vuelve sola; los tramos sin diálogo (risas, ambiente) no la tocan."""
     graph = [f'[m]volume={song_gain_db:.4f}dB[ms]']
-    labels = ['[ms]']
-    for k, (idx, a, b, speed, at) in enumerate(clip_tracks):
+    labels, keys = [], []
+    for k, track in enumerate(clip_tracks):
+        idx, a, b, speed, at = track[:5]
+        voz = len(track) > 5 and bool(track[5])
         tempo = f',atempo={speed:.6f}' if abs(speed - 1) > 1e-6 else ''
+        tail = f'asplit=2[c{k}][k{k}]' if voz else f'anull[c{k}]'
         graph.append(f'[{idx}:a]aresample=44100,aformat=channel_layouts=stereo,atrim=start={a:.6f}:end={b:.6f},'
-                     f'asetpts=PTS-STARTPTS{tempo},volume={clips_gain:.4f},adelay={int(round(at * 1000))}:all=1[c{k}]')
+                     f'asetpts=PTS-STARTPTS{tempo},volume={clips_gain:.4f},adelay={int(round(at * 1000))}:all=1,{tail}')
         labels.append(f'[c{k}]')
+        if voz:
+            keys.append(f'[k{k}]')
+    song = '[ms]'
+    if keys:
+        d = DUCKING
+        key = keys[0] if len(keys) == 1 else '[llave]'
+        if len(keys) > 1:
+            graph.append(f"{''.join(keys)}amix=inputs={len(keys)}:normalize=0:duration=longest[llave]")
+        graph.append(f"[ms]{key}sidechaincompress=threshold={d['threshold']}:ratio={d['ratio']}:attack={d['attack']}:"
+                     f"release={d['release']}:makeup={d['makeup']}[msd]")
+        song = '[msd]'
+    labels = [song] + labels
     graph.append(f"{''.join(labels)}amix=inputs={len(labels)}:normalize=0:duration=first,atrim=end={dur:.6f},"
                  f'alimiter=limit={limit}[mix]')
     return graph
@@ -796,15 +821,51 @@ def build_wan_mix(au, mz, song_chain, inputs, info, segs, dur, work):
         if not clip_has_audio(s['path']):
             continue
         extra += ['-i', s['path']]
-        tracks.append((1 + len(tracks), s['in_frame'] / FPS, s['out_frame'] / FPS, float(s['speed']), s['out_first'] / FPS))
+        tracks.append((1 + len(tracks), s['in_frame'] / FPS, s['out_frame'] / FPS, float(s['speed']), s['out_first'] / FPS, bool(s.get('voz'))))
     graph = [f'[0:a]anull[m]'] + wan_mix_graph(song_gain, tracks, float(mz['clips']), float(mz['limite']), dur)
     mix = work / 'mezcla.wav'
     run([FFMPEG, '-v', 'error', '-y', '-i', stem, *extra, '-filter_complex', ';'.join(graph), '-map', '[mix]',
          '-c:a', 'pcm_f32le', '-ar', '44100', mix])
     info.update(metodo_wan=True, cancion_x=float(mz['cancion']), clips_x=float(mz['clips']), limitador=float(mz['limite']),
                 song_peak_dbfs=r4(song_peak), song_gain_db=r4(song_gain), tramos_con_sonido=len(tracks),
+                ducking=dict(DUCKING, tramos_con_voz=sum(1 for t in tracks if t[5])) if any(t[5] for t in tracks) else False,
                 mix_peak_dbfs=max_volume(mix), master_gain_db=0.0)
     return mix, 0.0, info
+
+
+BEAT_TOL_S = 0.045   # un corte «en beat»: a ≤ 45 ms de un beat (lo mismo que mide la autocomprobación)
+
+
+def cortes_en_beat(cuts, beats, tol=BEAT_TOL_S):
+    """Cuántos cortes caen a ≤ `tol` de un beat (los dos en segundos del vídeo montado)."""
+    return sum(1 for c in cuts if any(abs(c - b) <= tol for b in beats))
+
+
+def alinear_cancion(cuts, song_beats, offset, tempo_bpm=None, tol=BEAT_TOL_S):
+    """Con los cortes FIJOS (los segundos de la referencia, que no se tocan), se mueve la canción y no los cortes: el
+    desplazamiento `d` (s) del fragmento, dentro de ±½ beat (el drop casi no se mueve y con un tempo constante ½ beat
+    cubre todas las fases), que deja más cortes a ≤ `tol` de un beat; a igualdad, el más pequeño. Los beats en el vídeo
+    quedan en `b - offset - d`. Devuelve (d, cortes en beat con d, cortes en beat sin mover)."""
+    if not cuts or not song_beats:
+        return 0.0, 0, 0
+    if tempo_bpm:
+        period = 60.0 / float(tempo_bpm)
+    else:
+        diffs = sorted(b - a for a, b in zip(song_beats, song_beats[1:]) if b > a)
+        period = diffs[len(diffs) // 2] if diffs else 0.5
+    half = period / 2
+    cands = {0.0}
+    for c in cuts:
+        for b in song_beats:
+            d = (b - offset) - c
+            if abs(d) <= half + 1e-9:
+                cands.add(round(d, 4))
+    if offset >= 0:
+        cands = {d for d in cands if offset + d >= 0}
+    def en_beat(d):
+        return cortes_en_beat(cuts, [b - offset - d for b in song_beats], tol)
+    best = max(sorted(cands, key=lambda d: (abs(d), d)), key=en_beat)
+    return best, en_beat(best), en_beat(0.0)
 
 
 def measure_song_offset(out, song, expected, t_from, t_to):
@@ -900,7 +961,7 @@ def self_check(out, segs, cues, beats, P, total):
                        'cortes no previstos = detector de escena de ffmpeg 0,18 a >1 fotograma de un corte del plan')
 
 
-def self_check_replica(out, segs, cues, total):
+def self_check_replica(out, segs, cues, total, beats=()):
     """Comprueba el render contra la línea de tiempo explícita, sin imponerle el patrón TOP10."""
     pr = probe(out)
     video = next(s for s in pr['streams'] if s['codec_type'] == 'video')
@@ -918,8 +979,13 @@ def self_check_replica(out, segs, cues, total):
                    hasta_s=r4(s['out_end'] / FPS), dur_s=r4((s['out_end'] - s['out_first']) / FPS),
                    max_patron_s=r4((s['out_end'] - s['out_first']) / FPS), en_beat=False, problemas=[])
               for i, s in enumerate(segs)]
-    return dict(ok=not avisos, avisos=avisos, planos=planos, cortes_s=[r4(s['out_first'] / FPS) for s in segs[1:]],
-                cortes_en_beat=0, cortes_detectados_no_previstos_s=[], rotulos=[], _vetos={},
+    cut_s = [s['out_first'] / FPS for s in segs[1:]]
+    # Medido de verdad (antes estaba escrito un 0 a mano): la distancia de cada corte al beat más cercano de la canción.
+    dist = [r4(min((abs(c - b) for b in beats), default=9)) for c in cut_s]
+    for f, d in zip(planos[1:], dist):
+        f['en_beat'] = d <= BEAT_TOL_S
+    return dict(ok=not avisos, avisos=avisos, planos=planos, cortes_s=[r4(c) for c in cut_s], distancia_corte_beat_s=dist,
+                cortes_en_beat=sum(d <= BEAT_TOL_S for d in dist), cortes_detectados_no_previstos_s=[], rotulos=[], _vetos={},
                 metodo='ffprobe del render: fotogramas, duración y límites de rótulos contra la línea de tiempo explícita; sin patrón creativo')
 
 
@@ -987,6 +1053,45 @@ def overlay_track(cues, dur, work):
     return lista
 
 
+# ---------------------------------------------------------------- franjas con texto del clip
+BAND_MARGIN = 0.02
+
+
+def franjas_limpias(franjas, dur):
+    """Las franjas (0 arriba, 1 abajo) con texto incrustado que trae el clip, con su margen y su ventana de tiempo dentro
+    del vídeo: [(top, bottom, desde_s, hasta_s)]."""
+    out = []
+    for f in franjas or []:
+        try:
+            top = max(0.0, min(1.0, float(f['top']) - BAND_MARGIN))
+            bottom = max(0.0, min(1.0, float(f['bottom']) + BAND_MARGIN))
+            a = max(0.0, float(f.get('desde_s') or 0.0))
+            b = min(float(dur), float(f.get('hasta_s') if f.get('hasta_s') is not None else dur))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if bottom - top > 0.01 and b - a > 1e-3:
+            out.append((top, bottom, a, b))
+    return out
+
+
+def blur_bands_graph(src, dst, franjas):
+    """Difumina cada franja solo en su ventana de tiempo (el mismo difuminado que `blurBandsFilter` en ffmpeg.ts), ANTES
+    de poner nuestros rótulos: el texto que el clip copió de la referencia nunca queda debajo del nuestro (textos.md,
+    arreglo 4). Sin franjas, pasa tal cual."""
+    if not franjas:
+        return [f'[{src}]null[{dst}]']
+    steps, cur = [], src
+    for i, (top, bottom, a, b) in enumerate(franjas):
+        nxt = dst if i == len(franjas) - 1 else f'fb{i}'
+        h, y = f'{bottom - top:.4f}', f'{top:.4f}'
+        steps.append(f'[{cur}]split=2[fm{i}][fs{i}]')
+        steps.append(f'[fs{i}]crop=iw:trunc(ih*{h}/2)*2:0:trunc(ih*{y}/2)*2,'
+                     f'boxblur=luma_radius=min(w\\,h)/3:luma_power=4:chroma_radius=min(cw\\,ch)/3:chroma_power=4[ft{i}]')
+        steps.append(f"[fm{i}][ft{i}]overlay=0:trunc(H*{y}/2)*2:enable='between(t,{a:.4f},{b:.4f})'[{nxt}]")
+        cur = nxt
+    return steps
+
+
 # ---------------------------------------------------------------- render
 def render(segs, cues, zooms, z, au, plan, work, out, dur, t_prod):
     inputs, graph = [], []
@@ -1004,6 +1109,10 @@ def render(segs, cues, zooms, z, au, plan, work, out, dur, t_prod):
         graph.append(f"[cat]scale={2 * W}:{2 * H}:flags=lanczos,zoompan=z='{zoom_expr(zooms)}':"
                      f"x='(iw-iw/zoom)*{cx}':y='(ih-ih/zoom)*{cy}':d=1:s={W}x{H}:fps={FPS},setsar=1[zm]")
         last = 'zm'
+    franjas = franjas_limpias(plan.get('franjas'), dur)
+    if franjas:
+        graph.extend(blur_bands_graph(last, 'limpio', franjas))
+        last = 'limpio'
     # Todas las capas (rótulos y letra) van en la misma caja: se componen ANTES en una sola pista con
     # transparencia (concat de imágenes con su duración). Con una entrada por imagen, ffmpeg abría decenas
     # de decodificadores (letra palabra a palabra) y rompía al reconfigurar filtros o por hilos (tarjetas 87 y 89).
@@ -1150,6 +1259,15 @@ def main():
             p = au['product_shown']
             t_prod = out_time_of(segs, p['clip'], segs[p['clip']]['in_frame'] + p.get('frame', 0))
         cuts = [s['out_first'] / FPS for s in segs[1:]]
+        alineado = None
+        if au['mode'] == 'cancion' and not v1 and au.get('alinear_beats') and bm.get('beats'):
+            # Cortes fijos (los de la referencia): la canción se coloca para que caigan en su beat.
+            offset = float(au['drop']) - t_prod
+            shift, con, sin = alinear_cancion(cuts, bm['beats'], offset, bm.get('tempo_bpm'))
+            au['song_shift_s'] = shift
+            beats = [r4(b - offset - shift) for b in bm['beats'] if 0 <= b - offset - shift <= dur]
+            downbeats = [r4(b - offset - shift) for b in bm['downbeats'] if 0 <= b - offset - shift <= dur]
+            alineado = dict(desplazamiento_s=r4(shift), cortes_en_beat=con, cortes_en_beat_sin_mover=sin, cortes=len(cuts))
         # Sin tiempos en los rótulos (p. ej. gancho fijo + cuerpo con tramo fijado: ningún clip «auto»), se
         # calculan como en el modo normal en vez de romper (KeyError 'start', KreuzKapuze 14 y 16).
         escenas = escenas_salida(segs, bool(plan.get('planos_por_tramo')))
@@ -1166,7 +1284,7 @@ def main():
         from rotulos_layout import render_lyrics
         subtitles = render_lyrics(plan['subtitles'], dur, work, plan.get('font', FONT)) if plan.get('subtitles') else []
         audio_info = render(segs, cues + subtitles, zooms, z, au, plan, work, out, dur, t_prod)
-        chk = self_check(out, segs, cues, beats, P, total) if v1 else self_check_replica(out, segs, cues, total)
+        chk = self_check(out, segs, cues, beats, P, total) if v1 else self_check_replica(out, segs, cues, total, beats)
         historial.append(dict(intento=intentos + 1, avisos=chk['avisos'] if chk else [],
                               planos=[(s['start_s'], s['dur_s'], s['section']) for s in segs]))
         if not chk or chk['ok'] or not chk['_vetos'] or intentos >= 2:
@@ -1217,6 +1335,7 @@ def main():
         montador='montador v1' if v1 else 'montador v1 (plan v0)', plan=str(plan_path), plan_sha256=sha256(plan_path),
         id=plan['id'], tipo=plan.get('tipo'), output=str(out), output_sha256=sha256(out), duration_s=r4(dur), frames=total,
         patron=P, planos=segs, cortes_en_salida_s=[r4(c) for c in cuts], escenas_s=escenas, ajustes_a_beat=snaps,
+        cancion_alineada_a_cortes=alineado,
         analisis_clips={i: dict(sha256=a['sha256'], tramos=a['tramos'], colas_descartadas=a['colas_descartadas'],
                                 cortes_internos_f=a['cortes_internos_f']) for i, a in analyses.items()},
         beats=dict(beatmap=bm['file'], tempo_bpm=bm['tempo_bpm'], beats_in_video_s=beats, downbeats_in_video_s=downbeats),

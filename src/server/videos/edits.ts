@@ -1,5 +1,5 @@
 import { withoutReference } from "./reference-state";
-import { requiredDialogue, type RequiredDialogue } from "@/server/videos/dialogue-contract";
+import { dialogueFromShots, requiredDialogue, type RequiredDialogue } from "@/server/videos/dialogue-contract";
 import { replicaLimitMs, resolveVideoClipModel, WAN_PRIME } from "@/lib/clip-models";
 import { allowsLibraryBody, type CardPlan } from "@/server/videos/card-plan";
 import { requireBatchRunning, ownerRedoPending } from "@/server/videos/batch-pause";
@@ -120,10 +120,20 @@ export interface EditSpec {
    * gancho y cada cuerpo duran lo que su toma de la referencia (`clips[].durationMs`) y el total, lo que la referencia.
    */
   tomasReferencia?: boolean;
+  /**
+   * Réplica con Wan 3.0 Prime (vídeo 304): la duración y los cortes de la referencia. El montador recorta el clip a esa
+   * duración y a esos cortes aunque la referencia no tenga rótulos (antes entraba con el patrón de los virales o entero).
+   */
+  replicaExacta?: { duracionS: number; cortesS: number[] };
   /** Con «Solo gancho», lo que dura de verdad el gancho (el clip generado puede ser más largo). */
   hookMs: number | null;
   /** El gancho entra entero de 0 a `hookMs` (el tramo replicado de un vídeo con tomas generadas). */
   hookExact?: boolean;
+  /**
+   * La tarjeta pide GENERAR el gancho (Seedance) y replicar el resto (vídeos 286 y 287): el gancho es el clip generado,
+   * de 0 a `hookMs`, y el clip replicado entra detrás desde ese segundo hasta el final de la referencia.
+   */
+  generatedOpening?: boolean;
   /** La canción de la biblioteca (con su drop). `null`: audio original. */
   song: { id: number; title: string; dropMs: number | null; startMs: number; durationMs: number } | null;
   /**
@@ -218,7 +228,7 @@ export async function readReferenceAudio(videoId: number): Promise<{ mime: strin
  * uno por generación (una pareja antes/después comparte clip y entra una vez). Los recortes los decide el montador.
  */
 export async function wanMethodClips(
-  plan: Array<{ index: number; sourceIndex?: number; durationMs?: number }>,
+  plan: Array<{ index: number; sourceIndex?: number; durationMs?: number; speech?: { text: string; gender: "hombre" | "mujer" } }>,
   find: (index: number) => Promise<{ jobId: string | null; url: string } | null>,
   options: { referenceTakes?: boolean } = {},
 ): Promise<EditSpec["clips"]> {
@@ -234,7 +244,8 @@ export async function wanMethodClips(
     }
     const found = await find(source);
     if (!found) throw new HttpError(409, NO_CLIP);
-    const clip: EditSpec["clips"][number] = { role: clips.length === 0 ? "hook" : "body", jobId: found.jobId, url: found.url, ...(options.referenceTakes && part.durationMs ? { durationMs: part.durationMs } : {}) };
+    // `speech`: la toma tiene diálogo; en la mezcla la canción baja mientras hablan (ducking, `montador.wan_mix_graph`).
+    const clip: EditSpec["clips"][number] = { role: clips.length === 0 ? "hook" : "body", jobId: found.jobId, url: found.url, ...(options.referenceTakes && part.durationMs ? { durationMs: part.durationMs } : {}), ...(part.speech?.text.trim() ? { speech: part.speech } : {}) };
     bySource.set(source, clip);
     clips.push(clip);
   }
@@ -274,11 +285,25 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   const clips: EditSpec["clips"] = [];
   let wanMethod = false;
   let wanTakes = false;
+  // «Desde cero»: la frase exigida en el montaje es la que se pidió al clip de cada toma (una sola fuente).
+  let shotDialogue: RequiredDialogue[] | null = null;
   // Cualquier tipo cuya tarjeta pide generar el resto (vídeos 125, 143 y 144): el tramo replicado y detrás sus tomas de
   // Seedance, en su orden y cada una con lo que dura, en lugar de los cuerpos de la biblioteca.
   const { currentShots } = await import("@/server/videos/desde-cero");
   const generated = video.kind !== "desde_cero" ? await currentShots(video) : null;
-  if (generated || video.kind === "solo_gancho" || (video.kind === "adaptacion_concepto" && video.bodyClipIds.length > 0)) {
+  const rest = generated?.[1];
+  const openingMs = generated && rest?.scenes?.length
+    ? generatedOpeningMs({ segments: cardPlan?.segments, scenes: rest.scenes, generatedS: rest.endS - rest.startS, segmentMs: video.segmentDurationMs ?? 0, cutsMs: video.cutsMs ?? [], replicaLimited: replicaLimit != null })
+    : null;
+  if (generated && openingMs != null) {
+    // El gancho generado SUSTITUYE su tramo de la referencia (vídeos 286 y 287: se pegaba al final y el vídeo duraba 4 s
+    // de más): el clip de Seedance de 0 a `openingMs` y, detrás, el replicado desde ese segundo hasta el final.
+    const found = await downloadableClip(video, 1);
+    if (!found) throw new HttpError(409, NO_CLIP);
+    const said = rest!.scenes!.map((scene) => scene.speech?.trim()).filter(Boolean).join(" ");
+    clips.push({ role: "hook", jobId: found.jobId, url: found.url, ...(said ? { speech: { text: said, gender: "hombre" as const } } : {}) });
+    clips.push({ role: "body", jobId: clip.jobId, url: clip.url, trim: { fromS: openingMs / 1000, toS: (video.segmentDurationMs ?? 0) / 1000 } });
+  } else if (generated || video.kind === "solo_gancho" || (video.kind === "adaptacion_concepto" && video.bodyClipIds.length > 0)) {
     clips.push({ role: "hook", jobId: clip.jobId, url: clip.url });
     if (generated) {
       for (const [index, shot] of generated.entries()) {
@@ -311,6 +336,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     const { splicePlan } = await import("@/server/videos/desde-cero");
     const plan = await splicePlan(video);
     if (!plan) throw new HttpError(409, NO_CLIP);
+    shotDialogue = dialogueFromShots(plan, product.language);
     if (resolveVideoClipModel(video) === WAN_PRIME) {
       // Método Wan aprobado (07/12/2026, MuffelGrün 264 y 296): el clip de la primera toma es el gancho y los demás,
       // cuerpos enteros; el montador recorta cada uno a su acción (inicio del movimiento → fin de la reacción) y el
@@ -354,7 +380,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   return {
     version: 2,
     ...(video.conceptSnapshot ? { conceptVersion: video.conceptSnapshot.template.version, preserveClipAudio: true } : {}),
-    ...(cardPlan ? { cardPlan, dialogueRequired: requiredDialogue(cardPlan), preserveClipAudio: !!video.conceptSnapshot || requiredDialogue(cardPlan).length > 0 } : {}),
+    ...(cardPlan ? { cardPlan, dialogueRequired: shotDialogue ?? requiredDialogue(cardPlan, product.language), preserveClipAudio: !!video.conceptSnapshot || (shotDialogue ?? requiredDialogue(cardPlan, product.language)).length > 0 } : {}),
     videoId: video.id,
     title: video.title,
     kind: video.kind,
@@ -362,9 +388,13 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     clips,
     // Con tomas generadas, el tramo replicado entra entero y exacto (el clip ya viene recortado a él).
     ...(generated ? { hookExact: true } : {}),
+    ...(openingMs != null ? { generatedOpening: true } : {}),
+    ...(video.kind === "replicar" && !generated && resolveVideoClipModel(video) === WAN_PRIME && video.segmentDurationMs
+      ? { replicaExacta: replicaTimeline(video.segmentDurationMs, video.cutsMs ?? [], replicaLimit) }
+      : {}),
     ...(wanMethod ? { metodoWan: true } : {}),
     ...(wanMethod && wanTakes ? { tomasReferencia: true } : {}),
-    hookMs: wanMethod ? (wanTakes && clips[0]?.durationMs ? clips[0].durationMs : WAN_HOOK_MS) : generated
+    hookMs: wanMethod ? (wanTakes && clips[0]?.durationMs ? clips[0].durationMs : WAN_HOOK_MS) : openingMs != null ? openingMs : generated
       ? (replicaLimit != null ? Math.round(replicaLimit * 1000) : video.kind === "solo_gancho" ? hookTiming(video)?.hookMs ?? null : video.segmentDurationMs)
       : video.kind === "adaptacion_concepto" && clips.some((clip) => clip.role === "body")
       ? (video.editOverride?.ganchoHastaS ? Math.round(video.editOverride.ganchoHastaS * 1000) : video.segmentDurationMs)
@@ -393,6 +423,41 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
 /** Qué es el producto, para los rótulos: su resumen, la variante elegida y su emoji (vídeo 172: 🖤 en una máquina rosa). */
 export function productDescription(product: { summary: string; emoji?: string | null }, variant: string | null): string {
   return [product.summary.trim(), variant ? `variante elegida: ${variant}` : "", product.emoji ? `su emoji: ${product.emoji}` : ""].filter(Boolean).join("; ");
+}
+
+/**
+ * ¿El resto generado es en realidad el GANCHO? (vídeos 286 y 287: «el gancho con Seedance 2.5 y el resto con Genjutsu»).
+ * El desglose solo sabe «replicar el principio y generar el resto»: sin límite de réplica, el clip replicado cubre la
+ * referencia entera y el generado acababa pegado al final. Es el gancho si el plan de la tarjeta tiene un tramo de
+ * apertura que pide Seedance (o la escena generada dice que es el gancho) y lo generado dura lo que ese tramo. Devuelve
+ * dónde acaba el gancho (ms, en un corte de la referencia si hay uno a ≤ 0,3 s) o `null`.
+ */
+export function generatedOpeningMs(input: {
+  segments?: Array<{ part?: string; startS: number; endS: number; prompt?: string; requirements?: string[]; function?: string; requestedModel?: string | null }> | null;
+  scenes: Array<{ description?: string; action?: string }>;
+  generatedS: number;
+  segmentMs: number;
+  cutsMs: number[];
+  replicaLimited: boolean;
+}): number | null {
+  if (input.replicaLimited || !input.segmentMs || !input.scenes.length) return null;
+  const opening = (input.segments ?? []).find((s) => s.part === "opening" && s.startS <= 0.05);
+  const asksSeedance = !!opening && /seedance/i.test([opening.prompt, opening.function, opening.requestedModel, ...(opening.requirements ?? [])].filter(Boolean).join(" "));
+  const sceneIsHook = /(gancho|hook)/i.test(`${input.scenes[0].description ?? ""} ${input.scenes[0].action ?? ""}`);
+  if (!asksSeedance && !sceneIsHook) return null;
+  const generatedMs = Math.round(input.generatedS * 1000);
+  let endMs = opening ? Math.round(opening.endS * 1000) : generatedMs;
+  const cut = input.cutsMs.reduce<number | null>((best, c) => (Math.abs(c - endMs) <= 300 && (best === null || Math.abs(c - endMs) < Math.abs(best - endMs)) ? c : best), null);
+  if (cut !== null) endMs = cut;
+  if (endMs <= 0 || endMs >= input.segmentMs - 500) return null;
+  // Lo generado tiene que durar lo que el tramo de apertura: si no, es otra cosa (un resto añadido de verdad).
+  return Math.abs(generatedMs - endMs) <= Math.max(750, endMs * 0.3) ? endMs : null;
+}
+
+/** Duración y cortes (s) de lo que se replica: la referencia entera o hasta `limitS` si la tarjeta la limita. */
+export function replicaTimeline(segmentMs: number, cutsMs: number[], limitS: number | null): { duracionS: number; cortesS: number[] } {
+  const endMs = limitS != null && limitS > 0 ? Math.min(segmentMs, Math.round(limitS * 1000)) : segmentMs;
+  return { duracionS: endMs / 1000, cortesS: cutsMs.filter((ms) => ms > 0 && ms < endMs).sort((a, b) => a - b).map((ms) => ms / 1000) };
 }
 
 /** La ficha de montaje de un vídeo tal como está ahora (tras un cambio de música o doblaje en pleno montaje). */
