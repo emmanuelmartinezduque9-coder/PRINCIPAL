@@ -34,7 +34,8 @@ function PackagingReview({ productId, variantId }: { productId: number; variantI
   const [correction, setCorrection] = useState("");
   const query = useQuery({ queryKey: ["packaging", productId], queryFn: () => api<{ packaging: PackagingCandidate[] }>(`/api/productos/${productId}/embalaje`), refetchInterval: 5000 });
   const candidate = query.data?.packaging.find((p) => p.variantId === variantId);
-  const pending = candidate?.packagingReview && ["pendiente", "enviado"].includes(candidate.status);
+  // La caja que se genera sola (sin petición) también se ve en marcha.
+  const pending = candidate && (candidate.packagingReview ? ["pendiente", "enviado"] : ["enviado"]).includes(candidate.status);
   const ready = candidate?.packagingReview && !candidate.packagingReview.approved && candidate.status === "hecho" && candidate.photoId;
   async function act(action: "generar" | "aprobar") {
     setBusy(true);

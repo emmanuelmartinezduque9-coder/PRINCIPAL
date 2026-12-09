@@ -94,6 +94,8 @@ export interface OwnerCue {
   cta: boolean;
   /** Plano del montaje en el que empieza (1 = el primero; −1 = el último); `null`: su segundo. */
   plano?: number | null;
+  /** En el CTA: el dueño dijo dónde va (si no, va en los 2 últimos planos). */
+  posicionPedida?: boolean;
 }
 
 /** Lo que el montador dejó en `plan-aplicado.json` que hace falta para comprobar. */

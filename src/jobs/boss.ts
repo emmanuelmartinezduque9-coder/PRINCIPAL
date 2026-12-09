@@ -53,7 +53,7 @@ const NO_RETRIES = { retryLimit: 0, expireInSeconds: JOB_EXPIRE_SECONDS };
  * todo al Claude del Mac, que atiende 4 llamadas a la vez: de uno en uno, un lote de 20 tardaba
  * más de una hora solo en desgloses. Cada paso se reserva en `runStep`, así que no se duplican.
  */
-const JOB_CONCURRENCY: Record<string, number> = { "video.desglose": 4, "video.pinterest": 4 };
+const JOB_CONCURRENCY: Record<string, number> = { "video.desglose": 4, "video.pinterest": 4, "video.enviar": 12, "video.finalizar": 4 };
 
 const RESUME_TASK = "reanudar-pausados";
 const RECOVER_TASK = "recuperar-pasos";

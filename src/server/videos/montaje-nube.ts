@@ -1,4 +1,4 @@
-import { requiredDialogue } from "@/server/videos/dialogue-contract";
+import { requireDialogueVerification, requiredDialogue } from "@/server/videos/dialogue-contract";
 import { answersText } from "@/server/videos/brief";
 import { bodyRangeFromPlan, phaseOrders, sameCardPlan } from "@/server/videos/card-plan";
 import { currentCardPlan } from "@/server/videos/card-plan-current";
@@ -33,7 +33,7 @@ import { checkFinalDialogue, dubbedAudio, referencePhrasesFor, requireRedub, res
 import { describeOwnAudio, ownAudioPlan, ownAudioWindows, seedanceJobIds, type OwnAudioResult } from "@/server/videos/audio-propio";
 import { selectedSongOverlay, describeOverSong, placeOnEdit, type AppliedPlan, type OverSongResult } from "@/server/videos/voz-sobre-cancion";
 import { referenceEdit, targetPlace, withLocalPlaces, type ReferenceEdit } from "@/server/videos/edicion-referencia";
-import { applyEditChange, changeSummary, recordChangeCheck, saveEditChange, type EditChangeResult } from "@/server/videos/cambio-montaje";
+import { applyEditChange, changeSummary, ctaInLastTwo, recordChangeCheck, saveEditChange, type EditChangeResult } from "@/server/videos/cambio-montaje";
 import { checkOwnerCues, latestEditMap, mapFromCuts, type AppliedRender, type OwnerCue } from "@/server/videos/mapa-montaje";
 import { localizeText, marketOf, shopOfLocalization, type LocalizationItem } from "@/server/videos/localization";
 import { batchOfVideo, cleanSelfCheck, requireSuccessfulEditCheck, requireAdaptedEditTexts, currentSpec, failEdit, MAX_EDIT_BYTES, queueEdit, readReferenceAudio, saveEdit, settleBatch, type EditSpec } from "@/server/videos/edits";
@@ -769,7 +769,8 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     let ownerTexts = (override?.cambios.length ?? 0) > 0;
     // Rótulos fijados con el mapa del montaje (vídeo 172): en segundos del vídeo montado o por plano; el montador los
     // pone tal cual en cualquier tipo de montaje y después se comprueba en el render que están donde se pidió.
-    let fixedCues: OwnerCue[] | null = override?.rotulosEnSalida && override.rotulos?.length ? override.rotulos : null;
+    // El CTA en los 2 últimos planos aunque se fijara antes en el último sin pedirlo (vídeos 283, 302 y 303; `ctaInLastTwo`).
+    let fixedCues: OwnerCue[] | null = override?.rotulosEnSalida && override.rotulos?.length ? ctaInLastTwo(override.rotulos) : null;
     if (override?.rotulos && edicion && !fixedCues) {
       edicion = { ...edicion, cues: override.rotulos.map((r) => ({ startS: r.desde_s, source: "", text: r.texto, es: "", cta: r.cta, phase: r.fase, reason: r.motivo })) };
     }
@@ -804,7 +805,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           productId: owner?.productId ?? 0,
           product: spec.product,
           instruction: `${override.pendiente.texto}${phaseOrders(spec.cardPlan, "montaje")}${phaseOrders(spec.cardPlan, "audio")}${phaseOrders(spec.cardPlan, "textos")}`,
-          cues: fixedCues ? fixedCues.map((r) => ({ startS: r.desde_s, source: "", text: r.texto, es: "", cta: r.cta, plano: r.plano ?? null })) : edicion?.cues ?? [],
+          cues: fixedCues ? fixedCues.map((r) => ({ startS: r.desde_s, source: "", text: r.texto, es: "", cta: r.cta, plano: r.plano ?? null, ...(r.posicionPedida ? { posicionPedida: true } : {}) })) : edicion?.cues ?? [],
           cuesInOutput: fixedCues !== null,
           map: editMap,
           texts: spec.texts,
@@ -841,7 +842,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         await defer(run, 0, nowOf(deps));
         return "deferred";
       }
-      if (changed.cuesInOutput) fixedCues = changed.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, fase: c.phase, motivo: c.reason, plano: c.plano ?? null }));
+      if (changed.cuesInOutput) fixedCues = changed.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, fase: c.phase, motivo: c.reason, plano: c.plano ?? null, ...(c.posicionPedida ? { posicionPedida: true } : {}) }));
       else if (edicion) edicion = { ...edicion, cues: changed.cues };
       spec.texts = changed.texts;
       ownerTexts = true;
@@ -928,6 +929,18 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     const emojiFont = await appleEmojiFile(store, deps);
     if (!emojiFont) notes.push(NO_APPLE_EMOJI);
 
+    // 2b. «Desde cero» con Wan (genera audio): cada clip entra con su voz nativa y sus efectos, sin la música que traiga
+    // (vídeo 301: la música y el «Okay, fine.» de la referencia salían en los clips). Ver `voz-nativa.ts`.
+    let nativeVoice = false;
+    if (spec.metodoWan && spec.kind === "desde_cero") {
+      const { cleanNativeClipAudio } = await import("@/server/videos/voz-nativa");
+      const kept = await cleanNativeClipAudio({
+        clips: clips.map((clip, i) => ({ path: clip.path, speech: spec.clips[i]?.speech ?? null })),
+        language: spec.product.language, dir, doblar, notes,
+      });
+      nativeVoice = kept.length > 0;
+    }
+
     // 3. El montador.
     const work = path.join(dir, "trabajo");
     await fs.mkdir(work);
@@ -949,7 +962,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         referenceAudio,
         referencia: editRef?.breakdown ? { breakdown: editRef.breakdown } : null,
         edicionReferencia: edicion
-          ? { duracion_s: edicion.durationS, cortes_s: edicion.cutsS, narrativa: edicion.narrative, rotulos: edicion.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, fase: c.phase, motivo: c.reason })) }
+          ? { duracion_s: edicion.durationS, cortes_s: edicion.cutsS, narrativa: edicion.narrative, rotulos: edicion.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, fase: c.phase, motivo: c.reason })), ...(edicion.textBands?.length ? { franjas: edicion.textBands.map((b) => ({ desde_s: b.startS, hasta_s: b.endS, top: b.top, bottom: b.bottom })) } : {}) }
           : null,
         // Los rótulos del dueño con tiempos del vídeo montado (`montar_auto.rotulos_fijos`): mandan sobre los demás.
         rotulosFijos: fixedCues,
@@ -1132,14 +1145,15 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     }
 
     // Las frases de las tomas generadas detrás del tramo replicado (vídeo 143: el diálogo en alemán), a su tiempo.
-    const spokenBodies = spec.kind !== "desde_cero" && spec.hookExact ? spec.clips.map((clip, i) => ({ clip, i })).filter(({ clip }) => clip.role === "body") : [];
+    // Con el gancho generado (vídeos 286 y 287), su frase («Eins, zwei, drei!») va desde el 0.
+    const spokenBodies = spec.kind !== "desde_cero" && spec.hookExact ? spec.clips.map((clip, i) => ({ clip, i })).filter(({ clip }) => clip.role === "body" || (spec.generatedOpening && clip.role === "hook")) : [];
     if (spokenBodies.some(({ clip }) => clip.speech)) {
       const { buildVoiceTrack, mixVoices } = await import("@/server/videos/voces-desde-cero");
-      let offsetMs = spec.hookMs ?? 0;
+      let offsetMs = spec.generatedOpening ? 0 : spec.hookMs ?? 0;
       const parts: import("@/server/videos/voces-desde-cero").SpokenPart[] = [];
       for (const { clip, i } of spokenBodies) {
         // El tramo que de verdad entró (ya llevado a su corte real, si es una escena).
-        const used = clips[i]?.trim ?? clip.trim;
+        const used = clip.role === "hook" ? { fromS: 0, toS: (spec.hookMs ?? 0) / 1000 } : clips[i]?.trim ?? clip.trim;
         const durationMs = Math.round(((used?.toS ?? 4) - (used?.fromS ?? 0)) * 1000);
         if (clip.speech) parts.push({ file: path.join(dir, `clip-${i}.mp4`), offsetMs, durationMs, speech: clip.speech, sourceStartMs: Math.round((used?.fromS ?? 0) * 1000) });
         offsetMs += durationMs;
@@ -1256,20 +1270,27 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       const contract = path.join(work, "dialogue-required.json");
       const checked = path.join(work, "dialogue-verified.json");
       await fs.writeFile(contract, JSON.stringify(dialogue));
-      const { ensureRequiredDialogue } = await import("@/server/videos/dialogue-fallback");
-      await ensureRequiredDialogue({
-        dialogue, video: output, dir, userId: run.requestedBy, notes, elevenlabs: deps.elevenlabs,
-        verify: async () => {
-          // Nunca aceptar el informe de un intento anterior.
-          await fs.rm(checked, { force: true });
-          await runProgram(...pinned(python, ["-B", path.join(montadorDir, "audio_propio.py"), output,
-            path.join(work, "revision", "salida - plan-aplicado.json"), output, "--clips", ...clips.map((c) => c.path),
-            "--modo", "sustituir", "--destino", spec.product.language, "--verificar-dialogo", contract, "--resultado", checked]), {
-            cwd: montadorDir, timeoutMs: DOBLAR_TIMEOUT_MS, env: safeEnv(numbaCacheOf(dir)),
-          });
-          return fs.readFile(checked, "utf8").then((v) => JSON.parse(v) as unknown, () => null);
-        },
-      });
+      const verify = async () => {
+        // Nunca aceptar el informe de un intento anterior.
+        await fs.rm(checked, { force: true });
+        await runProgram(...pinned(python, ["-B", path.join(montadorDir, "audio_propio.py"), output,
+          path.join(work, "revision", "salida - plan-aplicado.json"), output, "--clips", ...clips.map((c) => c.path),
+          "--modo", "sustituir", "--destino", spec.product.language, "--verificar-dialogo", contract, "--resultado", checked]), {
+          cwd: montadorDir, timeoutMs: DOBLAR_TIMEOUT_MS, env: safeEnv(numbaCacheOf(dir)),
+        });
+        return fs.readFile(checked, "utf8").then((v) => JSON.parse(v) as unknown, () => null);
+      };
+      if (nativeVoice) {
+        // El clip ya habla (voz nativa de Wan, con la boca sincronizada): nunca se le pega encima otra voz de ElevenLabs
+        // (vídeo 301). Si Whisper no la confirma, queda dicho y lo juzga el revisor.
+        await verify().then(requireDialogueVerification).then(
+          () => notes.push("Diálogo con la voz nativa de los clips, comprobado en el MP4 final (Whisper)."),
+          (error: unknown) => notes.push(`Aviso: la voz nativa de los clips no superó la comprobación de diálogo (${(error instanceof Error ? error.message : String(error)).slice(0, 400)}); no se añade ElevenLabs encima, pasa al revisor.`),
+        );
+      } else {
+        const { ensureRequiredDialogue } = await import("@/server/videos/dialogue-fallback");
+        await ensureRequiredDialogue({ dialogue, video: output, dir, userId: run.requestedBy, notes, elevenlabs: deps.elevenlabs, verify });
+      }
     }
 
     if (await refreshSelectedSong(run, spec, nowOf(deps))) return "deferred";

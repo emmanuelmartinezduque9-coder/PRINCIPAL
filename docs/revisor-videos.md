@@ -48,3 +48,16 @@ Cada fallo queda en `video_review_findings`, ligado al vídeo y montaje. Solo un
 En este entorno PostgreSQL embebido no puede abrir su puerto (`listen EPERM 127.0.0.1`). Las pruebas puras se ejecutan con una configuración temporal sin el arranque global de PostgreSQL. Se verifica también la generación real de una hoja rotulada con ffmpeg sobre vídeo sintético. No se ha ejecutado un vídeo real por Whisper, el gateway del Mac y la reparación de extremo a extremo: esa validación audiovisual sigue pendiente, al igual que aplicar la migración en una base de pruebas accesible.
 
 Whisper no es una prueba perfecta de voces simultáneas: puede fusionarlas en una sola frase. Las repeticiones muy próximas pueden ser intencionales y la letra desconocida puede confundirse con habla. Los cortes tampoco identifican por sí solos todas las tomas semánticas. El informe conserva medidas y transcripción para que estas limitaciones sean auditables; no se afirma que sustituyan una escucha o validación audiovisual real.
+
+## Réplicas con gancho y cierre Seedance (caso 329, 09/12/2026)
+
+Un fallo localizado en la imagen aprobada no bloquea las reparaciones de clip ejecutables:
+la imagen permanece intacta y sus hallazgos siguen pendientes. La réplica dirige los fallos
+por segundo a `clip:2` (gancho independiente), `clip` (cuerpo) o `clip:1` (cierre), y envía únicamente
+las correcciones del clip escogido. `review.clipAttempts` reserva una ronda por generación;
+el contador histórico `attempts.clip` se respeta cuando no existe ese mapa. Así reparar el
+gancho no consume la ronda del cierre ni mezcla sus instrucciones.
+
+El stepper de la ficha usa el veredicto para su etiqueta y marca de completado: `no_cumple`
+muestra el motivo, `reparando` muestra «Revisando y corrigiendo» y ninguno lleva el indicador
+verde de «Vídeo listo». No añade avisos ni confirmaciones al flujo.

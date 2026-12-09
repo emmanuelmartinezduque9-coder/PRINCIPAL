@@ -17,7 +17,7 @@ import type { AuthUser } from "@/server/auth";
 import { AutoQuestion } from "./auto-status";
 import { RedoBanner } from "./redo-banner";
 import { CostSummary } from "./cost-summary";
-import { RUNNING_STATUSES, type FlowStep, type ProductPhoto, type VideoViewJson } from "./labels";
+import { videoReadyStep, RUNNING_STATUSES, type FlowStep, type ProductPhoto, type VideoViewJson } from "./labels";
 import { StepBreakdown, type PromptDraft } from "./step-breakdown";
 import { StepClip } from "./step-clip";
 import { StepVideo } from "./step-video";
@@ -199,7 +199,7 @@ function FlowBody({
   // bruto, en «Detalles» de «Vídeo listo»). «Referencia», solo mientras falta ponerla. «Desglose» y
   // «Clip» van por dentro: solo aparecen si se abren a propósito con `?paso=`.
   const imageStep: Step<FlowStep> = { key: "imagen", label: "Imagen", icon: ImageIcon, done: data.frame.approvedResultId !== null };
-  const videoStep: Step<FlowStep> = { key: "montaje", label: "Vídeo listo", icon: Scissors, done: data.edit.latest !== null };
+  const videoStep: Step<FlowStep> = { key: "montaje", icon: Scissors, ...videoReadyStep(data.edit) };
   const hidden: Partial<Record<FlowStep, Step<FlowStep>>> = {
     referencia: { key: "referencia", label: "Referencia", icon: Film, done: referenceDone },
     desglose: { key: "desglose", label: "Desglose", icon: ScanSearch, done: breakdownDone },

@@ -1,4 +1,4 @@
-import { generateVariantPackaging, approveVariantPackaging } from "@/server/packaging";
+import { generateVariantPackaging } from "@/server/packaging";
 import { beforeEach, describe, expect, it } from "vitest";
 import { createFakeHiggsfield, SAMPLE_IMAGE_URL, type FakeHiggsfield } from "@/connectors/higgsfield/fake";
 import { eq } from "drizzle-orm";
@@ -31,7 +31,9 @@ describe("recursos de marca al crear un producto (logo, logo web y una caja por 
   };
   const submits = () => hf.calls.filter((c) => c.method === "submitImages").map((c) => (c.args as { request: { prompt: string; aspectRatio: string; medias: unknown[] } }).request);
 
-  it("primero la marca; después el logo vertical y una caja por variante con sus fotos", async () => {
+  // BecherWacht (08/12/2026): la caja se quedaba «pendiente» para siempre porque necesitaba petición y aprobación, y el
+  // lote preguntaba «Falta la caja del producto» en cada vídeo. Orden de Emmanuel: que se genere sola como la marca.
+  it("primero la marca; después el logo vertical y, solas, una caja por variante que queda como su embalaje", async () => {
     const product = await makeProduct(dueno, { name: "KreuzKapuze", summary: "Sudadera con capucha" });
     const negro = await addProductPhoto(dueno, product.id, PNG, "articulo");
     const blanco = await addProductPhoto(dueno, product.id, Buffer.concat([PNG, Buffer.from([0])]), "articulo");
@@ -50,9 +52,7 @@ describe("recursos de marca al crear un producto (logo, logo web y una caja por 
     expect(submits()[0].prompt).toContain("circular brand emblem for KreuzKapuze");
 
     finishAll();
-    await advanceBrandAssets(product.id, deps());
-    await generateVariantPackaging(dueno, product.id, vNegro.id);
-    await generateVariantPackaging(dueno, product.id, vBlanco.id);
+    // Sin pedir nada: con la marca hecha salen el logo vertical y las cajas.
     await advanceBrandAssets(product.id, deps());
     expect(submits()).toHaveLength(4);
     const [, logoWeb, ...cajas] = submits();
@@ -69,11 +69,47 @@ describe("recursos de marca al crear un producto (logo, logo web y una caja por 
     await advanceBrandAssets(product.id, deps());
     const rows = await brandAssetsOf(product.id);
     expect(rows.every((r) => r.status === "hecho" && r.photoId)).toBe(true);
-    for (const row of rows.filter((r) => r.kind === "caja")) await approveVariantPackaging(dueno, product.id, row.variantId, row.id, row.photoId!);
+    // Sin paso de aprobación: ya son el embalaje de cada variante.
     const roles = (await listProductPhotos(dueno, product.id)).map((p) => p.role).sort();
     expect(roles).toEqual(["articulo", "articulo", "embalaje", "embalaje", "logo_web", "marca"]);
     const variants = await listVariants(dueno, product.id);
     for (const v of variants) expect(v.packagingPhotoId).toBe(rows.find((r) => r.kind === "caja" && r.variantId === v.id)!.photoId);
+    // Él puede corregirla después desde la ficha, como hasta ahora.
+    const corregida = await generateVariantPackaging(dueno, product.id, vNegro.id, "Caja negra mate");
+    expect(corregida).toMatchObject({ status: "pendiente", packagingReview: { correction: "Caja negra mate" } });
+  });
+
+  it("producto sin variantes: la caja espera a la foto del artículo subida después y la tarea la envía sola", async () => {
+    const product = await makeProduct(dueno, { name: "BecherWacht" });
+    await requestBrandAssets(product.id, dueno.id);
+    await advanceBrandAssets(product.id, deps());
+    finishAll();
+    await brandAssetsSweep(deps());
+    expect(submits()).toHaveLength(2); // marca y logo; la caja no tiene artículo
+    expect((await brandAssetsOf(product.id)).find((r) => r.kind === "caja")).toMatchObject({ status: "pendiente", error: expect.stringContaining("artículo") });
+
+    await addProductPhoto(dueno, product.id, PNG, "articulo");
+    await brandAssetsSweep(deps());
+    expect(submits()).toHaveLength(3);
+    expect(submits()[2].prompt).toContain("realistic closed retail carton for BecherWacht");
+    finishAll();
+    await brandAssetsSweep(deps());
+    const caja = (await brandAssetsOf(product.id)).find((r) => r.kind === "caja")!;
+    expect(caja).toMatchObject({ status: "hecho", packagingReview: null });
+    expect((await listProductPhotos(dueno, product.id)).find((p) => p.id === caja.photoId)?.role).toBe("embalaje");
+  });
+
+  it("con una caja real ya guardada no se genera otra sola (orden del 03/12/2026)", async () => {
+    const product = await makeProduct(dueno);
+    await addProductPhoto(dueno, product.id, PNG, "articulo");
+    await addProductPhoto(dueno, product.id, Buffer.concat([PNG, Buffer.from("caja")]), "embalaje");
+    await requestBrandAssets(product.id, dueno.id);
+    await advanceBrandAssets(product.id, deps());
+    finishAll();
+    await advanceBrandAssets(product.id, deps());
+    await advanceBrandAssets(product.id, deps());
+    expect(submits()).toHaveLength(2);
+    expect((await brandAssetsOf(product.id)).find((r) => r.kind === "caja")?.status).toBe("pendiente");
   });
 
   it("un envío que se quedó sin número de trabajo (reinicio) se repite pasados 10 minutos", async () => {

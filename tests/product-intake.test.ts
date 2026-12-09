@@ -392,7 +392,8 @@ describe("alta desde un enlace", () => {
     const assets = await brandAssetsOf(product.id);
     expect(assets.find((a) => a.kind === "marca")?.status).toBe("hecho");
     expect(assets.find((a) => a.kind === "logo_web")?.status).toBe("enviado");
-    expect(assets.find((a) => a.kind === "caja")?.status).toBe("pendiente");
+    // La caja sale sola con la marca hecha, como el logo (BecherWacht, 08/12/2026).
+    expect(assets.find((a) => a.kind === "caja")?.status).toBe("enviado");
   });
 
   it("si el Mac no puede leer el perfil por un aviso de Instagram, lo dice claro y lo reintenta solo", async () => {
