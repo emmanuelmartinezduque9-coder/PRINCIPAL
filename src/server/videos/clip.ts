@@ -279,7 +279,10 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   const manifest = clipManifest(video, refs, undefined, model);
   // Las frases de papel de lo de siempre (apertura, persona, producto…), antes de añadir las fotos de cada
   // entorno: esas llevan su propio párrafo con sus tiempos (nunca «sustituye todo el sitio»).
-  const conceptOpening = openingOnly && !segments.some(s => s.part === "tail");
+  // Sin escena de concepto (el gancho es el de la referencia, vídeo 10 de BecherWacht) se usa el prompt de la réplica
+  // con sus segmentos de apertura, como con un cierre.
+  const conceptOpening = openingOnly && !segments.some(s => s.part === "tail")
+    && !!(analysis.result as { generatedBody?: { videoPrompt?: string }[] } | null)?.generatedBody?.[0]?.videoPrompt?.trim();
   let basePrompt: string;
   if (conceptOpening) {
     const scene = (analysis.result as { generatedBody?: { videoPrompt?: string }[] } | null)?.generatedBody?.[0];
