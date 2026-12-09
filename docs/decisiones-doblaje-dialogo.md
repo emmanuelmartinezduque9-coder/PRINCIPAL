@@ -379,3 +379,29 @@ Whisper reales para esta validación; la prueba de ausencia de separador comprue
 ## Canción elegida: sin bajar bajo el diálogo (Emmanuel, 05/12/2026)
 
 Tras escuchar los 5 vídeos remontados (HaarZauber 47 y 49, PlusterMaler 9 y 11, ReifenGlanz 23): «la canción de fondo no baje el volumen. Tiene que tener el volumen siempre igual». En `encima --elegida` la bajada pasa de 12 dB a 0 dB; la voz doblada se suma encima a su volumen. Solo queda el limitador de picos en los tramos con voz. No cambia la ruta sin canción elegida (6 dB).
+
+
+## Frase hablada: una sola fuente, solo palabras y en el idioma del producto (auditoría 08/12/2026)
+
+Fallos de mecanismo vistos en los vídeos 123, 233, 298, 301 y 314. Lo que cambia:
+
+- **Acotaciones**: «(lachen laut)», «[risas]», «*ríe*» nunca son texto hablado (`spokenText` en `dialogue-contract.ts`).
+  Una línea que solo es risa o acotación no se exige, no se comprueba con Whisper ni se sintetiza; en el prompt del
+  clip va como «reacts audibly without words». El plan de la tarjeta lo pide así y lo limpia en código.
+- **Una sola fuente en «desde cero»**: el montaje exige la frase de cada toma del desglose (la misma que se pidió al
+  clip), a su tiempo (`dialogueFromShots`, usado en `edits.ts`). El bloque del plan en el prompt del clip ya no dicta
+  otra redacción del diálogo.
+- **Idioma**: `dialogue.language` es el del producto; lo dictado en otro idioma se traduce al guardar el plan (una
+  llamada aparte, solo si hace falta). El contrato nunca exige ni sintetiza una línea en otro idioma.
+- **Respaldo de ElevenLabs**: solo en las ventanas donde Whisper no oye a nadie hablar en el idioma del anuncio (la letra
+  de una canción en otro idioma no cuenta). Si ya habla alguien con otras palabras, no se pega otra voz: queda anotado y
+  lo juzga el revisor. Nunca «montaje aceptado» en silencio.
+- **Voz nativa por idioma**: `ELEVENLABS_VOCES` (JSON idioma → mujer/hombre → id de voz). Sin configurar, siguen las de
+  siempre. Los ids alemanes los elige Emmanuel.
+- **Música**: con canción elegida o en «desde cero», el plan guarda `music` = «None; the selected song is added in
+  editing» y el prompt del clip de «desde cero» pide el clip sin música.
+- **Modelo por tramo**: vale si la tarjeta lo nombra aunque sea con erratas («gentjutusu motion trnsfer», «2.5»); el
+  nombre libre del redactor se traduce al id del modelo. En «desde cero», un tramo con Genjutsu pedido se hace con
+  Genjutsu desde su imagen aprobada (si hay referencia); el resto, con el modelo de la tarjeta, sin preguntar.
+- **Tiendas con erratas**: «LDIL» → Lidl, «ACCION» → Action antes de ir al redactor del plan (solo palabras en
+  mayúsculas a una errata, o las mismas letras cambiadas de orden). La clave del plan guardado no cambia.

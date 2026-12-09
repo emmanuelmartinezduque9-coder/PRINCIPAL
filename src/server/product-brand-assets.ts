@@ -5,7 +5,8 @@ import { getDb, schema } from "@/db/client";
 import { getActiveUser, type AuthUser } from "@/server/auth";
 import { ensureMedia } from "@/server/higgsfield";
 import { makeThumbnail } from "@/server/media/ffmpeg";
-import { addProductPhoto, readProductPhoto, type PhotoRole } from "@/server/photos";
+import { HttpError } from "@/server/http";
+import { addProductPhoto, listProductPhotos, readProductPhoto, type PhotoRole } from "@/server/photos";
 import { getProductFor, productOwnerId, type Product } from "@/server/products";
 import { listVariants, updateVariant } from "@/server/variants";
 import { getImageModel } from "@/server/videos/frame";
@@ -16,12 +17,15 @@ import { getImageModel } from "@/server/videos/frame";
  *
  * - **marca**: el logo de la cuenta, un emblema circular ilustrado con el nombre y nada más.
  * - **logo_web**: el mismo logo en vertical (símbolo arriba, nombre debajo) para cuando se cree la web.
- * - **caja**: una caja por variante, sobre blanco, solicitada y aprobada explícitamente,
- *   con el emblema, una ilustración del producto de esa variante y el texto en el idioma del país.
- *   Queda como «Embalaje» del producto y de su variante: la usan las imágenes y clips de unboxing.
+ * - **caja**: una caja por variante (o una del producto), sobre blanco, con el emblema, una ilustración
+ *   del artículo y el texto en el idioma del país. Se genera sola en cuanto hay foto del artículo y marca o
+ *   logo (orden de Emmanuel, 08/12/2026, BecherWacht: «si los assets tiene que generar la caja de producto…
+ *   que no vuelva a pasar») y queda directamente como «Embalaje» del producto y de su variante, sin paso de
+ *   aprobación. Él puede corregirla después desde la ficha (packaging.ts: esas cajas siguen su flujo).
+ *   Si el producto ya tiene una caja real, no se genera otra: la variante usa esa (orden del 03/12/2026).
  *
- * Marca y logo se generan automáticamente; las cajas pasan por packaging.ts. La marca va
- * primero; el logo vertical y las cajas la usan como referencia. Lo avanza la tarea `producto.recursos`.
+ * La marca va primero; el logo vertical y las cajas la usan como referencia. Lo avanza la tarea
+ * `producto.recursos`.
  */
 
 export const BRAND_SWEEP = "producto.recursos";
@@ -142,18 +146,15 @@ export async function advanceBrandAssets(productId: number, deps: BrandDeps = {}
 
   for (const row of rows.filter((r) => r.status === "enviado")) {
     const actor = row.packagingReview ? await getActiveUser(row.packagingReview.userId) : owner;
-    if (actor) {
-      const current = row.kind === "caja" && !row.packagingReview
-        ? { ...row, packagingReview: { userId: actor.id, correction: "", approved: false } } : row;
-      if (current.packagingReview && !row.packagingReview) await save(row.id, { packagingReview: current.packagingReview });
-      await poll(current, actor, product, hf, deps);
-    }
+    if (actor) await poll(row, actor, product, hf, deps);
   }
 
   const fresh = await brandAssetsOf(productId);
   const marca = fresh.find((r) => r.kind === "marca");
+  // Con una caja real ya guardada, las variantes sin la suya usan esa (orden del 03/12/2026): no se genera otra sola.
+  const hasBox = (await listProductPhotos(owner, productId)).some((p) => p.role === "embalaje");
   for (const row of fresh.filter((r) => r.status === "pendiente")) {
-    if (row.kind === "caja" && !row.packagingReview) continue; // La caja requiere petición y aprobación explícitas.
+    if (row.kind === "caja" && !row.packagingReview && hasBox) continue;
     if (row.kind !== "marca" && row.kind !== "caja" && marca?.status !== "hecho") continue;
     const actor = row.packagingReview ? await getActiveUser(row.packagingReview.userId) : owner;
     if (actor) await submit(row, actor, product, brief, marca?.photoId ?? null, hf);
@@ -171,7 +172,14 @@ async function submit(row: Row, owner: AuthUser, product: Product, brief: BrandB
     prompt = logoWebPrompt(product);
   } else {
     const { packagingRequest } = await import("@/server/packaging");
-    const packaging = await packagingRequest(owner, product, row.variantId, row.packagingReview?.correction);
+    let packaging;
+    try {
+      packaging = await packagingRequest(owner, product, row.variantId, row.packagingReview?.correction);
+    } catch (error) {
+      // Sin foto del artículo o sin marca todavía: la caja espera aquí y sale en la pasada en que estén.
+      if (error instanceof HttpError) return void (row.error !== error.message && (await save(row.id, { error: error.message })));
+      throw error;
+    }
     refs.push(...packaging.refs);
     prompt = packaging.prompt;
   }
@@ -243,7 +251,7 @@ async function poll(row: Row, owner: AuthUser, product: Product, hf: HiggsfieldP
     await save(row.id, { status: "fallido", error: "No se pudo guardar la candidata. Revisa el límite de fotos del producto." });
     throw error;
   }
-  // La caja de una variante queda como su embalaje (la usan las imágenes de unboxing).
+  // La caja generada sola queda como embalaje del producto y de su variante (la usan las imágenes de unboxing).
   if (row.kind === "caja" && !row.packagingReview && row.variantId !== null) await updateVariant(owner, product.id, row.variantId, { packagingPhotoId: photo.id });
   // Una caja rehecha con una corrección del dueño queda asignada sola (Emmanuel, 05/12/2026: la caja nueva de EisWerk
   // esperaba una aprobación en la ficha y el lote siguiente volvió a usar la de cartón). Puede corregirla otra vez.
@@ -262,8 +270,8 @@ export async function brandAssetsSweep(deps: BrandDeps = {}): Promise<void> {
   const rows = await getDb()
     .selectDistinct({ productId: assets.productId })
     .from(assets)
-    .where(inArray(assets.status, ["pendiente", "enviado", "hecho"]))
-    .limit(50);
+    // Sin tope: con más de 50 productos y sin orden, alguno (BecherWacht) podía no barrerse nunca.
+    .where(inArray(assets.status, ["pendiente", "enviado", "hecho"]));
   for (const { productId } of rows) {
     try {
       const ownerId = await productOwnerId(productId);
