@@ -350,7 +350,7 @@ export function checkClipPrompt(prompt: string, manifest: ManifestItem[], option
   if (options.phrases !== false) {
     for (const phrase of clipIncompatiblePhrases(text, slots, options.people, options.importedOpening)) error(`Frase incompatible con las referencias: «${phrase}».`);
   }
-  if (new RegExp(TAG.source, "u").test(raw)) error(GENJUTSU_BAD_TAG);
+  if (GENJUTSU_TAG.test(raw)) error(GENJUTSU_BAD_TAG);
   if (URL.test(raw) || UUID.test(raw)) error(ADDRESS);
   if (raw.length > VIDEO_MAX_CHARS) issues.push({ level: "aviso", message: VIDEO_TOO_LONG });
   return issues;
@@ -358,6 +358,12 @@ export function checkClipPrompt(prompt: string, manifest: ManifestItem[], option
 
 /** Una `@` que empieza etiqueta (no la de una dirección de correo) y lo que la sigue, con espacios. */
 const TAG = /(?<![\p{L}\p{N}_])@\s*[\p{L}\p{N}_]*/gu;
+/**
+ * Genjutsu y Wan: solo cuenta una `@` que cita algo (`@Image1`, `@ image2`). Una `@` suelta, como la de
+ * «(sin @)» que el desglose copia de sus propias reglas, no es una cita (vídeo 323 del lote 70: el desglose
+ * se rehízo y el lote se paró por eso).
+ */
+const GENJUTSU_TAG = /(?<![\p{L}\p{N}_])@\s*[\p{L}\p{N}_]+/u;
 const CANONICAL = /^@(Video|Image)([1-9]\d*)$/;
 const URL = /https?:\/\//i;
 const UUID = /\b[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\b/i;
@@ -421,7 +427,7 @@ function checkSourceVideoPrompt(text: string, manifest: ManifestItem[]): PromptI
     missingReported.add(n);
     issues.push({ level: "error", message: `image [${n}] no existe: este clip lleva ${images.length} ${images.length === 1 ? "imagen" : "imágenes"}.` });
   }
-  if (new RegExp(TAG.source, "u").test(text)) issues.push({ level: "error", message: GENJUTSU_BAD_TAG });
+  if (GENJUTSU_TAG.test(text)) issues.push({ level: "error", message: GENJUTSU_BAD_TAG });
   for (const item of images) {
     if (item.role === "pinterest" || item.role === "entorno") continue;
     if (!cited.has(item.index)) issues.push({ level: "error", message: `Falta decir para qué sirve ${item.tag}.` });
