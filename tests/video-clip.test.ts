@@ -1,3 +1,4 @@
+import { replica335Analysis } from "./helpers/replica-335";
 import * as ffmpeg329 from "@/server/media/ffmpeg";
 import * as opening329 from "@/server/videos/correction-opening";
 import { currentSpec } from "@/server/videos/edits";
@@ -1029,6 +1030,49 @@ describe("caso 329: envío de las tres generaciones", () => {
     } finally {
       requirePins.mockRestore(); pins.mockRestore(); opening.mockRestore(); crops.mockRestore();
       setObjectStoreForTests(undefined);
+    }
+  });
+});
+
+
+describe("caso 335: concepto del gancho sin cierre generado", () => {
+  it("usa la escena y sus etiquetas, corta la referencia y monta solo apertura y réplica", async () => {
+    const approvedOpening = await readyForClip();
+    await withModel("hf_mult_motion_control", "hf_mult_motion_control", GENJUTSU_PROMPT);
+    const store = new LocalStore(path.join(dir, "replica-335-store"), Buffer.alloc(32, 1));
+    setObjectStoreForTests(store);
+    const opening = vi.spyOn(opening329, "correctionOpening").mockResolvedValue("body-start-335");
+    const crops = vi.spyOn(ffmpeg329, "spliceVideoRanges");
+    try {
+      const original = path.join(dir, "reference-335.mp4");
+      ffmpeg(["-f", "lavfi", "-i", "color=c=blue:s=360x640:r=24:d=12.75", "-c:v", "libx264", "-pix_fmt", "yuv420p", original]);
+      await store.putFile("references/335.mp4", original, { contentType: "video/mp4" });
+      await getPool().query("update videos set kind='replicar', reference_duration_ms=12750, segment_duration_ms=12750, cuts_ms='[3467,5450,6800,8500,10500]'::jsonb, reference_storage_key='references/335.mp4' where id=$1", [v.id]);
+      await getPool().query("update video_analyses set result=$2::jsonb where video_id=$1", [v.id, JSON.stringify(replica335Analysis())]);
+      await expect(requestGeneration(ana, v.id, "clip:1", {}, deps)).rejects.toThrow();
+      for (const kind of ["clip", "clip:2"] as const) {
+        const { generationId } = await requestGeneration(ana, v.id, kind, {}, deps);
+        await submitGeneration(generationId, deps);
+        await finish(generationId, () => `${CDN}/case-335-${kind.replace(":", "-")}.mp4`);
+      }
+      const requests = fake.calls.filter(c => c.method === "submitVideo").map(c => (c.args as { request: HfVideoRequest }).request);
+      const hook = requests[1];
+      expect(hook.prompt).toContain('in a Starbucks in Berlin');
+      expect(hook.prompt).toContain('Eins, Zwei, Drei');
+      expect(hook.prompt).toMatch(/@Image\d+ in a Starbucks/);
+      expect(hook.prompt).toMatch(/covers @Image\d+ with a green towel/);
+      expect(hook.prompt).not.toMatch(/\{(?:PERSON|ARTICLE)/);
+      expect(hook.prompt).not.toContain(GENJUTSU_PROMPT);
+      expect(hook.medias).toContainEqual({ role: "start_image", value: approvedOpening });
+      expect(crops.mock.calls.map(call => call[2])).toEqual([[{ startMs: 5450, endMs: 12750 }], [{ startMs: 0, endMs: 3467 }]]);
+      // Una generación errónea anterior de clip:1 tampoco entra en el montaje vigente.
+      const obsolete = await getPool().query("insert into generations (video_id,user_id,kind,round,status,count,quoted_credits,request) values ($1,$2,'clip:1',1,'done',1,0,'{}') returning id", [v.id, ana.id]);
+      await getPool().query('insert into generation_results (generation_id,"index",job_id,url,ok) values ($1,0,$2,$3,true)', [obsolete.rows[0].id, "obsolete-335", `${CDN}/obsolete-335.mp4`]);
+      const spec = await currentSpec(v.id);
+      expect(spec.clips.map(c => c.trim)).toEqual([{ fromS: 0, toS: 5.45 }, { fromS: 0, toS: 7.3 }]);
+      expect(spec.clips).toHaveLength(2);
+    } finally {
+      opening.mockRestore(); crops.mockRestore(); setObjectStoreForTests(undefined);
     }
   });
 });

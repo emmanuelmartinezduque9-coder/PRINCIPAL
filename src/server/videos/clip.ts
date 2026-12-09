@@ -279,8 +279,30 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   const manifest = clipManifest(video, refs, undefined, model);
   // Las frases de papel de lo de siempre (apertura, persona, producto…), antes de añadir las fotos de cada
   // entorno: esas llevan su propio párrafo con sus tiempos (nunca «sustituye todo el sitio»).
+  const conceptOpening = openingOnly && !segments.some(s => s.part === "tail");
   let basePrompt: string;
-  if (model === SEEDANCE) {
+  if (conceptOpening) {
+    const scene = (analysis.result as { generatedBody?: { videoPrompt?: string }[] } | null)?.generatedBody?.[0];
+    if (!scene?.videoPrompt?.trim()) throw new HttpError(409, "Falta el prompt del concepto de la apertura");
+    const { resolvePlaceholders } = await import("./desde-cero");
+    const personTag = new Map(manifest.filter(m => m.person).map(m => [m.person!.id, m.tag]));
+    // La imagen aprobada también fija la identidad de las personas del gancho.
+    const startTag = manifest.find(m => m.source.kind === "approved_frame")?.tag;
+    for (const id of scene.videoPrompt.matchAll(/\{PERSON:([^}\s]+)\}/g)) {
+      if (!personTag.has(id[1]) && startTag) personTag.set(id[1], startTag);
+    }
+    const resolvedScene = resolvePlaceholders(scene.videoPrompt, manifest, personTag);
+    // Cada @ImageN del manifiesto lleva su papel aunque la escena no la cite (la comprobación de Seedance lo exige).
+    const roleLine = (m: (typeof manifest)[number]) => m.role === "avatar"
+      ? `${m.tag} is the real person of this opening: keep exactly that face, hair, skin and build; only the outfit described here changes.`
+      : m.role === "articulo" ? `${m.tag} is the exact selected product: keep its geometry, parts, colours, markings and realistic scale.`
+      : m.role === "embalaje" ? `${m.tag} is the product's exact printed retail box.`
+      : m.role === "imagen_aprobada" ? `${m.tag} is the approved opening image: the first frame, its people, place and look.`
+      : `${m.tag} is a real reference photo of the place and look of this opening.`;
+    const uncited = manifest.filter(m => m.tag.startsWith("@Image") && !new RegExp(`${m.tag}\\b`).test(resolvedScene));
+    basePrompt = resolvedScene + uncited.map(m => ` ${roleLine(m)}`).join("")
+      + (manifest.some(m => m.source.kind === "reference_video") ? " Use @Video1 only for camera movement and gesture; the opening concept above determines the scene, action and place." : "");
+  } else if (model === SEEDANCE) {
     // Seedance (`@ImageN`): el avatar principal es la apertura; se completan las personas que entran después.
     const beforeCast = clipManifest(video, { ...refs, people: undefined, autoAvatars: undefined, importedOpening: false }, undefined, model);
     // El desglose pudo escribir el prompt para Genjutsu (la tarjeta es de Motion Transfer y la réplica recortada quedó
@@ -414,8 +436,11 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   }
   const medias: HfMediaRef[] = [];
   // Una a una y en orden: así la numeración de `@ImageN` / `image [N]` es la del manifiesto.
+  const openingReferenceEndMs = openingPlan && conceptOpening
+    ? Math.min(openingPlan.endMs, ...(video.cutsMs ?? []).filter(c => c > openingPlan.startMs && c < openingPlan.endMs))
+    : openingPlan?.endMs;
   for (const item of manifest) {
-    const cropRange = splice ?? (openingPlan ? (openingOnly ? { startMs: openingPlan.startMs, endMs: openingPlan.endMs } : range) : undefined);
+    const cropRange = splice ?? (openingPlan ? (openingOnly ? { startMs: openingPlan.startMs, endMs: openingReferenceEndMs! } : range) : undefined);
     medias.push(item.source.kind === "reference_video" && (limit != null || splice || openingPlan)
       ? { role: "video_references", value: await referenceWithoutCaptions(video, deps, cropRange ? { range: cropRange, padToMs: correctionSourceMs ?? undefined, takes: openingPlan ? (analysis.result as { referenceTakes?: import("./tomas").ReferenceTake[] } | null)?.referenceTakes : undefined } : { prefix: true }) }
       : openingOnly && item.source.kind === "approved_frame" ? { role: "start_image", value: approvedJobId } : await mediaRef(user, video, item, model, approvedJobId, deps));

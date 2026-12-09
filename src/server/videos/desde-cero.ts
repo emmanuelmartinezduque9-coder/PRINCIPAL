@@ -410,7 +410,7 @@ export type ShotVideo = Video & { tramo?: { index: number; startMs: number; endM
 /** El vídeo visto desde la toma `index`: sus prompts, su duración y lo aprobado de esa toma. */
 export function shotVideo(video: Video, shots: ShotPlace[], index: number): ShotVideo {
   const shot = shots[index];
-  if (!shot) throw new HttpError(409, NO_SHOT);
+  if (!shot || shot.disabled) throw new HttpError(409, NO_SHOT);
   const approvals = video.tramoApprovals ?? {};
   const startMs = Math.round(shot.startS * 1000);
   const endMs = Math.round(shot.endS * 1000);

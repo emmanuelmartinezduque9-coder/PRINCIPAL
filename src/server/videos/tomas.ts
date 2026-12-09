@@ -22,6 +22,8 @@ const SEEDANCE_MAX_S_INTERNAL = 15;
 
 /** Lo que una toma lleva además de lo de un sitio (`AnalysisPlace`). */
 export interface ShotPlace extends AnalysisPlace {
+  /** Reserva de índice: no se pide ni se monta (apertura independiente sin cierre). */
+  disabled?: boolean;
   /** Índice base cero de la toma anterior de la misma escena, antes/después. */
   continuesFrom?: number;
   sceneIndex?: number;
@@ -302,6 +304,10 @@ export function multiShotsOf(kind: string, result: Record<string, unknown> | nul
   const shots = bodyShotsOf(result, range.endMs);
   if (!opening) return shots;
   if (!shots) throw new Error("Falta el cierre generado del plan de réplica con apertura independiente");
+  if (!segments.some(s => s.part === "tail")) {
+    // generatedBody contiene el concepto del gancho; clip:2 conserva su índice histórico.
+    shots[1] = { ...shots[0], startS: range.endMs / 1000, endS: range.endMs / 1000, disabled: true };
+  }
   shots[0] = { ...shots[0], startS: range.startMs / 1000, endS: range.endMs / 1000 };
   return [...shots, { startS: 0, endS: opening.endMs / 1000, place: "opening", action: "apertura pedida", keepObjects: [], ownerEnvironment: false, imagePrompt: "", videoPrompt: "" }];
 }
