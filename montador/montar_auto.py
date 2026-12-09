@@ -400,6 +400,8 @@ def lineas(texto):
 
 
 MIN_PLANO_S = 0.28  # como el motor de Codex: cortes a menos de esto son el mismo cambio
+TRAMO_HOLGURA_S = 0.6  # lo que un tramo fijo puede pasarse del final de su clip (se corta en el último fotograma)
+EMPAREJAR_CORTE_S = 0.5  # un corte del clip a ≤ esto de uno de la referencia es ese mismo corte
 
 
 MIN_DURACION_PLANO_A_PLANO = 0.9  # parte de la duración de la referencia que tiene que conservar el «plano a plano»
@@ -421,10 +423,16 @@ def planos_como_referencia(path, frames, edicion):
         f = int(round(t * FPS))
         if MIN_PLANO_S * FPS <= f <= frames - MIN_PLANO_S * FPS and (not cortes or f - cortes[-1] >= MIN_PLANO_S * FPS):
             cortes.append(f)
-    bordes = [0] + cortes + [frames]
-    planos = list(zip(bordes, bordes[1:]))
     ref_bordes = [0.0] + ref_cuts + [ref]
     ref_lens = [b - a for a, b in zip(ref_bordes, ref_bordes[1:])]
+    if len(cortes) + 1 != len(ref_lens):
+        # Wan mete cortes de más (vídeo 304: 8 cortes del clip para 7 de la referencia). Si cada corte de la referencia
+        # tiene el suyo en el clip (a ≤ EMPAREJAR_CORTE_S y en orden), se usan esos y los demás quedan dentro de su plano.
+        pares = emparejar_cortes(cortes, ref_cuts)
+        if pares is not None:
+            cortes = pares
+    bordes = [0] + cortes + [frames]
+    planos = list(zip(bordes, bordes[1:]))
     if len(planos) == len(ref_lens):
         metas = [max(1, round(x * FPS)) for x in ref_lens]
         tramos = [(a, a + min(b - a, n)) for (a, b), n in zip(planos, metas)]
@@ -435,6 +443,20 @@ def planos_como_referencia(path, frames, edicion):
             return tramos, 'plano a plano', ref_cuts
     metas = [max(1, round((b - a) * objetivo / frames)) for a, b in planos]
     return [(a, a + min(b - a, n)) for (a, b), n in zip(planos, metas)], 'proporcional', ref_cuts
+
+
+def emparejar_cortes(cortes_f, ref_cuts_s, tol_s=EMPAREJAR_CORTE_S):
+    """Para cada corte de la referencia, en orden, el corte del clip más cercano a ≤ `tol_s` (en fotogramas). `None` si
+    alguno no tiene pareja."""
+    out, ultimo = [], 0
+    for c in ref_cuts_s:
+        cand = [f for f in cortes_f if f > ultimo and abs(f / FPS - c) <= tol_s]
+        if not cand:
+            return None
+        f = min(cand, key=lambda f: abs(f / FPS - c))
+        out.append(f)
+        ultimo = f
+    return out
 
 
 def tiempo_en_salida(t, tramos, modo, ref, ref_cuts):
@@ -494,6 +516,31 @@ def rotulos_replica(edicion, frames, tramos=None, modo='entero'):
     return out
 
 
+def franjas_replica(edicion, tramos, modo):
+    """Dónde y cuándo trae el clip replicado el texto que copió de la referencia (Motion Transfer y Wan copian el
+    píxel): cada franja con texto de la referencia (`franjas`: top/bottom, 0 arriba, y su ventana desde_s→hasta_s),
+    llevada a segundos del montaje. El montador la difumina antes de poner nuestros rótulos (textos.md, arreglo 4)."""
+    ref = float(edicion.get('duracion_s') or 0)
+    if ref <= 0:
+        return []
+    ref_cuts = sorted(float(c) for c in edicion.get('cortes_s') or [] if 0 < float(c) < ref)
+    total = sum(b - a for a, b in tramos)
+    out = []
+    for f in edicion.get('franjas') or []:
+        try:
+            a, b = max(0.0, float(f['desde_s'])), min(ref, float(f['hasta_s']))
+            top, bottom = float(f['top']), float(f['bottom'])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if b <= a or bottom <= top:
+            continue
+        fa = 0 if a <= 0 else tiempo_en_salida(a, tramos, modo, ref, ref_cuts)
+        fb = total if b >= ref - 1e-6 else tiempo_en_salida(b, tramos, modo, ref, ref_cuts)
+        if fb > fa:
+            out.append(dict(top=top, bottom=bottom, desde_s=round(fa / FPS, 4), hasta_s=round(fb / FPS, 4)))
+    return out
+
+
 def textos_gancho(edicion, spec):
     """Con gancho nuevo + cuerpos (Codex: el CTA no se hereda a ciegas de la referencia, se pone al final): el rótulo
     principal es el primero de la referencia adaptado y el CTA, el de la referencia adaptado (o el de siempre)."""
@@ -528,20 +575,28 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
     if hooks and bodies:
         tipo = 'gancho+cuerpo'
         a, b = gancho
-        plan_clips = [dict(role='hook', path=hooks[0], in_frame=a, out_frame=b)]
+        hook_spec = next((c for c in spec.get('clips', []) if c.get('role') == 'hook'), {})
+        # `voz`: la toma tiene diálogo (método Wan: la canción baja mientras hablan, `montador.wan_mix_graph`).
+        plan_clips = [dict(role='hook', path=hooks[0], in_frame=a, out_frame=b, **({'voz': True} if hook_spec.get('speech') else {}))]
         body_specs = [c for c in spec.get('clips', []) if c.get('role') == 'body']
         for i, p in enumerate(bodies):
             trim = body_specs[i].get('trim') if i < len(body_specs) else None
+            voz = {'voz': True} if i < len(body_specs) and body_specs[i].get('speech') else {}
             if trim is None:
-                plan_clips.append(dict(role='body', auto=True, path=p))
+                plan_clips.append(dict(role='body', auto=True, path=p, **voz))
             else:
                 a, b = trim['fromS'], trim['toS']
                 if not (math.isfinite(a) and math.isfinite(b) and 0 <= a < b and b - a >= (0.2 if spec.get('tomasReferencia') else 0.5)):
                     raise Fallo('Tramo de cuerpo inválido')
                 end = round(b * m.FPS)
-                if end > m.video_frames(p):
-                    raise Fallo('El tramo supera la duración del cuerpo')
-                plan_clips.append(dict(role='body', path=p, in_frame=round(a * m.FPS), out_frame=end))
+                total = m.video_frames(p)
+                if end > total:
+                    # El clip replicado puede durar unos fotogramas menos que la referencia (gancho generado + resto
+                    # replicado hasta el final, vídeos 286 y 287): hasta TRAMO_HOLGURA_S se corta en su último fotograma.
+                    if end - total > round(TRAMO_HOLGURA_S * m.FPS) or round(a * m.FPS) >= total - 1:
+                        raise Fallo('El tramo supera la duración del cuerpo')
+                    end = total
+                plan_clips.append(dict(role='body', path=p, in_frame=round(a * m.FPS), out_frame=end, **voz))
     else:
         tipo = 'replica'
         plan_clips = [dict(role='replica', auto=True, path=p) for _, p in clips[:1]]
@@ -556,12 +611,18 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
         if len(clips) > 1:
             plan_clips += [dict(role='body', auto=True, path=p) for _, p in clips[1:]]
     edicion = spec.get('edicionReferencia') or None
+    exacta = spec.get('replicaExacta') or None
+    if exacta and not float((edicion or {}).get('duracion_s') or 0):
+        # Réplica con Wan sin lectura de la edición: los segundos y cortes de la referencia de la tarjeta.
+        edicion = dict(edicion or {}, duracion_s=float(exacta['duracionS']), cortes_s=list(exacta.get('cortesS') or []))
     copia = None  # réplica editada como su referencia (Codex): clip entero, rótulos y drop de la referencia
-    if tipo == 'replica' and len(clips) == 1 and edicion and (edicion.get('rotulos') or []):
+    if tipo == 'replica' and len(clips) == 1 and edicion and ((edicion.get('rotulos') or []) or exacta):
         frames = m.video_frames(clips[0][1])
         tramos, modo, ref_cuts = planos_como_referencia(clips[0][1], frames, edicion)
         rot = rotulos_replica(edicion, frames, tramos, modo)
-        if rot:
+        # Réplica con Wan (vídeo 304): el clip se recorta a la duración y los cortes de la referencia aunque la
+        # referencia no tenga rótulos (antes entraba con el patrón de los virales o entero).
+        if rot or exacta:
             # Sin `auto`: los tramos fijos (o el clip entero), sin el patrón de los virales.
             plan_clips = [dict(role='replica', path=clips[0][1], in_frame=a, out_frame=b) for a, b in tramos]
             ref = float(edicion['duracion_s'])
@@ -570,7 +631,8 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
             else:
                 drop_f = tiempo_en_salida(ref_cuts[0], tramos, modo, ref, ref_cuts) if ref_cuts else 0
             drop_t = round(drop_f / FPS, 4)
-            copia = dict(rotulos=rot, drop_t=drop_t, modo=modo, tramos=tramos)
+            copia = dict(rotulos=rot, drop_t=drop_t, modo=modo, tramos=tramos,
+                         franjas=franjas_replica(edicion, tramos, modo))
 
     song = spec.get('song')
     personalized = (spec.get('product') or {}).get('kind') == 'cancion'
@@ -592,7 +654,8 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
                 # Como la referencia: el drop en su primer cambio de plano (punto proporcional del clip).
                 shown = {'t': copia['drop_t']}
             audio = dict(mode='cancion', song=song['path'], drop=float(drop_ms) / 1000, product_shown=shown)
-        audio.update(music_gain_db=0, peak_limit=0.94)
+        # Con cortes fijos (los de la referencia), la canción se mueve hasta ½ beat para que caigan en su beat.
+        audio.update(music_gain_db=0, peak_limit=0.94, alinear_beats=True)
         if spec.get('metodoWan'):
             # La mezcla aprobada: canción ×2,6 y sonido de los clips ×0,8, con limitador (montador.build_wan_mix).
             audio['mezcla_clips'] = dict(WAN_MEZCLA)
@@ -609,7 +672,7 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
         audio['dialogue_required'] = spec['dialogueRequired']
         audio['preserve_spoken_clips'] = True
     texts = spec.get('texts') or {}
-    main_ref, cta_ref = textos_gancho(edicion, spec) if not copia else (None, None)
+    main_ref, cta_ref = textos_gancho(edicion, spec) if not (copia and copia['rotulos']) else (None, None)
     ritmo = dict((pistas or {}).get('ritmo') or {})
     if (pistas or {}).get('cta') == 'penultimo':
         # El CTA entra un corte antes: el último plano «no cabe» si dura menos que esto.
@@ -647,13 +710,14 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
                                    fase=r.get('fase'), motivo_fase=r.get('motivo')))
     plan = dict(
         id=f"auto-{spec.get('videoId')}", version=1, tipo=tipo, clips=plan_clips, audio=audio,
-        texts=fijos if fijos else copia['rotulos'] if copia else narrativos if narrativos else [
+        texts=fijos if fijos else copia['rotulos'] if copia and copia['rotulos'] else narrativos if narrativos else [
             dict(role='main', text=str(main_ref['texto']) if main_ref else (texts.get('main') or (spec.get('product') or {}).get('name') or ' '),
                  lines=lineas(main_ref['texto']) if main_ref else None),
             dict(role='cta', text=str(cta_ref['texto']) if cta_ref else (texts.get('cta') or cta_standard(spec)),
                  lines=lineas(cta_ref['texto']) if cta_ref else None)],
         narrativa=(edicion or {}).get('narrativa'),
         zoom=dict(enabled=False), ritmo=ritmo, font=font, notas=notas,
+        **({'franjas': copia['franjas']} if copia and copia.get('franjas') else {}),
         # Con las tomas de la referencia, cada clip es UN plano continuo: los planos del montaje son sus tramos (un corte
         # falso dentro de un clip adelantaba el CTA sobre otro rótulo, vídeo 80 de EisWerk).
         **({'planos_por_tramo': True} if spec.get('tomasReferencia') and spec.get('metodoWan') else {}),

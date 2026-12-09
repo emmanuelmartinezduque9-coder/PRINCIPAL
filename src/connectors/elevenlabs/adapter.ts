@@ -6,7 +6,27 @@ export const SPEECH_VOICES = {
   hombre: { siempre: "pNInz6obpgDQGcFmaJgB", alta: "TX3LPaxmHKxFdv7VOQHJ", normal: "TX3LPaxmHKxFdv7VOQHJ", calma: "pNInz6obpgDQGcFmaJgB" },
 } as const;
 
-export function speechVoice(input: Pick<SpeechRequest, "gender" | "energy">): string {
+/**
+ * Voces nativas por idioma (ISO 639-1 → género → id de voz), configuradas en `ELEVENLABS_VOCES`, p. ej.
+ * `{"de":{"mujer":"<id>","hombre":"<id>"}}`. Rachel y Adam son voces inglesas: leyendo alemán suenan con acento (vídeo
+ * 298, «Lach schallend» clasificado como inglés). Los ids de cada idioma los elige el dueño una vez.
+ */
+export function nativeVoices(raw: string | undefined = process.env.ELEVENLABS_VOCES): Record<string, Partial<Record<"mujer" | "hombre", string>>> {
+  if (!raw?.trim()) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object") return {};
+    return Object.fromEntries(Object.entries(parsed as Record<string, unknown>).flatMap(([lang, byGender]) => {
+      if (!byGender || typeof byGender !== "object") return [];
+      const voices = Object.fromEntries(Object.entries(byGender as Record<string, unknown>).filter(([g, id]) => (g === "mujer" || g === "hombre") && typeof id === "string" && /^[A-Za-z0-9]{10,40}$/.test(id)));
+      return Object.keys(voices).length ? [[lang.trim().toLowerCase().slice(0, 2), voices]] : [];
+    }));
+  } catch { return {}; }
+}
+
+export function speechVoice(input: Pick<SpeechRequest, "gender" | "energy" | "languageCode">, natives = nativeVoices()): string {
+  const native = input.languageCode ? natives[input.languageCode.trim().toLowerCase().slice(0, 2)]?.[input.gender] : undefined;
+  if (native) return native;
   const voices = SPEECH_VOICES[input.gender];
   return input.energy ? voices[input.energy] : voices.siempre;
 }

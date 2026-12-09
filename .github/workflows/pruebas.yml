@@ -39,6 +39,7 @@ jobs:
       - run: docker build -t principal .
       - run: docker run --rm principal sh -c 'ffmpeg -version | head -1 && /opt/montador/bin/yt-dlp --version && /opt/montador/bin/python -m rea_video --help | head -3 && ls -la /opt/rea-models'
       - run: docker run --rm -v "$PWD/montador:/m" -w /m principal /opt/montador/bin/python -I -B test_montar_auto.py
+      - run: docker run --rm -v "$PWD/montador:/m" -w /m principal /opt/montador/bin/python -I -B test_montaje_ritmo.py
       - run: docker run --rm -v "$PWD/montador:/m" -w /m principal /opt/montador/bin/python -I -B test_texto06b.py
       - run: docker run --rm -v "$PWD/montador:/m" -w /m principal /opt/montador/bin/python -I -B test_doblar.py
       - run: docker run --rm -v "$PWD/montador:/m" -w /m principal /opt/montador/bin/python -I -B test_audio_propio.py
