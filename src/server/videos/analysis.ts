@@ -1,3 +1,5 @@
+import { namedConceptInstructions } from "./named-concepts";
+import { openingPlaceProblem } from "./opening-place";
 import { sameDesdeCeroCard, DESDE_CERO_ANALYSIS_ATTEMPTS, DESDE_CERO_ANALYSIS_STOP } from "./desde-cero-analysis-policy";
 import { stopPatch, readStop, releaseStopPatch, repairAnalysis } from "./paradas";
 import { conceptPreflight, conceptAnalysisInstructions, conceptLiteralContent, withConceptPlan, conceptOutputProblems, conceptTimelineProblems } from "./concept-execution";
@@ -304,7 +306,7 @@ async function checkCardColors(deps: { gateway?: LlmGateway }, ctx: JobContext, 
 /** Las claves de gasto de un desglose: la suya y las de la comprobación de la variante y sus reescrituras. */
 export function analysisStepKeys(productId: number, analysisId: number): string[] {
   const key = analysisStepKey(productId, analysisId);
-  return [key, ...Array.from({ length: MAX_VARIANT_REWRITES }, (_, i) => [`${key}:variante:${i + 1}`, `${key}:reescritura:${i + 1}`]).flat(), `${key}:colores:1`];
+  return [key, ...Array.from({ length: MAX_VARIANT_REWRITES }, (_, i) => [`${key}:variante:${i + 1}`, `${key}:reescritura:${i + 1}`]).flat(), `${key}:colores:1`, `${key}:sitio-gancho:1`];
 }
 
 /** Lado largo de las fotos del producto que se mandan a Claude. */
@@ -677,6 +679,8 @@ function hookOnlyKind({ hookMs, clipSeconds }: HookTiming, model: ClipModel = SE
  * «Solo gancho» con el resto generado (orden de Emmanuel, 29/11/2026, vídeo 125): si la tarjeta lo pide, el desglose
  * también escribe las tomas del cuerpo (`generatedBody`), que se hacen con Seedance 2.5 y van en lugar de los cuerpos.
  */
+export const OPENING_REFERENCE_RULE = `En una réplica el gancho sigue siendo el gancho de ESA referencia aunque se genere con Seedance o con un concepto: conserva el tipo de sitio de shots[0].seen, sus personas (avatar), su papel, ropa y lo que sostienen, localizado al país, salvo otro sitio expreso para el gancho en la tarjeta. Una cafetería Starbucks de EE. UU. pasa a Starbucks en Alemania, con barista-avatar, delantal verde y toalla verde; nunca al coche de las tomas siguientes. places[0], imagePrompt y el gancho en generatedBody deben coincidir con ese sitio. En cada vídeo significa un mismo entorno en todas las tomas de ese vídeo que comparten tipo de sitio, distinto entre vídeos del lote; nunca significa en cada clip. Conserva literalmente el alcance de las preferencias aprendidas.`;
+
 export const GENERATED_BODY = `generatedBody: SOLO si las indicaciones del dueño piden que una parte del vídeo se replique o adapte de la referencia y el resto se genere aparte (p. ej. «el gancho con Genjutsu y el resto con Seedance mostrando cómo saca el producto de la caja…», «replica los dos primeros clips con Genjutsu y el resto con Seedance 2.5…», «replica la idea al principio… después el segundo clip es sacando el producto de la caja…»). Entonces la parte replicada o adaptada es SOLO lo que la tarjeta dice (devuelve replicarHastaS con el final de ese tramo según los cortes, y los dos prompts describen solo ese tramo) y todo lo demás va en generatedBody. Si no lo piden, null. Si pide el gancho con Seedance, el cuerpo con Motion Transfer y el cierre con Seedance, NO agrupes el gancho y el cierre ni cambies su modelo: el gancho va en segments part="opening" con requestedModel="seedance_2_5" y sus tiempos exactos; el cuerpo conserva Motion Transfer en sus segmentos part="body" (desde el final del gancho hasta el inicio del cierre) y el cierre va en generatedBody y en su segmento part="tail" con requestedModel="seedance_2_5", no en un segmento body de Seedance que se mezcle con el cuerpo replicado. Ejemplo de cortes 6,042 y 12,583 s: opening Seedance 0–6,042; body Motion Transfer 6,042–12,583; cierre Seedance en generatedBody 12,583–15,75. replicarHastaS es el inicio exacto del cierre, no el final del gancho. El motor decide el rango replicado [desdeS, hastaS] a partir de los segmentos: SOLO body 6,042–12,583 con Motion Transfer. Genera el gancho Seedance desde la imagen inicial aprobada y el cierre independiente; las tres piezas se conectan en la edición sin solaparse.
 
 El resto contiguo posterior a la parte replicada es UN SOLO clip de Seedance 2.5 con varias escenas dentro (nunca un clip por escena): generatedBody es la lista de esas ESCENAS, en el orden del texto, y la aplicación las escribe como un prompt de varios planos con sus tiempos. Entre todas duran como mucho 15 s (lo que da una generación); cada escena de 2 a 4 s, a ritmo de anuncio.
@@ -702,7 +706,7 @@ export function analysisInstructions(brief: Brief, hook: HookTiming | null = nul
   const model = brief.clipModel ?? SEEDANCE;
   const seedance = model === SEEDANCE;
   const videoRule = seedance ? "Vídeo con Seedance 2.5" : "Vídeo con Genjutsu y Wan 3.0 Prime";
-  const sections = [
+  const sections = [namedConceptInstructions(brief),
     `Desglosa el vídeo de referencia y prepara su adaptación al producto del encargo, aplicando las tres reglas que se entregan arriba («Adaptación de conceptos», «Imágenes con Nano Banana» y «${videoRule}»).
 
 Modelo general de la tarjeta: ${CLIP_MODEL_LABEL[model]}. Las órdenes expresas de modelo por segmento prevalecen: respeta requestedModel en segments para el gancho, cuerpo y cierre; nunca atribuyas al modelo general un segmento pedido con otro modelo.
@@ -743,7 +747,7 @@ Las explicaciones (conceptLogic, shots, adaptation, risks) van en español; los 
     sections.push(hookOnlyKind(hook ?? { hookMs: brief.hookSeconds * 1000, clipSeconds: clipDurationSeconds(brief.hookSeconds * 1000) }, model));
   }
   // Cualquier tipo puede llevar el resto generado si la tarjeta lo pide (vídeos 125, 143 y 144); «Desde cero» va aparte.
-  sections.push(GENERATED_BODY);
+  sections.push(GENERATED_BODY, OPENING_REFERENCE_RULE);
   if (ownerNotes(brief) !== null) sections.push(OWNER_NOTES);
   sections.push(brief.answers === null ? QUESTIONS : `${QUESTIONS} ${ANSWERED}`);
   return sections.join("\n\n");
@@ -1418,6 +1422,21 @@ async function executeAnalysis(analysisId: number, deps: { gateway?: LlmGateway 
       throw error;
     }
     console.warn(`[desglose] Vídeo ${row.videoId}: no se pudo rehacer el desglose por los colores:`, error);
+  }
+
+  const openingProblem = openingPlaceProblem(step.result, step.brief);
+  if (openingProblem) {
+    const user = await getActiveUser(ctx.userId);
+    if (!user) throw new StepFailedError("Esta cuenta está desactivada.");
+    const video = await getVideoFor(user, row.videoId);
+    // Una única reescritura persistida, igual que la corrección de colores.
+    const rewriteKey = `${key}:sitio-gancho:1`;
+    step = await runStep(ctx, rewriteKey, async (): Promise<StepResult> => {
+      const answer = await askDesglose(deps, ctx, rewriteKey, user, video, [textPart(openingProblem)]);
+      const problem = openingPlaceProblem(answer.data!, step.brief);
+      if (problem) throw new StepFailedError(problem);
+      return { ...step, result: answer.data!, ruleVersions: answer.ruleVersions, spendEntryId: answer.spendEntryId };
+    });
   }
 
   // Fuera del paso: si esto falla, la cola lo repite y el paso devuelve lo guardado (Claude no cobra otra vez).
