@@ -301,7 +301,11 @@ export function multiShotsOf(kind: string, result: Record<string, unknown> | nul
   const fallback = resolveVideoClipModel({ kind, clipModel: video?.clipModel });
   const opening = replicaOpeningPlan(kind, segments, fallback);
   const range = replicaRange(kind, segments, fallback, segmentMs ?? 0, replicaLimitMs(result?.replicarHastaS, { clipModel: video?.clipModel ?? SEEDANCE, cutsMs: video?.cutsMs, segmentDurationMs: segmentMs }) ?? segmentMs ?? 0);
-  const shots = bodyShotsOf(result, range.endMs);
+  // Gancho de la propia referencia con otro modelo y sin concepto ni cierre («el gancho con Seedance 2.5 y el resto con
+  // Wan 3.0 Prime», vídeo 10 de BecherWacht): no hay cuerpo generado; el tramo replicado y la apertura bastan.
+  const plainOpening = !!opening && !segments.some(s => s.part === "tail") && !bodyScenesOf(result);
+  const hookOnly: ShotPlace = { startS: 0, endS: range.endMs / 1000, place: "hook", action: "gancho", keepObjects: [], ownerEnvironment: false, imagePrompt: "", videoPrompt: "" };
+  const shots = plainOpening ? [hookOnly, { ...hookOnly }] : bodyShotsOf(result, range.endMs);
   if (!opening) return shots;
   if (!shots) throw new Error("Falta el cierre generado del plan de réplica con apertura independiente");
   if (!segments.some(s => s.part === "tail")) {
