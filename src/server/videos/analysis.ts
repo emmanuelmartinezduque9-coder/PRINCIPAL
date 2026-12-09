@@ -1,4 +1,5 @@
-import { releaseStopPatch, repairAnalysis } from "./paradas";
+import { sameDesdeCeroCard, DESDE_CERO_ANALYSIS_ATTEMPTS, DESDE_CERO_ANALYSIS_STOP } from "./desde-cero-analysis-policy";
+import { stopPatch, readStop, releaseStopPatch, repairAnalysis } from "./paradas";
 import { conceptPreflight, conceptAnalysisInstructions, conceptLiteralContent, withConceptPlan, conceptOutputProblems, conceptTimelineProblems } from "./concept-execution";
 import { referenceReady, withoutReference } from "./reference-state";
 import { analysisPhysicalFactsSchema, installationShotSchema, productPhysicsPrompt, type PhysicalAnalysis } from "@/server/videos/product-physics";
@@ -1079,6 +1080,19 @@ async function insertAnalysis(
       if (same || active) return null;
     }
     if (active) throw new HttpError(409, active.status === "paused" ? BUSY_PAUSED : BUSY);
+    if (video.kind === "desde_cero") {
+      const history = await tx.select().from(analyses).where(eq(analyses.videoId, video.id)).orderBy(desc(analyses.version));
+      const input = { ...brief, referenceMediaId: video.referenceMediaId };
+      const matching = history.filter(a => sameDesdeCeroCard(a, input));
+      // Una petición repetida (incluido el vigilante) reutiliza el resultado terminado.
+      const done = matching.find(a => a.status === "done");
+      if (done) return { existingId: done.id };
+      const reset = Number(video.ownerAnswers.find(a => a.key === "sys:desglose-desde-cero-reanudar")?.answer ?? 0);
+      if (matching.filter(a => a.id > reset).length >= DESDE_CERO_ANALYSIS_ATTEMPTS) {
+        if (!readStop(video.autoStop)) await tx.update(schema.videos).set(stopPatch("fallo_con_coste", DESDE_CERO_ANALYSIS_STOP)).where(eq(schema.videos.id, video.id));
+        return { stopped: true };
+      }
+    }
     const [{ last }] = await tx.select({ last: max(analyses.version) }).from(analyses).where(eq(analyses.videoId, video.id));
     const storedBrief = { ...brief };
     delete storedBrief.openingWithBodies;
@@ -1089,6 +1103,10 @@ async function insertAnalysis(
     return row.id;
   });
   if (analysisId === null) return null;
+  if (typeof analysisId === "object") {
+    if ("existingId" in analysisId) return { analysisId: analysisId.existingId! };
+    throw new HttpError(409, DESDE_CERO_ANALYSIS_STOP, "DESDE_CERO_ANALYSIS_LIMIT");
+  }
 
   try {
     await enqueueJob(ANALYSIS_JOB, { userId: video.createdBy, productId: video.productId }, { analysisId });
@@ -1304,6 +1322,21 @@ interface StepResult {
  * (al empezar el paso o al guardar), el desglose queda en error. `deps.gateway` es para las pruebas.
  */
 export async function runAnalysis(analysisId: number, deps: { gateway?: LlmGateway } = {}): Promise<void> {
+  // Una llamada completa puede encadenar varias esperas al Mac de hasta 20 min cada una.
+  const started = Date.now();
+  const heartbeat = setInterval(() => {
+    // Una promesa colgada tampoco mantiene vivo el desglose indefinidamente.
+    if (Date.now() - started >= ANALYSIS_STALE_MS) return;
+    void getDb().update(analyses).set({ updatedAt: new Date() })
+      .where(and(eq(analyses.id, analysisId), eq(analyses.kind, "desde_cero"), eq(analyses.status, "running")))
+      .catch(error => console.error(`[desglose] Pulso ${analysisId}:`, error));
+  }, 60_000);
+  heartbeat.unref();
+  try { await executeAnalysis(analysisId, deps); }
+  finally { clearInterval(heartbeat); }
+}
+
+async function executeAnalysis(analysisId: number, deps: { gateway?: LlmGateway }): Promise<void> {
   const [row] = await getDb()
     .select({
       videoId: analyses.videoId,

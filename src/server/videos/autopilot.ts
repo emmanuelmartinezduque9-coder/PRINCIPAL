@@ -1,3 +1,4 @@
+import { DESDE_CERO_ANALYSIS_STOP } from "./desde-cero-analysis-policy";
 import { releaseStopPatch, stopPatch, readStop, classifyRecovery, repairAnalysis, BLOCK_REWRITE } from "./paradas";
 import { referenceReady } from "./reference-state";
 import { and, asc, desc, eq, gte, isNotNull, isNull, or, sql } from "drizzle-orm";
@@ -11,7 +12,7 @@ import { briefOf } from "@/server/videos/brief";
 import "@/server/videos/frame";
 import "@/server/videos/clip";
 import { BLOCKED, NO_CREDITS, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
-import { kickBatchOfVideo, stageOf, type Stage } from "@/server/videos/lote";
+import { kickBatchOfVideo, retryable, stageOf, type Stage } from "@/server/videos/lote";
 import { getVideoFor, latestDoneAnalysis, referenceOutdated, requireVideoOwner, withProductNotes, type Video } from "@/server/videos/videos";
 
 /**
@@ -112,6 +113,10 @@ function isWait(error: HttpError): boolean {
  * puede arreglar (400, Higgsfield sin conectar…), se para con ese motivo; sin enviar nada.
  */
 async function requestAuto(user: AuthUser, video: Video, kind: GenerationKind, deps: GenDeps): Promise<void> {
+  if (video.kind === "desde_cero") {
+    const [current] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, video.id));
+    if (!current || readStop(current.autoStop) || current.ownerRedo) return;
+  }
   try {
     await requestGeneration(user, video.id, kind, {}, deps);
   } catch (error) {
@@ -122,7 +127,10 @@ async function requestAuto(user: AuthUser, video: Video, kind: GenerationKind, d
       await getDb().update(schema.videos).set(stopPatch("conexion", error.message)).where(eq(schema.videos.id, video.id));
       return;
     }
-    if (["analysis", "model"].includes(classifyRecovery(error.message, error.code))) await repairAnalysis(user, video.id, error.message);
+    if (["analysis", "model"].includes(classifyRecovery(error.message, error.code))) {
+      const repairing = await repairAnalysis(user, video.id, error.message);
+      if (video.kind === "desde_cero" && !repairing) await stop(video.id, `La preparación sigue fallando: ${error.message.slice(0, 400)}`);
+    }
   }
 }
 
@@ -194,15 +202,25 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
   // 3. Genera todas las imágenes de escena sin esperar aprobaciones intermedias.
   for (const place of places.filter((place, i) => places.findIndex(p => (p.frameIndex ?? 0) === (place.frameIndex ?? 0)) === i)) {
     const frame = frameStageOf(place.video, place.frames);
-    if (frame === "need") return busy ? undefined : requestAuto(user, video, kindAt("frame", place.frameIndex ?? 0), deps);
+    if (frame === "need") {
+      if (video.kind !== "desde_cero") return busy ? undefined : requestAuto(user, video, kindAt("frame", place.frameIndex ?? 0), deps);
+      await requestAuto(user, video, kindAt("frame", place.frameIndex ?? 0), deps);
+      continue;
+    }
     if (frame === "failed" && place.frames.at(-1)?.status === "not_sent") {
       const last = place.frames.at(-1)!;
-      if (last.recheckUntil && last.recheckUntil > new Date()) return;
+      if (video.kind === "desde_cero" && !retryable(place.frames, video)) return stop(video.id, last.error ?? "El envío de la imagen falla repetidamente.");
+      if (last.recheckUntil && last.recheckUntil > new Date()) {
+        if (video.kind === "desde_cero") continue;
+        return;
+      }
       if (Date.now() - (last.finishedAt ?? last.intentAt).getTime() >= 30_000) await requestAuto(user, video, kindAt("frame", place.frameIndex ?? 0), deps);
+      if (video.kind === "desde_cero") continue;
       return;
     }
     if (frame === "failed" && place.frames.at(-1)?.error === BLOCKED) {
       if (!await repairAnalysis(user, video.id, BLOCK_REWRITE, `sys:bloqueo-${place.frames.at(-1)!.id}`)) await requestAuto(user, video, kindAt("frame", place.frameIndex ?? 0), deps);
+      if (video.kind === "desde_cero") continue;
       return;
     }
     if (frame === "failed" || frame === "maxed") return stop(video.id, frameStopReason(frame, place.frames));
@@ -212,15 +230,25 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
   // 4. Clips por entorno, en cuanto el frame está aprobado.
   for (const place of places) {
     const clip = clipStageOf(place.clips);
-    if (clip === "need") return busy ? undefined : requestAuto(user, video, kindAt("clip", place.index), deps);
+    if (clip === "need") {
+      if (video.kind !== "desde_cero") return busy ? undefined : requestAuto(user, video, kindAt("clip", place.index), deps);
+      await requestAuto(user, video, kindAt("clip", place.index), deps);
+      continue;
+    }
     if (clip === "failed" && place.clips.at(-1)?.status === "not_sent") {
       const last = place.clips.at(-1)!;
-      if (last.recheckUntil && last.recheckUntil > new Date()) return;
+      if (video.kind === "desde_cero" && !retryable(place.clips, video)) return stop(video.id, last.error ?? "El envío del clip falla repetidamente.");
+      if (last.recheckUntil && last.recheckUntil > new Date()) {
+        if (video.kind === "desde_cero") continue;
+        return;
+      }
       if (Date.now() - (last.finishedAt ?? last.intentAt).getTime() >= 30_000) await requestAuto(user, video, kindAt("clip", place.index), deps);
+      if (video.kind === "desde_cero") continue;
       return;
     }
     if (clip === "failed" && place.clips.at(-1)?.error === BLOCKED) {
       if (!await repairAnalysis(user, video.id, BLOCK_REWRITE, `sys:bloqueo-${place.clips.at(-1)!.id}`)) await requestAuto(user, video, kindAt("clip", place.index), deps);
+      if (video.kind === "desde_cero") continue;
       return;
     }
     if (clip === "failed" || clip === "maxed") return stop(video.id, clipStopReason(clip, place.clips));
@@ -232,10 +260,18 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
   if (video.editStatus !== null) return;
   for (const place of places) {
     const lastUpscale = place.upscales.at(-1);
-    if (lastUpscale && ["intent", "submitting", "submitted", "unknown"].includes(lastUpscale.status)) return;
+    if (lastUpscale && ["intent", "submitting", "submitted", "unknown"].includes(lastUpscale.status)) {
+      if (video.kind === "desde_cero") continue;
+      return;
+    }
     const failedUpscales = place.upscales.filter((g) => g.status === "failed" || g.status === "not_sent").length;
-    if (lastUpscale?.status !== "done" && failedUpscales < 3) return busy ? undefined : requestAuto(user, video, kindAt("upscale", place.index), deps);
+    if (lastUpscale?.status !== "done" && failedUpscales < 3) {
+      if (video.kind !== "desde_cero") return busy ? undefined : requestAuto(user, video, kindAt("upscale", place.index), deps);
+      await requestAuto(user, video, kindAt("upscale", place.index), deps);
+    }
   }
+
+  if (video.kind === "desde_cero" && places.some(p => p.upscales.at(-1)?.status !== "done" && p.upscales.filter(g => ["failed", "not_sent"].includes(g.status)).length < 3)) return;
 
   // 6. Montaje, en cuanto el clip está subido (una vez: «Volver a montar» es cosa de la persona).
   const { startEdit, ALREADY_RUNNING } = await import("@/server/videos/edits");
@@ -320,6 +356,13 @@ export async function resumeVideo(user: AuthUser, videoId: number, deps: GenDeps
   const video = await getVideoFor(user, videoId);
   requireVideoOwner(user, video);
   if (video.batchId !== null) return kickBatchOfVideo(video.id);
+  if (video.kind === "desde_cero" && readStop(video.autoStop)?.text === DESDE_CERO_ANALYSIS_STOP) {
+    const [last] = await getDb().select({ id: schema.videoAnalyses.id }).from(schema.videoAnalyses)
+      .where(eq(schema.videoAnalyses.videoId, video.id)).orderBy(desc(schema.videoAnalyses.id)).limit(1);
+    const key = "sys:desglose-desde-cero-reanudar";
+    await getDb().update(schema.videos).set({ ownerAnswers: [...video.ownerAnswers.filter(a => a.key !== key),
+      { key, question: "Reintentar el desglose", answer: String(last?.id ?? 0), inBrief: false }] }).where(eq(schema.videos.id, video.id));
+  }
   await getDb().update(schema.generations).set({ error: null })
     .where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.status, "not_sent"), eq(schema.generations.error, NO_CREDITS)));
   await getDb().update(schema.videos).set({ ...releaseStopPatch(), autoSince: video.autoSince ?? new Date() }).where(eq(schema.videos.id, video.id));
