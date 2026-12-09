@@ -11,6 +11,6 @@ describe("desde cero: palabras vetadas", () => {
   it("los prompts de imagen y de clip pasan por withoutBlacklist antes de comprobarse", () => {
     const src = readFileSync("src/server/videos/desde-cero.ts", "utf8");
     expect(src).toMatch(/let prompt = withoutBlacklist\(`\$\{correction\}/);
-    expect(src).toMatch(/const prompt = withoutBlacklist\(`\$\{correction \?/);
+    expect(src).toMatch(/const rawPrompt = withoutBlacklist\(`\$\{correction \?/);
   });
 });

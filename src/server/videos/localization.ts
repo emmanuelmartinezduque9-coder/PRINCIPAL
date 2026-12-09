@@ -264,3 +264,20 @@ export function shopOfLocalization(items: LocalizationItem[] | null | undefined)
   }
   return null;
 }
+
+export interface StoreIdentity {
+  namedPlace?: string | null;
+  localization?: readonly LocalizationItem[] | null;
+}
+
+/** La tienda del encargo manda incluso cuando la foto de entorno no enseña su cartel. */
+export function applyStoreIdentity(prompt: string, identity: StoreIdentity): string {
+  const stores = (identity.localization ?? []).filter(item => item.kind === "tienda" && item.target.trim());
+  const target = identity.namedPlace?.trim() || stores[0]?.target.trim();
+  if (!target) return prompt;
+  let text = prompt.replace(/(?:and\s+)?the genuine physical store signage exactly as in image\s*(?:\[?\d+\]?|\{ROOM\})/gi, "the requested store's authentic physical signage");
+  const originals = [...new Set(stores.map(item => item.original.trim()).filter(original => original && original.toLowerCase() !== target.toLowerCase()))];
+  for (const original of originals) text = text.replace(new RegExp(`(?<![\\p{L}])${escapeRe(original)}(?![\\p{L}])`, "giu"), target);
+  const appearance = /\blidl\b/i.test(target) ? " Its authentic Lidl sign is a blue square containing a yellow circle with a red ring and blue lettering." : " Use its authentic recognizable store identity.";
+  return `${text}\n\nStore identity for every store shot: ${target}. Every visible physical store sign, label and shop logo must belong to ${target}.${appearance} The environment photograph supplies architecture, perspective and lighting; if its sign is absent, render the requested store's authentic physical sign rather than copying signage from the source frame.${originals.length ? ` Never show the source store signage (${originals.join(", ")}), its logos or misspelled imitations.` : " Never copy a different store's signage from the source reference."} This applies only to store shots; keep other shot locations unchanged.`;
+}

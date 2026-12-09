@@ -1,6 +1,7 @@
+import { DESDE_CERO_ANALYSIS_STOP } from "./desde-cero-analysis-policy";
 import { releaseStopPatch, stopPatch, readStop, classifyRecovery, stopQuestion, batchStopPatch, repairAnalysis, BLOCK_REWRITE } from "./paradas";
 import { referenceReady } from "./reference-state";
-import { generateVariantPackaging, packagingOf, videoMissingPackaging } from "@/server/packaging";
+import { autoPackaging, packagingOf, retryAutoPackaging, videoMissingPackaging } from "@/server/packaging";
 import { PERSON_AVATAR_PENDING } from "@/server/videos/avatar-assignment";
 import { preferredChoice } from "@/server/videos/aprendizaje/preferencias";
 import { captureVideoSignals } from "@/server/videos/aprendizaje/senales";
@@ -254,8 +255,9 @@ function trailingBlocks(list: readonly Generation[], since = 0): number {
   return n;
 }
 
-export function retryable(list: readonly Generation[], video?: Pick<Video, "ownerAnswers">): boolean {
+export function retryable(list: readonly Generation[], video?: Pick<Video, "ownerAnswers"> & Partial<Pick<Video, "kind">>): boolean {
   const last = list.at(-1);
+  if (video?.kind === "desde_cero" && list.slice(-3).length === 3 && list.slice(-3).every(g => g.status === "not_sent" && g.error === NEVER_ARRIVED)) return false;
   if (!last || (last.status !== "failed" && last.status !== "not_sent") || last.rejectReason) return false;
   // Vencido o «no encontrado» todavía puede llegar (se sigue mirando): regenerarlo sería pagarlo dos veces.
   if (stillMayArrive(last)) return false;
@@ -661,9 +663,12 @@ async function askRow(user: AuthUser, row: Row, photos: PhotoInfo[], linkFailed:
 
   const missingBox = await videoMissingPackaging(user, video, row.analyses.find((a) => a.status === "done")?.result ?? null);
   if (missingBox) {
+    // La caja se genera sola en los recursos: si está en marcha o se puede hacer, se espera (BecherWacht, 08/12/2026).
+    const box = await autoPackaging(user, video.productId, missingBox.variantId);
+    if (box.wait) return { state: "waiting" };
     const candidate = (await packagingOf(user, video.productId)).find((p) => p.variantId === missingBox.variantId && p.packagingReview);
-    return ask([{ key: "sys:embalaje", kind: "articulo", text: candidate ? `Caja de la variante ${missingBox.name} solicitada. Revisa la propuesta en el producto o sube una foto.` : missingBox.text,
-      options: candidate ? [] : [{ value: "generar", label: "Generar caja" }], freeText: false, href: `/productos/${video.productId}` }]);
+    return ask([{ key: "sys:embalaje", kind: "articulo", text: candidate ? `Caja de la variante ${missingBox.name} solicitada. Revisa la propuesta en el producto o sube una foto.` : box.text ?? missingBox.text,
+      options: candidate || box.text ? [] : [{ value: "generar", label: "Generar caja" }], freeText: false, href: `/productos/${video.productId}` }]);
   }
 
   const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(video);
@@ -786,7 +791,11 @@ export async function answerQuestion(user: AuthUser, batchId: number, input: { v
     if (video.ownerRedo) await (await import("./owner-redo")).advanceOwnerRedo(video.id);
   } else if (question.key === "sys:parada") {
     if (value !== "continuar") throw new HttpError(400, BAD_ANSWER);
-    if (readStop(video.autoStop)?.type === "fallo_con_coste") {
+    if (video.kind === "desde_cero" && readStop(video.autoStop)?.text === DESDE_CERO_ANALYSIS_STOP) {
+      const [lastAnalysis] = await getDb().select({ id: schema.videoAnalyses.id }).from(schema.videoAnalyses).where(eq(schema.videoAnalyses.videoId, video.id)).orderBy(desc(schema.videoAnalyses.id)).limit(1);
+      const last = lastAnalysis?.id ?? 0;
+      await saveAnswer(video.id, { key: "sys:desglose-desde-cero-reanudar", question: "Reintentar el desglose", answer: String(last), inBrief: false });
+    } else if (readStop(video.autoStop)?.type === "fallo_con_coste") {
       const generations = await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, video.id)).orderBy(desc(schema.generations.id));
       // Nunca rehace una imagen que él aprobó: «Continuar» repite el clip (MuffelGrün 18 y 20, 08/12/2026: rehízo la
       // imagen aprobada porque era lo último generado, y gastó créditos).
@@ -803,7 +812,7 @@ export async function answerQuestion(user: AuthUser, batchId: number, input: { v
   } else if (question.key === "sys:embalaje") {
     if (value !== "generar" || !question.options.some((o) => o.value === value)) throw new HttpError(400, BAD_ANSWER);
     const missing = await videoMissingPackaging(user, video);
-    if (missing) await generateVariantPackaging(user, video.productId, missing.variantId);
+    if (missing) await retryAutoPackaging(user, video.productId, missing.variantId);
   } else if (question.kind === "cumplimiento") {
     if (/modelo|Motion Transfer|Genjutsu/i.test(question.text)) {
       const selected = /seedance/i.test(value) ? SEEDANCE : /wan/i.test(value) ? "wan3_0_prime" : /object swap/i.test(value) ? "hf_mult_replace_object" : /genjutsu|motion transfer/i.test(value) ? "hf_mult_motion_control" : null;
@@ -1273,6 +1282,10 @@ export async function onRequestError(user: AuthUser, batch: Batch, row: Row, kin
 
 /** Pide directamente una generación; conserva las reglas de permisos, referencias y rondas. */
 async function requestFor(user: AuthUser, batch: Batch, rows: Row[], row: Row, kind: GenerationKind, deps: GenDeps): Promise<boolean> {
+  if (row.video.kind === "desde_cero") {
+    const [current] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, row.video.id));
+    if (!current || readStop(current.autoStop) || current.ownerRedo) return false;
+  }
   if (row.video.ownerRedo || (row.video.review && ["reparando", "no_cumple"].includes(row.video.review.status))) return false;
   if (baseKindOf(kind) === "frame" && await videoMissingPackaging(user, row.video)) return false;
   // La subida a 1080p de un clip anterior (el clip se rehízo) se descarta como corrección del sistema: si no, el
@@ -1332,6 +1345,7 @@ export const ANALYSIS_BACKOFF_MS = 30 * 60_000;
  * intentos (los fallos de la API de Claude tienen su propio tope); agotados, cada `ANALYSIS_BACKOFF_MS`.
  */
 function analysisRetryDue(row: Row, now: Date = new Date()): boolean {
+  if (row.video.kind === "desde_cero") return true; // El límite durable se aplica bajo analysisLock.
   const failedHere = row.analyses.filter((a) => a.status === "failed" && a.referenceMediaId === row.video.referenceMediaId);
   const failed = failedHere.filter((a) => !isClaudeSideFailure(a.error)).length;
   if (failed <= MAX_ANALYSIS_RETRIES && failedHere.length <= MAX_CLAUDE_SIDE_RETRIES) return true;
@@ -1596,18 +1610,18 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
   await startFinishedEdits(user, rows, batch);
 
   const all = (row: Row) => partsOf(row).flatMap((part) => part.frames.concat(part.clips, part.upscales));
-  const busy = () => rows.filter((row) => all(row).some((g) => BUSY_GENERATION.includes(g.status))).length;
+  const busy = () => new Set(rows.flatMap(all).filter(g => BUSY_GENERATION.includes(g.status)).map(g => g.id)).size;
   let slots = AUTO_PARALLEL - busy();
   // Primero las imágenes que faltan; después los clips de las imágenes ya aprobadas; después la
   // subida a 1080p de los clips hechos (orden de Codex: Topaz antes del montaje y del doblaje).
-  // Cada vídeo pide frame, clip y upscale; en «Desde cero», los de cada toma (de una en una por vídeo). Sus clips
+  // En «Desde cero» se reservan todas las escenas disponibles sin esperar trabajos hermanos. Sus clips
   // esperan a que estén aprobadas las imágenes de todas sus tomas (la única parada: mirar las imágenes).
   for (const kind of ["frame", "clip", "upscale"] as const) {
     for (let r = 0; r < rows.length; r++) {
       const row = rows[r];
       for (const part of partsOf(row)) {
         if (slots <= 0) return;
-        if (row.video.ownerRedo || readStop(row.video.autoStop)) break;
+        if (row.video.ownerRedo || readStop(row.video.autoStop) || waitingAnalysis.has(row.video.id)) break;
         // Al rehacer el desglose (también tras responder), el clip espera al texto nuevo.
         if (kind === "clip" && row.analyses[0] && ACTIVE_ANALYSIS.includes(row.analyses[0].status)) continue;
         const wants = (s: Stage, list: Generation[]) => s === "need" || (s === "failed" && retryable(list, row.video));
@@ -1615,15 +1629,17 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
         if (kind === "frame" && (partsOf(row).find(p => (p.frameIndex ?? 0) === (part.frameIndex ?? 0)) !== part || !wants(partFrameStage(part, batch), part.frames) || waitingAnalysis.has(row.video.id))) continue;
         if (kind === "clip" && (frameStage(row, batch) !== "approved" || !wants(partClipStage(part, batch), part.clips))) continue;
         if (kind === "upscale" && partUpscaleStage(part, batch) !== "need") continue;
-        if (all(row).some((g) => BUSY_GENERATION.includes(g.status))) break;
+        if (row.video.kind !== "desde_cero" && all(row).some((g) => BUSY_GENERATION.includes(g.status))) break;
         // Un clip bloqueado por el filtro se repite con el prompt reescrito (cuando el desglose esté listo).
         if (kind === "clip" && (await sanitizeAfterBlock(user, part))) continue;
         if (kind === "frame" && (await sanitizeFrameAfterBlock(user, part))) continue;
         if (await requestFor(user, batch, rows, part, tramoKind(kind, kind === "frame" ? part.frameIndex ?? 0 : part.tramo ?? 0), deps)) {
           slots -= 1;
           // Lo recién apuntado ocupa los huecos de la siguiente fila.
-          rows = await rowsOf(user, batch);
-          break;
+          if (row.video.kind !== "desde_cero") {
+            rows = await rowsOf(user, batch);
+            break;
+          }
         }
       }
     }

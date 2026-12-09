@@ -335,3 +335,54 @@ lentas, se repetían movimientos y un clip traía los rótulos de la referencia 
 
 Pruebas: `tests/desde-cero-tal-cual.test.ts`, `tests/desde-cero-wan.test.ts` y `montador/test_montar_auto.py`
 (`test_tomas_de_la_referencia_*`, `test_escenas_salida_por_tramo_no_cuenta_cortes_internos`).
+
+## Envíos concurrentes y desgloses acotados — 09/12/2026
+
+Solo para `desde_cero`: autopilot y lote reservan todas las imágenes de escena disponibles,
+tras su aprobación todos los clips, y los Topaz disponibles, sin esperar a terminar un trabajo
+hermano. El lote mantiene `AUTO_PARALLEL = 12`, contando generaciones únicas activas (no vídeos
+ni imágenes compartidas entre tomas). `generationLock`, rondas, aprobaciones y reconciliación
+siguen en el núcleo: permitir distintos tipos `frame:N`/`clip:N` no permite duplicar uno de ellos.
+Los workers de envío atienden hasta 12 trabajos y los de descarga 4. Las peticiones se preparan
+y reservan sucesivamente; el render del proveedor se ejecuta en paralelo.
+
+Los registros `.tiempos-desde-cero.txt` muestran dos problemas diferentes. La serialización
+explica los minutos acumulados por escena. Los huecos de horas de 298, 299 y 314 incluyen
+numerosos `not_sent` y reconciliaciones de diez minutos («Higgsfield no llegó a recibir la
+petición»), y en 299/314 cambio de cuenta por saldo; no acreditan una barrera de aprobación
+de todo el lote. El código ya comprueba la aprobación por vídeo. Ahora un envío incierto
+solo retiene su propia generación, y tres ausencias consecutivas confirmadas, aunque no
+traigan detalle `raw`, dejan una pregunta en ese vídeo. Nunca se repite un `unknown`.
+
+`insertAnalysis`, bajo `analysisLock`, reutiliza un desglose hecho para la misma tarjeta.
+Las reparaciones internas no son cambios del dueño y no invalidan el resultado ni reinician
+el contador. Si no hay resultado válido, permite tres intentos por encargo y luego conserva
+UNA parada/pregunta de regla 5. Responderla reinicia el contador mediante una marca persistida
+sin modificar el encargo; una modificación real de idea, nota, referencia, variante, avatar,
+modelo o respuesta abre un encargo distinto. No se rechaza ni sustituye ninguna imagen aprobada.
+El límite común se aplica al lote, autopilot y vigilante, incluidos reinicios del worker.
+
+El agente Mac ya renueva su reserva cada minuto y admite cuatro llamadas; no se ha cambiado.
+Faltaba la señal equivalente en `video_analyses`: un desglose puede encadenar varias llamadas
+de hasta veinte minutos y el vigilante lo declaraba sin avance a los treinta. El ejecutor
+ahora renueva `updatedAt` durante su primera hora, y siempre limpia el temporizador al salir.
+Después deja de renovar para que una promesa colgada siga siendo recuperable por el vigilante.
+
+Regresiones en `tests/flujo-automatico.test.ts`: siete escenas simultáneas, avances repetidos
+sin duplicados, Topaz antes del montaje, hermano atascado con lote en revisión, reutilización
+de desglose y límite persistente. `tests/desde-cero-policy.test.ts` fija la identidad del
+encargo, los cambios reales y las ausencias de envío. Las pruebas no sustituyen la revisión
+de un vídeo real en producción.
+
+Previsión con proveedor y Mac disponibles y sin reintentos: aproximadamente 15–30 minutos
+para siete escenas, más lo que tarde el dueño en revisar las imágenes. Depende del desglose,
+Pinterest, carga de las colas y montaje; el render de siete clips de 3–6 minutos pasa de
+21–42 minutos en serie a aproximadamente 3–6 minutos, más envío y descarga. No es una medición
+posterior al cambio ni una garantía frente a falta de saldo o caída del proveedor.
+
+Validación local de este cambio: `npx tsc --noEmit` correcto. Los seis archivos de pruebas
+unitarias de desde cero pasan (93 pruebas) con configuración temporal sin arranque de PostgreSQL.
+`npx vitest run` completo se ha intentado, pero el entorno restringido rechaza `listen` en
+`127.0.0.1` (`EPERM`) al buscar puerto para PostgreSQL embebido, antes de ejecutar pruebas.
+Las regresiones de integración quedan pendientes de ejecución en un entorno que permita ese
+puerto; no se declara la suite completa verde ni la validación audiovisual terminada.

@@ -133,6 +133,13 @@ function sameAvatar(used: Brief, now: Brief, autoAvatarId: number | null): boole
  * cambiaron las indicaciones (tipo, adaptación, duración del gancho, cambios específicos, quién
  * sale, el avatar, la variante o el modelo del clip); `null` si vale.
  */
+export function ownerAnalysisAnswers(answers: string | null): string | null {
+  return answers?.split(/\n\n(?=Pregunta: )/).filter(block =>
+    !block.includes("Aviso interno de la aplicación") &&
+    !/^Pregunta: (Corrección automática|Veces seguidas|Higgsfield bloqueó)/.test(block),
+  ).join("\n\n") || null;
+}
+
 export function analysisStaleness(
   analysis: BriefSource & { referenceMediaId: string | null; autoAvatarId?: number | null },
   video: BriefSource & { referenceMediaId: string | null },
@@ -149,7 +156,7 @@ export function analysisStaleness(
     used.adaptation === now.adaptation &&
     used.hookSeconds === now.hookSeconds &&
     used.productNotes === now.productNotes &&
-    used.answers === now.answers &&
+    (now.kind === "desde_cero" ? ownerAnalysisAnswers(used.answers) === ownerAnalysisAnswers(now.answers) : used.answers === now.answers) &&
     used.clipModel === now.clipModel;
   return same ? null : "brief";
 }
