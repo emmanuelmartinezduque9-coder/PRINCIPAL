@@ -1,4 +1,4 @@
-import { and, eq, gt, inArray, or } from "drizzle-orm";
+import { and, asc, eq, gt, inArray, isNull, or } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import {
   accountKey,
@@ -19,6 +19,9 @@ import { forgetUploads } from "@/server/higgsfield";
  * (su personal y los dos huecos compartidos) la que más créditos tenga y se pasa a ella a quien
  * envió. El envío rechazado queda `not_sent` y el lote lo vuelve a pedir ya con la cuenta nueva.
  * Solo si ninguna tiene saldo se para con la pregunta de saldo.
+ *
+ * También vale para un colaborador con su propia cuenta: pasa a los huecos compartidos del dueño, nunca a su
+ * cuenta personal.
  *
  * Si quien envió tiene trabajos ya enviados a Higgsfield, no se cambia todavía (se consultan con la
  * cuenta con la que se enviaron): se reintenta en el siguiente envío, sin parar el lote.
@@ -61,9 +64,17 @@ async function candidatesFor(userId: number, current: HiggsfieldAccount): Promis
     ownerId = userId;
     accounts = [personalAccount(userId), sharedAccount(userId, 1), sharedAccount(userId, 2)];
   } else {
-    // Un colaborador con su propia conexión (sin hueco asignado) no pasa a las cuentas del dueño.
-    if (!current.slot) return null;
-    ownerId = current.userId;
+    // Un colaborador con su propia cuenta sin saldo también pasa solo a los huecos compartidos del dueño: la app no se
+    // para por falta de créditos (orden de Emmanuel, 08/12/2026, lote 70 de Julian con 1 crédito en su cuenta).
+    // Nunca pasa a la cuenta personal del dueño.
+    if (current.slot) {
+      ownerId = current.userId;
+    } else {
+      const [owner] = await db.select({ id: schema.users.id }).from(schema.users)
+        .where(and(eq(schema.users.role, "dueno"), isNull(schema.users.disabledAt))).orderBy(asc(schema.users.id)).limit(1);
+      if (!owner) return null;
+      ownerId = owner.id;
+    }
     accounts = [sharedAccount(ownerId, 1), sharedAccount(ownerId, 2)];
   }
   const others = accounts.filter((a) => accountKey(a) !== accountKey(current));

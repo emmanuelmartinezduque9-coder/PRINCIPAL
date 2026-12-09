@@ -246,13 +246,17 @@ describe("Arreglos del vídeo 297 (método Wan)", () => {
     expect(wanDesgloseRules(false)).toMatch(/UN SOLO PLANO CONTINUO[^]*No uses continuesFrom[^]*actionFromReference: true SOLO/);
     expect(wanDesgloseRules(true)).not.toContain("actionFromReference");
   });
-  it("vídeo de referencia solo con la acción concreta, nunca en el gancho ni en tomas sin ella", async () => {
+  it("vídeo de referencia solo con la acción concreta (también en el gancho), nunca en tomas sin ella", async () => {
     state.result = { places: normalizeScenes([shot(0, 0, { actionFromReference: true }), shot(1, 1), shot(2, 1, { actionFromReference: true }), shot(3, 1)]) };
-    for (const kind of ["clip", "clip:1"] as const) {
-      state.jobs.push([{ jobId: "approved-scene" }]);
-      const built = await buildDesdeCeroRequest(user, withRef, kind, {});
-      expect(built.request.medias.some(m => m.role === "video_references")).toBe(false);
-    }
+    // El gancho con su gesto de la referencia lleva su vídeo (auditoría del 08/12/2026: era la toma más floja).
+    state.jobs.push([{ jobId: "approved-scene" }]);
+    const hook = await buildDesdeCeroRequest(user, withRef, "clip", {});
+    expect(state.crop).toHaveBeenCalledWith(withRef, {}, { range: { startMs: 0, endMs: 2000 }, takes: undefined });
+    expect(hook.request.medias.at(-1)).toEqual({ role: "video_references", value: "reference-action" });
+    state.crop.mockClear();
+    state.jobs.push([{ jobId: "approved-scene" }]);
+    const without = await buildDesdeCeroRequest(user, withRef, "clip:1", {});
+    expect(without.request.medias.some(m => m.role === "video_references")).toBe(false);
     expect(state.crop).not.toHaveBeenCalled();
     state.jobs.push([{ jobId: "approved-scene" }]);
     const built = await buildDesdeCeroRequest(user, withRef, "clip:2", {});

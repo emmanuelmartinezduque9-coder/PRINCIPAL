@@ -74,3 +74,23 @@ it.each(["preguntas", "imagenes", "revision_imagenes", "clips", "pausado"])("una
     expect(questions[0]).toMatchObject({ key: "sys:parada", kind: "cumplimiento", text: `Pregunta obligatoria: ${type}` });
   }
 });
+
+// Auditoría del 08/12/2026 (vídeos 241, 238 y 301: 48, 42 y 23 desgloses con el mismo fallo, cada media hora para
+// siempre): el mismo fallo tras rehacer el desglose dos veces con él como corrección ya no se repite: UNA pregunta.
+it("el mismo fallo de la comprobación tras dos desgloses rehechos para con una pregunta en vez de seguir en bucle", async () => {
+  state.analyses = state.analyses.slice(0, 1);
+  const error = new HttpError(400, "image 5 no existe: esta imagen lleva 3 referencias.", PROMPT_ERROR);
+  await onRequestError(user, state.batch, row(), "frame", error);
+  await onRequestError(user, state.batch, row(), "frame", error);
+  expect(state.requestAnalysis).toHaveBeenCalledTimes(2);
+  expect(state.video.autoStop).toBeNull();
+  await onRequestError(user, state.batch, row(), "frame", error);
+  expect(state.requestAnalysis).toHaveBeenCalledTimes(2);
+  expect(state.video.autoStop).toMatch(/fallo_con_coste.*mismo fallo de la comprobación.*image 5 no existe/);
+});
+it("un fallo distinto cada vez sigue rehaciéndose solo", async () => {
+  state.analyses = state.analyses.slice(0, 1);
+  for (const n of [5, 6, 7]) await onRequestError(user, state.batch, row(), "frame", new HttpError(400, `image ${n} no existe: esta imagen lleva 3 referencias.`, PROMPT_ERROR));
+  expect(state.requestAnalysis).toHaveBeenCalledTimes(3);
+  expect(state.video.autoStop).toBeNull();
+});

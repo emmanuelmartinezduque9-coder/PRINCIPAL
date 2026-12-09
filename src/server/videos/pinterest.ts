@@ -26,6 +26,7 @@ import { getVariantFor, listVariants } from "@/server/variants";
 import { MAX_VARIANT_REWRITES, variantMismatch } from "@/server/videos/variante-check";
 import { loadRules, RULE_SLUGS } from "@/server/rules";
 import { defaultVariant, type ManifestItem } from "@/server/videos/manifest";
+import { sceneShowsPackaging } from "@/server/videos/packaging";
 import { ownerEnvironmentParagraph, PHONE_LOOK, PLACE_IS_REFERENCE } from "@/server/videos/frame-manifest";
 
 export { ownerEnvironmentParagraph, PHONE_LOOK, PLACE_IS_REFERENCE };
@@ -1116,9 +1117,18 @@ async function composeFramePrompt(
   // Orden del dueño (03/12/2026, PlusterMaler vídeo 4 del lote 39): «las cajas tienen que ser las de
   // PlusterMaler». Si el prompt describe cajas en la toma pero dice que la caja no se ve, la foto de la caja
   // no se adjuntaba y salían cartones genéricos: se reescribe una vez con la caja real.
-  if (!isSong && !written.packagingVisible && productPhotos.some((photo) => photo.tag === "{PACKAGING}") && describesBoxes(written)) {
+  const hasPackagingPhoto = productPhotos.some((photo) => photo.tag === "{PACKAGING}");
+  if (packagingPlan({ isSong, sceneBoxes: false, hasPackagingPhoto, written }).rewrite) {
     console.warn(`[pinterest] Vídeo ${run.videoId}: el prompt describe cajas pero no usa la caja del producto; se reescribe con image {PACKAGING}.`);
     written = await write(MAX_VARIANT_REWRITES + 1, "La toma muestra cajas o envases (en el párrafo composition o product): son las cajas del producto del encargo. Devuelve packagingVisible=true y en el párrafo product escribe que todas esas cajas son la caja exacta de image {PACKAGING} (su diseño, colores e impresión), nunca cartones lisos ni genéricos.");
+  }
+  // Auditoría del 08/12/2026 (vídeo 312, «ESA NO ES LA PUTA CAJA DE MI PRODUCTO», 18 rechazos por la caja en 10 días):
+  // quién decide si va la foto de la caja ya no es el redactor. Si el desglose ve cajas en la escena, la caja real
+  // se adjunta SIEMPRE; y si el texto describe cajas sin citarla (también tras la reescritura), se añade la frase fija.
+  const packaging = packagingPlan({ isSong, sceneBoxes: !isSong && sceneShowsPackaging(people), hasPackagingPhoto, written });
+  if (packaging.sentence) {
+    console.warn(`[pinterest] Vídeo ${run.videoId}: el prompt describe cajas sin citar la caja del producto; se añade la caja real.`);
+    written = { ...written, packagingVisible: true, product: `${written.product.trim()} ${OWNER_BOX_SENTENCE}` };
   }
   const paragraphs = [
     written.composition.trim(),
@@ -1136,10 +1146,37 @@ async function composeFramePrompt(
     prompt: paragraphs.join("\n\n"),
     baseSha: basePromptShaOf(base, variant?.id ?? null),
     productHidden: isSong || !written.productVisible,
-    packagingHidden: isSong || !written.packagingVisible,
+    packagingHidden: packaging.hidden,
     effectVisible: !isSong && written.effectVisible && !!written.effectPrompt,
     effectPrompt: !isSong && written.effectVisible ? written.effectPrompt : null,
     christmasTv: written.christmasTv === true,
+  };
+}
+
+/** La frase fija que ata toda caja de la imagen a la caja real del producto (image {PACKAGING}). */
+export const OWNER_BOX_SENTENCE =
+  "Every box, carton or package visible in this image is the exact retail packaging of image {PACKAGING}: its printed design, colours, window and print on every visible side, at a realistic size; never the box of image 1 and never a plain, unprinted or generic carton.";
+
+/**
+ * Qué se hace con la caja del producto en la imagen inicial. `rewrite`: el texto describe cajas pero dice que la caja
+ * no se ve (se reescribe una vez). `sentence`: tras escribirlo, el texto describe cajas sin citar image {PACKAGING}
+ * (se añade `OWNER_BOX_SENTENCE`). `hidden`: la foto de la caja no se adjunta; nunca si el desglose ve cajas en la
+ * escena (`sceneShowsPackaging`) o el texto las describe, diga lo que diga el redactor (vídeo 312, 08/12/2026).
+ */
+export function packagingPlan(input: {
+  isSong: boolean;
+  sceneBoxes: boolean;
+  hasPackagingPhoto: boolean;
+  written: { packagingVisible: boolean; composition: string; product: string };
+}): { rewrite: boolean; sentence: boolean; hidden: boolean } {
+  const { isSong, sceneBoxes, hasPackagingPhoto, written } = input;
+  if (isSong) return { rewrite: false, sentence: false, hidden: true };
+  const described = describesBoxes(written);
+  const cited = `${written.composition} ${written.product}`.includes("{PACKAGING}");
+  return {
+    rewrite: hasPackagingPhoto && !written.packagingVisible && described,
+    sentence: hasPackagingPhoto && described && !cited,
+    hidden: !written.packagingVisible && !described && !sceneBoxes,
   };
 }
 
