@@ -1070,7 +1070,7 @@ it("Pinterest de tienda agotado espera aparte: las otras dos imágenes se genera
 });
 
 
-it.each([false, true])("una caja ausente pregunta una vez y deja seguir el lote (variante explícita: %s)", async (explicit) => {
+it.each([false, true])("una caja que no se puede hacer (sin logo de la marca) pregunta una vez y deja seguir el lote (variante explícita: %s)", async (explicit) => {
   const article = (await import("@/server/photos")).listProductPhotos;
   const photos = await article(ana, producto.id);
   const variant = await createVariant(ana, producto.id, { name: "Blanco", articlePhotoIds: [photos.find((p) => p.role === "articulo")!.id] });
@@ -1080,10 +1080,41 @@ it.each([false, true])("una caja ausente pregunta una vez y deja seguir el lote 
   await runQueuedAnalyses((id) => id === videos[0].id ? { ...REPLY, shots: [{ startS: 0, endS: 6, seen: "Mujer con cajas Curlier", action: "Abre la caja", onScreenText: "" }] } : REPLY, true);
   await advanceBatch(batchId, deps);
   const questions = await batchQuestions(ana, batchId);
-  expect(questions.filter((q) => q.key === "sys:embalaje")).toEqual([expect.objectContaining({ videoId: videos[0].id, text: `Falta la caja de la variante ${variant.name}: ¿la genero o subes una foto?` })]);
+  expect(questions.filter((q) => q.key === "sys:embalaje")).toEqual([expect.objectContaining({ videoId: videos[0].id, text: `Falta la caja de la variante ${variant.name}: no hay logo de la marca para hacerla. Súbelo en el producto (o una foto de la caja) y la caja se hace sola.` })]);
   await expect(requestGeneration(ana, videos[0].id, "frame", { expectedCredits: 4 }, deps)).rejects.toMatchObject({ status: 409 });
   await advanceBatch(batchId, deps);
   expect((await generations()).filter((g) => g.videoId === videos[0].id)).toHaveLength(0);
   expect((await generations()).filter((g) => g.videoId === videos[1].id && g.kind === "frame")).toHaveLength(1);
   expect((await batchQuestions(ana, batchId)).filter((q) => q.key === "sys:embalaje")).toHaveLength(1);
+});
+
+// BecherWacht (08/12/2026): el lote preguntaba «Falta la caja del producto: ¿la genero o subes una foto?» en cada vídeo
+// mientras la caja seguía «pendiente» en los recursos. Orden de Emmanuel: que se genere sola y el lote siga.
+it("una caja que se puede hacer no pregunta: el lote espera a que se genere sola y sigue", async () => {
+  const { requestBrandAssets, advanceBrandAssets, brandAssetsOf } = await import("@/server/product-brand-assets");
+  await addProductPhoto(ana, producto.id, Buffer.concat([jpeg, Buffer.from("logo")]), "marca");
+  await requestBrandAssets(producto.id, ana.id);
+  await getPool().query("update product_brand_assets set status = 'hecho' where product_id = $1 and kind <> 'caja'", [producto.id]);
+  const { batchId, videos } = await batchWith(2, { automatic: true });
+  await sendBatch(ana, batchId);
+  await runQueuedAnalyses((id) => id === videos[0].id ? { ...REPLY, shots: [{ startS: 0, endS: 6, seen: "Mujer con la caja del producto", action: "Abre la caja", onScreenText: "" }] } : REPLY, true);
+  await advanceBatch(batchId, deps);
+  expect((await batchQuestions(ana, batchId)).filter((q) => q.key === "sys:embalaje")).toEqual([]);
+  await advanceBatch(batchId, deps);
+  expect((await generations()).filter((g) => g.videoId === videos[0].id)).toHaveLength(0);
+  expect((await generations()).filter((g) => g.videoId === videos[1].id && g.kind === "frame")).toHaveLength(1);
+
+  // La tarea de recursos la genera sola (sin petición ni aprobación) y queda como embalaje del producto.
+  const brandDeps = { higgsfield: fake.port, download: async () => Buffer.concat([jpeg, Buffer.from("caja")]), brief: async () => ({}) };
+  await advanceBrandAssets(producto.id, brandDeps);
+  const caja = (await brandAssetsOf(producto.id)).find((r) => r.kind === "caja")!;
+  expect(caja).toMatchObject({ status: "enviado", packagingReview: null });
+  fake.state.jobs[caja.jobId!] = { ...fake.state.jobs[caja.jobId!], status: "done", urls: ["https://cdn.example/caja.png"] };
+  await advanceBrandAssets(producto.id, brandDeps);
+  expect((await brandAssetsOf(producto.id)).find((r) => r.kind === "caja")).toMatchObject({ status: "hecho" });
+
+  await advanceBatch(batchId, deps);
+  await advanceBatch(batchId, deps);
+  expect((await batchQuestions(ana, batchId)).filter((q) => q.key === "sys:embalaje")).toEqual([]);
+  expect((await generations()).filter((g) => g.videoId === videos[0].id && g.kind === "frame")).toHaveLength(1);
 });
