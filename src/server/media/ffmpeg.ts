@@ -202,6 +202,8 @@ function scaleFilter(max: number): string {
 }
 
 const toSeconds = (ms: number) => (ms / 1000).toFixed(3);
+/** Cuánto se retrocede, por orden, cuando el instante pedido cae después del último fotograma. */
+const END_FALLBACK_MS = [40, 100, 250, 500];
 
 export async function extractFrames(
   filePath: string,
@@ -215,15 +217,26 @@ export async function extractFrames(
     while (!failed && next < timesMs.length) {
       const i = next++;
       try {
-        const { stdout } = await run("ffmpeg", [
+        const grab = async (ms: number) => (await run("ffmpeg", [
           "-v", "error", "-nostdin", "-threads", "2",
-          "-ss", toSeconds(timesMs[i]),
+          "-ss", toSeconds(ms),
           ...inputArgs(demuxer, filePath),
           "-frames:v", "1",
           "-vf", scaleFilter(FRAME_MAX_SIDE),
           "-q:v", "5",
           "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1",
-        ], UNREADABLE);
+        ], UNREADABLE)).stdout;
+        // Las versiones nuevas de ffmpeg no devuelven nada vacío pasado el final: fallan («Could not open encoder
+        // before EOF»). Las dos cosas significan lo mismo: no hay fotograma en ese instante.
+        const tryGrab = (ms: number) => grab(ms).catch((error) => { if (error instanceof MediaError && error.message === UNREADABLE) return Buffer.alloc(0); throw error; });
+        let stdout = await tryGrab(timesMs[i]);
+        // Pasado el último fotograma (la imagen acaba unos ms antes que el sonido) ffmpeg no da nada: vale el
+        // fotograma de justo antes. Vídeo 338 del lote 74: imagen de 12,000 s y archivo de 12,007 s; el desglose
+        // pedía el fotograma 12,000 s y fallaba siempre con «No hemos podido leer este vídeo».
+        for (const back of END_FALLBACK_MS) {
+          if (stdout.length > 0 || timesMs[i] - back < 0) break;
+          stdout = await tryGrab(timesMs[i] - back);
+        }
         if (stdout.length === 0) throw new MediaError(UNREADABLE);
         frames[i] = { timeMs: timesMs[i], jpeg: stdout };
       } catch (error) {
