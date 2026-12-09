@@ -2,7 +2,7 @@ import { replica335Analysis } from "./helpers/replica-335";
 import { shotVideo } from "@/server/videos/desde-cero";
 import type { Video } from "@/server/videos/videos";
 import { describe, expect, it } from "vitest";
-import { MOTION_TRANSFER, SEEDANCE } from "@/lib/clip-models";
+import { MOTION_TRANSFER, SEEDANCE, WAN_PRIME } from "@/lib/clip-models";
 import { modelForPart, replicaOpeningPlan, replicaRange } from "@/server/videos/segment-plan";
 import { multiShotsOf, sceneTrims } from "@/server/videos/tomas";
 import { tramoKind } from "@/server/videos/tramos";
@@ -15,7 +15,12 @@ describe("vídeo 329: apertura Seedance, cuerpo Motion Transfer y cierre Seedanc
     expect(modelForPart(segments, "opening", MOTION_TRANSFER)).toBe(SEEDANCE);
     expect(modelForPart(segments, "body", MOTION_TRANSFER)).toBe(MOTION_TRANSFER);
     expect(modelForPart(segments, "tail", MOTION_TRANSFER)).toBe(SEEDANCE);
-    expect(replicaOpeningPlan("replicar", segments, MOTION_TRANSFER)).toEqual({ startMs: 0, endMs: 6042, model: SEEDANCE });
+    expect(replicaOpeningPlan("replicar", segments, MOTION_TRANSFER)).toEqual({ startMs: 0, endMs: 6042, model: SEEDANCE, bodyModel: MOTION_TRANSFER });
+  });
+  it("gancho con Seedance 2.5 y el resto con Wan 3.0 Prime (vídeo 10 de BecherWacht): no se para a preguntar el modelo", () => {
+    const segments = replica329Analysis().cardPlan.segments.map(s => s.part === "body" ? { ...s, requestedModel: WAN_PRIME } : s);
+    expect(replicaOpeningPlan("replicar", segments, WAN_PRIME)).toEqual({ startMs: 0, endMs: 6042, model: SEEDANCE, bodyModel: WAN_PRIME });
+    expect(replicaRange("replicar", segments, WAN_PRIME, 15750)).toEqual({ startMs: 6042, endMs: 12583 });
   });
   it("no rebaja el modelo pedido aunque un plan antiguo guarde otro modelo efectivo", () => {
     const segments = replica329Analysis().cardPlan.segments.map(s => s.part === "opening" ? { ...s, effectiveModel: MOTION_TRANSFER } : s);
