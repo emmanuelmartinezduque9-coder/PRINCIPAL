@@ -159,7 +159,7 @@ describe("tiendas con erratas de la tarjeta (vídeo 195)", () => {
     const sent = JSON.stringify(call.mock.calls[0][0]);
     expect(sent).toContain("por Lidl");
     expect(sent).not.toContain("LDIL");
-    expect([...saved.keys()][0]).toMatch(/^video\.plan-tarjeta:v2:195:/);
+    expect([...saved.keys()][0]).toMatch(/^video\.plan-tarjeta:v3:195:/);
   });
 });
 
@@ -172,5 +172,16 @@ describe("voz de ElevenLabs según el idioma del producto", () => {
   it("sin voz configurada para ese idioma, la de siempre; un JSON roto no rompe nada", () => {
     expect(speechVoice({ gender: "mujer", languageCode: "fr" }, natives)).toBe("21m00Tcm4TlvDq8ikWAM");
     expect(nativeVoices("{no json")).toEqual({});
+  });
+});
+
+// Vídeo 6 de BecherWacht (09/12/2026): un plan guardado antes de normalizar tenía «gentjutsu motion transfer» en texto
+// y el lote se paraba con «El modelo pedido para la apertura y el cuerpo no admite esta combinación».
+describe("plan guardado con el modelo en texto", () => {
+  it("se lee con el id del modelo", async () => {
+    const { cardPlanOf } = await import("@/server/videos/card-plan");
+    const segment = { id: "s2", part: "body", startS: 3.4, endS: 4.4, function: "Cuerpo", requirements: [], requirementIds: [1], references: [], dependencies: [], verification: "", prompt: "", visibleResult: "", evidence: [], audio: { dialogue: [], ambience: "", music: "" }, requestedModel: "gentjutsu motion transfer" };
+    const plan = cardPlanOf({ cardPlan: { version: 1, orders: [], bodySource: "reference", segments: [segment, { ...segment, id: "s1", part: "opening", requestedModel: SEEDANCE }] } });
+    expect(plan?.segments?.map((s) => s.requestedModel)).toEqual([MOTION_TRANSFER, SEEDANCE]);
   });
 });
