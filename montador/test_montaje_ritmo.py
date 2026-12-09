@@ -216,7 +216,8 @@ class MontajeDeVerdad(unittest.TestCase):
         medido = applied['comprobaciones']['song_offset_measured_s'] - applied['audio']['song_offset_s']
         self.assertLessEqual(abs((medido + 0.25) % 0.5 - 0.25), 0.03)
 
-    def test_replica_con_franjas_difuminadas_monta(self):
+    def test_replica_sin_banda_difuminada(self):
+        # Emmanuel, 09/12/2026: ninguna réplica sale con una banda difuminada donde la referencia tenía su texto.
         edicion = dict(duracion_s=8.0, cortes_s=[4.0],
                        rotulos=[dict(desde_s=0.0, texto='Setz das auf meine|Wunschliste 🍦🎄', cta=False),
                                 dict(desde_s=4.0, texto='Kommentiere „EisWerk“', cta=True)],
@@ -227,17 +228,7 @@ class MontajeDeVerdad(unittest.TestCase):
         code, result, work = self.montar('franjas', spec)
         self.assertEqual(code, 0, result)
         plan = json.loads((work / 'plan.json').read_text())
-        self.assertEqual([(f['desde_s'], f['hasta_s']) for f in plan['franjas']], [(0.0, 4.0), (4.0, 8.0)])
-        code, result, sin = self.montar('sin-franjas', dict(spec, edicionReferencia=dict(edicion, franjas=[])))
-        self.assertEqual(code, 0, result)
-        # La franja de arriba (15-30 % del alto), en el borde izquierdo donde no llega ningún rótulo: con el difuminado
-        # tiene mucho menos detalle que el mismo montaje sin difuminar.
-        def detalle(path, t):
-            raw = subprocess.run(['ffmpeg', '-v', 'error', '-ss', str(t), '-i', str(path), '-frames:v', '1', '-vf',
-                                  'scale=1080:1920,crop=120:220:20:310,edgedetect,format=gray', '-f', 'rawvideo', '-'],
-                                 capture_output=True, check=True).stdout
-            return sum(raw) / max(1, len(raw))
-        self.assertLess(detalle(work / 'salida.mp4', 1.0), detalle(sin / 'salida.mp4', 1.0) * 0.6)
+        self.assertFalse(plan.get('franjas'))
 
     def test_cancion_corta_pregunta_cual(self):
         corta = self.tmp / 'corta.wav'
