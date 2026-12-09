@@ -20,7 +20,7 @@ vi.mock("@/db/client", async (original) => {
 vi.mock("@/server/videos/videos", async (original) => ({ ...await original<typeof import("@/server/videos/videos")>(), referenceOutdated: () => false, latestDoneAnalysis: async () => ({ staleReason: null, result: fixture.result }), manifestRefsFor: async () => fixture.refs }));
 vi.mock("@/server/videos/tramos", async (original) => ({ ...await original<typeof import("@/server/videos/tramos")>(), tramosOf: async () => null }));
 vi.mock("@/server/videos/referencias", () => ({ listReferences: async () => [] }));
-vi.mock("@/server/videos/pinterest", async (original) => ({ ...await original<typeof import("@/server/videos/pinterest")>(), ownerCorrections: async () => [], christmasTvSeen: async () => false }));
+vi.mock("@/server/videos/pinterest", async (original) => ({ ...await original<typeof import("@/server/videos/pinterest")>(), storeIdentityForVideo: async () => ({}), ownerCorrections: async () => [], christmasTvSeen: async () => false }));
 vi.mock("@/server/videos/tele-navidad", async (original) => ({ ...await original<typeof import("@/server/videos/tele-navidad")>(), lastWasBlocked: async () => false }));
 vi.mock("@/server/videos/mejoras/corrections", () => ({ learnedSuffix: async () => "" }));
 vi.mock("@/server/videos/aprendizaje/preferencias", () => ({ preferencesFor: async () => ({ text: "" }) }));

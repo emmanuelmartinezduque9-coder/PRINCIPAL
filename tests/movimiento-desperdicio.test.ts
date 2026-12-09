@@ -26,6 +26,7 @@ vi.mock("@/db/client", async (original) => {
 });
 vi.mock("@/server/videos/functional-dependency", () => ({ ensureVideoFunctionalKnowledge: async () => ({ ready: true }) }));
 vi.mock("@/server/videos/pinterest", () => ({
+  storeIdentityForVideo: async () => ({}),
   requirePinterestRefs: state.pins, readyPinterestRefs: state.readyPins,
   readPinterestImage: async (sha: string) => ({ data: Buffer.from(sha), mime: "image/jpeg" }),
   ownerCorrections: async () => [], correctionsPrompt: () => "", PHONE_LOOK: "Phone photo.", PLACE_IS_REFERENCE: () => "Use the real place.",
@@ -33,6 +34,10 @@ vi.mock("@/server/videos/pinterest", () => ({
 vi.mock("@/server/avatars", () => ({ readAvatarImage: async (id: number) => ({ data: Buffer.from(`person-${id}`), mime: "image/jpeg" }) }));
 vi.mock("@/server/photos", () => ({ readProductPhoto: async (_: unknown, id: number) => ({ data: Buffer.from(String(id)), mime: "image/jpeg" }) }));
 vi.mock("@/server/higgsfield", () => ({ ensureMedia: state.media }));
+vi.mock("@/server/videos/referencia-sin-rotulos", async original => ({
+  ...await original<typeof import("@/server/videos/referencia-sin-rotulos")>(),
+  referenceWithoutCaptions: (...args: unknown[]) => state.crop(...args),
+}));
 vi.mock("@/server/videos/clip", async original => ({
   ...await original<typeof import("@/server/videos/clip")>(),
   croppedReplicaMedia: (...args: unknown[]) => state.crop(...args),
@@ -116,7 +121,7 @@ describe("Wan recibe el vídeo de la acción en el gancho y en tomas cortas", ()
     (state.result.places as ShotPlace[])[1].actionFromReference = true;
     state.jobs.push([{ jobId: "approved-scene" }]);
     const built = await buildDesdeCeroRequest(user, withRef, "clip:1", {});
-    expect(state.crop).toHaveBeenCalledWith(withRef, {}, { startMs: 1600, endMs: 3600 }, undefined, undefined);
+    expect(state.crop).toHaveBeenCalledWith(withRef, {}, { range: { startMs: 1600, endMs: 3600 }, takes: undefined, silent: true });
     expect(built.request.medias.at(-1)).toEqual({ role: "video_references", value: "reference-action" });
     expect(built.request.prompt).toContain("In Video 1 this shot's action is only its 0.4–1.6 s part");
   });

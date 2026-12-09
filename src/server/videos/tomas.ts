@@ -1,3 +1,5 @@
+import { cardPlanOf } from "./card-plan";
+import { replicaRange, replicaOpeningPlan } from "./segment-plan";
 import { replicaLimitMs, resolveVideoClipModel, SEEDANCE, WAN_PRIME } from "@/lib/clip-models";
 import type { AnalysisPlace } from "@/server/videos/analysis";
 
@@ -56,7 +58,13 @@ export interface ShotPlace extends AnalysisPlace {
 export function normalizeShots<T extends { startS: number; endS: number }>(shots: T[], segmentMs: number, cutsMs: number[] = [], referenceTakes?: ReferenceTake[]): T[] {
   if (referenceTakes?.length && shots.length) {
     // Orden de la idea, nunca sus tiempos alucinados. Una escena por plano real.
-    return referenceTakes.map((take, i) => ({ ...shots[Math.min(shots.length - 1, Math.floor(i * shots.length / referenceTakes.length))], startS: take.desdeS, endS: take.hastaS }));
+    const sourceOf = (i: number) => Math.min(shots.length - 1, Math.floor(i * shots.length / referenceTakes.length));
+    return referenceTakes.map((take, i) => {
+      const shot = { ...shots[sourceOf(i)], startS: take.desdeS, endS: take.hastaS };
+      // Con más planos que escenas, una escena cubre varios planos seguidos: su frase se dice UNA vez, en el primero
+      // (antes se repetía en cada plano: «Eins, zwei, drei!» dos y tres veces seguidas).
+      return i > 0 && sourceOf(i - 1) === sourceOf(i) && "speech" in shot ? { ...shot, speech: "", speakers: [] } : shot;
+    });
   }
   const sorted = shots.filter((s) => Number.isFinite(s.startS)).toSorted((a, b) => a.startS - b.startS).slice(0, MAX_SHOTS);
   const out: T[] = [];
@@ -140,7 +148,7 @@ export function referenceTimeline(takes: Array<Omit<ReferenceTake, "rotulos"> & 
   const raw = [...new Set(ordered.slice(1).map(t => snap(t.desdeS)).filter(ms => ms > 0 && ms < segmentMs))].sort((a, b) => a - b);
   const refined = scores.length ? refineCuts(raw, scores, segmentMs) : raw;
   const starts = [0, ...refined];
-  return starts.map((ms, i) => {
+  const timeline = starts.map((ms, i) => {
     const end = starts[i + 1] ?? segmentMs;
     // La toma de la verificación de la que sale: la del corte sin refinar.
     const anchor = i === 0 ? 0 : raw[i - 1] ?? ms;
@@ -148,6 +156,26 @@ export function referenceTimeline(takes: Array<Omit<ReferenceTake, "rotulos"> & 
     const bands = (source.rotulos ?? []).map((b) => ({ top: Math.max(0, Math.min(1, b.top)), bottom: Math.max(0, Math.min(1, b.bottom)) })).filter((b) => b.bottom > b.top);
     return { desdeS: ms / 1000, hastaS: end / 1000, duracionS: (end - ms) / 1000, queSeVe: source.queSeVe, camara: source.camara, ...(bands.length ? { rotulos: bands } : {}) };
   });
+  return withoutMicroTakes(timeline);
+}
+
+/**
+ * Ninguna toma de menos de `MIN_SHOT_MS` (vídeos 265 y 293: una toma de 0,033 s con su imagen y su clip; vídeo 301: un
+ * gancho de 0,33 s que no se veía). La toma corta se une a su vecina: la primera, a la segunda (el gancho tiene que
+ * verse); las demás, a la anterior. El total y el resto de cortes no cambian; la toma unida se describe como la más
+ * larga de las dos y junta sus franjas de rótulos.
+ */
+export function withoutMicroTakes(takes: ReferenceTake[]): ReferenceTake[] {
+  const out = takes.map((t) => ({ ...t }));
+  const ms = (t: ReferenceTake) => Math.round((t.hastaS - t.desdeS) * 1000);
+  for (let i = out.findIndex((t) => ms(t) < MIN_SHOT_MS); i >= 0 && out.length > 1; i = out.findIndex((t) => ms(t) < MIN_SHOT_MS)) {
+    const [a, b] = i === 0 ? [0, 1] : [i - 1, i];
+    const longer = ms(out[a]) >= ms(out[b]) ? out[a] : out[b];
+    const bands = [...(out[a].rotulos ?? []), ...(out[b].rotulos ?? [])].filter((band, k, all) => all.findIndex((o) => o.top === band.top && o.bottom === band.bottom) === k);
+    const merged: ReferenceTake = { desdeS: out[a].desdeS, hastaS: out[b].hastaS, duracionS: Math.round((out[b].hastaS - out[a].desdeS) * 1000) / 1000, queSeVe: longer.queSeVe, camara: longer.camara, ...(bands.length ? { rotulos: bands } : {}) };
+    out.splice(a, 2, merged);
+  }
+  return out;
 }
 
 /** Las tomas guardadas en un desglose de «Desde cero» (sus `places`), o `null`. */
@@ -217,8 +245,8 @@ export function bodyScenesOf(result: Record<string, unknown> | null | undefined)
   const scale = wanted > SEEDANCE_MAX_S ? SEEDANCE_MAX_S / wanted : 1;
   let at = 0;
   const scenes = body.slice(0, MAX_SHOTS).map((shot, i) => {
-    const length = Math.round(asked[i] * scale * 100) / 100;
-    const scene = { ...shot, speech: shot.speech?.trim() ?? "", speakers: shot.speakers ?? [], startS: at, endS: Math.round((at + length) * 100) / 100 };
+    const length = Math.round(asked[i] * scale * 1000) / 1000;
+    const scene = { ...shot, speech: shot.speech?.trim() ?? "", speakers: shot.speakers ?? [], startS: at, endS: Math.round((at + length) * 1000) / 1000 };
     at = scene.endS;
     return scene;
   });
@@ -267,8 +295,15 @@ export function multiShotsOf(kind: string, result: Record<string, unknown> | nul
     // Método Wan (07/12/2026): una toma = un clip = un plano continuo; nunca parejas antes/después (vídeo 297).
     return shots && video && resolveVideoClipModel({ kind, clipModel: video.clipModel }) === WAN_PRIME ? withoutPairs(shots) : shots;
   }
-  const hookMs = replicaLimitMs(result?.replicarHastaS, { clipModel: video?.clipModel ?? SEEDANCE, cutsMs: video?.cutsMs, segmentDurationMs: segmentMs }) ?? segmentMs;
-  return bodyShotsOf(result, hookMs);
+  const segments = cardPlanOf(result)?.segments ?? [];
+  const fallback = resolveVideoClipModel({ kind, clipModel: video?.clipModel });
+  const opening = replicaOpeningPlan(kind, segments, fallback);
+  const range = replicaRange(kind, segments, fallback, segmentMs ?? 0, replicaLimitMs(result?.replicarHastaS, { clipModel: video?.clipModel ?? SEEDANCE, cutsMs: video?.cutsMs, segmentDurationMs: segmentMs }) ?? segmentMs ?? 0);
+  const shots = bodyShotsOf(result, range.endMs);
+  if (!opening) return shots;
+  if (!shots) throw new Error("Falta el cierre generado del plan de réplica con apertura independiente");
+  shots[0] = { ...shots[0], startS: range.startMs / 1000, endS: range.endMs / 1000 };
+  return [...shots, { startS: 0, endS: opening.endMs / 1000, place: "opening", action: "apertura pedida", keepObjects: [], ownerEnvironment: false, imagePrompt: "", videoPrompt: "" }];
 }
 
 /**
@@ -372,17 +407,19 @@ export function sceneTrims(
   cutsMs: number[],
   segmentMs: number,
   hookS: number,
+  exact = false,
 ): Array<{ fromS: number; toS: number; sceneStartS: number; sceneEndS: number; speech: string }> {
   const edges = [...cutsMs, segmentMs].filter((ms) => ms > hookS * 1000 + 100 && ms <= segmentMs).sort((a, b) => a - b);
   const planes = edges.map((end, i) => (end - (i === 0 ? hookS * 1000 : edges[i - 1])) / 1000);
   return scenes.map((scene, i) => {
     const length = scene.endS - scene.startS;
-    const lead = Math.min(0.25, length * 0.1);
+    const lead = exact ? 0 : Math.min(0.25, length * 0.1);
     const room = length - lead;
     // Un plano de la referencia muy corto (0,8 s en el 144) no deja ver una acción: como poco SCENE_MIN_S.
     const target = planes[i] !== undefined ? Math.min(Math.max(planes[i], SCENE_MIN_S), room) : room;
-    const fromS = Math.round((scene.startS + lead) * 100) / 100;
-    return { fromS, toS: Math.round((fromS + Math.max(0.5, target)) * 100) / 100, sceneStartS: scene.startS, sceneEndS: scene.endS, speech: scene.speech?.trim() ?? "" };
+    const precision = exact ? 1000 : 100;
+    const fromS = Math.round((scene.startS + lead) * precision) / precision;
+    return { fromS, toS: Math.round((fromS + Math.max(0.5, target)) * precision) / precision, sceneStartS: scene.startS, sceneEndS: scene.endS, speech: scene.speech?.trim() ?? "" };
   });
 }
 

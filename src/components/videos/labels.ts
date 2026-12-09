@@ -1,3 +1,4 @@
+import { reviewLabel } from "@/lib/video-review";
 import type { Serialized } from "@/lib/api";
 import type { PhotoRole } from "@/lib/photo-roles";
 import type { Analysis } from "@/server/videos/analysis";
@@ -109,4 +110,13 @@ export function canRequestRound(generation: GenerationJson): boolean {
   if (!current || current.status === "not_sent") return true;
   const closed = current.status === "failed" || (current.status === "done" && current.rejectReason !== null);
   return closed && generation.regenerationsLeft > 0;
+}
+
+/** El montaje solo está listo cuando su revisión permite darlo por terminado. */
+export function videoReadyStep(edit: Pick<VideoViewJson["edit"], "latest" | "review">): { label: string; done: boolean } {
+  const review = edit.review;
+  return {
+    label: review && review.status !== "ok" ? reviewLabel(review)! : "Vídeo listo",
+    done: edit.latest !== null && (!review || review.status === "ok"),
+  };
 }

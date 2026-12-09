@@ -2,7 +2,7 @@ import { withoutReference, referenceReady } from "./reference-state";
 import { conceptPreflight, isCountdownTemplate, revealCorrection } from "./concept-execution";
 import { countdownClipConstraint } from "./adaptation-rules";
 import { productPhysicsPrompt, physicalFactsFor, checkProductPhysicsPrompt, type PhysicalAnalysis } from "@/server/videos/product-physics";
-import { modelForPart, segmentAudioProblem, segmentPrompt } from "@/server/videos/segment-plan";
+import { replicaRange, replicaOpeningPlan, modelForPart, segmentAudioProblem, segmentPrompt } from "@/server/videos/segment-plan";
 import { adaptationCheckOptions } from "@/server/videos/adaptation-validation";
 import { cardPlanOf, phaseOrders } from "@/server/videos/card-plan";
 import { fitPrompt } from "@/server/videos/prompt-limit";
@@ -13,7 +13,7 @@ import { getObjectStore } from "@/lib/object-store";
 import { changesAppearance, correctionRange, prioritizeCorrection } from "./correccion-tramo";
 import { correctionOpening } from "./correction-opening";
 import type { CorrectionSplice } from "./correction-splice";
-import { normalizeClip, spliceVideoRanges } from "@/server/media/ffmpeg";
+import { referenceWithoutCaptions } from "./referencia-sin-rotulos";
 import { christmasTvLine, lastWasBlocked } from "@/server/videos/tele-navidad";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
 import { and, asc, desc, eq } from "drizzle-orm";
@@ -25,11 +25,11 @@ import {
 } from "@/connectors/higgsfield";
 import { getDb, schema } from "@/db/client";
 import type { AuthUser } from "@/server/auth";
-import { accountChangedSince, ensureMedia } from "@/server/higgsfield";
+import { ensureMedia } from "@/server/higgsfield";
 import { HttpError } from "@/server/http";
 import { readAvatarImage } from "@/server/avatars";
 import { readProductPhoto } from "@/server/photos";
-import { christmasTvSeen, correctionsPrompt, OWNER_CORRECTION_PREFIX, ownerCorrections, readPinterestImage, readyPinterestRefs, requirePinterestRefs, ownerEnvironmentParagraph } from "@/server/videos/pinterest";
+import { christmasTvSeen, correctionsPrompt, OWNER_CORRECTION_PREFIX, ownerCorrections, readPinterestImage, readyPinterestRefs, requirePinterestRefs, storeIdentityForVideo, ownerEnvironmentParagraph } from "@/server/videos/pinterest";
 import { resolveVideoClipModel, SEEDANCE, SOURCE_LIMITS, sourceProblem, wanDurationSeconds, type ClipModel, replicaLimitMs } from "@/lib/clip-models";
 import { getProductFor } from "@/server/products";
 import { listReferences } from "@/server/videos/referencias";
@@ -40,7 +40,7 @@ import { clipManifest, clipPromptFor, genjutsuToSeedanceTags, remapPeopleReferen
 /** Fotogramas de funcionamiento verificados que se adjuntan como mucho a un clip. */
 const MAX_FUNCTIONAL_FRAMES = 4;
 import { learnedSuffix } from "@/server/videos/mejoras/corrections";
-import { NO_FLOATING_LOGOS } from "@/server/videos/localization";
+import { applyStoreIdentity, NO_FLOATING_LOGOS } from "@/server/videos/localization";
 import { checkAdaptationPrompt, checkClipPrompt, checkVideoPrompt, PROMPT_ERROR, withoutAddresses, withoutBlacklist } from "@/server/videos/prompt-check";
 import { clipPromptFromAnalysis } from "@/server/videos/clip-manifest";
 import { tramosOf, shortPlacePrompt } from "@/server/videos/tramos";
@@ -205,8 +205,11 @@ export function seedanceSound(language: string): string {
   return `Sound: generate the natural audio of this scene, in sync with the picture: the room tone and ambience, the sound of every action (unwrapping, steps, the product working) and the voices and reactions of the people exactly as they happen on screen. Any spoken words are in ${name}. No background music and no narrator: the edit adds its own song.`;
 }
 
-export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
+export const buildClipRequest: RequestBuilder = (user, video, deps) => buildReplicaClipRequest(user, video, deps);
+export const buildReplicaOpeningRequest: RequestBuilder = (user, video, deps) => buildReplicaClipRequest(user, video, deps, true);
+async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDeps, openingOnly = false) {
   requireVideoOwner(user, video);
+  const generationKind = openingOnly ? "clip:2" : "clip";
   if (!referenceReady(video) || (!video.referenceMediaId && !withoutReference(video)) || !video.segmentDurationMs) throw new HttpError(409, NO_REFERENCE);
   if (referenceOutdated(video)) throw new HttpError(409, REFERENCE_OUTDATED);
   const analysis = await latestDoneAnalysis(video);
@@ -220,6 +223,7 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   if (video.kind === "adaptacion_concepto" && !segments.length) throw new HttpError(409, "Repite el desglose: falta el contrato de segmentos y audio de esta adaptación.", PROMPT_ERROR);
   const audioProblem = segmentAudioProblem(segments);
   if (audioProblem) throw new HttpError(409, audioProblem, "SEGMENT_AUDIO_CONFLICT");
+  const originalDurationMs = video.segmentDurationMs;
   const snapshot = videoSnapshot(video, CLIP_SNAPSHOT);
   const asked = (analysis.result as { replicarHastaS?: number | null } | null)?.replicarHastaS;
   if (asked != null && (!Number.isFinite(asked) || asked <= 0 || asked * 1000 > video.segmentDurationMs!)) throw new HttpError(409, "Repite el desglose: límite de réplica inválido.");
@@ -232,7 +236,12 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   let approvedJobId = await approvedFrameJobId(video);
   if (!approvedJobId) throw new HttpError(409, NO_FRAME);
 
-  const model = modelForPart(segments, "opening", resolveVideoClipModel(video));
+  const openingPlan = replicaOpeningPlan(video.kind, segments, resolveVideoClipModel(video));
+  if (openingOnly && !openingPlan) throw new HttpError(409, "No hay apertura independiente en el plan");
+  const range = replicaRange(video.kind, segments, resolveVideoClipModel(video), originalDurationMs, video.segmentDurationMs!);
+  if (openingPlan && !openingOnly) video = { ...video, segmentDurationMs: range.endMs - range.startMs };
+  const model = openingPlan ? (openingOnly ? openingPlan.model : "hf_mult_motion_control") : modelForPart(segments, "opening", resolveVideoClipModel(video));
+  if (openingOnly) video = { ...video, segmentDurationMs: openingPlan!.endMs };
   const conceptProduct = video.conceptSnapshot ? await getProductFor(user, video.productId) : null;
   const conceptProblem = conceptPreflight({ snapshot: video.conceptSnapshot, kind: video.kind, hookSeconds: video.hookSeconds, model, language: conceptProduct?.language ?? "", notes: [video.note, video.adaptation].filter(Boolean).join("\n"), productName: conceptProduct?.name, hasReference: !!video.referenceMediaId });
   if (conceptProblem) throw new HttpError(409, conceptProblem, "CONCEPT_CONFLICT");
@@ -243,15 +252,21 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
     .orderBy(desc(schema.generations.id), asc(schema.generationResults.index)).limit(1);
   const [lastRequest] = await getDb().select({ reason: schema.generations.rejectReason }).from(schema.generations)
     .where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.kind, "clip"))).orderBy(desc(schema.generations.id)).limit(1);
-  const currentReason = lastRequest?.reason ?? "";
-  const correctionWindow = ["hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime"].includes(model)
+  const currentReason = openingOnly ? (await getDb().select({ reason: schema.generations.rejectReason }).from(schema.generations).where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.kind, "clip:2"))).orderBy(desc(schema.generations.id)).limit(1))[0]?.reason ?? "" : lastRequest?.reason ?? "";
+  const correctionWindow = !openingPlan && ["hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime"].includes(model)
     ? correctionRange(currentReason, video.cutsMs ?? [], video.segmentDurationMs!) : null;
   const splice: CorrectionSplice | undefined = correctionWindow && correctionSource?.url ? {
     ...correctionWindow, durationMs: video.segmentDurationMs!, sourceGenerationId: correctionSource.generationId,
     sourceResultId: correctionSource.resultId, sourceJobId: correctionSource.jobId, sourceUrl: correctionSource.url,
   } : undefined;
+  if (openingPlan && !openingOnly) {
+    // Imagen auxiliar desde la referencia en el inicio del cuerpo, sin tocar la apertura aprobada.
+    approvedJobId = await correctionOpening(user, video, range,
+      `Sustituye el producto por el producto y la variante elegidos del dueño (variante ${video.variantId ?? "principal"}). Elimina todos los rótulos superpuestos. Conserva exclusivamente la acción, cámara y sitio de este fotograma del cuerpo, sin reconstruir el gancho. ${currentReason}`,
+      { generationId: analysis.id, url: "" }, deps, { referenceFrame: true });
+  }
   if (splice && !getObjectStore()) throw new HttpError(409, "Falta el almacén para conservar el empalme de la corrección.");
-  if (correctionSource?.url && (splice || changesAppearance(currentReason)) && ["hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime"].includes(model)) {
+  if (!openingPlan && correctionSource?.url && (splice || changesAppearance(currentReason)) && ["hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime"].includes(model)) {
     approvedJobId = await correctionOpening(user, video, correctionWindow ?? { startMs: 0, endMs: video.segmentDurationMs! }, currentReason, { generationId: correctionSource.generationId, url: correctionSource.url, jobId: correctionSource.jobId }, deps);
   }
   const correctionSourceMs = splice ? Math.max(splice.endMs - splice.startMs, SOURCE_LIMITS[model].min * 1000) : null;
@@ -337,12 +352,12 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
     }
   }
   const [lastClip] = await getDb().select({ reason: schema.generations.rejectReason }).from(schema.generations)
-    .where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.kind, "clip")))
+    .where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.kind, generationKind)))
     .orderBy(desc(schema.generations.id)).limit(1);
   // Las correcciones del dueño mandan: no se les miran las frases (sí los números). TODAS las que dio a este clip,
   // en orden, no solo la última (orden de Emmanuel, 29/11/2026); si el último intento lo corrigió el sistema, esa
   // corrección también va, como siempre.
-  const owned = await ownerCorrections(video.id, "clip");
+  const owned = await ownerCorrections(video.id, generationKind);
   const correction = correctionsPrompt(owned, "clip");
   if (correction) paragraphs.push(correction);
   if (lastClip?.reason && !owned.includes(lastClip.reason.trim()) && !lastClip.reason.startsWith(OWNER_CORRECTION_PREFIX)) paragraphs.push(`Correction for this new clip: ${withoutAddresses(lastClip.reason)}`);
@@ -353,10 +368,10 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   // (genérica si Higgsfield bloqueó el clip anterior); el entorno del dueño manda (`tele-navidad.ts`).
   const tv = christmasTvLine(`${video.videoPrompt ?? ""} ${video.imagePrompt ?? ""}`, {
     ownerRoom: video.environmentPhotoId !== null || manifest.some((item) => item.ownerSelected),
-    blockedBefore: await lastWasBlocked(video.id, "clip"),
+    blockedBefore: await lastWasBlocked(video.id, generationKind),
     seen: await christmasTvSeen(video.id),
   });
-  const ownerOrders = `${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}${phaseOrders(cardPlanOf(analysis.result), "clip", limit == null ? undefined : "opening")}`;
+  const ownerOrders = `${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}${phaseOrders(cardPlanOf(analysis.result), "clip", openingPlan ? (openingOnly ? "opening" : "body") : limit == null ? undefined : "opening")}`;
   const language = model === SEEDANCE || video.adaptedFrom ? await getProductFor(user, video.productId).then((p) => p.language, () => "") : "";
   const sound = model === SEEDANCE ? `\n\n${seedanceSound(language)}` : "";
   const countdown = isCountdownTemplate(video.conceptSnapshot) ? countdownClipConstraint(language, revealCorrection([video.note, video.adaptation].filter(Boolean).join("\n"))) : video.adaptedFrom ? await (await import("@/server/videos/adaptation-context")).adaptationCountdownRule(video, "clip", language) : "";
@@ -365,14 +380,15 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   if (manifest.some(item => item.backgroundExtras?.length)) basePrompt += ` Background extras must look local to ${physicalProduct.countries.join(", ")}.`;
   const physicalFacts = physicalFactsFor(physicalProduct, physicalAnalysis);
   const physics = physicalProduct.kind === "cancion" ? "" : productPhysicsPrompt(physicalFacts, "clip", physicalAnalysis?.installationShots);
-  const openingSegments = segmentPrompt(segments, "opening");
-  const generated = `${countdown ? countdown + "\n\n" : ""}${limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${openingSegments ? `\n${openingSegments}` : ""}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}${physics}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}${sound}`;
+  const openingSegments = segmentPrompt(openingPlan && !openingOnly ? segments.filter(s => s.startS * 1000 >= range.startMs && s.endS * 1000 <= range.endMs).map(s => ({ ...s, startS: (Math.round(s.startS * 1000) - range.startMs) / 1000, endS: (Math.round(s.endS * 1000) - range.startMs) / 1000 })) : segments, openingPlan && !openingOnly ? "body" : "opening");
+  const generated = `${countdown ? countdown + "\n\n" : ""}${openingPlan ? `Generate ONLY ${openingOnly ? `the opening 0–${openingPlan.endMs / 1000}` : `the replicated body ${range.startMs / 1000}–${range.endMs / 1000}`}s. Local time 0 corresponds to that range start. Ignore all shots outside this range.\n\n` : ""}${!openingPlan && limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${openingPlan ? "" : wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${openingSegments ? `\n${openingSegments}` : ""}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}${physics}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}${sound}`;
   // Seedance bloqueado por el filtro de Higgsfield con el vídeo de referencia adjunto (vídeo 34, lote 21, 30/11/2026:
   // los 4 intentos con @Video1 bloqueados, los que no lo llevaban pasaron): el reintento va SIN el vídeo de
   // referencia; los [Planos] ya describen cada toma, sus tiempos, la cámara y la acción.
-  const withoutSourceVideo = model === SEEDANCE && limit == null && (await lastWasBlocked(video.id, "clip"));
+  const withoutSourceVideo = model === SEEDANCE && limit == null && (await lastWasBlocked(video.id, generationKind));
   const scoped = splice ? `Generate ONLY the supplied cropped shot (${splice.startMs / 1000}–${splice.endMs / 1000}s in the full video). Local time 0 is original time ${splice.startMs / 1000}s. Ignore all instructions for shots outside this range. The rest is preserved by splicing. Any frozen tail in the supplied source only meets the provider minimum: finish the requested action within the original shot duration and hold the last frame afterwards.\n\n${generated.replace(wholeVideoPreamble(model, video.segmentDurationMs), "")}` : generated;
-  const prompt = prioritizeCorrection(withoutBlacklist(withoutSourceVideo ? withoutVideoReference(`${scoped}${ownerOrders}`) : `${scoped}${ownerOrders}`), [currentReason, correction].filter(Boolean).join("\n\n"));
+  const rawPrompt = prioritizeCorrection(withoutBlacklist(withoutSourceVideo ? withoutVideoReference(`${scoped}${ownerOrders}`) : `${scoped}${ownerOrders}`), [currentReason, correction].filter(Boolean).join("\n\n"));
+  const prompt = applyStoreIdentity(rawPrompt, await storeIdentityForVideo(video.id));
   const physicalErrors = checkProductPhysicsPrompt(prompt, physicalFacts, physicalAnalysis?.installationShots);
   if (physicalErrors.length) throw new HttpError(400, physicalErrors.map(issue => issue.message).join(" "), PROMPT_ERROR);
   if (withoutSourceVideo) manifest.splice(0, manifest.length, ...manifest.filter((item) => item.source.kind !== "reference_video"));
@@ -396,14 +412,15 @@ export const buildClipRequest: RequestBuilder = async (user, video, deps) => {
   const medias: HfMediaRef[] = [];
   // Una a una y en orden: así la numeración de `@ImageN` / `image [N]` es la del manifiesto.
   for (const item of manifest) {
-    medias.push(item.source.kind === "reference_video" && (limit != null || splice)
-      ? { role: "video_references", value: await croppedReplicaMedia(video, deps, splice, correctionSourceMs ?? undefined) }
-      : await mediaRef(user, video, item, model, approvedJobId, deps));
+    const cropRange = splice ?? (openingPlan ? (openingOnly ? { startMs: openingPlan.startMs, endMs: openingPlan.endMs } : range) : undefined);
+    medias.push(item.source.kind === "reference_video" && (limit != null || splice || openingPlan)
+      ? { role: "video_references", value: await referenceWithoutCaptions(video, deps, cropRange ? { range: cropRange, padToMs: correctionSourceMs ?? undefined, takes: openingPlan ? (analysis.result as { referenceTakes?: import("./tomas").ReferenceTake[] } | null)?.referenceTakes : undefined } : { prefix: true }) }
+      : openingOnly && item.source.kind === "approved_frame" ? { role: "start_image", value: approvedJobId } : await mediaRef(user, video, item, model, approvedJobId, deps));
   }
 
   const request = clipRequest(model, splice ? { ...video, segmentDurationMs: correctionSourceMs! } : video, prompt, medias);
   return { request: Object.assign(request, splice ? { correctionSplice: splice } : {}), count: 1, snapshot };
-};
+}
 
 /** El prompt de Seedance sin el vídeo de referencia: fuera las frases que citan `@Video1` y una línea que lo dice. */
 export function withoutVideoReference(prompt: string): string {
@@ -426,7 +443,7 @@ async function mediaRef(user: AuthUser, video: Video, item: ManifestItem, model:
       return { role: "image_references", value: await ensureMedia(video.createdBy, { bytes: await fs.readFile(target), filename: `functional-${source.sourceHash}.jpg`, contentType: "image/jpeg", type: "image" }, deps) };
     } finally { await fs.rm(dir, { recursive: true, force: true }); }
   }
-  if (source.kind === "reference_video") return { role: "video_references", value: await referenceMediaForAccount(video, deps) };
+  if (source.kind === "reference_video") return { role: "video_references", value: await referenceWithoutCaptions(video, deps) };
   if (source.kind === "environment_frame") return { role: "image_references", value: source.jobId };
   if (source.kind === "approved_frame") {
     // Genjutsu y Wan (con referencias) no admiten `start_image`: la aprobada va como referencia (Codex).
@@ -451,32 +468,10 @@ async function mediaRef(user: AuthUser, video: Video, item: ManifestItem, model:
 }
 
 /**
- * El vídeo de referencia subido al crear la tarjeta vale solo en la cuenta de Higgsfield a la que se subió. Tras
- * pasar sola a otra cuenta por saldo (08/12/2026, vídeo 303: «Video de entrada no encontrado»), se vuelve a subir
- * el original guardado a la cuenta actual.
+ * El vídeo de referencia (entero o un tramo) siempre sale hacia Higgsfield por `referenceWithoutCaptions`: con sus
+ * rótulos difuminados y, tras pasar a otra cuenta de Higgsfield (vídeo 303), subido de nuevo a la cuenta actual.
  */
-async function referenceMediaForAccount(video: Video, deps: GenDeps): Promise<string> {
-  const stored = video.referenceMediaId!;
-  if (!video.referenceStorageKey || !(await accountChangedSince(video.createdBy, video.createdAt))) return stored;
-  return croppedReplicaMedia(video, deps);
-}
-
-/** Recorta el original ANTES de subirlo y presupuestarlo; nunca usa la fuente entera como sustituto. */
-export async function croppedReplicaMedia(video: Video, deps: GenDeps, range?: { startMs: number; endMs: number }, padToMs?: number, options: { blurBands?: Array<{ top: number; bottom: number }>; silent?: boolean } = {}): Promise<string> {
-  const store = getObjectStore();
-  if (!store || !video.referenceStorageKey) throw new HttpError(409, "Falta el original para recortar la réplica. Vuelve a subir la referencia.");
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "replica-parcial-"));
-  try {
-    const source = path.join(dir, "source.mp4");
-    const target = path.join(dir, "prefix.mp4");
-    await store.download(video.referenceStorageKey, source);
-    if (range) await spliceVideoRanges(source, target, [range], { padToMs, ...(options.blurBands?.length ? { blurBands: options.blurBands } : {}), ...(options.silent ? { silent: true } : {}) });
-    else await normalizeClip(source, target, video.segmentDurationMs!);
-    return await ensureMedia(video.createdBy, { bytes: await fs.readFile(target), filename: `referencia-${video.id}-hasta-${video.segmentDurationMs}.mp4`, contentType: "video/mp4", type: "video" }, deps);
-  } finally {
-    await fs.rm(dir, { recursive: true, force: true });
-  }
-}
+export { referenceWithoutCaptions } from "./referencia-sin-rotulos";
 
 /**
  * Wan 3.0 Prime copia demasiado la cuenta de referencia (orden de Emmanuel, 06/12/2026, para los vídeos nuevos con

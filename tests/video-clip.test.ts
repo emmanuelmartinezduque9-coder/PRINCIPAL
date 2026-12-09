@@ -1,3 +1,8 @@
+import * as ffmpeg329 from "@/server/media/ffmpeg";
+import * as opening329 from "@/server/videos/correction-opening";
+import { currentSpec } from "@/server/videos/edits";
+import * as pinterest329 from "@/server/videos/pinterest";
+import { replica329Analysis } from "./helpers/replica-329";
 import { productPhysicsPrompt } from "@/server/videos/product-physics";
 import { spawnSync } from "node:child_process";
 import { NO_FLOATING_LOGOS } from "@/server/videos/localization";
@@ -59,6 +64,13 @@ import { PUT as putVideo } from "@/app/api/videos/[videoId]/route";
 import { fakeMessages } from "./helpers/fake-llm";
 import { makeProduct, makeUser, TEST_PASSWORD } from "./helpers/fixtures";
 import { truncateAll } from "./helpers/global-setup";
+
+// La referencia guardada se mira para tapar sus rótulos antes de subirla (`referencia-sin-rotulos.ts`): aquí sin rótulos.
+vi.mock("@/llm/gateway", async (original) => {
+  const real = await original<typeof import("@/llm/gateway")>();
+  return { ...real, getGateway: () => ({ call: (request: { stepKey: string }) => request.stepKey.endsWith(":rotulos-referencia") ? Promise.resolve({ data: { rotulos: [] } }) : real.getGateway().call(request as never) }) };
+});
+
 
 const cookie = vi.hoisted(() => ({ value: undefined as string | undefined }));
 vi.mock("next/headers", () => ({
@@ -956,5 +968,65 @@ describe("el sonido de la escena en Seedance (orden de Emmanuel, 30/11/2026)", (
     expect(seedanceSound("fr")).toContain("Any spoken words are in French.");
     expect(seedanceSound("de")).toContain("No background music");
     expect(seedanceSound("??")).toContain("Sound:");
+  });
+});
+
+
+describe("caso 329: envío de las tres generaciones", () => {
+  it("envía tres piezas sin solaparse y las incluye en el spec en orden", async () => {
+    const approvedOpening = await readyForClip();
+    await withModel("hf_mult_motion_control", "hf_mult_motion_control", GENJUTSU_PROMPT);
+    const store = new LocalStore(path.join(dir, "replica-329-store"), Buffer.alloc(32, 1));
+    setObjectStoreForTests(store);
+    // La búsqueda de Pinterest se prueba por separado; aquí aislamos el envío a Higgsfield.
+    const requirePins = vi.spyOn(pinterest329, "requirePinterestRefs").mockResolvedValue();
+    const pins = vi.spyOn(pinterest329, "readyPinterestRefs").mockResolvedValue([]);
+    const opening = vi.spyOn(opening329, "correctionOpening").mockResolvedValue("body-start-adapted");
+    const crops = vi.spyOn(ffmpeg329, "spliceVideoRanges");
+    const upload = vi.spyOn(fake.port, "uploadMedia");
+    try {
+      const original = path.join(dir, "reference-329.mp4");
+      ffmpeg(["-f", "lavfi", "-i", "color=c=blue:s=360x640:r=24:d=15.75", "-c:v", "libx264", "-pix_fmt", "yuv420p", original]);
+      await store.putFile("references/329.mp4", original, { contentType: "video/mp4" });
+      await getPool().query("update videos set kind='replicar', reference_duration_ms=15750, segment_duration_ms=15750, cuts_ms='[6042,6583,7125,8625,12583]'::jsonb, reference_storage_key='references/329.mp4' where id=$1", [v.id]);
+      await getPool().query("update video_analyses set result=$2::jsonb where video_id=$1", [v.id, JSON.stringify(replica329Analysis())]);
+      const ids: number[] = [];
+      for (const kind of ["clip", "clip:1", "clip:2"] as const) {
+        const { generationId } = await requestGeneration(ana, v.id, kind, {}, deps);
+        ids.push(generationId);
+        await submitGeneration(generationId, deps);
+        await finish(generationId, () => `${CDN}/case-329-${kind.replace(":", "-")}.mp4`);
+      }
+      const requests = fake.calls.filter(c => c.method === "submitVideo").map(c => (c.args as { request: HfVideoRequest }).request);
+      expect(requests.map(r => r.model)).toEqual(["hf_mult_motion_control", "seedance_2_5", "seedance_2_5"]);
+      const { rows } = await getPool().query("select kind, request from generations where id=any($1::int[]) order by id", [ids]);
+      expect(rows.map(r => r.kind)).toEqual(["clip", "clip:1", "clip:2"]);
+      expect(rows.every(row => !row.request.correctionSplice)).toBe(true);
+      expect(crops.mock.calls.map(call => call[2])).toEqual([[{ startMs: 6042, endMs: 12583 }], [{ startMs: 0, endMs: 6042 }]]);
+      expect(requests[2].medias).toContainEqual({ role: "start_image", value: approvedOpening });
+      expect(requests[1].prompt).toContain("Segment tail, 0–3.167");
+      expect(requests[1].prompt).not.toContain("Segment body");
+      expect(opening).toHaveBeenCalledWith(expect.anything(), expect.anything(), { startMs: 6042, endMs: 12583 }, expect.stringContaining("variante"), expect.anything(), deps, { referenceFrame: true });
+      expect(requests[0].medias.some(m => m.value === "body-start-adapted")).toBe(true);
+      expect(requests[0].prompt).toContain("replicated body 6.042–12.583");
+      const cropped = upload.mock.calls.map(call => call[1]).find(file => file.filename.includes("hasta-6541"))!;
+      expect(cropped).toBeDefined();
+      const file = path.join(dir, "body-329.mp4"); fs.writeFileSync(file, cropped.bytes);
+      const probe = spawnSync("ffprobe", ["-v", "error", "-show_entries", "format=duration", "-of", "default=nw=1:nk=1", file]);
+      expect(Number(probe.stdout.toString())).toBeCloseTo(6.541, 1);
+      const spec = await currentSpec(v.id);
+      const completed = await getPool().query("select generation_id, job_id from generation_results where generation_id=any($1::int[])", [ids]);
+      const jobFor = (id: number) => completed.rows.find(row => row.generation_id === id).job_id;
+      expect(spec.clips.map(c => c.jobId)).toEqual([jobFor(ids[2]), jobFor(ids[0]), jobFor(ids[1])]);
+      expect(spec.clips.map(c => c.trim)).toEqual([{ fromS: 0, toS: 6.042 }, { fromS: 0, toS: 6.541 }, { fromS: 0, toS: 3.167 }]);
+      expect(spec.hookMs).toBe(6042);
+      const extra = await getPool().query("insert into generations (video_id,user_id,kind,round,status,count,quoted_credits,request) values ($1,$2,'clip:3',1,'done',1,0,'{}') returning id", [v.id, ana.id]);
+      await getPool().query('insert into generation_results (generation_id,"index",job_id,url,ok) values ($1,0,$2,$3,true)', [extra.rows[0].id, "unused-329", `${CDN}/unused-329.mp4`]);
+      await expect(currentSpec(v.id)).rejects.toThrow("fuera del montaje: clip:3");
+      expect(requests[2].medias.some(m => m.role === "image_references")).toBe(true);
+    } finally {
+      requirePins.mockRestore(); pins.mockRestore(); opening.mockRestore(); crops.mockRestore();
+      setObjectStoreForTests(undefined);
+    }
   });
 });

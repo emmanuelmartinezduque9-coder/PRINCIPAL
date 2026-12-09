@@ -66,6 +66,11 @@ export interface ReferenceEdit {
   /** Cambios de plano de la referencia (segundos). */
   cutsS: number[];
   narrative?: NarrativeCaptionPlan;
+  /**
+   * Dónde está el texto de cada rótulo de la referencia (0 arriba, 1 abajo) y cuándo: el montaje difumina esa franja en
+   * el clip replicado antes de poner los nuestros (Motion Transfer y Wan copian el píxel; textos.md, arreglo 4).
+   */
+  textBands?: Array<{ startS: number; endS: number; top: number; bottom: number }>;
 }
 
 export interface NarrativeContext {
@@ -387,7 +392,8 @@ export async function referenceEdit(ctx: ReferenceEditContext): Promise<Referenc
   }
   const narrative = answer.data?.narrativa ?? null;
   if (narrative) narrative.solutionText = localizeText(withLocalPlaces(narrative.solutionText, answer.data?.lugares ?? [], place), marketOf(ctx.product));
-  const result: ReferenceEdit = { version: 1, durationS, cues: captionsByPhase(cues, narrative, durationS), cutsS: await sceneCuts(ctx.file, durationS), ...(narrative ? { narrative } : {}) };
+  const bands = rows.filter((row) => row.franja_inferior > row.franja_superior).map((row, i, all) => ({ startS: Math.min(row.desde_s, durationS), endS: Math.min(all[i + 1]?.desde_s ?? durationS, durationS), top: row.franja_superior, bottom: row.franja_inferior })).filter((b) => b.endS > b.startS);
+  const result: ReferenceEdit = { version: 1, durationS, cues: captionsByPhase(cues, narrative, durationS), cutsS: await sceneCuts(ctx.file, durationS), ...(narrative ? { narrative } : {}), ...(bands.length ? { textBands: bands } : {}) };
   if (ctx.store) {
     const out = path.join(ctx.dir, "edicion-referencia.json");
     await fs.writeFile(out, JSON.stringify(result));
