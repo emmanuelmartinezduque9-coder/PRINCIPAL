@@ -70,3 +70,22 @@ la duración del MP4 subido con ffprobe, el montaje ordenado y el rechazo de una
 pieza omitida; queda pendiente ejecutarla con PostgreSQL disponible. No se afirma que
 la suite completa esté verde. No se ha generado ni revisado un vídeo pagado real.
 No se ha hecho commit ni push.
+
+## Concepto y sitio del gancho (caso 335)
+
+El desglose reconoce nombres de familia de `biblioteca-conceptos.json` de forma determinista
+(incluidos los alias de «1,2,3») e incorpora su mecánica y hasta dos prompts literales,
+priorizando plantillas documentadas o validadas. Se copia la mecánica y después se adapta:
+cuenta en el idioma del país, tres movimientos con la tela cubriente, frase y destape final.
+Las personas y el sitio proceden del gancho de la referencia, no del ejemplo de biblioteca.
+
+Aunque el gancho use Seedance, conserva el tipo de sitio, avatar y objetos de su toma:
+Starbucks localizado a Alemania, barista y toalla verde en el caso 335; el coche solo
+corresponde a las tomas posteriores. Una comprobación por palabras de tipo de sitio compara
+`shots[0].seen` con `places[0]` y las escenas identificadas como gancho de `generatedBody`.
+Si discrepan, se rehace una sola vez mediante un paso persistido; si persiste, falla el desglose.
+Un sitio expreso para el gancho en la tarjeta prevalece. Las preferencias aprendidas se añaden
+literalmente a las órdenes: «en cada vídeo» conserva el entorno entre sus tomas del mismo tipo
+y lo cambia entre vídeos del lote, sin convertirse en «en cada clip».
+
+Se mantiene el diseño de gancho desde imagen aprobada, cuerpo Motion Transfer y cierre Seedance.
