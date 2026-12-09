@@ -1658,7 +1658,8 @@ export interface EditOverride {
   /** `clip`: la corrección con la que se volvió a generar el clip antes de este montaje (orden de Emmanuel, 30/11/2026). */
   pendiente: { texto: string; por: number; reportId: number | null; at: string; clip?: string } | null;
   /** `plano`: el plano del montaje en el que empieza (1 = el primero, −1 = el último), si se pidió por planos. */
-  rotulos: Array<{ desde_s: number; texto: string; cta: boolean; plano?: number | null; fase?: "problem" | "solution" | "other"; motivo?: string }> | null;
+  /** `posicionPedida`: en el CTA, el dueño dijo dónde va (si no, va en los 2 últimos planos, `ctaInLastTwo`). */
+  rotulos: Array<{ desde_s: number; texto: string; cta: boolean; plano?: number | null; fase?: "problem" | "solution" | "other"; motivo?: string; posicionPedida?: boolean }> | null;
   /**
    * Los tiempos de `rotulos` son del VÍDEO MONTADO (el editor tenía el mapa de planos, vídeo 172): el montador los pone
    * tal cual, en su plano o su segundo, en cualquier tipo de montaje. Sin él, son de la referencia (como antes).

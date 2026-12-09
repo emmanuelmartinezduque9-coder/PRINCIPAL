@@ -58,7 +58,13 @@ export interface ShotPlace extends AnalysisPlace {
 export function normalizeShots<T extends { startS: number; endS: number }>(shots: T[], segmentMs: number, cutsMs: number[] = [], referenceTakes?: ReferenceTake[]): T[] {
   if (referenceTakes?.length && shots.length) {
     // Orden de la idea, nunca sus tiempos alucinados. Una escena por plano real.
-    return referenceTakes.map((take, i) => ({ ...shots[Math.min(shots.length - 1, Math.floor(i * shots.length / referenceTakes.length))], startS: take.desdeS, endS: take.hastaS }));
+    const sourceOf = (i: number) => Math.min(shots.length - 1, Math.floor(i * shots.length / referenceTakes.length));
+    return referenceTakes.map((take, i) => {
+      const shot = { ...shots[sourceOf(i)], startS: take.desdeS, endS: take.hastaS };
+      // Con más planos que escenas, una escena cubre varios planos seguidos: su frase se dice UNA vez, en el primero
+      // (antes se repetía en cada plano: «Eins, zwei, drei!» dos y tres veces seguidas).
+      return i > 0 && sourceOf(i - 1) === sourceOf(i) && "speech" in shot ? { ...shot, speech: "", speakers: [] } : shot;
+    });
   }
   const sorted = shots.filter((s) => Number.isFinite(s.startS)).toSorted((a, b) => a.startS - b.startS).slice(0, MAX_SHOTS);
   const out: T[] = [];
@@ -142,7 +148,7 @@ export function referenceTimeline(takes: Array<Omit<ReferenceTake, "rotulos"> & 
   const raw = [...new Set(ordered.slice(1).map(t => snap(t.desdeS)).filter(ms => ms > 0 && ms < segmentMs))].sort((a, b) => a - b);
   const refined = scores.length ? refineCuts(raw, scores, segmentMs) : raw;
   const starts = [0, ...refined];
-  return starts.map((ms, i) => {
+  const timeline = starts.map((ms, i) => {
     const end = starts[i + 1] ?? segmentMs;
     // La toma de la verificación de la que sale: la del corte sin refinar.
     const anchor = i === 0 ? 0 : raw[i - 1] ?? ms;
@@ -150,6 +156,26 @@ export function referenceTimeline(takes: Array<Omit<ReferenceTake, "rotulos"> & 
     const bands = (source.rotulos ?? []).map((b) => ({ top: Math.max(0, Math.min(1, b.top)), bottom: Math.max(0, Math.min(1, b.bottom)) })).filter((b) => b.bottom > b.top);
     return { desdeS: ms / 1000, hastaS: end / 1000, duracionS: (end - ms) / 1000, queSeVe: source.queSeVe, camara: source.camara, ...(bands.length ? { rotulos: bands } : {}) };
   });
+  return withoutMicroTakes(timeline);
+}
+
+/**
+ * Ninguna toma de menos de `MIN_SHOT_MS` (vídeos 265 y 293: una toma de 0,033 s con su imagen y su clip; vídeo 301: un
+ * gancho de 0,33 s que no se veía). La toma corta se une a su vecina: la primera, a la segunda (el gancho tiene que
+ * verse); las demás, a la anterior. El total y el resto de cortes no cambian; la toma unida se describe como la más
+ * larga de las dos y junta sus franjas de rótulos.
+ */
+export function withoutMicroTakes(takes: ReferenceTake[]): ReferenceTake[] {
+  const out = takes.map((t) => ({ ...t }));
+  const ms = (t: ReferenceTake) => Math.round((t.hastaS - t.desdeS) * 1000);
+  for (let i = out.findIndex((t) => ms(t) < MIN_SHOT_MS); i >= 0 && out.length > 1; i = out.findIndex((t) => ms(t) < MIN_SHOT_MS)) {
+    const [a, b] = i === 0 ? [0, 1] : [i - 1, i];
+    const longer = ms(out[a]) >= ms(out[b]) ? out[a] : out[b];
+    const bands = [...(out[a].rotulos ?? []), ...(out[b].rotulos ?? [])].filter((band, k, all) => all.findIndex((o) => o.top === band.top && o.bottom === band.bottom) === k);
+    const merged: ReferenceTake = { desdeS: out[a].desdeS, hastaS: out[b].hastaS, duracionS: Math.round((out[b].hastaS - out[a].desdeS) * 1000) / 1000, queSeVe: longer.queSeVe, camara: longer.camara, ...(bands.length ? { rotulos: bands } : {}) };
+    out.splice(a, 2, merged);
+  }
+  return out;
 }
 
 /** Las tomas guardadas en un desglose de «Desde cero» (sus `places`), o `null`. */
