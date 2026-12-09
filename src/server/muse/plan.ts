@@ -18,6 +18,7 @@ import type { AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
 import { listProductsFor, productDisplayName, type Product } from "@/server/products";
 import { listSongs } from "@/server/songs";
+import { standardCta } from "@/server/videos/edits";
 import { addVideoToBatch, createBatch } from "@/server/videos/batches";
 import { tarjetaSchema, normalizarAudio } from "./choices";
 import { updateVideoChoices, setVideoSong } from "@/server/videos/videos";
@@ -77,7 +78,8 @@ export function instruccionesDe(c: Concepto, tipo: "replica" | "nicho"): string 
     partes.push(["Tomas:", ...c.tomas.map((t, i) => `${i + 1}. ${fmtSeg(t.segundos)}: ${t.descripcion}`)].join("\n"));
   }
   if (c.audio) partes.push(`Audio: ${c.audio}`);
-  if (c.cta_palabra) partes.push(`CTA: Kommentiere „${c.cta_palabra}“`);
+  // El CTA de siempre del dueño, completo (lote 74 de MuffelGrün: «Kommentiere „Grinch“» a secas salía cortado en el montaje).
+  if (c.cta_palabra) partes.push(`CTA: ${standardCta(c.cta_palabra, "de")}`);
   if (c.descripcion_post) partes.push(`Descripción del post (solo para publicar, no se rotula en el vídeo): ${c.descripcion_post}`);
   return partes.join("\n\n");
 }

@@ -202,7 +202,7 @@ describe("crear_lote_desde_plan", () => {
     expect(videos.map((v) => v.kind)).toEqual(["replicar", "desde_cero"]);
     expect(videos[0].note).toContain("Gancho (3 primeros segundos): «POV: dein Büro wird zum Nordpol»");
     expect(videos[0].note).toContain("1. 2,5 s: Oficina, mujer de 30 años abre la caja");
-    expect(videos[0].note).toContain("CTA: Kommentiere „LUNA“");
+    expect(videos[0].note).toContain("CTA: Kommentiere „LUNA“, wenn du auch eine willst!");
     expect(videos[0].avatarMode).toBe("automatico");
     expect(videos[1].adaptation).toContain("Concepto de Muse del nicho");
     const tareas = await getDb().select().from(schema.agentTasks);
