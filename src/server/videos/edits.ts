@@ -322,7 +322,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     }
     if (generated) {
       for (const [index, shot] of generated.entries()) {
-        if (index === 0 || (openingPlan && index === 2)) continue;
+        if (shot.disabled || index === 0 || (openingPlan && index === 2)) continue;
         const found = await downloadableClip(video, index);
         if (!found) throw new HttpError(409, NO_CLIP);
         // El único clip de Seedance del resto: cada escena es un cuerpo con su tramo del clip, recortado al ritmo de la
@@ -374,7 +374,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   const done = openingPlan ? await getDb().select({ kind: schema.generations.kind }).from(schema.generations)
     .innerJoin(schema.generationResults, eq(schema.generationResults.generationId, schema.generations.id))
     .where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.status, "done"), eq(schema.generationResults.ok, true))) : [];
-  const active = await Promise.all([...new Set(done.map(row => row.kind).filter(kind => /^clip(?::\d+)?$/.test(kind)))].map(async kind => ({ kind, clip: await downloadableClip(video, kind === "clip" ? 0 : Number(kind.split(":")[1])) })));
+  const active = await Promise.all([...new Set(done.map(row => row.kind).filter(kind => /^clip(?::\d+)?$/.test(kind) && !generated?.[Number(kind.split(":")[1] ?? 0)]?.disabled))].map(async kind => ({ kind, clip: await downloadableClip(video, kind === "clip" ? 0 : Number(kind.split(":")[1])) })));
   if (active.some(row => !row.clip)) throw new HttpError(409, "Hay un clip terminado fuera del montaje que no se puede descargar.", "CLIP_OUTSIDE_SPEC");
   assertClipCoverage(clips, active.filter((row): row is { kind: string; clip: { jobId: string; url: string } } => !!row.clip));
   const personalized = product.kind === "cancion";

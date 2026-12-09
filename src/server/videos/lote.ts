@@ -138,7 +138,7 @@ async function rowsOf(user: AuthUser, batch: Batch, options: { withSkipped?: boo
     const shots = done ? multiShotsOf(video.kind, (done.result as Record<string, unknown> | null) ?? null, video.segmentDurationMs, video) : null;
     if (shots) {
       const { shotVideo } = await import("@/server/videos/desde-cero");
-      row.parts = shots.map((_, index) => index).filter(index => video.kind !== "desde_cero" || shotSourceIndex(shots, index) === index).map((index) => ({
+      row.parts = shots.map((_, index) => index).filter(index => !shots[index].disabled && (video.kind !== "desde_cero" || shotSourceIndex(shots, index) === index)).map((index) => ({
         video: index === 0 && video.kind !== "desde_cero" ? video : shotVideo(video, shots, index),
         tramo: index,
         frameIndex: sceneIndexOf(shots, index),

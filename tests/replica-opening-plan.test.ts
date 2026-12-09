@@ -1,3 +1,6 @@
+import { replica335Analysis } from "./helpers/replica-335";
+import { shotVideo } from "@/server/videos/desde-cero";
+import type { Video } from "@/server/videos/videos";
 import { describe, expect, it } from "vitest";
 import { MOTION_TRANSFER, SEEDANCE } from "@/lib/clip-models";
 import { modelForPart, replicaOpeningPlan, replicaRange } from "@/server/videos/segment-plan";
@@ -43,5 +46,17 @@ describe("vídeo 329: apertura Seedance, cuerpo Motion Transfer y cierre Seedanc
     expect(() => assertClipCoverage(clips, active)).not.toThrow();
     expect(() => assertClipCoverage(clips.slice(0, 2), active)).toThrow("fuera del montaje: tail");
     expect(() => assertClipCoverage(clips, [...active, { kind: "clip:3", clip: { jobId: "unused" } }])).toThrow("clip:3");
+  });
+});
+
+
+describe("vídeo 335: apertura independiente sin tail", () => {
+  it("reserva clip:1 sin generarlo y mantiene el gancho en clip:2", () => {
+    const shots = multiShotsOf("replicar", replica335Analysis(), 12750, { clipModel: MOTION_TRANSFER, cutsMs: [3467] })!;
+    expect(shots[0]).toMatchObject({ startS: 5.45, endS: 12.75 });
+    expect(shots.map((shot, index) => !shot.disabled ? index : null).filter(index => index !== null)).toEqual([0, 2]);
+    expect(shots[1].scenes).toBeUndefined();
+    expect(() => shotVideo({} as Video, shots, 1)).toThrow();
+    expect(shots[2]).toMatchObject({ startS: 0, endS: 5.45 });
   });
 });
