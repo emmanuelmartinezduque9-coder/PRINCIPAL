@@ -33,7 +33,7 @@ import { checkFinalDialogue, dubbedAudio, referencePhrasesFor, requireRedub, res
 import { describeOwnAudio, ownAudioPlan, ownAudioWindows, seedanceJobIds, type OwnAudioResult } from "@/server/videos/audio-propio";
 import { selectedSongOverlay, describeOverSong, placeOnEdit, type AppliedPlan, type OverSongResult } from "@/server/videos/voz-sobre-cancion";
 import { referenceEdit, targetPlace, withLocalPlaces, type ReferenceEdit } from "@/server/videos/edicion-referencia";
-import { applyEditChange, changeSummary, recordChangeCheck, saveEditChange, type EditChangeResult } from "@/server/videos/cambio-montaje";
+import { applyEditChange, changeSummary, ctaInLastTwo, recordChangeCheck, saveEditChange, type EditChangeResult } from "@/server/videos/cambio-montaje";
 import { checkOwnerCues, latestEditMap, mapFromCuts, type AppliedRender, type OwnerCue } from "@/server/videos/mapa-montaje";
 import { localizeText, marketOf, shopOfLocalization, type LocalizationItem } from "@/server/videos/localization";
 import { batchOfVideo, cleanSelfCheck, requireSuccessfulEditCheck, requireAdaptedEditTexts, currentSpec, failEdit, MAX_EDIT_BYTES, queueEdit, readReferenceAudio, saveEdit, settleBatch, type EditSpec } from "@/server/videos/edits";
@@ -769,7 +769,8 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     let ownerTexts = (override?.cambios.length ?? 0) > 0;
     // Rótulos fijados con el mapa del montaje (vídeo 172): en segundos del vídeo montado o por plano; el montador los
     // pone tal cual en cualquier tipo de montaje y después se comprueba en el render que están donde se pidió.
-    let fixedCues: OwnerCue[] | null = override?.rotulosEnSalida && override.rotulos?.length ? override.rotulos : null;
+    // El CTA en los 2 últimos planos aunque se fijara antes en el último sin pedirlo (vídeos 283, 302 y 303; `ctaInLastTwo`).
+    let fixedCues: OwnerCue[] | null = override?.rotulosEnSalida && override.rotulos?.length ? ctaInLastTwo(override.rotulos) : null;
     if (override?.rotulos && edicion && !fixedCues) {
       edicion = { ...edicion, cues: override.rotulos.map((r) => ({ startS: r.desde_s, source: "", text: r.texto, es: "", cta: r.cta, phase: r.fase, reason: r.motivo })) };
     }
@@ -804,7 +805,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           productId: owner?.productId ?? 0,
           product: spec.product,
           instruction: `${override.pendiente.texto}${phaseOrders(spec.cardPlan, "montaje")}${phaseOrders(spec.cardPlan, "audio")}${phaseOrders(spec.cardPlan, "textos")}`,
-          cues: fixedCues ? fixedCues.map((r) => ({ startS: r.desde_s, source: "", text: r.texto, es: "", cta: r.cta, plano: r.plano ?? null })) : edicion?.cues ?? [],
+          cues: fixedCues ? fixedCues.map((r) => ({ startS: r.desde_s, source: "", text: r.texto, es: "", cta: r.cta, plano: r.plano ?? null, ...(r.posicionPedida ? { posicionPedida: true } : {}) })) : edicion?.cues ?? [],
           cuesInOutput: fixedCues !== null,
           map: editMap,
           texts: spec.texts,
@@ -841,7 +842,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         await defer(run, 0, nowOf(deps));
         return "deferred";
       }
-      if (changed.cuesInOutput) fixedCues = changed.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, fase: c.phase, motivo: c.reason, plano: c.plano ?? null }));
+      if (changed.cuesInOutput) fixedCues = changed.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, fase: c.phase, motivo: c.reason, plano: c.plano ?? null, ...(c.posicionPedida ? { posicionPedida: true } : {}) }));
       else if (edicion) edicion = { ...edicion, cues: changed.cues };
       spec.texts = changed.texts;
       ownerTexts = true;
@@ -949,7 +950,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         referenceAudio,
         referencia: editRef?.breakdown ? { breakdown: editRef.breakdown } : null,
         edicionReferencia: edicion
-          ? { duracion_s: edicion.durationS, cortes_s: edicion.cutsS, narrativa: edicion.narrative, rotulos: edicion.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, fase: c.phase, motivo: c.reason })) }
+          ? { duracion_s: edicion.durationS, cortes_s: edicion.cutsS, narrativa: edicion.narrative, rotulos: edicion.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, fase: c.phase, motivo: c.reason })), ...(edicion.textBands?.length ? { franjas: edicion.textBands.map((b) => ({ desde_s: b.startS, hasta_s: b.endS, top: b.top, bottom: b.bottom })) } : {}) }
           : null,
         // Los rótulos del dueño con tiempos del vídeo montado (`montar_auto.rotulos_fijos`): mandan sobre los demás.
         rotulosFijos: fixedCues,
@@ -1132,14 +1133,15 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     }
 
     // Las frases de las tomas generadas detrás del tramo replicado (vídeo 143: el diálogo en alemán), a su tiempo.
-    const spokenBodies = spec.kind !== "desde_cero" && spec.hookExact ? spec.clips.map((clip, i) => ({ clip, i })).filter(({ clip }) => clip.role === "body") : [];
+    // Con el gancho generado (vídeos 286 y 287), su frase («Eins, zwei, drei!») va desde el 0.
+    const spokenBodies = spec.kind !== "desde_cero" && spec.hookExact ? spec.clips.map((clip, i) => ({ clip, i })).filter(({ clip }) => clip.role === "body" || (spec.generatedOpening && clip.role === "hook")) : [];
     if (spokenBodies.some(({ clip }) => clip.speech)) {
       const { buildVoiceTrack, mixVoices } = await import("@/server/videos/voces-desde-cero");
-      let offsetMs = spec.hookMs ?? 0;
+      let offsetMs = spec.generatedOpening ? 0 : spec.hookMs ?? 0;
       const parts: import("@/server/videos/voces-desde-cero").SpokenPart[] = [];
       for (const { clip, i } of spokenBodies) {
         // El tramo que de verdad entró (ya llevado a su corte real, si es una escena).
-        const used = clips[i]?.trim ?? clip.trim;
+        const used = clip.role === "hook" ? { fromS: 0, toS: (spec.hookMs ?? 0) / 1000 } : clips[i]?.trim ?? clip.trim;
         const durationMs = Math.round(((used?.toS ?? 4) - (used?.fromS ?? 0)) * 1000);
         if (clip.speech) parts.push({ file: path.join(dir, `clip-${i}.mp4`), offsetMs, durationMs, speech: clip.speech, sourceStartMs: Math.round((used?.fromS ?? 0) * 1000) });
         offsetMs += durationMs;
