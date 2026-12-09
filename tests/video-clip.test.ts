@@ -65,6 +65,13 @@ import { fakeMessages } from "./helpers/fake-llm";
 import { makeProduct, makeUser, TEST_PASSWORD } from "./helpers/fixtures";
 import { truncateAll } from "./helpers/global-setup";
 
+// La referencia guardada se mira para tapar sus rótulos antes de subirla (`referencia-sin-rotulos.ts`): aquí sin rótulos.
+vi.mock("@/llm/gateway", async (original) => {
+  const real = await original<typeof import("@/llm/gateway")>();
+  return { ...real, getGateway: () => ({ call: (request: { stepKey: string }) => request.stepKey.endsWith(":rotulos-referencia") ? Promise.resolve({ data: { rotulos: [] } }) : real.getGateway().call(request as never) }) };
+});
+
+
 const cookie = vi.hoisted(() => ({ value: undefined as string | undefined }));
 vi.mock("next/headers", () => ({
   cookies: async () => ({

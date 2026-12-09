@@ -13,7 +13,7 @@ import { getObjectStore } from "@/lib/object-store";
 import { changesAppearance, correctionRange, prioritizeCorrection } from "./correccion-tramo";
 import { correctionOpening } from "./correction-opening";
 import type { CorrectionSplice } from "./correction-splice";
-import { normalizeClip, spliceVideoRanges } from "@/server/media/ffmpeg";
+import { referenceWithoutCaptions } from "./referencia-sin-rotulos";
 import { christmasTvLine, lastWasBlocked } from "@/server/videos/tele-navidad";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
 import { and, asc, desc, eq } from "drizzle-orm";
@@ -25,7 +25,7 @@ import {
 } from "@/connectors/higgsfield";
 import { getDb, schema } from "@/db/client";
 import type { AuthUser } from "@/server/auth";
-import { accountChangedSince, ensureMedia } from "@/server/higgsfield";
+import { ensureMedia } from "@/server/higgsfield";
 import { HttpError } from "@/server/http";
 import { readAvatarImage } from "@/server/avatars";
 import { readProductPhoto } from "@/server/photos";
@@ -412,8 +412,9 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   const medias: HfMediaRef[] = [];
   // Una a una y en orden: así la numeración de `@ImageN` / `image [N]` es la del manifiesto.
   for (const item of manifest) {
+    const cropRange = splice ?? (openingPlan ? (openingOnly ? { startMs: openingPlan.startMs, endMs: openingPlan.endMs } : range) : undefined);
     medias.push(item.source.kind === "reference_video" && (limit != null || splice || openingPlan)
-      ? { role: "video_references", value: await croppedReplicaMedia(video, deps, splice ?? (openingPlan ? openingOnly ? { startMs: openingPlan.startMs, endMs: openingPlan.endMs } : range : undefined), correctionSourceMs ?? undefined, openingPlan && !openingOnly ? { blurBands: (await import("./desde-cero")).textBandsIn((analysis.result as { referenceTakes?: import("./tomas").ReferenceTake[] }).referenceTakes, range) } : {}) }
+      ? { role: "video_references", value: await referenceWithoutCaptions(video, deps, cropRange ? { range: cropRange, padToMs: correctionSourceMs ?? undefined, takes: openingPlan ? (analysis.result as { referenceTakes?: import("./tomas").ReferenceTake[] } | null)?.referenceTakes : undefined } : { prefix: true }) }
       : openingOnly && item.source.kind === "approved_frame" ? { role: "start_image", value: approvedJobId } : await mediaRef(user, video, item, model, approvedJobId, deps));
   }
 
@@ -442,7 +443,7 @@ async function mediaRef(user: AuthUser, video: Video, item: ManifestItem, model:
       return { role: "image_references", value: await ensureMedia(video.createdBy, { bytes: await fs.readFile(target), filename: `functional-${source.sourceHash}.jpg`, contentType: "image/jpeg", type: "image" }, deps) };
     } finally { await fs.rm(dir, { recursive: true, force: true }); }
   }
-  if (source.kind === "reference_video") return { role: "video_references", value: await referenceMediaForAccount(video, deps) };
+  if (source.kind === "reference_video") return { role: "video_references", value: await referenceWithoutCaptions(video, deps) };
   if (source.kind === "environment_frame") return { role: "image_references", value: source.jobId };
   if (source.kind === "approved_frame") {
     // Genjutsu y Wan (con referencias) no admiten `start_image`: la aprobada va como referencia (Codex).
@@ -467,32 +468,10 @@ async function mediaRef(user: AuthUser, video: Video, item: ManifestItem, model:
 }
 
 /**
- * El vídeo de referencia subido al crear la tarjeta vale solo en la cuenta de Higgsfield a la que se subió. Tras
- * pasar sola a otra cuenta por saldo (08/12/2026, vídeo 303: «Video de entrada no encontrado»), se vuelve a subir
- * el original guardado a la cuenta actual.
+ * El vídeo de referencia (entero o un tramo) siempre sale hacia Higgsfield por `referenceWithoutCaptions`: con sus
+ * rótulos difuminados y, tras pasar a otra cuenta de Higgsfield (vídeo 303), subido de nuevo a la cuenta actual.
  */
-async function referenceMediaForAccount(video: Video, deps: GenDeps): Promise<string> {
-  const stored = video.referenceMediaId!;
-  if (!video.referenceStorageKey || !(await accountChangedSince(video.createdBy, video.createdAt))) return stored;
-  return croppedReplicaMedia(video, deps);
-}
-
-/** Recorta el original ANTES de subirlo y presupuestarlo; nunca usa la fuente entera como sustituto. */
-export async function croppedReplicaMedia(video: Video, deps: GenDeps, range?: { startMs: number; endMs: number }, padToMs?: number, options: { blurBands?: Array<{ top: number; bottom: number }>; silent?: boolean } = {}): Promise<string> {
-  const store = getObjectStore();
-  if (!store || !video.referenceStorageKey) throw new HttpError(409, "Falta el original para recortar la réplica. Vuelve a subir la referencia.");
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "replica-parcial-"));
-  try {
-    const source = path.join(dir, "source.mp4");
-    const target = path.join(dir, "prefix.mp4");
-    await store.download(video.referenceStorageKey, source);
-    if (range) await spliceVideoRanges(source, target, [range], { padToMs, ...(options.blurBands?.length ? { blurBands: options.blurBands } : {}), ...(options.silent ? { silent: true } : {}) });
-    else await normalizeClip(source, target, video.segmentDurationMs!);
-    return await ensureMedia(video.createdBy, { bytes: await fs.readFile(target), filename: `referencia-${video.id}-hasta-${video.segmentDurationMs}.mp4`, contentType: "video/mp4", type: "video" }, deps);
-  } finally {
-    await fs.rm(dir, { recursive: true, force: true });
-  }
-}
+export { referenceWithoutCaptions } from "./referencia-sin-rotulos";
 
 /**
  * Wan 3.0 Prime copia demasiado la cuenta de referencia (orden de Emmanuel, 06/12/2026, para los vídeos nuevos con

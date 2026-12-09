@@ -31,9 +31,9 @@ vi.mock("@/server/videos/pinterest", () => ({
 vi.mock("@/server/avatars", () => ({ readAvatarImage: async (id: number) => ({ data: Buffer.from(`person-${id}`), mime: "image/jpeg" }) }));
 vi.mock("@/server/photos", () => ({ readProductPhoto: async (_: unknown, id: number) => ({ data: Buffer.from(String(id)), mime: "image/jpeg" }) }));
 vi.mock("@/server/higgsfield", () => ({ ensureMedia: state.media }));
-vi.mock("@/server/videos/clip", async original => ({
-  ...await original<typeof import("@/server/videos/clip")>(),
-  croppedReplicaMedia: (...args: unknown[]) => state.crop(...args),
+vi.mock("@/server/videos/referencia-sin-rotulos", async original => ({
+  ...await original<typeof import("@/server/videos/referencia-sin-rotulos")>(),
+  referenceWithoutCaptions: (...args: unknown[]) => state.crop(...args),
 }));
 vi.mock("@/server/videos/frame", () => ({ getImageModel: async () => "nano_banana_pro", NO_PEOPLE_PICTURES: "" }));
 vi.mock("@/server/videos/mejoras/corrections", () => ({ learnedSuffix: async () => "" }));
@@ -105,6 +105,16 @@ describe("Desde cero con Wan Prime", () => {
     expect(built.request.prompt).toMatch(/^Owner correction for this new clip: Move more slowly/);
     expect(built.request.prompt.indexOf("Move more slowly")).toBeLessThan(built.request.prompt.indexOf("@Image1 is the first frame"));
   });
+  it("la corrección que pide Genjutsu manda el tramo de la referencia sin rótulos (franjas del desglose incluidas)", async () => {
+    const takes = [{ desdeS: 0, hastaS: 2, duracionS: 2, queSeVe: "a", camara: "b", rotulos: [{ top: 0.15, bottom: 0.3 }] }];
+    state.result = { ...state.result, referenceTakes: takes };
+    state.jobs.push([{ jobId: "approved-scene" }]); state.correction = "vuelve a generar el gancho usando genjutsu motion transfer";
+    const withReference = { ...video, clipModel: WAN_PRIME, referenceStatus: "ready", referenceStorageKey: "ref/9.mp4", cutsMs: [2000, 4000] } as unknown as Video;
+    const built = await buildDesdeCeroRequest(user, withReference, "clip", {});
+    expect(state.crop).toHaveBeenCalledTimes(1);
+    expect(state.crop.mock.calls[0][2]).toMatchObject({ range: { startMs: 0 }, silent: true, takes });
+    expect(built.request.medias.at(-1)).toEqual({ role: "video_references", value: "reference-action" });
+  });
   it("el plan conserva Wan aunque un segmento antiguo solicite Seedance", () => {
     const segments = resolveSegments([{ id: "shot", startS: 0, endS: 2, part: "whole", requestedModel: SEEDANCE } as Parameters<typeof resolveSegments>[0][number]], { kind: "desde_cero", choice: WAN_PRIME, bodySource: "generated" });
     expect(segments[0].effectiveModel).toBe(WAN_PRIME);
@@ -154,7 +164,7 @@ describe("Método Wan aprobado (MuffelGrün 264 y 296, 07/12/2026)", () => {
     const withReference = { ...video, clipModel: WAN_PRIME, referenceStatus: "ready", referenceStorageKey: "ref/9.mp4", cutsMs: [2000, 4000] } as unknown as Video;
     const built = await buildDesdeCeroRequest(user, withReference, "clip:1", {});
     // Sin relleno congelado: el tramo tal cual (vídeo 80).
-    expect(state.crop).toHaveBeenCalledWith(withReference, {}, { startMs: 2000, endMs: 4000 }, undefined, undefined);
+    expect(state.crop).toHaveBeenCalledWith(withReference, {}, { range: { startMs: 2000, endMs: 4000 }, takes: undefined });
     expect(built.request.medias.at(-1)).toEqual({ role: "video_references", value: "reference-action" });
     expect(built.request.prompt).toContain("Video 1 shows only the action to copy (its movement and timing), not its people, its room or its objects.");
   });
@@ -242,7 +252,7 @@ describe("Arreglos del vídeo 297 (método Wan)", () => {
     // El gancho con su gesto de la referencia lleva su vídeo (auditoría del 08/12/2026: era la toma más floja).
     state.jobs.push([{ jobId: "approved-scene" }]);
     const hook = await buildDesdeCeroRequest(user, withRef, "clip", {});
-    expect(state.crop).toHaveBeenCalledWith(withRef, {}, { startMs: 0, endMs: 2000 }, undefined, undefined);
+    expect(state.crop).toHaveBeenCalledWith(withRef, {}, { range: { startMs: 0, endMs: 2000 }, takes: undefined });
     expect(hook.request.medias.at(-1)).toEqual({ role: "video_references", value: "reference-action" });
     state.crop.mockClear();
     state.jobs.push([{ jobId: "approved-scene" }]);
@@ -251,7 +261,7 @@ describe("Arreglos del vídeo 297 (método Wan)", () => {
     expect(state.crop).not.toHaveBeenCalled();
     state.jobs.push([{ jobId: "approved-scene" }]);
     const built = await buildDesdeCeroRequest(user, withRef, "clip:2", {});
-    expect(state.crop).toHaveBeenCalledWith(withRef, {}, { startMs: 4000, endMs: 6000 }, undefined, undefined);
+    expect(state.crop).toHaveBeenCalledWith(withRef, {}, { range: { startMs: 4000, endMs: 6000 }, takes: undefined });
     expect(built.request.medias.at(-1)).toEqual({ role: "video_references", value: "reference-action" });
   });
   it("el tramo nunca cruza un corte de la referencia", () => {

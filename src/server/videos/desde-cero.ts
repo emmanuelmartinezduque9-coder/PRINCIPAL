@@ -732,9 +732,9 @@ async function wanActionReference(video: Video, deps: GenDeps, shot: ShotPlace, 
   const window = wanActionRange(shot, video.cutsMs ?? [], video.segmentDurationMs ?? null);
   if (!window) return null;
   const { range } = window;
-  const { croppedReplicaMedia } = await import("./clip");
-  const bands = textBandsIn(takes, range);
-  return croppedReplicaMedia(video, deps, range, undefined, bands.length ? { blurBands: bands } : undefined);
+  // Una sola función tapa los rótulos de la referencia en todos los caminos (franjas guardadas + las de las tomas).
+  const { referenceWithoutCaptions } = await import("./referencia-sin-rotulos");
+  return referenceWithoutCaptions(video, deps, { range, takes });
 }
 
 // ───────────────────────── Peticiones ─────────────────────────
@@ -1021,8 +1021,8 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   if (askedModel) {
     if (withoutReference(video) || !video.referenceStorageKey) throw new HttpError(409, "Genjutsu copia el movimiento del vídeo de referencia y este vídeo no tiene. ¿Con qué modelo rehago la toma?", "GENJUTSU_NO_REFERENCE");
     const range = { startMs: Math.round(shot.startS * 1000), endMs: Math.round(shot.startS * 1000) + durationMs };
-    const { croppedReplicaMedia } = await import("./clip");
-    const motion = await croppedReplicaMedia(video, deps, range, Math.max(SOURCE_LIMITS[askedModel].min * 1000, durationMs), { silent: true });
+    const { referenceWithoutCaptions } = await import("./referencia-sin-rotulos");
+    const motion = await referenceWithoutCaptions(video, deps, { range, padToMs: Math.max(SOURCE_LIMITS[askedModel].min * 1000, durationMs), silent: true, takes: (result as { referenceTakes?: import("./tomas").ReferenceTake[] } | null)?.referenceTakes });
     const roles = rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame"), cast, true);
     const genjutsuPrompt = `${correction ? `${correction}\n\n` : ""}${genjutsuShotPreamble(durationMs)} ${roles} ${physicalReferences.join(" ")}\n\n${single}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers. ${NO_SOURCE_TEXT_GENJUTSU} ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}`;
     const genjutsuMedias: HfMediaRef[] = [];
