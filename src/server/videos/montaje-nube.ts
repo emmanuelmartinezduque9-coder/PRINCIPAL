@@ -1,4 +1,4 @@
-import { requiredDialogue } from "@/server/videos/dialogue-contract";
+import { requireDialogueVerification, requiredDialogue } from "@/server/videos/dialogue-contract";
 import { answersText } from "@/server/videos/brief";
 import { bodyRangeFromPlan, phaseOrders, sameCardPlan } from "@/server/videos/card-plan";
 import { currentCardPlan } from "@/server/videos/card-plan-current";
@@ -928,6 +928,18 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     const emojiFont = await appleEmojiFile(store, deps);
     if (!emojiFont) notes.push(NO_APPLE_EMOJI);
 
+    // 2b. «Desde cero» con Wan (genera audio): cada clip entra con su voz nativa y sus efectos, sin la música que traiga
+    // (vídeo 301: la música y el «Okay, fine.» de la referencia salían en los clips). Ver `voz-nativa.ts`.
+    let nativeVoice = false;
+    if (spec.metodoWan && spec.kind === "desde_cero") {
+      const { cleanNativeClipAudio } = await import("@/server/videos/voz-nativa");
+      const kept = await cleanNativeClipAudio({
+        clips: clips.map((clip, i) => ({ path: clip.path, speech: spec.clips[i]?.speech ?? null })),
+        language: spec.product.language, dir, doblar, notes,
+      });
+      nativeVoice = kept.length > 0;
+    }
+
     // 3. El montador.
     const work = path.join(dir, "trabajo");
     await fs.mkdir(work);
@@ -1256,20 +1268,27 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       const contract = path.join(work, "dialogue-required.json");
       const checked = path.join(work, "dialogue-verified.json");
       await fs.writeFile(contract, JSON.stringify(dialogue));
-      const { ensureRequiredDialogue } = await import("@/server/videos/dialogue-fallback");
-      await ensureRequiredDialogue({
-        dialogue, video: output, dir, userId: run.requestedBy, notes, elevenlabs: deps.elevenlabs,
-        verify: async () => {
-          // Nunca aceptar el informe de un intento anterior.
-          await fs.rm(checked, { force: true });
-          await runProgram(...pinned(python, ["-B", path.join(montadorDir, "audio_propio.py"), output,
-            path.join(work, "revision", "salida - plan-aplicado.json"), output, "--clips", ...clips.map((c) => c.path),
-            "--modo", "sustituir", "--destino", spec.product.language, "--verificar-dialogo", contract, "--resultado", checked]), {
-            cwd: montadorDir, timeoutMs: DOBLAR_TIMEOUT_MS, env: safeEnv(numbaCacheOf(dir)),
-          });
-          return fs.readFile(checked, "utf8").then((v) => JSON.parse(v) as unknown, () => null);
-        },
-      });
+      const verify = async () => {
+        // Nunca aceptar el informe de un intento anterior.
+        await fs.rm(checked, { force: true });
+        await runProgram(...pinned(python, ["-B", path.join(montadorDir, "audio_propio.py"), output,
+          path.join(work, "revision", "salida - plan-aplicado.json"), output, "--clips", ...clips.map((c) => c.path),
+          "--modo", "sustituir", "--destino", spec.product.language, "--verificar-dialogo", contract, "--resultado", checked]), {
+          cwd: montadorDir, timeoutMs: DOBLAR_TIMEOUT_MS, env: safeEnv(numbaCacheOf(dir)),
+        });
+        return fs.readFile(checked, "utf8").then((v) => JSON.parse(v) as unknown, () => null);
+      };
+      if (nativeVoice) {
+        // El clip ya habla (voz nativa de Wan, con la boca sincronizada): nunca se le pega encima otra voz de ElevenLabs
+        // (vídeo 301). Si Whisper no la confirma, queda dicho y lo juzga el revisor.
+        await verify().then(requireDialogueVerification).then(
+          () => notes.push("Diálogo con la voz nativa de los clips, comprobado en el MP4 final (Whisper)."),
+          (error: unknown) => notes.push(`Aviso: la voz nativa de los clips no superó la comprobación de diálogo (${(error instanceof Error ? error.message : String(error)).slice(0, 400)}); no se añade ElevenLabs encima, pasa al revisor.`),
+        );
+      } else {
+        const { ensureRequiredDialogue } = await import("@/server/videos/dialogue-fallback");
+        await ensureRequiredDialogue({ dialogue, video: output, dir, userId: run.requestedBy, notes, elevenlabs: deps.elevenlabs, verify });
+      }
     }
 
     if (await refreshSelectedSong(run, spec, nowOf(deps))) return "deferred";

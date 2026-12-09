@@ -721,6 +721,11 @@ export function textBandsIn(takes: import("./tomas").ReferenceTake[] | undefined
  * rellena congelando el último fotograma (Wan veía la acción y luego una imagen fija, y la hacía más lenta): si el tramo
  * sin cortes es más corto que lo que acepta el proveedor, se alarga con lo que la rodea (`wanActionRange`) y el prompt
  * dice qué segundos son la acción. Los rótulos de la referencia van difuminados.
+ *
+ * Siempre SIN SONIDO (vídeo 77 de EisWerk, id 301): Wan 3.0 Prime genera audio y copia el de su `video_references`. Con el
+ * tramo con sonido, el clip de la caja registradora decía «Okay, fine.» en inglés (la frase de la referencia) y el último
+ * traía la música navideña de la referencia; el montaje la mezclaba debajo de la canción elegida. La voz la pide el
+ * prompt (en el idioma del anuncio) y la música la pone la canción elegida, nunca la referencia.
  */
 async function wanActionReference(video: Video, deps: GenDeps, shot: ShotPlace, index: number, takes?: import("./tomas").ReferenceTake[]): Promise<string | null> {
   void index;
@@ -732,7 +737,7 @@ async function wanActionReference(video: Video, deps: GenDeps, shot: ShotPlace, 
   const { range } = window;
   const { croppedReplicaMedia } = await import("./clip");
   const bands = textBandsIn(takes, range);
-  return croppedReplicaMedia(video, deps, range, undefined, bands.length ? { blurBands: bands } : undefined);
+  return croppedReplicaMedia(video, deps, range, undefined, { silent: true, ...(bands.length ? { blurBands: bands } : {}) });
 }
 
 // ───────────────────────── Peticiones ─────────────────────────
