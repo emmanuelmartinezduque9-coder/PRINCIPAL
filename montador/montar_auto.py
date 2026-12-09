@@ -631,8 +631,9 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
             else:
                 drop_f = tiempo_en_salida(ref_cuts[0], tramos, modo, ref, ref_cuts) if ref_cuts else 0
             drop_t = round(drop_f / FPS, 4)
-            copia = dict(rotulos=rot, drop_t=drop_t, modo=modo, tramos=tramos,
-                         franjas=franjas_replica(edicion, tramos, modo))
+            # Sin franjas difuminadas (Emmanuel, 09/12/2026: «una puta banda que tapa medio vídeo»): el prompt del clip ya
+            # quita el texto de la referencia, así que difuminar su sitio tapaba vídeo limpio. Nuestro rótulo va encima.
+            copia = dict(rotulos=rot, drop_t=drop_t, modo=modo, tramos=tramos, franjas=[])
 
     song = spec.get('song')
     personalized = (spec.get('product') or {}).get('kind') == 'cancion'
