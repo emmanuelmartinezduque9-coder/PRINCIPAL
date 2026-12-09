@@ -2,7 +2,7 @@ import { accountKey, higgsfieldAccountFor, resolvedHiggsfieldStatus, higgsfieldU
 import { createHiggsfieldPort } from "@/connectors/higgsfield/adapter";
 import { requireOwner } from "./higgsfield-assignments";
 import crypto from "node:crypto";
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import {
   completeAuth,
@@ -246,6 +246,16 @@ export async function ensureMedia(userId: number, file: HfMediaFile, deps: { hig
   await getDb().insert(media).values({ userId, sha256, type: file.type, mediaId }).onConflictDoNothing();
   const [saved] = await known();
   return saved?.mediaId ?? mediaId;
+}
+
+/**
+ * Olvida subidas guardadas que Higgsfield ya no encuentra (de otra cuenta o caducadas): el siguiente `ensureMedia` las
+ * vuelve a subir. Lo usa el lote tras el mismo «medio no encontrado» repetido (vídeo 123: 400 envíos en 3 días).
+ */
+export async function forgetMedia(userId: number, mediaIds: string[]): Promise<void> {
+  if (mediaIds.length === 0) return;
+  const media = schema.higgsfieldMedia;
+  await getDb().delete(media).where(and(eq(media.userId, userId), inArray(media.mediaId, mediaIds)));
 }
 
 /** ¿Pasó esta persona a otra cuenta de Higgsfield después de esta fecha? (cambio por saldo o asignación nueva) */

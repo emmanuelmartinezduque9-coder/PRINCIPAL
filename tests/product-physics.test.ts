@@ -23,3 +23,23 @@ describe("física del producto de destino", () => {
     expect(checkProductPhysicsPrompt("Mount it on the wheel hub." + productPhysicsPrompt(explicitExclusion, "clip", installations), explicitExclusion, installations)).toHaveLength(1);
   });
 });
+
+describe("mismo sitio de montaje en otro idioma (BecherWacht, lote 69)", () => {
+  it("el portavasos de la referencia en inglés es el mismo sitio que el del producto en español: no es error", async () => {
+    const { checkProductPhysicsPrompt, sameMountingPlace } = await import("@/server/videos/product-physics");
+    const target = "Se mete en el portavasos de la consola central del coche, entre los asientos delanteros. No se pega ni se atornilla al salpicadero.";
+    const source = "centre-console cup holder between the front seats";
+    expect(sameMountingPlace(source, target)).toBe(true);
+    const facts = { lengthCm: null, widthCm: null, heightCm: null, comparisonObject: null, mountingPoint: target, source: null };
+    const prompt = `She places the cup into the centre-console cup holder between the front seats. ${target}`;
+    expect(checkProductPhysicsPrompt(prompt, facts, [{ startS: 5.017, endS: 5.967, referenceMountingPoint: source }])).toEqual([]);
+  });
+  it("un sitio distinto sigue siendo error (salpicadero frente a portavasos)", async () => {
+    const { checkProductPhysicsPrompt, sameMountingPlace } = await import("@/server/videos/product-physics");
+    const target = "Se mete en el portavasos de la consola central. No se pega al salpicadero.";
+    expect(sameMountingPlace("dashboard", target)).toBe(false);
+    const facts = { lengthCm: null, widthCm: null, heightCm: null, comparisonObject: null, mountingPoint: target, source: null };
+    const issues = checkProductPhysicsPrompt(`He mounts it on the dashboard. ${target}`, facts, [{ startS: 1, endS: 2, referenceMountingPoint: "dashboard" }]);
+    expect(issues.map((i) => i.message).join()).toMatch(/conserva el montaje de la referencia/);
+  });
+});

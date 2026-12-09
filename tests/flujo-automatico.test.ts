@@ -6,7 +6,7 @@ import path from "node:path";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeHiggsfield, type FakeHiggsfield } from "@/connectors/higgsfield/fake";
 import { getPool } from "@/db/client";
 import { stopWorker } from "@/jobs/boss";
@@ -34,6 +34,13 @@ import { fakeMessages } from "./helpers/fake-llm";
 import { makeProduct, makeUser } from "./helpers/fixtures";
 import { truncateAll } from "./helpers/global-setup";
 import { instantPinterest } from "./helpers/pinterest";
+
+// La referencia guardada se mira para tapar sus rótulos antes de subirla (`referencia-sin-rotulos.ts`): aquí sin rótulos.
+vi.mock("@/llm/gateway", async (original) => {
+  const real = await original<typeof import("@/llm/gateway")>();
+  return { ...real, getGateway: () => ({ call: (request: { stepKey: string }) => request.stepKey.endsWith(":rotulos-referencia") ? Promise.resolve({ data: { rotulos: [] } }) : real.getGateway().call(request as never) }) };
+});
+
 
 /**
  * Regla fija del dueño (23/11/2026): el vídeo va solo de principio a fin. Sin avisos de riesgos, sin

@@ -6,6 +6,7 @@ import { getProductFor } from "@/server/products";
 import { productPhysicsPrompt, physicalFactsFor, checkProductPhysicsPrompt, type PhysicalAnalysis } from "@/server/videos/product-physics";
 import { adaptationCheckOptions } from "@/server/videos/adaptation-validation";
 import { cardPlanOf, phaseOrders } from "@/server/videos/card-plan";
+import { missingImageOrders } from "@/server/videos/ordenes-imagen";
 import { christmasTvLine, lastWasBlocked } from "@/server/videos/tele-navidad";
 import { tramoKind } from "@/server/videos/tramos";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
@@ -129,7 +130,7 @@ async function mediaOf(user: AuthUser, video: Video, item: ManifestItem, deps: G
   if (source.kind === "reference_frame") {
     const frame = video.adaptedFrom
       ? await (await import("@/server/videos/adaptation-context")).readAdaptationComposition(video, deps.fetch ?? fetch)
-      : await readVideoFrame(user, video.id, 0);
+      : await (await import("@/server/videos/referencia-sin-rotulos")).referenceFrameWithoutCaptions(video, await readVideoFrame(user, video.id, 0));
     return ensureMedia(user.id, { bytes: frame.data, filename: `fotograma-${video.id}.jpg`, contentType: frame.mime, type: "image" }, deps);
   }
   if (source.kind === "photo") {
@@ -254,6 +255,8 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
   const system = await lastSystemReason(video.id, tramoKind("frame", tramo));
   const correction = [correctionsPrompt(await ownerCorrections(video.id, tramoKind("frame", tramo)), "image"), system ? `Correction for this new image: ${system}` : ""].filter(Boolean).join("\n\n");
   let prompt = prioritizeCorrection(withoutBlacklist(`${core}${await learnedSuffix("frame", video.productId)}${(await preferencesFor("imagen", { videoId: video.id, tramo })).text}${phaseOrders(cardPlanOf((await latestDoneAnalysis(video))?.result), "imagen")}`), correction);
+  // Cada orden de la tarjeta que tiene que verse en la imagen (personas incluidas) va en el texto antes de enviarlo (vídeos 116 y 122).
+  prompt += missingImageOrders(prompt, cardPlanOf((await latestDoneAnalysis(video))?.result));
   // Antes de gastar: vocabulario, y el prompt contra el manifiesto (números, papeles, frases incompatibles).
   // Lo que añaden las órdenes del dueño manda: ahí solo se comprueban los números.
   const errors = [
