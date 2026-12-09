@@ -1060,7 +1060,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         const applied = JSON.parse(await fs.readFile(path.join(work, "revision", "salida - plan-aplicado.json"), "utf8")) as AppliedRender;
         const songSha = song ? crypto.createHash("sha256").update(await fs.readFile(song.path)).digest("hex") : null;
         const problems = checkOwnerCues(applied, fixedCues ?? [], songSha);
-        const shown = (applied.textos?.cues ?? []).map((c) => `«${c.text.replace(/\|/g, " ").slice(0, 40)}» ${c.start.toFixed(2)}–${c.end.toFixed(2)} s`).join(", ");
+        const shown = (applied.textos?.cues ?? []).map((c) => `«${Array.from(c.text.replace(/\|/g, " ")).slice(0, 40).join("")}» ${c.start.toFixed(2)}–${c.end.toFixed(2)} s`).join(", ");
         const verdict = problems.length
           ? `En el vídeo montado no quedó como se pidió: ${problems.join("; ")}`
           : `Comprobado en el vídeo montado: ${shown}${song ? `; suena «${song.title}»` : ""}`;
