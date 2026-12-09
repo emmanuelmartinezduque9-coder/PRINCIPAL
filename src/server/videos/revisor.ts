@@ -50,6 +50,22 @@ export function languageCode(s: string): string {
   const value = normalize(s);
   return ({ deu: "de", eng: "en", spa: "es", fra: "fr", ita: "it", aleman: "de", german: "de", deutsch: "de", espanol: "es", spanish: "es", english: "en", ingles: "en", french: "fr", frances: "fr", italiano: "it" } as Record<string, string>)[value] ?? value.split(/[-_ ]/)[0];
 }
+/**
+ * ¿Es esta frase la letra de la canción? Whisper oye la canción mezclada y no la copia literal: en el vídeo 77 de EisWerk
+ * (id 301) «Jingle Bell Rock» se transcribió «Jingle Bell Swing» como habla en español y el revisor lo dio por voz
+ * extranjera. Cuenta como letra si la frase entera está en la letra o si al menos el 70 % de sus palabras (2 o más)
+ * están en ella.
+ */
+export function isSongLyric(text: string, songLyrics: string | undefined): boolean {
+  const lyrics = normalize(songLyrics ?? "");
+  const phrase = normalize(text);
+  if (!lyrics || !phrase) return false;
+  const words = phrase.split(" ");
+  if (words.length >= 3 && lyrics.includes(phrase)) return true;
+  if (words.length < 2) return false;
+  const vocabulary = new Set(lyrics.split(" "));
+  return words.filter((w) => vocabulary.has(w)).length / words.length >= 0.7;
+}
 export function checkMeasurements(m: Measurements, e: Expectations): Finding[] {
   const out: Finding[] = [];
   const add = (tipo: Finding["tipo"], detalle: string, correccion: string, segundo: number | null = null) => out.push({ tipo, detalle, correccion, segundo, repararEn: "montaje" });
@@ -57,8 +73,7 @@ export function checkMeasurements(m: Measurements, e: Expectations): Finding[] {
   else if (Math.abs(m.durationS - e.durationS) > Math.max(.6, .06 * e.durationS)) add("duracion", `Dura ${m.durationS.toFixed(1)} s; se pidieron ${e.durationS.toFixed(1)} s`, "Montar todas las tomas completas en su orden y duración prevista, sin acortar al ritmo de la canción");
   if (e.shots && m.cuts.length + 1 < e.shots - 1) add("tomas", `Se detectan ${m.cuts.length + 1} tomas de ${e.shots} previstas`, "Incluir todas las tomas del plan, en orden");
   if (!m.audio || m.silencio) add("audio", !m.audio ? "Falta la pista de audio" : "La pista de audio está en silencio", "Restaurar la mezcla audible de canción y voces pedidas");
-  const lyrics = normalize(e.songLyrics ?? "");
-  const isLyric = (p: Phrase) => normalize(p.texto).split(" ").length >= 3 && lyrics.includes(normalize(p.texto));
+  const isLyric = (p: Phrase) => isSongLyric(p.texto, e.songLyrics);
   const audibleSpeech = m.frases.filter(p => p.no_habla <= .4 && p.texto.trim() && !isLyric(p));
   const spoken = audibleSpeech.filter(p => p.no_habla <= .4 && p.texto.trim() && (!e.speechWindows?.length || e.speechWindows.some(w => p.desde < w.endS && p.hasta > w.startS)));
   if (e.speechRequired) {
@@ -160,8 +175,26 @@ export async function inspectFinal(file: string, dir: string): Promise<Measureme
   return { durationS: probe.durationMs / 1000, cuts: await detectCuts(file), ...audio };
 }
 
+/**
+ * Lo que se oye cantar en la canción elegida de la biblioteca (Whisper sobre la canción sola), para no tomar su letra por
+ * habla. Las canciones personalizadas ya traen su letra (`spec.lyrics`). `undefined` si no se puede oír.
+ */
+export async function heardSongLyrics(songId: number, dir: string): Promise<string | undefined> {
+  const { readSongFile } = await import("@/server/songs");
+  const file = await readSongFile(songId);
+  if (!file) return undefined;
+  const ext = ({ "audio/mpeg": "mp3", "audio/mp4": "m4a", "audio/wav": "wav" } as Record<string, string>)[file.mime] ?? "mp3";
+  const songPath = path.join(dir, `cancion-${songId}.${ext}`);
+  await fs.writeFile(songPath, file.data);
+  const result = await program(process.env.MONTADOR_PYTHON ?? "python3", ["-B", path.resolve("montador/revisar.py"), songPath]);
+  const heard = z.object({ frases: z.array(z.object({ texto: z.string() })) }).parse(JSON.parse(result.stdout));
+  return heard.frases.map((f) => f.texto).join(" ").trim() || undefined;
+}
+
 export interface ReviewDeps {
   measure?: (file: string, dir: string) => Promise<Measurements>;
+  /** La letra oída de una canción de la biblioteca (`heardSongLyrics`). */
+  songLyrics?: (songId: number, dir: string) => Promise<string | undefined>;
   gateway?: LlmGateway;
   verdict?: (expectations: Expectations, measures: Measurements) => Promise<z.infer<typeof verdictSchema>>;
   repair?: (videoId: number, kind: Repair, correction: string) => Promise<void>;
@@ -207,6 +240,13 @@ export async function reviewVideo(videoId: number, editRunId: number, ctx: JobCo
       await pipeline(Readable.fromWeb(await openEditStream(edit) as never), createWriteStream(file));
       const verdict = await runStep(ctx, `video.revisar:${editRunId}:veredicto:v1`, async () => {
         const measures = await (deps.measure ?? inspectFinal)(file, work);
+        // Canción de la biblioteca: su letra no viene en la ficha; se oye la canción sola (vídeo 301: «Jingle Bell Swing»).
+        if (!expected.songLyrics && spec.song) {
+          expected.songLyrics = await (deps.songLyrics ?? heardSongLyrics)(spec.song.id, work).catch((error: unknown) => {
+            console.warn(`[revisor] Vídeo ${videoId}: no se pudo oír la letra de la canción ${spec.song?.id}:`, error);
+            return undefined;
+          });
+        }
         const deterministic = checkMeasurements(measures, expected);
         if (run.notes?.some(n => n.startsWith("Traducción con canción elegida:") && n.includes("queda la canción") && !n.includes("la referencia no tiene diálogo hablado"))) deterministic.push({ tipo: "idioma", detalle: "La traducción sobre la canción elegida no tiene voz confirmada", segundo: null, repararEn: "montaje", correccion: "Revisar la voz doblada; montaje conservado con la canción elegida" });
         let vision: z.infer<typeof verdictSchema>;

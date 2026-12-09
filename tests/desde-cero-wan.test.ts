@@ -163,7 +163,7 @@ describe("Método Wan aprobado (MuffelGrün 264 y 296, 07/12/2026)", () => {
     const withReference = { ...video, clipModel: WAN_PRIME, referenceStatus: "ready", referenceStorageKey: "ref/9.mp4", cutsMs: [2000, 4000] } as unknown as Video;
     const built = await buildDesdeCeroRequest(user, withReference, "clip:1", {});
     // Sin relleno congelado: el tramo tal cual (vídeo 80).
-    expect(state.crop).toHaveBeenCalledWith(withReference, {}, { range: { startMs: 2000, endMs: 4000 }, takes: undefined });
+    expect(state.crop).toHaveBeenCalledWith(withReference, {}, { range: { startMs: 2000, endMs: 4000 }, takes: undefined, silent: true });
     expect(built.request.medias.at(-1)).toEqual({ role: "video_references", value: "reference-action" });
     expect(built.request.prompt).toContain("Video 1 shows only the action to copy (its movement and timing), not its people, its room or its objects.");
   });
@@ -251,7 +251,7 @@ describe("Arreglos del vídeo 297 (método Wan)", () => {
     // El gancho con su gesto de la referencia lleva su vídeo (auditoría del 08/12/2026: era la toma más floja).
     state.jobs.push([{ jobId: "approved-scene" }]);
     const hook = await buildDesdeCeroRequest(user, withRef, "clip", {});
-    expect(state.crop).toHaveBeenCalledWith(withRef, {}, { range: { startMs: 0, endMs: 2000 }, takes: undefined });
+    expect(state.crop).toHaveBeenCalledWith(withRef, {}, { range: { startMs: 0, endMs: 2000 }, takes: undefined, silent: true });
     expect(hook.request.medias.at(-1)).toEqual({ role: "video_references", value: "reference-action" });
     state.crop.mockClear();
     state.jobs.push([{ jobId: "approved-scene" }]);
@@ -260,7 +260,7 @@ describe("Arreglos del vídeo 297 (método Wan)", () => {
     expect(state.crop).not.toHaveBeenCalled();
     state.jobs.push([{ jobId: "approved-scene" }]);
     const built = await buildDesdeCeroRequest(user, withRef, "clip:2", {});
-    expect(state.crop).toHaveBeenCalledWith(withRef, {}, { range: { startMs: 4000, endMs: 6000 }, takes: undefined });
+    expect(state.crop).toHaveBeenCalledWith(withRef, {}, { range: { startMs: 4000, endMs: 6000 }, takes: undefined, silent: true });
     expect(built.request.medias.at(-1)).toEqual({ role: "video_references", value: "reference-action" });
   });
   it("el tramo nunca cruza un corte de la referencia", () => {
