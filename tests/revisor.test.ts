@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
-import { OWNER_CLIP_KEPT, checkMeasurements, decideRepair, enqueueReview, recoverPendingReviews, reviewVideo, reviewSummaryForBatch, type Expectations, type Finding, type Measurements } from "@/server/videos/revisor";
+import { OWNER_CLIP_KEPT, checkMeasurements, isSongLyric, decideRepair, enqueueReview, recoverPendingReviews, reviewVideo, reviewSummaryForBatch, type Expectations, type Finding, type Measurements } from "@/server/videos/revisor";
 import { saveEdit } from "@/server/videos/edits";
 import { createVideo, getVideoFor } from "@/server/videos/videos";
 import { makeProduct, makeUser } from "./helpers/fixtures";
@@ -50,6 +50,17 @@ describe("medidas universales del revisor", () => {
     const song = { ...good.frases[0], texto: "We wish you a merry Christmas", idioma: "en" };
     expect(checkMeasurements({ ...good, frases: [song] }, { ...expected, songLyrics: song.texto }).map(f => f.tipo)).toEqual(["idioma"]);
     expect(checkMeasurements({ ...good, frases: [...good.frases, song] }, { ...expected, songLyrics: song.texto })).toEqual([]);
+  });
+  it("vídeo 301: la letra de «Jingle Bell Rock» oída como «Jingle Bell Swing» (es) no es habla extranjera", () => {
+    const lyric = { desde: 3.72, hasta: 5.1, texto: "Jingle Bell Swing", idioma: "es", no_habla: .1, prob: .9 };
+    const heard = "Jingle bell, jingle bell, jingle bell rock. Jingle bells swing and jingle bells ring.";
+    expect(checkMeasurements({ ...good, frases: [...good.frases, lyric] }, expected).map(f => f.detalle)).toEqual(["Se oye habla en es: Jingle Bell Swing"]);
+    expect(checkMeasurements({ ...good, frases: [...good.frases, lyric] }, { ...expected, songLyrics: heard })).toEqual([]);
+    // Una frase que no es de la canción sigue contando como habla extranjera.
+    const english = { ...lyric, texto: "Okay, fine.", idioma: "en" };
+    expect(checkMeasurements({ ...good, frases: [...good.frases, english] }, { ...expected, songLyrics: heard }).map(f => f.detalle)).toEqual(["Se oye habla en en: Okay, fine."]);
+    expect(isSongLyric("Jingle", heard)).toBe(false);
+    expect(isSongLyric("Das ist mein neues Fahrrad", heard)).toBe(false);
   });
   it("acepta ISO 639-3 del producto", () => expect(checkMeasurements(good, { ...expected, language: "deu" })).toEqual([]));
 });
@@ -106,6 +117,15 @@ describe("revisor con PostgreSQL real; medidas y servicios externos simulados", 
     expect((await getVideoFor(f.user, f.video.id)).review).toMatchObject({ status: "ok", checkedEditRunId: f.run.id, repairs: 0 });
     expect(verdict).toHaveBeenCalledTimes(1);
     expect(measure).toHaveBeenCalledTimes(1);
+  });
+  it("canción de la biblioteca: se oye su letra y no se marca como habla extranjera (vídeo 301)", async () => {
+    const f = await fixture();
+    await getDb().update(schema.editRuns).set({ spec: { ...(f.run.spec as object), song: { id: 24, title: "Jingle Bell Rock", dropMs: 7790, startMs: 0, durationMs: 60029 } } }).where(eq(schema.editRuns.id, f.run.id));
+    const songLyrics = vi.fn(async () => "Jingle bell, jingle bell, jingle bell rock. Jingle bells swing and jingle bells ring.");
+    const measure = async () => ({ ...good, frases: [...good.frases, { desde: 3.72, hasta: 5.1, texto: "Jingle Bell Swing", idioma: "es", no_habla: .1, prob: .9 }] });
+    await reviewVideo(f.video.id, f.run.id, f.ctx, { measure, songLyrics, verdict: async () => ({ cumple: true, fallos: [] }) });
+    expect(songLyrics).toHaveBeenCalledWith(24, expect.any(String));
+    expect((await getVideoFor(f.user, f.video.id)).review).toMatchObject({ status: "ok", issues: [] });
   });
   it("fallo de montaje → remonta → ok, conserva topes y auditoría por lote", async () => {
     const f = await fixture(true);

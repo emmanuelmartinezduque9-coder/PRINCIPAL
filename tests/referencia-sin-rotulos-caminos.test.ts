@@ -101,7 +101,7 @@ describe("una sola puerta: ningún camino sube la referencia por su cuenta", () 
     const text = fs.readFileSync(path.join(process.cwd(), "src/server/videos/desde-cero.ts"), "utf8");
     expect(text).toMatch(/const actionVideo = wan \? await wanActionReference\(/);
     const body = text.slice(text.indexOf("async function wanActionReference("), text.indexOf("// ───", text.indexOf("async function wanActionReference(")));
-    expect(body).toMatch(/return referenceWithoutCaptions\(video, deps, \{ range, takes \}\);/);
+    expect(body).toMatch(/return referenceWithoutCaptions\(video, deps, \{ range, takes, silent: true \}\);/);
     expect(text).toMatch(/const motion = await referenceWithoutCaptions\(video, deps, \{ range, padToMs: [^}]+silent: true, takes: /);
   });
 
