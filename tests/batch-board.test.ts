@@ -149,6 +149,9 @@ describe("tablero del lote: qué filas cuenta cada acción", () => {
     expect(generationState(gen({}), "frame")).toMatchObject({ label: "Revisar", tone: "review" });
     expect(generationState(gen({}, { approvedResultId: 7 }), "frame").label).toBe("Aprobada");
     expect(generationState(gen({ status: "not_sent", error: "El precio ha cambiado" }), "clip")).toMatchObject({ tone: "error", detail: "El precio ha cambiado" });
+    // Clip bloqueado que el dueño ya corrigió («hazlo con wan 3.0 prime»): se está rehaciendo, no es un error.
+    expect(generationState(gen({ status: "failed", error: "Higgsfield ha bloqueado el resultado", rejectReason: "Corrección automática: del dueño: hazlo con wan 3.0 prime" }), "clip")).toMatchObject({ label: "Corrigiendo…", tone: "busy" });
+    expect(generationState(gen({ status: "failed", error: "Higgsfield ha bloqueado el resultado" }), "clip")).toMatchObject({ label: "Error", tone: "error" });
   });
 
   it("se vuelve a pedir mientras algo está en marcha y para cuando no", () => {

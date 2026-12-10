@@ -196,6 +196,9 @@ export function generationState(generation: GenerationJson, kind: "frame" | "cli
     case "not_sent":
       return { label: "No enviada", tone: "error", detail: current.error };
     case "failed":
+      // Un fallo que el dueño ya ha corregido (p. ej. «hazlo con Wan 3.0 Prime» tras un bloqueo) se está rehaciendo:
+      // no se pinta el error viejo mientras la app repite el desglose y lanza el nuevo (lote 77, vídeos 2 y 4, 10/12/2026).
+      if (current.rejectReason?.startsWith("Corrección automática: del dueño: ")) return { label: "Corrigiendo…", tone: "busy" };
       return { label: "Error", tone: "error", detail: current.error };
   }
   if (generation.approvedResultId !== null) return { label: kind === "frame" ? "Aprobada" : "Aprobado", tone: "ok" };
