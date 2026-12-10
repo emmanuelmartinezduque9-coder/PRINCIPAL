@@ -7,22 +7,21 @@ import { reviewLabel } from "@/lib/video-review";
 const issue: Finding = { tipo: "instruccion_no_cumplida", detalle: "El gancho no cumple la orden Seedance", segundo: 1, repararEn: "clip", correccion: "Mantener al niño en brazos en Lidl" };
 
 describe("caso 329: revisión y estado de la ficha", () => {
-  it("repara clip aunque quede un fallo en la imagen aprobada o una ruta agotada", () => {
-    expect(decideRepair([{ ...issue, repararEn: "imagen" }, issue], {})).toBe("clip");
-    expect(decideRepair([{ ...issue, repararEn: "montaje" }, issue], { montaje: 2 })).toBe("clip");
-    expect(decideRepair([issue], { clip: 1 })).toBeNull();
+  it("nunca regenera un clip a espaldas del dueño (10/12/2026): el fallo del clip queda anotado", () => {
+    expect(decideRepair([{ ...issue, repararEn: "imagen" }, issue], {})).toBeNull();
+    expect(decideRepair([{ ...issue, repararEn: "montaje" }, issue], { montaje: 2 })).toBeNull();
+    expect(decideRepair([issue], {})).toBeNull();
   });
   it("verifica los 15,75 segundos completos incluyendo el cierre, sin sumar de nuevo el gancho", () => {
     expect(expectedReplicaDuration(15750, { replicarHastaS: 12.583, generatedBody: [{ durationS: 3.167 }] })).toBe(15.75);
     expect(expectedReplicaDuration(15750, { replicarHastaS: 12.583 })).toBe(12.583);
     expect(expectedReplicaDuration(15750, { ...replica329Analysis(), replicarHastaS: null })).toBe(15.75);
   });
-  it("repara gancho y cierre en rondas distintas y no repite un target agotado", () => {
+  it("ningún gancho ni cierre se regenera solo", () => {
     const closing = { ...issue, segundo: 13, detalle: "Cierre fuera de Lidl" };
     const target = (f: Finding) => replicaRepairClipKind(f.segundo ?? 0, 6042, 12.583, true);
     const issues = [issue, closing];
-    expect(repairableReplicaIssues(issues, {}, target)).toEqual(issues);
-    expect(repairableReplicaIssues(issues, { attempts: { clip: 1 }, clipAttempts: { "clip:2": 1 } }, target)).toEqual([closing]);
+    expect(repairableReplicaIssues(issues, {}, target)).toEqual([]);
     expect(repairableReplicaIssues(issues, { clipAttempts: { "clip:2": 1, "clip:1": 1 } }, target)).toEqual([]);
     expect(repairableReplicaIssues(issues, { attempts: { clip: 1 } }, target)).toEqual([]);
   });
