@@ -1,6 +1,6 @@
 import { cardPlanOf } from "./card-plan";
 import { replicaRange, replicaOpeningPlan } from "./segment-plan";
-import { replicaLimitMs, resolveVideoClipModel, SEEDANCE, WAN_PRIME } from "@/lib/clip-models";
+import { HAPPY_WAN, isWan, replicaLimitMs, resolveVideoClipModel, SEEDANCE, WAN_PRIME } from "@/lib/clip-models";
 import type { AnalysisPlace } from "@/server/videos/analysis";
 
 /**
@@ -295,7 +295,7 @@ export function multiShotsOf(kind: string, result: Record<string, unknown> | nul
   if (kind === "desde_cero") {
     const shots = shotsOf(result, segmentMs);
     // Método Wan (07/12/2026): una toma = un clip = un plano continuo; nunca parejas antes/después (vídeo 297).
-    return shots && video && resolveVideoClipModel({ kind, clipModel: video.clipModel }) === WAN_PRIME ? withoutPairs(shots) : shots;
+    return shots && video && isWan(resolveVideoClipModel({ kind, clipModel: video.clipModel })) ? withoutPairs(shots) : shots;
   }
   const segments = cardPlanOf(result)?.segments ?? [];
   const fallback = resolveVideoClipModel({ kind, clipModel: video?.clipModel });
@@ -337,7 +337,7 @@ export interface ProductionPlan {
    * (`scenes`, con sus segundos en el clip y la frase de la tarjeta que cubre cada una).
    */
   generated: Array<{
-    index: number; model: typeof SEEDANCE | typeof WAN_PRIME; durationS: number; clipSeconds: number; description: string; speech: string; covers: string[];
+    index: number; model: typeof SEEDANCE | typeof WAN_PRIME | typeof HAPPY_WAN; durationS: number; clipSeconds: number; description: string; speech: string; covers: string[];
     scenes?: Array<{ scene: number; startS: number; endS: number; description: string; speech: string; covers: string[] }>;
     /** Segundos que pedían de más las escenas sobre lo que dura una generación (se acortaron en proporción). */
     overflowS?: number;
@@ -380,7 +380,7 @@ export function productionPlanOf(
   if (video.kind === "desde_cero") {
     const allShots = shotsOf(result, video.segmentDurationMs) ?? [];
     const generated = allShots.map((shot, i) => ({
-      index: i, model: resolveVideoClipModel(video) as typeof SEEDANCE | typeof WAN_PRIME, durationS: Math.round(((pairAt(allShots, i)?.endS ?? shot.endS) - shot.startS) * 100) / 100,
+      index: i, model: resolveVideoClipModel(video) as typeof SEEDANCE | typeof WAN_PRIME | typeof HAPPY_WAN, durationS: Math.round(((pairAt(allShots, i)?.endS ?? shot.endS) - shot.startS) * 100) / 100,
       clipSeconds: shotClipSeconds(Math.round(((pairAt(allShots, i)?.endS ?? shot.endS) - shot.startS) * 1000)), description: [shot.description ?? shot.action, pairAt(allShots, i)?.description ?? pairAt(allShots, i)?.action].filter(Boolean).join(" → "), speech: [shot.speech, pairAt(allShots, i)?.speech].filter(Boolean).join(" "), covers: [...coversOf(i), ...(pairAt(allShots, i) ? coversOf(i + 1) : [])],
     })).filter(shot => shotSourceIndex(allShots, shot.index) === shot.index);
     const uncovered = coverage.filter((item) => item.shot === null || !allShots.some((_, index) => index === item.shot)).map((item) => item.phrase);

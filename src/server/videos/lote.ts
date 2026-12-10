@@ -815,7 +815,7 @@ export async function answerQuestion(user: AuthUser, batchId: number, input: { v
     if (missing) await retryAutoPackaging(user, video.productId, missing.variantId);
   } else if (question.kind === "cumplimiento") {
     if (/modelo|Motion Transfer|Genjutsu/i.test(question.text)) {
-      const selected = /seedance/i.test(value) ? SEEDANCE : /wan/i.test(value) ? "wan3_0_prime" : /object swap/i.test(value) ? "hf_mult_replace_object" : /genjutsu|motion transfer/i.test(value) ? "hf_mult_motion_control" : null;
+      const selected = /seedance/i.test(value) ? SEEDANCE : /happ?y\s*(wan|one)/i.test(value) ? "happy_wan_prime" : /wan/i.test(value) ? "wan3_0_prime" : /object swap/i.test(value) ? "hf_mult_replace_object" : /genjutsu|motion transfer/i.test(value) ? "hf_mult_motion_control" : null;
       if (selected) await updateVideoChoices(user, video.id, { clipModel: selected });
     }
     await saveAnswer(video.id, { key: `${question.key}:${Date.now()}`, question: question.text, answer: value, inBrief: true });

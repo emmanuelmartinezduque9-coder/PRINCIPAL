@@ -20,21 +20,23 @@ export const SEEDANCE = "seedance_2_5";
 export const MOTION_TRANSFER = "hf_mult_motion_control";
 export const OBJECT_SWAP = "hf_mult_replace_object";
 export const WAN_PRIME = "wan3_0_prime";
-export const DESDE_CERO_CLIP_MODELS = [SEEDANCE, WAN_PRIME] as const;
+/** Happy Wan Prime (Falcon): mismas entradas que Wan 3.0 Prime, hasta 45 s (pruebas del 10/12/2026, GrummelBall). */
+export const HAPPY_WAN = "happy_wan_prime";
+export const DESDE_CERO_CLIP_MODELS = [SEEDANCE, WAN_PRIME, HAPPY_WAN] as const;
 
 /** Un modelo real del proveedor. */
-export const CLIP_MODELS = [SEEDANCE, MOTION_TRANSFER, OBJECT_SWAP, WAN_PRIME] as const;
+export const CLIP_MODELS = [SEEDANCE, MOTION_TRANSFER, OBJECT_SWAP, WAN_PRIME, HAPPY_WAN] as const;
 export type ClipModel = (typeof CLIP_MODELS)[number];
 
 /**
  * Valores guardados: un modelo o `auto` (vídeos de antes del 24/11/2026; resuelve igual que Motion
  * Transfer). En los selectores solo salen los modelos (`CLIP_MODEL_OPTIONS`).
  */
-export const CLIP_MODEL_CHOICES = ["auto", MOTION_TRANSFER, OBJECT_SWAP, WAN_PRIME, SEEDANCE] as const;
+export const CLIP_MODEL_CHOICES = ["auto", MOTION_TRANSFER, OBJECT_SWAP, WAN_PRIME, HAPPY_WAN, SEEDANCE] as const;
 export type ClipModelChoice = (typeof CLIP_MODEL_CHOICES)[number];
 
 /** Lo que se elige en la tarjeta y en el grupo (orden de Emmanuel, 24/11/2026: sin «Automático»). */
-export const CLIP_MODEL_OPTIONS = [MOTION_TRANSFER, OBJECT_SWAP, WAN_PRIME, SEEDANCE] as const;
+export const CLIP_MODEL_OPTIONS = [MOTION_TRANSFER, OBJECT_SWAP, WAN_PRIME, HAPPY_WAN, SEEDANCE] as const;
 
 /**
  * Regla fija de Emmanuel (24/11/2026): por defecto la réplica se hace con Genjutsu Motion Transfer;
@@ -54,6 +56,7 @@ export const CLIP_MODEL_LABEL: Record<ClipModelChoice, string> = {
   [MOTION_TRANSFER]: "Genjutsu · Motion Transfer",
   [OBJECT_SWAP]: "Genjutsu · Object Swap",
   [WAN_PRIME]: "Wan 3.0 Prime",
+  [HAPPY_WAN]: "Happy Wan Prime",
   [SEEDANCE]: "Seedance",
 };
 
@@ -63,11 +66,15 @@ export const CLIP_MODEL_HINT: Record<ClipModelChoice, string> = {
   [MOTION_TRANSFER]: "Por defecto. Recrea la escena usando el movimiento del original (Seedance si el tramo dura menos de 3 s).",
   [OBJECT_SWAP]: "Adapta producto, avatar y entorno sobre el vídeo original.",
   [WAN_PRIME]: "Wan 3.0 Prime usa el vídeo original y la imagen aprobada como referencias, con audio propio.",
+  [HAPPY_WAN]: "Happy Wan Prime: como Wan 3.0 Prime (vídeo original e imagen aprobada como referencias, audio propio), más fiel al producto y hasta 45 s.",
   [SEEDANCE]: "Genera el clip desde la imagen aprobada, con el sonido de la escena.",
 };
 
 /** ¿Es un modelo Genjutsu (edita el vídeo original y conserva su audio)? */
 export const isGenjutsu = (model: ClipModel) => model === MOTION_TRANSFER || model === OBJECT_SWAP;
+
+/** ¿Es de la familia Wan (Wan 3.0 Prime o Happy Wan Prime)? Se envían y se montan igual. */
+export const isWan = (model: unknown): model is typeof WAN_PRIME | typeof HAPPY_WAN => model === WAN_PRIME || model === HAPPY_WAN;
 
 /**
  * Duración del vídeo fuente que admite cada modelo, en segundos (Codex: `source_duration_limits`
@@ -79,6 +86,7 @@ export const SOURCE_LIMITS: Record<ClipModel, { min: number; max: number }> = {
   [MOTION_TRANSFER]: { min: 3, max: 30 },
   [OBJECT_SWAP]: { min: 4, max: 30 },
   [WAN_PRIME]: { min: 4, max: 30 },
+  [HAPPY_WAN]: { min: 2, max: 45 },
 };
 
 /**
@@ -117,9 +125,19 @@ export function replicaLimitMs(limitS: unknown, video: { clipModel: string | nul
   return Math.min(segment, cut ?? min + 100);
 }
 
-/** Segundos que se piden a Wan 3.0 Prime: el tramo entero redondeado hacia arriba (Codex: 12,4 s → 13). */
-export function wanDurationSeconds(segmentDurationMs: number): number {
-  return Math.min(SOURCE_LIMITS[WAN_PRIME].max, Math.ceil(Math.round(segmentDurationMs) / 1000));
+/**
+ * Lo más largo que Higgsfield genera de verdad con Wan 3.0 Prime. El catálogo dice 30 s, pero 16 s falla siempre
+ * a los pocos segundos con «Algo salió mal» (lote 83, vídeo 361: tres intentos de 16 s fallidos y el de 15 s sí).
+ */
+export const WAN_MAX_REQUEST_S = 15;
+
+/**
+ * Segundos que se piden a Wan: el tramo entero redondeado hacia arriba (Codex: 12,4 s → 13); Wan 3.0 Prime hasta 15 s
+ * y Happy Wan Prime hasta 45 s (su catálogo).
+ */
+export function wanDurationSeconds(segmentDurationMs: number, model: typeof WAN_PRIME | typeof HAPPY_WAN = WAN_PRIME): number {
+  const max = model === WAN_PRIME ? Math.min(WAN_MAX_REQUEST_S, SOURCE_LIMITS[model].max) : SOURCE_LIMITS[model].max;
+  return Math.max(SOURCE_LIMITS[model].min, Math.min(max, Math.ceil(Math.round(segmentDurationMs) / 1000)));
 }
 
 /** Por qué el tramo no sirve para el modelo elegido (una pregunta para el dueño), o `null`. */
@@ -133,7 +151,7 @@ export function sourceProblem(model: ClipModel, segmentDurationMs: number): stri
 
 /** La ausencia de elección se conserva en DB; el tipo decide solo el valor implícito. */
 export function resolveVideoClipModel(video: { kind?: string; clipModel?: string | null; segmentDurationMs?: number | null }): ClipModel {
-  if (video.kind === "desde_cero") return video.clipModel === WAN_PRIME ? WAN_PRIME : SEEDANCE;
+  if (video.kind === "desde_cero") return isWan(video.clipModel) ? video.clipModel : SEEDANCE;
   if (video.clipModel === undefined) return SEEDANCE;
   const choice = video.kind === "adaptacion_concepto" && (video.clipModel == null || video.clipModel === "auto")
     ? SEEDANCE

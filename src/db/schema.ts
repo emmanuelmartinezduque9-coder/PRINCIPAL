@@ -496,7 +496,7 @@ export const batchProducts = pgTable(
     primaryKey({ columns: [t.batchId, t.productId] }),
     check(
       "batch_products_clip_model_valid",
-      sql`${t.clipModel} is null or ${t.clipModel} in ('auto', 'seedance_2_5', 'hf_mult_motion_control', 'hf_mult_replace_object', 'wan3_0_prime')`,
+      sql`${t.clipModel} is null or ${t.clipModel} in ('auto', 'seedance_2_5', 'hf_mult_motion_control', 'hf_mult_replace_object', 'wan3_0_prime', 'happy_wan_prime')`,
     ),
     check("batch_products_notes_length", sql`${t.notes} is null or char_length(${t.notes}) between 1 and 4000`),
     check(
@@ -780,7 +780,7 @@ export const videos = pgTable(
     check("videos_clip_resolution_valid", sql`${t.clipResolution} in ('480p', '720p', '1080p')`),
     check(
       "videos_clip_model_valid",
-      sql`${t.clipModel} in ('auto', 'seedance_2_5', 'hf_mult_motion_control', 'hf_mult_replace_object', 'wan3_0_prime')`,
+      sql`${t.clipModel} in ('auto', 'seedance_2_5', 'hf_mult_motion_control', 'hf_mult_replace_object', 'wan3_0_prime', 'happy_wan_prime')`,
     ),
   ],
 );

@@ -40,7 +40,7 @@ import { readProductPhoto } from "@/server/photos";
 import { getProductFor, type Product } from "@/server/products";
 import { listVariants, type VariantInfo } from "@/server/variants";
 import { MAX_VARIANT_REWRITES, variantMismatch } from "@/server/videos/variante-check";
-import { CLIP_MODEL_LABEL, resolveVideoClipModel, SEEDANCE, WAN_PRIME, wanDurationSeconds, type ClipModel } from "@/lib/clip-models";
+import { CLIP_MODEL_LABEL, isWan, resolveVideoClipModel, SEEDANCE, wanDurationSeconds, type ClipModel } from "@/lib/clip-models";
 import { loadRules, RULE_SLUGS, VIDEO_RULE_SLUGS } from "@/server/rules";
 import { analysisStaleness, answersText, briefOf, type AvatarMode, type Brief, type VideoKind } from "@/server/videos/brief";
 import { clipManifest, FRAME_USES, imageManifest, type FrameUse, type ManifestItem, type ManifestRefs } from "@/server/videos/manifest";
@@ -216,7 +216,7 @@ async function askDesdeCero(
   input: { product: Product; brief: Brief; variants: VariantInfo[]; refs: ManifestRefs },
 ) {
   const { desdeCeroContent, desdeCeroInstructions, desdeCeroSchema, toAnalysis, wanDesgloseRules } = await import("@/server/videos/desde-cero");
-  const wanCero = resolveVideoClipModel(video) === WAN_PRIME;
+  const wanCero = isWan(resolveVideoClipModel(video));
   const frames = withoutReference(video) ? [] : await getDb()
     .select({ timeMs: schema.videoFrames.timeMs, mime: schema.videoFrames.mime, data: schema.videoFrames.data })
     .from(schema.videoFrames)
@@ -665,7 +665,7 @@ function secondsWords(ms: number): string {
  */
 function hookOnlyKind({ hookMs, clipSeconds }: HookTiming, model: ClipModel = SEEDANCE): string {
   // Genjutsu edita el tramo tal cual (dura lo mismo); Wan pide los segundos enteros del tramo.
-  if (model !== SEEDANCE) clipSeconds = model === "wan3_0_prime" ? wanDurationSeconds(hookMs) : hookMs / 1000;
+  if (model !== SEEDANCE) clipSeconds = isWan(model) ? wanDurationSeconds(hookMs, model) : hookMs / 1000;
   const hook = secondsWords(hookMs);
   const clip = secondsWords(clipSeconds * 1000);
   const longer = clipSeconds * 1000 > hookMs;

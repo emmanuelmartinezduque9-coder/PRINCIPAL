@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { replacedRedoPatch } from "./paradas";
 import { getDb, schema } from "@/db/client";
-import { MOTION_TRANSFER, OBJECT_SWAP, SEEDANCE, WAN_PRIME, type ClipModel } from "@/lib/clip-models";
+import { HAPPY_WAN, MOTION_TRANSFER, OBJECT_SWAP, SEEDANCE, WAN_PRIME, type ClipModel } from "@/lib/clip-models";
 import type { AuthUser } from "@/server/auth";
 import type { VideoKind } from "@/server/videos/brief";
 import type { Video } from "@/server/videos/videos";
@@ -27,6 +27,7 @@ const KINDS: Array<[VideoKind, RegExp]> = [
 ];
 
 const MODELS: Array<[ClipModel, RegExp]> = [
+  [HAPPY_WAN, /\bhapp?y\s*(wan|one|guan)\b/],
   [WAN_PRIME, /\bwan\b(\s*3(\.0)?)?(\s*prime)?|\bone\s*3(\.0)?\s*prime\b/],
   [MOTION_TRANSFER, /\bg[ea]n?t?jutsu\b|\bmotion\s*(transfer|control)\b/],
   [OBJECT_SWAP, /\bobject\s*swap\b|\breplace\s*object\b/],
