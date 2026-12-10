@@ -710,7 +710,8 @@ export async function resolveShareLink(raw, fetchFn = fetch) {
 
 /** Instagram no entrega el vídeo sin una cuenta (adulta) con sesión: reels con límite de edad, cuentas restringidas. */
 export function needsSession(error) {
-  return /empty media response|HTTP Error 401|login required|log ?in|age[- ]restricted|restricted|not available/i.test(String(error ?? ""));
+  // «isn't available to everyone… certain audiences»: reel con límite de edad (TargetAlarm, lote 83, 10/12/2026).
+  return /empty media response|HTTP Error 401|login required|log ?in|age[- ]restricted|restricted|not available|isn't available|can't be seen|certain audiences/i.test(String(error ?? ""));
 }
 
 /** Otras sesiones que probar, en orden, después de la de siempre: Brave con la sesión del dueño, la de perfiles y sin sesión. */
