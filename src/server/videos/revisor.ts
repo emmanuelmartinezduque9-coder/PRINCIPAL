@@ -12,7 +12,6 @@ import { runStep, type JobContext } from "@/jobs/steps";
 import { getGateway, type LlmGateway } from "@/llm/gateway";
 import { imagePart, textPart } from "@/llm/content";
 import { getActiveUser } from "@/server/auth";
-import { HttpError } from "@/server/http";
 import { detectCuts, probeVideo, makeThumbnail } from "@/server/media/ffmpeg";
 import { runProgramOutput } from "@/server/media/programs";
 import { briefOf } from "./brief";
@@ -372,43 +371,9 @@ async function repairVideo(videoId: number, kind: Repair, correction: string): P
     await getDb().update(schema.videos).set({ editOverride: override }).where(eq(schema.videos.id, videoId));
     await queueEdit({ ...video, editOverride: override }, await getProductFor(user, video.productId), user.id, new Date(), { reviewRunId: video.review.action.sourceRunId });
   } else if (kind === "clip") {
-    const { rejectRound, requestGeneration } = await import("./generations");
-    const target = video.review.action.clipKind ?? "clip";
-    const newer = generations.find(g => g.kind === target && g.id > (video.review!.action!.afterGenerationId ?? 0));
-    if (newer) { await advanceReviewClip(videoId); return; }
-    let source = generations.find(g => g.kind === target);
-    if (!source && video.kind === "desde_cero") {
-      const { ISOLATED_SHOT_BASE, shotSourceIndex } = await import("./tomas");
-      const { currentShots } = await import("./desde-cero");
-      const index = Number(target.split(":")[1] ?? 0);
-      const shots = await currentShots(video);
-      if (index >= ISOLATED_SHOT_BASE && shots) {
-        const normal = shotSourceIndex(shots, index - ISOLATED_SHOT_BASE);
-        source = generations.find(g => g.kind === (normal ? `clip:${normal}` : "clip"));
-      }
-    }
-    if (!source || (source.rejectReason && !source.rejectReason.startsWith("Corrección automática: revisor:"))) {
-      await failReviewRepair(videoId, "No se sustituye un clip que ya rechazó el dueño"); return;
-    }
-    // Un clip hecho por una corrección del dueño (vídeo 75 de EisWerk, 08/12/2026: el gancho que pidió con Genjutsu)
-    // nunca lo rechaza ni lo rehace el revisor: rechazar es corregir, y solo él corrige lo suyo. Queda anotado, sin gastar.
-    if (source.ownerOverride) {
-      await failReviewRepair(videoId, OWNER_CLIP_KEPT); return;
-    }
-    if (!source.rejectReason && source.kind === target) await rejectRound(user, videoId, source.kind as GenerationKind, `Corrección automática: revisor: ${correction}`, { guard: async tx => {
-      const [last] = await tx.select().from(schema.generations).where(and(eq(schema.generations.videoId, videoId), eq(schema.generations.kind, source!.kind))).orderBy(desc(schema.generations.id)).limit(1);
-      if (last?.rejectReason && !last.rejectReason.startsWith("Corrección automática: revisor:")) throw new Error("El dueño acaba de rechazar este clip; no se sustituye su decisión");
-    } });
-    try {
-      await requestGeneration(user, videoId, target as GenerationKind, { reviewRunId: video.review.checkedEditRunId });
-    } catch (error) {
-      // La imagen auxiliar tiene su propio trabajo persistido; al terminar retoma advanceReviewClip.
-      if (error instanceof HttpError && error.code === "CORRECTION_OPENING_PENDING") return;
-      if (error instanceof HttpError && error.code === "CORRECTION_OPENING_FAILED") {
-        await failReviewRepair(videoId, error.message); return;
-      }
-      throw error;
-    }
+    // Un solo intento por clip (orden de Emmanuel, 10/12/2026): el revisor nunca lo rehace, tampoco una reparación
+    // que quedó guardada antes de este cambio. El fallo queda anotado y él decide con «¿Qué corrijo?».
+    await failReviewRepair(videoId, CLIP_NOT_REDONE);
   } else if (kind === "desglose") {
     const key = `sys:revisor:${video.review.action.sourceRunId}`;
     await getDb().update(schema.videos).set({ ownerAnswers: [...video.ownerAnswers.filter(a => a.key !== key), { key, question: INTERNAL_QUESTION, answer: internalRepairText(`Corrección del revisor automático: ${correction}`), inBrief: true }], updatedAt: new Date() }).where(eq(schema.videos.id, videoId));
@@ -476,6 +441,9 @@ export async function afterReviewAnalysis(videoId: number): Promise<boolean> {
   await queueEdit(video, await getProductFor(user, video.productId), user.id, new Date(), { reviewRunId: video.review.action.sourceRunId });
   return true;
 }
+
+/** Lo que anota el revisor cuando un clip no cumple: se le enseña y él decide si se repite. */
+export const CLIP_NOT_REDONE = "El clip no cumple, pero no se rehace solo: decide tú si se repite con «¿Qué corrijo?».";
 
 /** Lo que anota el revisor cuando el defecto está en un clip que pidió el dueño. */
 export const OWNER_CLIP_KEPT = "El clip lo pidió el dueño con su corrección: el revisor no lo sustituye.";
