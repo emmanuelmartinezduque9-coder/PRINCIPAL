@@ -339,6 +339,28 @@ describe("alta desde un enlace", () => {
     expect(await intakeViewFor(dueno, product.id)).toMatchObject({ status: "mockup", mockupStatus: "enviado" });
   });
 
+  it("si la tienda solo trae otro producto, las fotos y la referencia del mockup salen de la ficha encontrada (GrummelBall)", async () => {
+    const { product, intake } = await createProductFromLink(dueno, { url: "https://www.aliexpress.com/item/2.html", country: "DE" });
+    const otro = JSON.stringify({ products: [{ title: "Mixer", handle: "mixer", images: [{ src: "https://cdn.shopify.com/mixer.png" }] }] });
+    const ficha = JSON.stringify({ product: { title: "Grump Ball", handle: "the-grump-ball", images: [{ src: "https://cdn.shopify.com/ball.png" }, { src: "https://cdn.shopify.com/box.png" }] } });
+    const pedidas: string[] = [];
+    const { d } = deps([claudeReply({ ...ANSWER, fotosTienda: [{ numero: 1, role: "otro" }], referencia: { tipo: "ninguna", numero: 0 }, fuentes: [{ url: "https://www.instagram.com/woofsy/", que: "Perfil" }], physicalFacts: { ...ANSWER.physicalFacts!, source: "La ficha https://tienda.example/products/the-grump-ball no da medidas." } })], {
+      fetchPublic: async (url) => {
+        pedidas.push(url);
+        if (url.startsWith("https://www.aliexpress.com/products.json")) return { bytes: Buffer.from(otro), type: "application/json" };
+        if (url === "https://tienda.example/products/the-grump-ball.json") return { bytes: Buffer.from(ficha), type: "application/json" };
+        if (url.startsWith("https://cdn.shopify.com/")) return { bytes: PNG, type: "image/png" };
+        return null;
+      },
+    });
+    await advanceIntake(intake.id, d);
+    const fotos = await listProductPhotos(dueno, product.id);
+    expect(fotos.map(p => p.role).sort()).toEqual(["articulo", "embalaje"]);
+    const view = await intakeViewFor(dueno, product.id);
+    expect(view?.result?.referenciaFotoId).toBe(fotos.find(p => p.role === "articulo")?.id);
+    expect(pedidas).toContain("https://cdn.shopify.com/ball.png");
+  });
+
   it("cuenta: queda lista con mockup y logo sin esperar reels ni análisis pesado", async () => {
     await getDb().insert(schema.agents).values({ name: "Mac", tokenHash: "h2", createdBy: dueno.id, lastSeenAt: new Date() });
     const { product, intake } = await createProductFromLink(dueno, { url: "https://www.instagram.com/frozenglow.us/", country: "DE" });

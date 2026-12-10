@@ -795,27 +795,43 @@ async function stepAnalyze(row: Intake, owner: AuthUser, deps: IntakeDeps): Prom
     return save(row.id, { status: "fallido", result, message: inputs.shop.images.length === 0 && inputs.uploaded.length === 0 && inputs.frames.length === 0 ? "Sube una foto del producto" : "No se ha podido identificar el producto. Pulsa «Volver a analizar» para intentarlo otra vez." }, now);
   }
 
-  // Las fuentes descubiertas por el análisis también pueden ser fichas de Shopify.
-  const productLinks = data.fuentes.map((f) => f.url).filter((url) => /\/products\/[^/]+/.test(url));
-  if (inputs.shop.images.length === 0 && inputs.uploaded.length === 0 && productLinks.length) {
+  // Las fuentes descubiertas por el análisis también pueden ser fichas de Shopify. Si la tienda no dio
+  // ninguna foto limpia del artículo (p. ej. el enlace del perfil es la portada de la tienda y su primer
+  // producto es otro), las fotos salen de la ficha encontrada, nunca de un fotograma o una miniatura de
+  // un reel (GrummelBall, producto 71: el mockup salió de una captura de vídeo).
+  const shopRole = (index: number, url: string, classified: boolean): "articulo" | "embalaje" | "otro" =>
+    (classified ? data.fotosTienda?.find((p) => p.numero === index + 1)?.role : undefined) ?? (/(?:packaging|verpackung|embalaje|box)[_\-./]/i.test(url) ? "embalaje" : "articulo");
+  const productLinks = [...new Set([...data.fuentes.map((f) => f.url), ...(data.physicalFacts?.source?.match(/https?:\/\/[^\s"'<>)\]]+/g) ?? [])])]
+    .map((url) => url.replace(/[.,;:]+$/, ""))
+    .filter((url) => /\/products\/[^/?#]+/.test(url));
+  const shopArticles = inputs.shop.images.filter((image, index) => shopRole(index, image.url, true) === "articulo").length;
+  let fromProductPage = false;
+  if (shopArticles === 0 && inputs.uploaded.length === 0 && productLinks.length) {
     const discovered = await gatherInputs({ ...row, kind: "web", url: productLinks[0] }, owner, deps);
-    inputs.shop = discovered.shop;
+    if (discovered.shop.images.length > 0) {
+      inputs.shop = discovered.shop;
+      fromProductPage = true;
+    }
   }
   const savedShop: Array<number | null> = [];
   let firstArticle: number | null = null;
   // Con fotos subidas por el dueño no se guardan las de la tienda: no se duplican (las suyas mandan).
   for (const [index, image] of (inputs.uploaded.length ? [] : inputs.shop.images).entries()) {
     const jpeg = await makeThumbnail(image.bytes, "image", 2048);
-    const role = data.fotosTienda?.find((p) => p.numero === index + 1)?.role ?? (/(?:packaging|verpackung|embalaje|box)[_\-./]/i.test(image.url) ? "embalaje" : "articulo");
+    // La clasificación del análisis es de las fotos que vio; las de la ficha encontrada después no la tienen.
+    const role = shopRole(index, image.url, !fromProductPage);
     if (role === "otro") { savedShop.push(null); continue; }
     const id = (await addProductPhoto(owner, product.id, jpeg, role)).id;
     savedShop.push(role === "articulo" ? id : null);
     if (role === "articulo") firstArticle ??= id;
   }
-  // La referencia elegida por el análisis tiene prioridad entre las fotos disponibles.
-  result.referenciaFotoId = data.referencia.tipo === "foto_tienda"
-    ? savedShop[data.referencia.numero - 1] ?? firstArticle ?? null
-    : await saveReference(owner, product.id, row, data, deps);
+  // La referencia elegida por el análisis tiene prioridad entre las fotos disponibles; con la ficha
+  // encontrada después, manda su primera foto del artículo.
+  result.referenciaFotoId = fromProductPage && firstArticle
+    ? firstArticle
+    : data.referencia.tipo === "foto_tienda"
+      ? savedShop[data.referencia.numero - 1] ?? firstArticle ?? null
+      : await saveReference(owner, product.id, row, data, deps);
   result.referenciaFotoId ??= firstArticle;
 
   await setProductFacts(product.id, {
