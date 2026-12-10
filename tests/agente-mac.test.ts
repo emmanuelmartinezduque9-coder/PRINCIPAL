@@ -1080,6 +1080,7 @@ describe("reels que piden una sesión de Instagram (EisWerk 31 y 32, 29/11/2026)
     const { needsSession, sessionFallbacks } = await import("../agente-mac/lib.mjs");
     expect(needsSession("ERROR: [Instagram] DgLhnDWuF4_: Instagram sent an empty media response.")).toBe(true);
     expect(needsSession("HTTP Error 401: Unauthorized")).toBe(true);
+    expect(needsSession("ERROR: [Instagram] DbBwh1hvZ9j: This content isn't available to everyone: It can't be seen by certain audiences.")).toBe(true);
     expect(needsSession("yt-dlp no dejó ningún archivo")).toBe(false);
     const fallbacks = sessionFallbacks(["--cookies", "/x/cookies.txt"], () => true);
     expect(fallbacks[0][0]).toBe("--cookies");
