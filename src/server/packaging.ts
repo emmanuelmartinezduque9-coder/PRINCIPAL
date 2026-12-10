@@ -45,8 +45,31 @@ export async function packagingRequest(user: AuthUser, product: Product, variant
   const language = ({ de: "German", it: "Italian", en: "English" } as Record<string, string>)[product.language];
   if (!language) throw new HttpError(409, "Idioma del producto no disponible.");
   const refs = [articles[0], brand.id, ...(design ? [design.id] : []), ...articles.slice(1)];
-  const prompt = `Create ONE realistic closed retail carton for ${product.name}, standing in three-quarter view on pure white with a soft contact shadow. Image 1 defines the EXACT article${variant ? `, variant «${variant.name}»` : ""}: preserve its geometry, pieces, proportions, materials and exact colours in the product illustration printed directly into the package design. Image 2 defines the exact brand emblem, lettering and brand palette. Use that emblem prominently near the top and a coherent premium layout with integrated product artwork; no rectangular photo pasted onto a blank box. ${design ? "Image 3 is ONLY a reference for this brand's package DESIGN and layout, NEVER for article or box colour. Do not recolour or copy another variant's box: construct an original carton for the exact article in image 1. " : ""}${articles.length > 1 ? `Images ${design ? "4" : "3"} onwards are additional views of the SAME article, not packaging. ` : ""}All printed words must be in ${language}, the product's target market language, except the exact brand name. Use only the brand name and a simple generic article descriptor based on what is visible in image 1. Do not invent specifications, temperature, battery life, voltage, dimensions, warranty, certifications, origin or medical claims. Plausible slim rectangular proportions fitting the article, clean folded carton edges and consistent perspective. No product outside the box, people, props or extra package. Square image.${correction ? ` Owner's correction (keep every constraint above): ${correction}` : ""}`;
+  const ownerDesign = boxDesignClause(await latestDesignOf(product.id));
+  const prompt = `Create ONE realistic closed retail carton for ${product.name}, standing in three-quarter view on pure white with a soft contact shadow. Image 1 defines the EXACT article${variant ? `, variant «${variant.name}»` : ""}: preserve its geometry, pieces, proportions, materials and exact colours in the product illustration printed directly into the package design. Image 2 defines the exact brand emblem, lettering and brand palette. Use that emblem prominently near the top and a coherent premium layout with integrated product artwork; no rectangular photo pasted onto a blank box. ${design ? "Image 3 is ONLY a reference for this brand's package DESIGN and layout, NEVER for article or box colour. Do not recolour or copy another variant's box: construct an original carton for the exact article in image 1. " : ""}${articles.length > 1 ? `Images ${design ? "4" : "3"} onwards are additional views of the SAME article, not packaging. ` : ""}All printed words must be in ${language}, the product's target market language, except the exact brand name. Use only the brand name and a simple generic article descriptor based on what is visible in image 1. Do not invent specifications, temperature, battery life, voltage, dimensions, warranty, certifications, origin or medical claims. Plausible slim rectangular proportions fitting the article, clean folded carton edges and consistent perspective. No product outside the box, people, props or extra package. Square image.${ownerDesign}${correction ? ` Owner's correction (keep every constraint above): ${correction}` : ""}`;
   return { refs, prompt };
+}
+
+/** Las especificaciones de diseño del último alta del producto y lo que Claude sacó de ellas para la caja. */
+async function latestDesignOf(productId: number): Promise<{ notes: string | null; boxStyle: string | null }> {
+  const [row] = await getDb()
+    .select({ notes: schema.productIntakes.designNotes, result: schema.productIntakes.result })
+    .from(schema.productIntakes)
+    .where(eq(schema.productIntakes.productId, productId))
+    .orderBy(sql`${schema.productIntakes.id} desc`)
+    .limit(1);
+  const result = (row?.result ?? null) as { cajaEstilo?: string } | null;
+  return { notes: row?.notes?.trim() || null, boxStyle: result?.cajaEstilo?.trim() || null };
+}
+
+/**
+ * Con especificaciones de diseño del dueño (p. ej. «diseño de Gucci en vez de Louis Vuitton, caja a juego»), la caja
+ * sigue esa estética. Sin ellas, nada cambia.
+ */
+export function boxDesignClause(design: { notes: string | null; boxStyle: string | null }): string {
+  if (!design.notes && !design.boxStyle) return "";
+  const parts = [design.boxStyle ? `Box look: ${design.boxStyle}.` : null, design.notes ? `Owner's design specification, in his words: «${design.notes}».` : null].filter(Boolean);
+  return ` The owner's design specification is mandatory for the box style, colours and finish (keep the exact brand name and every constraint above): ${parts.join(" ")}`;
 }
 
 /** Un intento explícito, una imagen. Lo recoge la tarea existente producto.recursos. */

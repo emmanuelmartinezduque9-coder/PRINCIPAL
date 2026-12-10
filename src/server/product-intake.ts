@@ -241,9 +241,10 @@ const nowOf = (deps: IntakeDeps) => deps.now?.() ?? new Date();
  */
 export async function createProductFromLink(
   user: AuthUser,
-  input: { url: unknown; country: unknown; waitForPhotos?: boolean },
+  input: { url: unknown; country: unknown; waitForPhotos?: boolean; designNotes?: unknown },
 ): Promise<{ product: Product; intake: Intake }> {
   const link = classifyLink(input.url);
+  const designNotes = parseDesignNotes(input.designNotes);
   if (!link) throw new HttpError(400, "Pega un enlace https de un reel o una cuenta de Instagram/TikTok, de AliExpress o de una tienda.");
   const country = typeof input.country === "string" ? input.country : "";
   const language = COUNTRY_LANGUAGE[country];
@@ -262,6 +263,7 @@ export async function createProductFromLink(
             url: link.url,
             kind: link.kind,
             country,
+            designNotes,
             createdBy: user.id,
             status: needsFetch(link) ? "trayendo" : "analizando",
             message: firstMessage(link.kind),
@@ -273,6 +275,21 @@ export async function createProductFromLink(
     },
   );
   return { product, intake: intake! };
+}
+
+/** Lo más largo que se guarda de las especificaciones de diseño. */
+export const DESIGN_NOTES_MAX = 1500;
+
+/**
+ * Las especificaciones de diseño que escribe el dueño al crear el producto, limpias; `null` si no hay. Lanza 400 si
+ * no es texto o es demasiado largo.
+ */
+export function parseDesignNotes(value: unknown): string | null {
+  if (value === undefined || value === null) return null;
+  if (typeof value !== "string") throw new HttpError(400, "Las especificaciones de diseño tienen que ser texto.");
+  const text = value.trim();
+  if (text.length > DESIGN_NOTES_MAX) throw new HttpError(400, `Las especificaciones de diseño admiten como mucho ${DESIGN_NOTES_MAX} caracteres.`);
+  return text || null;
 }
 
 /** Reels y cuentas pasan por «trayendo» (el vídeo o el perfil, por la nube o el Mac). */
@@ -297,17 +314,19 @@ export async function startIntake(user: AuthUser, productId: number): Promise<In
 }
 
 /** Vuelve a empezar el alta de un producto (otra fila; la anterior queda como historial). */
-export async function restartIntake(user: AuthUser, productId: number, input: { url?: unknown } = {}): Promise<Intake> {
+export async function restartIntake(user: AuthUser, productId: number, input: { url?: unknown; designNotes?: unknown } = {}): Promise<Intake> {
   const product = await getProductFor(user, productId);
   const last = await latestIntake(product.id);
   const link = classifyLink(input.url ?? last?.url ?? product.sourceUrl);
   if (!link) throw new HttpError(400, "Este producto no tiene un enlace válido para analizar.");
   const country = last?.country ?? product.countries[0] ?? "DE";
+  // Las especificaciones se conservan al volver a analizar, salvo que se manden otras (vacío = quitarlas).
+  const designNotes = input.designNotes === undefined ? (last?.designNotes ?? null) : parseDesignNotes(input.designNotes);
   // Volver a analizar una cuenta vuelve a leer su perfil (también si falló).
   if (link.kind === "cuenta") await resetLinkProfile(link.url);
   const [intake] = await getDb()
     .insert(intakes)
-    .values({ productId: product.id, url: link.url, kind: link.kind, country, createdBy: user.id, status: needsFetch(link) ? "trayendo" : "analizando", message: firstMessage(link.kind) })
+    .values({ productId: product.id, url: link.url, kind: link.kind, country, designNotes, createdBy: user.id, status: needsFetch(link) ? "trayendo" : "analizando", message: firstMessage(link.kind) })
     .returning();
   if (link.url !== product.sourceUrl) await setProductFacts(product.id, { sourceUrl: link.url });
   return intake;
@@ -536,6 +555,12 @@ const intakeSchema = z.object({
   ideaMarca: z.string(),
   /** Subtítulo corto de la caja en el idioma del mercado (p. ej. «Hoodie mit integrierter Gesichtsmaske»). */
   descriptorCaja: z.string(),
+  /**
+   * Solo con especificaciones de diseño del dueño: en inglés, el diseño pedido del artículo descrito en concreto
+   * (patrón, colores, materiales, herrajes, marca o estilo pedido) y cómo debe verse la caja a juego.
+   */
+  disenoPedido: z.string().optional(),
+  cajaEstilo: z.string().optional(),
   fuentes: z.array(z.object({ url: z.string(), que: z.string() })),
 });
 export type IntakeAnswer = z.infer<typeof intakeSchema>;
@@ -712,8 +737,24 @@ function intakeInstructions(row: Intake, language: string, brands: string[]): st
     `Texto impreso en el producto (regla de Emmanuel del 24/11/2026): si el producto lleva texto impreso, bordado o grabado en un idioma que no es el del mercado (${LANGUAGE_NAME[language] ?? language}), adáptalo SIEMPRE, sin preguntar: tradúcelo a un ${LANGUAGE_NAME[language] ?? language} natural y del estilo de la prenda, no palabra por palabra (p. ej. «Child of God / John 1:12» → «Kind Gottes / Johannes 1,12», con las citas como se escriben en ese país). Ponlo en \`textoImpreso\` (original → adaptado) y en \`promptMockup\` pide ese texto ya adaptado, escrito exactamente, con la misma tipografía, tamaño, color y colocación. Los logotipos y nombres de marca no se traducen. Sin texto, \`textoImpreso\` vacío.`,
     `Recursos de la marca (se generan solos después): \`ideaMarca\` = en inglés, la ilustración del emblema circular de la marca y su paleta, con carácter y relacionada con el producto o su mundo (p. ej. «A filled dark midnight-blue hood silhouette frames a warm gold cross and a restrained ivory halo; midnight blue, warm gold and cream»); \`descriptorCaja\` = qué es el producto en 3–6 palabras en ${LANGUAGE_NAME[language] ?? language}, para imprimir en la caja (p. ej. «Hoodie mit integrierter Gesichtsmaske»), sin promesas.`,
     "Sin avisos de marcas registradas, derechos, licencias ni propiedad intelectual en ningún campo (indicación de Emmanuel: la decisión es suya). En `promptMockup` no nombres marcas, franquicias, películas ni personajes: describe el producto y su estampado por formas, colores y dibujos (p. ej. «cartoon snowman», «ice castle line art»), para que el filtro de Higgsfield no lo bloquee.",
+    ...designNotesInstructions(row.designNotes),
     "Si no puedes identificar el producto con seguridad, `identificado: false` y en `motivo` explica en una frase sencilla por qué y qué haría falta; deja el resto vacío. Si lo identificas, `motivo` puede quedar vacío o avisar de una duda.",
   ].join("\n");
+}
+
+/**
+ * Con especificaciones de diseño del dueño: mandan sobre la referencia en el artículo (`promptMockup`) y en la caja
+ * (`cajaEstilo`). Sin ellas, nada cambia.
+ */
+export function designNotesInstructions(notes: string | null | undefined): string[] {
+  const text = notes?.trim();
+  if (!text) return ["Sin especificaciones de diseño del dueño: `disenoPedido` y `cajaEstilo` vacíos."];
+  return [
+    `ESPECIFICACIONES DE DISEÑO DEL DUEÑO (mandan sobre la referencia y sobre cualquier otra indicación de diseño): «${text}».`,
+    "La referencia solo dice QUÉ artículo es (tipo, forma, tamaño, función). Su diseño, estampado, colores o marca se sustituyen por lo que pide el dueño. Ejemplo: un bolso de la competencia con monograma de Louis Vuitton y el dueño pide Gucci → el artículo sale con el diseño de Gucci (lona con monograma GG, franja verde-roja-verde, herrajes dorados) y la caja también va con estética de Gucci. Lo que el dueño no mencione se queda como en la referencia.",
+    "`disenoPedido`: en inglés, el diseño pedido descrito en concreto para generar la imagen (patrón, colores, materiales, herrajes, logotipos, texto). `promptMockup` describe el artículo con ese diseño; aquí sí puedes nombrar la marca o el estilo que pide el dueño, y descríbelo además por formas y colores por si el filtro de Higgsfield bloquea el nombre.",
+    "`cajaEstilo`: en inglés, cómo debe verse la caja según lo pedido (colores, materiales, acabado, estética de la marca pedida); si el dueño no dice nada de la caja, la caja va a juego con el diseño pedido del artículo. `ideaMarca` y `descriptorCaja` coherentes con lo pedido.",
+  ];
 }
 
 async function stepAnalyze(row: Intake, owner: AuthUser, deps: IntakeDeps): Promise<Intake> {
@@ -935,7 +976,7 @@ async function stepMockup(row: Intake, owner: AuthUser, deps: IntakeDeps): Promi
     const mediaId = await ensureMedia(owner.id, { bytes: photo.data, filename: `referencia-${photoId}.jpg`, contentType: photo.mime, type: "image" }, { higgsfield: hf });
     const request: HfImageRequest = {
       model: mockupTry(result) === 1 ? otherImageModel(await getImageModel()) : await getImageModel(),
-      prompt: ((mockupTry(result) > 0 ? MOCKUP_BLOCKED_PROMPTS[mockupTry(result) - 1] : result?.promptMockup?.trim() || MOCKUP_FALLBACK_PROMPT) + printedTextClause(result)).slice(0, 3000),
+      prompt: ((mockupTry(result) > 0 ? MOCKUP_BLOCKED_PROMPTS[mockupTry(result) - 1] : result?.promptMockup?.trim() || MOCKUP_FALLBACK_PROMPT) + printedTextClause(result) + designClause(result)).slice(0, 3000),
       aspectRatio: "1:1",
       resolution: "2k",
       medias: [{ role: "image_references", value: mediaId }],
@@ -968,6 +1009,15 @@ export const MOCKUP_BLOCKED_PROMPTS = [
   MOCKUP_FALLBACK_PROMPT,
   "Photorealistic commercial product photograph of the product in the reference image, neatly folded or arranged as a catalog flat-lay, seen slightly from above, on a neutral medium-gray seamless backdrop (roughly #929396), soft even studio light, subtle contact shadow, generous margins. Keep the exact colors, fabric, trims and overall pattern layout, but render any printed illustration small, soft and low-contrast, as a generic decorative pattern without recognizable characters, logos or text. No hands, no people, no props.",
 ];
+
+/**
+ * Con especificaciones de diseño del dueño, cada mockup (también los reintentos con prompt neutro) lleva el diseño
+ * pedido: la referencia solo dice qué artículo es.
+ */
+export function designClause(result: Pick<IntakeResult, "disenoPedido"> | null): string {
+  const design = result?.disenoPedido?.trim();
+  return design ? ` Owner's requested design (mandatory; it replaces the reference's pattern, colours and branding, while the article type, shape and size stay as in the reference): ${design}` : "";
+}
 
 /** Qué intento de mockup toca (0: el prompt de Claude; 1 y 2: los de `MOCKUP_BLOCKED_PROMPTS`). */
 const mockupTry = (result: IntakeResult | null): number => result?.mockupIntentos ?? (result?.mockupReintento ? 1 : 0);

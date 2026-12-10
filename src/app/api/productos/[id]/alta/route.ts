@@ -18,7 +18,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   return handle(async (user) => {
     const { id } = await params;
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-    const intake = await restartIntake(user!, parseId(id), { url: body?.url });
+    const intake = await restartIntake(user!, parseId(id), { url: body?.url, designNotes: body?.especificaciones });
     await enqueueJob(INTAKE_JOB, { userId: user!.id, productId: intake.productId }, { intakeId: intake.id });
     return Response.json({ intake: await intakeViewFor(user!, intake.productId) }, { status: 201 });
   });

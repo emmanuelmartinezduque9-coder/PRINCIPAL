@@ -12,7 +12,7 @@ export async function POST(request: Request) {
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     // Con `esperarFotos`, la pantalla sube antes las fotos y después llama a `/alta/empezar`.
     const waitForPhotos = body?.esperarFotos === true;
-    const { product, intake } = await createProductFromLink(user!, { url: body?.url, country: body?.country, waitForPhotos });
+    const { product, intake } = await createProductFromLink(user!, { url: body?.url, country: body?.country, waitForPhotos, designNotes: body?.especificaciones });
     if (!waitForPhotos) await enqueueJob(INTAKE_JOB, { userId: user!.id, productId: product.id }, { intakeId: intake.id });
     return Response.json({ product }, { status: 201 });
   });
