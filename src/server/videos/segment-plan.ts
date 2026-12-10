@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { MOTION_TRANSFER, OBJECT_SWAP, SEEDANCE, WAN_PRIME, resolveVideoClipModel, resolveClipModel, type ClipModel } from "@/lib/clip-models";
+import { MOTION_TRANSFER, OBJECT_SWAP, SEEDANCE, WAN_PRIME, isWan, resolveVideoClipModel, resolveClipModel, type ClipModel } from "@/lib/clip-models";
 import { spokenText } from "@/server/videos/dialogue-contract";
 import { HttpError } from "@/server/http";
 
@@ -93,7 +93,7 @@ export function replicaOpeningPlan(kind: string, segments: NarrativeSegment[], f
   const model = modelForPart(segments, "opening", fallback);
   const bodyModel = modelForPart(segments, "body", fallback);
   if (model === bodyModel) return null;
-  if (model !== SEEDANCE || (bodyModel !== MOTION_TRANSFER && bodyModel !== WAN_PRIME)) throw new HttpError(409, "El modelo pedido para la apertura y el cuerpo no admite esta combinación. ¿Qué modelo debe usarse?", "SEGMENT_MODEL_CONFLICT");
+  if (model !== SEEDANCE || (bodyModel !== MOTION_TRANSFER && !isWan(bodyModel))) throw new HttpError(409, "El modelo pedido para la apertura y el cuerpo no admite esta combinación. ¿Qué modelo debe usarse?", "SEGMENT_MODEL_CONFLICT");
   const ordered = opening.toSorted((a, b) => a.startS - b.startS);
   if (ordered[0].startS !== 0 || ordered.some((s, i) => i > 0 && Math.abs(s.startS - ordered[i - 1].endS) > 0.001)) throw new HttpError(409, "La apertura debe ser un tramo continuo desde cero. ¿Qué tramo debe generarse?", "SEGMENT_MODEL_CONFLICT");
   return { startMs: 0, endMs: Math.round(ordered.at(-1)!.endS * 1000), model, bodyModel };

@@ -16,7 +16,7 @@ import { z } from "zod";
 import type { HfMediaRef, HfUpscaleRequest, HfVideoRequest } from "@/connectors/higgsfield";
 import { getDb, schema } from "@/db/client";
 import { imagePart, textPart, type LlmContent } from "@/llm/content";
-import { MOTION_TRANSFER, OBJECT_SWAP, SEEDANCE, SOURCE_LIMITS, WAN_PRIME, resolveVideoClipModel } from "@/lib/clip-models";
+import { MOTION_TRANSFER, OBJECT_SWAP, SEEDANCE, SOURCE_LIMITS, WAN_PRIME, isWan, resolveVideoClipModel } from "@/lib/clip-models";
 import type { AutoPersonAvatar, ReferencePerson } from "@/lib/video-people";
 import type { AuthUser } from "@/server/auth";
 import { readAvatarImage } from "@/server/avatars";
@@ -836,7 +836,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const shotIndex = base === "frame" ? sceneStartIndex(shots, index) : index;
   const seen = shotVideo(video, shots, shotIndex);
   const originalShot = seen.shot!;
-  const wanCero = isDesdeCero(video) && resolveVideoClipModel(video) === WAN_PRIME;
+  const wanCero = isDesdeCero(video) && isWan(resolveVideoClipModel(video));
   // Con Wan nunca hay parejas (vídeo 297): cada toma, un plano continuo con su propio clip.
   const pair = isDesdeCero(video) && base !== "frame" && !isolated && !wanCero ? pairAt(shots, index) : undefined;
   const shot = pair ? { ...originalShot, productVisible: originalShot.productVisible || pair.productVisible, packagingVisible: originalShot.packagingVisible || pair.packagingVisible, workingVisible: true } : originalShot;
@@ -938,19 +938,19 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   ];
   const model = isDesdeCero(video) ? resolveVideoClipModel(video) : SEEDANCE;
   // Wan necesita la imagen aprobada como @Image1 incluso en análisis antiguos.
-  if (model === WAN_PRIME && !openingRefs.length) {
+  if (isWan(model) && !openingRefs.length) {
     manifest.unshift({ index: 1, tag: "@Image1", source: { kind: "approved_frame" }, role: "imagen_aprobada" });
     manifest.forEach((item, i) => { item.index = i + 1; item.tag = `@Image${i + 1}`; });
   }
-  if (model === WAN_PRIME) manifest[0].role = "imagen_aprobada";
+  if (isWan(model)) manifest[0].role = "imagen_aprobada";
   // Se anexan a la lista definitiva: ningún adjunto existente cambia de índice o papel.
-  if (manifest.length > MAX_IMAGE_REFS[model]) throw new HttpError(409, `Las referencias necesarias del cuerpo superan el límite de ${model === WAN_PRIME ? "Wan 3.0 Prime (10 imágenes)" : "Seedance"}; no se omiten identidades ni producto.`);
+  if (manifest.length > MAX_IMAGE_REFS[model]) throw new HttpError(409, `Las referencias necesarias del cuerpo superan el límite de ${isWan(model) ? `${model === WAN_PRIME ? "Wan 3.0 Prime" : "Happy Wan Prime"} (${MAX_IMAGE_REFS[model]} imágenes)` : "Seedance"}; no se omiten identidades ni producto.`);
   const physicalReferences: string[] = [];
   if (functional.knowledge) {
     for (const frame of functionalEvidenceFrames(functional.knowledge)) {
       const index = manifest.length + 1;
       if (index > MAX_IMAGE_REFS[model]) {
-        if (model === WAN_PRIME) throw new HttpError(409, "Las referencias necesarias del cuerpo superan el límite de Wan 3.0 Prime (10 imágenes); no se omiten identidades ni producto.");
+        if (isWan(model)) throw new HttpError(409, "Las referencias necesarias del cuerpo superan el límite de imágenes de Wan; no se omiten identidades ni producto.");
         break;
       }
       const tag = `@Image${index}`;
@@ -963,7 +963,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const durationMs = pair ? Math.round((pair.endS - shot.startS) * 1000) : scenes ? Math.round(scenes.at(-1)!.endS * 1000) : seen.segmentDurationMs!;
   const clipSeconds = shotClipSeconds(durationMs);
   const used = durationMs / 1000;
-  const wan = model === WAN_PRIME && isDesdeCero(video);
+  const wan = isWan(model) && isDesdeCero(video);
   const timing = !wan && !scenes && clipSeconds * 1000 > durationMs + 400
     ? ` Only the first ${used.toFixed(1)} s of this clip are used in the edit: the whole action happens within those ${used.toFixed(1)} seconds, starting already in motion; after that the shot only holds the final state.`
     : "";
@@ -997,7 +997,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const spoken = speech
     ? `\n\nSpoken line (the only sound that matters): ${who.length ? `${join(who)} ${who.length > 1 ? "say it together" : "says it"}` : "the person filming says it"} out loud, clearly and naturally, in the language of the line, with mouths in sync: "${speech}". No other words, no music, no background song.`
     : "";
-  const openingRole = model !== WAN_PRIME && !opening && openingRefs.length
+  const openingRole = !isWan(model) && !opening && openingRefs.length
     ? "@Image1 is an identity reference only; do not show this place, these people or this framing unless listed in this shot. Use only the identities explicitly listed for this shot; never recreate the opening scene. " : "";
   const cardPlan = cardPlanOf(result);
   const generatedPart = !isDesdeCero(video) && (cardPlan?.segments ?? []).some(s => s.part === "tail" && s.startS < shot.endS && s.endS > shot.startS) ? "tail" : "body";
@@ -1056,11 +1056,11 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   // (clip de la caja del vídeo 296).
   const wanStart = wan && !actionVideo && manifest.length === 1;
   for (const item of manifest) medias.push({
-    role: (model !== WAN_PRIME || wanStart) && opening && item.source.kind === "approved_frame" ? "start_image" : "image_references",
+    role: (!isWan(model) || wanStart) && opening && item.source.kind === "approved_frame" ? "start_image" : "image_references",
     value: item.source.kind === "approved_frame" ? startJob : await mediaOf(user, video, item.source, deps),
   });
   if (actionVideo) medias.push({ role: "video_references", value: actionVideo });
-  const request: HfVideoRequest = model === WAN_PRIME ? {
+  const request: HfVideoRequest = isWan(model) ? {
     // Wan admite 20 000 caracteres: con más, 422 y el vídeo parado (ya hubo uno de 25 523 en «Desde cero»).
     model, prompt: fitPrompt(prompt), resolution: video.clipResolution as HfVideoRequest["resolution"],
     duration: wan ? wanClipSeconds(durationMs) : Math.max(2, Math.min(30, Math.round(clipSeconds))),

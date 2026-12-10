@@ -256,7 +256,7 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   const [lastRequest] = await getDb().select({ reason: schema.generations.rejectReason }).from(schema.generations)
     .where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.kind, "clip"))).orderBy(desc(schema.generations.id)).limit(1);
   const currentReason = openingOnly ? (await getDb().select({ reason: schema.generations.rejectReason }).from(schema.generations).where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.kind, "clip:2"))).orderBy(desc(schema.generations.id)).limit(1))[0]?.reason ?? "" : lastRequest?.reason ?? "";
-  const correctionWindow = !openingPlan && ["hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime"].includes(model)
+  const correctionWindow = !openingPlan && ["hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime", "happy_wan_prime"].includes(model)
     ? correctionRange(currentReason, video.cutsMs ?? [], video.segmentDurationMs!) : null;
   const splice: CorrectionSplice | undefined = correctionWindow && correctionSource?.url ? {
     ...correctionWindow, durationMs: video.segmentDurationMs!, sourceGenerationId: correctionSource.generationId,
@@ -269,7 +269,7 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
       { generationId: analysis.id, url: "" }, deps, { referenceFrame: true });
   }
   if (splice && !getObjectStore()) throw new HttpError(409, "Falta el almacén para conservar el empalme de la corrección.");
-  if (!openingPlan && correctionSource?.url && (splice || changesAppearance(currentReason)) && ["hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime"].includes(model)) {
+  if (!openingPlan && correctionSource?.url && (splice || changesAppearance(currentReason)) && ["hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime", "happy_wan_prime"].includes(model)) {
     approvedJobId = await correctionOpening(user, video, correctionWindow ?? { startMs: 0, endMs: video.segmentDurationMs! }, currentReason, { generationId: correctionSource.generationId, url: correctionSource.url, jobId: correctionSource.jobId }, deps);
   }
   const correctionSourceMs = splice ? Math.max(splice.endMs - splice.startMs, SOURCE_LIMITS[model].min * 1000) : null;
@@ -518,8 +518,8 @@ export function wanPrompt(prompt: string): string {
 /** La petición del modelo, con los parámetros que enviaba Codex para cada uno. */
 function clipRequest(model: ClipModel, video: Video, prompt: string, medias: HfMediaRef[]): HfVideoRequest {
   const resolution = video.clipResolution as HfVideoRequest["resolution"];
-  if (model === "wan3_0_prime") {
-    return { model, prompt: fitPrompt(wanPrompt(prompt)), resolution, duration: wanDurationSeconds(video.segmentDurationMs!), aspectRatio: "auto", generateAudio: true, enableThinking: false, medias };
+  if (model === "wan3_0_prime" || model === "happy_wan_prime") {
+    return { model, prompt: fitPrompt(wanPrompt(prompt)), resolution, duration: wanDurationSeconds(video.segmentDurationMs!, model), aspectRatio: "auto", generateAudio: true, enableThinking: false, medias };
   }
   if (model === "hf_mult_motion_control" || model === "hf_mult_replace_object") return { model, prompt, resolution, medias };
   return {

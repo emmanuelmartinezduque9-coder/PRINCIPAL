@@ -70,9 +70,9 @@ import { ownClipModel, submittedClipModel } from "@/components/batches/draft";
 
 describe("Desde cero con Wan Prime", () => {
   it("resuelve Wan solo si está elegido, y conserva Seedance por defecto", () => {
-    expect(DESDE_CERO_CLIP_MODELS).toEqual([SEEDANCE, WAN_PRIME]);
-    for (const clipModel of [null, undefined, "auto", "hf_mult_motion_control", "otro", SEEDANCE, WAN_PRIME]) {
-      const expected = clipModel === WAN_PRIME ? WAN_PRIME : SEEDANCE;
+    expect(DESDE_CERO_CLIP_MODELS).toEqual([SEEDANCE, WAN_PRIME, "happy_wan_prime"]);
+    for (const clipModel of [null, undefined, "auto", "hf_mult_motion_control", "otro", SEEDANCE, WAN_PRIME, "happy_wan_prime"]) {
+      const expected = clipModel === WAN_PRIME || clipModel === "happy_wan_prime" ? clipModel : SEEDANCE;
       expect(resolveVideoClipModel({ kind: "desde_cero", clipModel })).toBe(expected);
       expect(briefOf({ ...video, clipModel, productNotes: null, answers: null }).clipModel).toBe(expected);
     }

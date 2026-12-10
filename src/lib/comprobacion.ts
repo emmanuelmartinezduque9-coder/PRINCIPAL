@@ -66,6 +66,7 @@ const MODEL_LABEL: Record<string, string> = {
   hf_mult_motion_control: "Genjutsu Motion Transfer",
   hf_mult_replace_object: "Genjutsu Object Swap",
   wan3_0_prime: "Wan 3.0 Prime",
+  happy_wan_prime: "Happy Wan Prime",
   seedance_2_5: "Seedance 2.5",
   nano_banana_2_1: "Nano Banana",
   topaz_video: "Topaz",
@@ -76,7 +77,8 @@ export const modelLabel = (model: string | null | undefined) => (model ? MODEL_L
 const MODEL_MENTIONS: Array<{ model: string; re: RegExp }> = [
   { model: "hf_mult_motion_control", re: /gen[t]?jutsu(?![^.]*object swap)|motion[\s_-]*(transfer|control)|hf_mult_motion_control/i },
   { model: "hf_mult_replace_object", re: /object[\s_-]*swap|replace_object/i },
-  { model: "wan3_0_prime", re: /\bwan\b|wan3/i },
+  { model: "happy_wan_prime", re: /happ?y[\s_-]*(wan|one)/i },
+  { model: "wan3_0_prime", re: /(?<!happ?y[\s_-]*)\bwan\b|wan3/i },
   { model: "seedance_2_5", re: /seedance|(?:modelo|con(?: el)?|en)\s+2[.,]5\b/i },
 ];
 

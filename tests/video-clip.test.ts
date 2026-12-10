@@ -266,16 +266,22 @@ describe("modelo del clip: las opciones de Codex", () => {
   it("por defecto Genjutsu Motion Transfer (regla fija); con un tramo de menos de 3 s, Seedance; sin elección (antes), Seedance", () => {
     expect(DEFAULT_CLIP_MODEL_CHOICE).toBe("hf_mult_motion_control");
     expect(resolveClipModel("hf_mult_motion_control", 2_500)).toBe("seedance_2_5");
-    expect([...CLIP_MODEL_OPTIONS]).toEqual(["hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime", "seedance_2_5"]);
+    expect([...CLIP_MODEL_OPTIONS]).toEqual(["hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime", "happy_wan_prime", "seedance_2_5"]);
     expect(resolveClipModel("auto", 6_000)).toBe("hf_mult_motion_control");
     expect(resolveClipModel("auto", 2_500)).toBe("seedance_2_5");
     expect(resolveClipModel("auto", null)).toBe("hf_mult_motion_control");
     expect(resolveClipModel(null, 6_000)).toBe("seedance_2_5");
     expect(resolveClipModel("hf_mult_replace_object", 2_000)).toBe("hf_mult_replace_object");
     // Solo las que usó Emmanuel en sus últimos lotes de Codex.
-    expect([...CLIP_MODEL_CHOICES]).toEqual(["auto", "hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime", "seedance_2_5"]);
+    expect([...CLIP_MODEL_CHOICES]).toEqual(["auto", "hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime", "happy_wan_prime", "seedance_2_5"]);
     expect(wanDurationSeconds(12_397)).toBe(13);
     expect(wanDurationSeconds(13_000)).toBe(13);
+    // Lote 83, vídeo 361: 16 s fallaba siempre en Higgsfield; se piden 15.
+    expect(wanDurationSeconds(15_675)).toBe(15);
+    // Happy Wan Prime (10/12/2026): mismas entradas que Wan, hasta 45 s.
+    expect(wanDurationSeconds(15_675, "happy_wan_prime")).toBe(16);
+    expect(wanDurationSeconds(50_000, "happy_wan_prime")).toBe(45);
+    expect(CLIP_MODEL_OPTIONS).toContain("happy_wan_prime");
     expect(sourceProblem("hf_mult_replace_object", 3_500)).toMatch(/Object Swap necesita una referencia de 4 a 30 s/);
     expect(sourceProblem("hf_mult_motion_control", 3_000)).toBeNull();
   });

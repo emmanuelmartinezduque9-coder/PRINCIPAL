@@ -311,6 +311,8 @@ export const MAX_IMAGE_REFS: Record<ClipModel, number> = {
   hf_mult_motion_control: 49,
   hf_mult_replace_object: 30,
   wan3_0_prime: 10,
+  // Happy Wan admite 50 imágenes, pero el tope de 20 medios por petición sigue valiendo.
+  happy_wan_prime: 19,
 };
 
 /**
@@ -333,7 +335,7 @@ function genjutsuClipManifest(video: Video, refs: ManifestRefs, model: Exclude<C
   const avatars = avatarRefs(video, refs, true);
   const products = productRefs(video, refs, true).filter(ref => ref.role !== "avatar");
   const capacity = MAX_IMAGE_REFS[model] - 2; // apertura + una foto obligatoria del artículo
-  const overflow = model === "wan3_0_prime" && avatars.length > capacity;
+  const overflow = (model === "wan3_0_prime" || model === "happy_wan_prime") && avatars.length > capacity;
   const answer = video.ownerAnswers?.find(a => a.key === MAIN_PEOPLE_KEY)?.answer;
   let images: Ref[];
   let extras: ReferencePerson[] = [];

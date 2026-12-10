@@ -1,6 +1,6 @@
 import { withoutReference } from "./reference-state";
 import { dialogueFromShots, requiredDialogue, type RequiredDialogue } from "@/server/videos/dialogue-contract";
-import { replicaLimitMs, resolveVideoClipModel, WAN_PRIME } from "@/lib/clip-models";
+import { isWan, replicaLimitMs, resolveVideoClipModel } from "@/lib/clip-models";
 import { allowsLibraryBody, type CardPlan } from "@/server/videos/card-plan";
 import { requireBatchRunning, ownerRedoPending } from "@/server/videos/batch-pause";
 import { and, desc, eq, inArray, max, sql } from "drizzle-orm";
@@ -352,7 +352,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     const plan = await splicePlan(video);
     if (!plan) throw new HttpError(409, NO_CLIP);
     shotDialogue = dialogueFromShots(plan, product.language);
-    if (resolveVideoClipModel(video) === WAN_PRIME) {
+    if (isWan(resolveVideoClipModel(video))) {
       // Método Wan aprobado (07/12/2026, MuffelGrün 264 y 296): el clip de la primera toma es el gancho y los demás,
       // cuerpos enteros; el montador recorta cada uno a su acción (inicio del movimiento → fin de la reacción) y el
       // gancho a ~3,5 s hasta la revelación (`montar_auto.py`, `metodoWan`).
@@ -411,7 +411,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     // Con tomas generadas, el tramo replicado entra entero y exacto (el clip ya viene recortado a él).
     ...(generated ? { hookExact: true } : {}),
     ...(openingMs != null ? { generatedOpening: true } : {}),
-    ...(video.kind === "replicar" && !generated && resolveVideoClipModel(video) === WAN_PRIME && video.segmentDurationMs
+    ...(video.kind === "replicar" && !generated && isWan(resolveVideoClipModel(video)) && video.segmentDurationMs
       ? { replicaExacta: replicaTimeline(video.segmentDurationMs, video.cutsMs ?? [], replicaLimit) }
       : {}),
     ...(wanMethod ? { metodoWan: true } : {}),

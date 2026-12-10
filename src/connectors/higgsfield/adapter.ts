@@ -198,6 +198,20 @@ export function videoParams(request: HfVideoRequest): Record<string, unknown> {
       medias,
     };
   }
+  if (request.model === "happy_wan_prime") {
+    // Happy Wan Prime: como Wan, en modo «generate» y sin «thinking» (no lo admite).
+    return {
+      model: request.model,
+      mode: "generate",
+      prompt: compactPrompt(request.prompt),
+      resolution: request.resolution,
+      duration: request.duration,
+      aspect_ratio: request.aspectRatio,
+      generate_audio: request.generateAudio,
+      use_unlim: false,
+      medias,
+    };
+  }
   if (request.model === "wan3_0_prime") {
     // Los mismos parámetros que Codex (`genjutsu.parametros`, rama Wan).
     return {

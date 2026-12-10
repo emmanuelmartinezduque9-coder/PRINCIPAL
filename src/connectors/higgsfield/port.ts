@@ -68,7 +68,7 @@ export interface HfGenjutsuRequest {
  * propio y sin «thinking». Desde cero usa solo imágenes y formato 9:16.
  */
 export interface HfWanRequest {
-  model: "wan3_0_prime";
+  model: "wan3_0_prime" | "happy_wan_prime";
   prompt: string;
   resolution: "480p" | "720p" | "1080p";
   duration: number;
