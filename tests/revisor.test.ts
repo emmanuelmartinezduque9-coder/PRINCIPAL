@@ -96,6 +96,17 @@ async function fixture(batch = false) {
 }
 
 describe("revisor con PostgreSQL real; medidas y servicios externos simulados", () => {
+  it("una reparación de clip guardada antes del cambio tampoco se lanza: un solo intento (10/12/2026)", async () => {
+    const f = await fixture();
+    await getDb().insert(schema.generations).values({ videoId: f.video.id, kind: "clip", round: 1, status: "done", userId: f.user.id, request: { model: "happy_wan_prime", prompt: "x", medias: [] }, count: 1, quotedCredits: 0, intentAt: new Date() });
+    const issue: Finding = { ...defect, tipo: "producto", repararEn: "clip", segundo: 2, correccion: "Quitar Costco" };
+    await getDb().update(schema.videos).set({ review: { status: "reparando", checkedEditRunId: f.run.id, issues: [issue], repairs: 1, attempts: { clip: 1 }, at: new Date().toISOString(), action: { kind: "clip", correction: "Quitar Costco", sourceRunId: f.run.id, clipKind: "clip", afterGenerationId: 0 } } }).where(eq(schema.videos.id, f.video.id));
+    await reviewVideo(f.video.id, f.run.id, f.ctx, { measure: async () => good, verdict: async () => ({ cumple: false, fallos: [issue] }) });
+    const gens = await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, f.video.id));
+    expect(gens).toHaveLength(1);
+    expect(gens[0].rejectReason).toBeNull();
+    expect((await getVideoFor(f.user, f.video.id)).review?.status).toBe("no_cumple");
+  });
   it("un fallo del clip no regenera nada: queda anotado como no cumple (10/12/2026, vídeos duplicados)", async () => {
     const f = await fixture();
     const repair = vi.fn(async () => {});
