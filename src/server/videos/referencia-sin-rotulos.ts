@@ -6,7 +6,7 @@ import { z } from "zod";
 import { imagePart, textPart } from "@/llm/content";
 import { getGateway, type LlmGateway } from "@/llm/gateway";
 import { getObjectStore, type ObjectStore } from "@/lib/object-store";
-import { blurImageBands, extractFrames, normalizeClip, probeVideo, spliceVideoRanges, type TextBand } from "@/server/media/ffmpeg";
+import { extractFrames, normalizeClip, probeVideo, spliceVideoRanges, type TextBand } from "@/server/media/ffmpeg";
 import { accountChangedSince, ensureMedia } from "@/server/higgsfield";
 import { HttpError } from "@/server/http";
 import type { GenDeps } from "./generations";
@@ -155,8 +155,9 @@ export async function referenceWithoutCaptions(video: Video, deps: GenDeps, opti
     let downloaded = false;
     const download = async () => { if (!downloaded) { await store.download(video.referenceStorageKey!, source); downloaded = true; } };
     if (options.range) await download();
-    const seen = await referenceCaptionBands(video, downloaded ? source : null, { ...options.captions, store });
-    const bands = [...seen, ...takeBands(options.takes)];
+    // Orden de Emmanuel (10/12/2026): la referencia va a Higgsfield limpia, sin franjas difuminadas sobre sus rótulos
+    // («quita esa banda que estás haciendo para tapar los textos»). Solo se recorta el tramo; no se mira ni se tapa nada.
+    const bands: TextBand[] = [];
     if (whole && !bands.length && video.referenceMediaId && !(await accountChangedSince(video.createdBy, video.createdAt))) return video.referenceMediaId;
     await download();
     const target = path.join(dir, "prefix.mp4");
@@ -173,7 +174,7 @@ export async function referenceWithoutCaptions(video: Video, deps: GenDeps, opti
  * 306: el rótulo seguía en la imagen inicial aunque el prompt pedía quitarlo, y luego Genjutsu lo arrastraba).
  */
 export async function referenceFrameWithoutCaptions(video: Video, frame: { mime: string; data: Buffer }, timeMs = 0, captions: CaptionDeps = {}): Promise<{ mime: string; data: Buffer }> {
-  const bands = (await referenceCaptionBands(video, null, captions)).filter((b) => (b.fromMs ?? 0) <= timeMs && (b.toMs ?? Number.POSITIVE_INFINITY) >= timeMs);
-  if (!bands.length) return frame;
-  return { mime: "image/jpeg", data: await blurImageBands(frame.data, bands) };
+  // Orden de Emmanuel (10/12/2026): sin franjas difuminadas también en el fotograma de la referencia.
+  void video; void timeMs; void captions;
+  return frame;
 }
