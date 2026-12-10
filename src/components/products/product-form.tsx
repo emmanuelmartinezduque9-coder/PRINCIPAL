@@ -9,6 +9,7 @@ import { toast } from "sonner";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { PageHeader } from "@/components/shell/page-header";
 import { Panel } from "@/components/shell/panel";
@@ -50,6 +51,7 @@ function LinkProductForm({ toggle }: { toggle: React.ReactNode }) {
   const client = useQueryClient();
   const [url, setUrl] = useState("");
   const [country, setCountry] = useState("DE");
+  const [specs, setSpecs] = useState("");
   const [files, setFiles] = useState<PendingPhoto[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -61,7 +63,7 @@ function LinkProductForm({ toggle }: { toggle: React.ReactNode }) {
     try {
       const { product } = await api<{ product: ProductView }>("/api/productos/desde-enlace", {
         method: "POST",
-        body: JSON.stringify({ url, country, esperarFotos: files.length > 0 }),
+        body: JSON.stringify({ url, country, esperarFotos: files.length > 0, especificaciones: specs }),
       });
       if (files.length > 0) {
         // Las fotos van antes del análisis: así Claude también las mira.
@@ -141,6 +143,24 @@ function LinkProductForm({ toggle }: { toggle: React.ReactNode }) {
             ))}
           </div>
         </fieldset>
+      </Panel>
+
+      <Panel title="Especificaciones del producto (opcional)" className="max-w-2xl">
+        <div className="flex flex-col gap-2">
+          <Label htmlFor="especificaciones">¿Cómo quieres tu versión?</Label>
+          <Textarea
+            id="especificaciones"
+            value={specs}
+            onChange={(e) => setSpecs(e.target.value)}
+            maxLength={1500}
+            rows={3}
+            placeholder="Ej.: el bolso con diseño de Gucci en vez de Louis Vuitton, y la caja también de estilo Gucci."
+          />
+          <p className="text-sm text-muted-foreground">
+            Lo que escribas manda sobre el producto de la competencia: el artículo y la caja se generan con ese diseño. Lo que no menciones se queda
+            como en el enlace.
+          </p>
+        </div>
       </Panel>
 
       <Panel title="Foto o captura (opcional)" actions={<PhotoCount count={files.length} />} className="max-w-2xl">

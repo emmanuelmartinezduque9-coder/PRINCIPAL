@@ -1451,6 +1451,11 @@ export const productIntakes = pgTable(
     /** Con una cuenta: el perfil que lee el Mac y los reels elegidos (los más vistos) para mirarlos. */
     linkProfileId: bigint("link_profile_id", { mode: "number" }).references((): AnyPgColumn => linkProfiles.id, { onDelete: "set null" }),
     reelUrls: text("reel_urls").array(),
+    /**
+     * Especificaciones de diseño que pone el dueño al crear el producto (p. ej. «el bolso con diseño de Gucci en vez
+     * de Louis Vuitton, y la caja a juego»). Mandan sobre la referencia en el artículo y en la caja. `null` si no puso.
+     */
+    designNotes: text("design_notes"),
     /** Ficha que devolvió Claude (producto, qué hace, nicho, marca, fuentes…). */
     result: jsonb("result"),
     /** Mockup: `pendiente`, `enviado`, `hecho`, `omitido` o `fallido`. */
