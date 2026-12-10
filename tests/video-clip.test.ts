@@ -276,6 +276,8 @@ describe("modelo del clip: las opciones de Codex", () => {
     expect([...CLIP_MODEL_CHOICES]).toEqual(["auto", "hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime", "seedance_2_5"]);
     expect(wanDurationSeconds(12_397)).toBe(13);
     expect(wanDurationSeconds(13_000)).toBe(13);
+    // Lote 83, vídeo 361: 16 s fallaba siempre en Higgsfield; se piden 15.
+    expect(wanDurationSeconds(15_675)).toBe(15);
     expect(sourceProblem("hf_mult_replace_object", 3_500)).toMatch(/Object Swap necesita una referencia de 4 a 30 s/);
     expect(sourceProblem("hf_mult_motion_control", 3_000)).toBeNull();
   });

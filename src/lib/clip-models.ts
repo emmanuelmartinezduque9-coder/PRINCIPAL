@@ -117,9 +117,15 @@ export function replicaLimitMs(limitS: unknown, video: { clipModel: string | nul
   return Math.min(segment, cut ?? min + 100);
 }
 
-/** Segundos que se piden a Wan 3.0 Prime: el tramo entero redondeado hacia arriba (Codex: 12,4 s → 13). */
+/**
+ * Lo más largo que Higgsfield genera de verdad con Wan 3.0 Prime. El catálogo dice 30 s, pero 16 s falla siempre
+ * a los pocos segundos con «Algo salió mal» (lote 83, vídeo 361: tres intentos de 16 s fallidos y el de 15 s sí).
+ */
+export const WAN_MAX_REQUEST_S = 15;
+
+/** Segundos que se piden a Wan 3.0 Prime: el tramo entero redondeado hacia arriba (Codex: 12,4 s → 13), hasta 15. */
 export function wanDurationSeconds(segmentDurationMs: number): number {
-  return Math.min(SOURCE_LIMITS[WAN_PRIME].max, Math.ceil(Math.round(segmentDurationMs) / 1000));
+  return Math.min(WAN_MAX_REQUEST_S, SOURCE_LIMITS[WAN_PRIME].max, Math.ceil(Math.round(segmentDurationMs) / 1000));
 }
 
 /** Por qué el tramo no sirve para el modelo elegido (una pregunta para el dueño), o `null`. */
