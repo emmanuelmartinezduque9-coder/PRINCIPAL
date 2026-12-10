@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
-import { OWNER_CLIP_KEPT, checkMeasurements, isSongLyric, decideRepair, enqueueReview, recoverPendingReviews, reviewVideo, reviewSummaryForBatch, type Expectations, type Finding, type Measurements } from "@/server/videos/revisor";
+import { checkMeasurements, isSongLyric, decideRepair, enqueueReview, recoverPendingReviews, reviewVideo, reviewSummaryForBatch, type Expectations, type Finding, type Measurements } from "@/server/videos/revisor";
 import { saveEdit } from "@/server/videos/edits";
 import { createVideo, getVideoFor } from "@/server/videos/videos";
 import { makeProduct, makeUser } from "./helpers/fixtures";
@@ -66,14 +66,13 @@ describe("medidas universales del revisor", () => {
 });
 
 describe("decisión de reparación con topes persistentes", () => {
-  it("dos montajes, un clip, un desglose; nunca una imagen", () => {
+  it("dos montajes, un desglose; nunca un clip ni una imagen", () => {
     expect(decideRepair([defect], {})).toBe("montaje");
     expect(decideRepair([defect], { montaje: 1 })).toBe("montaje");
     expect(decideRepair([defect], { montaje: 2 })).toBeNull();
-    for (const repararEn of ["clip", "desglose"] as const) {
-      expect(decideRepair([{ ...defect, repararEn }], {})).toBe(repararEn);
-      expect(decideRepair([{ ...defect, repararEn }], { [repararEn]: 1 })).toBeNull();
-    }
+    expect(decideRepair([{ ...defect, repararEn: "desglose" }], {})).toBe("desglose");
+    expect(decideRepair([{ ...defect, repararEn: "desglose" }], { desglose: 1 })).toBeNull();
+    expect(decideRepair([{ ...defect, repararEn: "clip" }], {})).toBeNull();
     expect(decideRepair([{ ...defect, repararEn: "imagen" }], {})).toBeNull();
     expect(decideRepair([defect, { ...defect, repararEn: "imagen" }], {})).toBe("montaje");
   });
@@ -97,11 +96,12 @@ async function fixture(batch = false) {
 }
 
 describe("revisor con PostgreSQL real; medidas y servicios externos simulados", () => {
-  it("envía el segundo del fallo en la corrección del clip", async () => {
+  it("un fallo del clip no regenera nada: queda anotado como no cumple (10/12/2026, vídeos duplicados)", async () => {
     const f = await fixture();
     const repair = vi.fn(async () => {});
     await reviewVideo(f.video.id, f.run.id, f.ctx, { measure: async () => good, verdict: async () => ({ cumple: false, fallos: [{ ...defect, tipo: "producto", repararEn: "clip", segundo: 8, correccion: "Corregir el producto" }] }), repair });
-    expect(repair).toHaveBeenCalledWith(f.video.id, "clip", expect.stringContaining("En el segundo 8:"));
+    expect(repair).not.toHaveBeenCalled();
+    expect((await getVideoFor(f.user, f.video.id)).review).toMatchObject({ status: "no_cumple", repairs: 0 });
   });
 
   beforeEach(async () => { await truncateAll(); vi.clearAllMocks(); });
@@ -158,9 +158,8 @@ describe("revisor con PostgreSQL real; medidas y servicios externos simulados", 
     expect(gens[0]).toMatchObject({ id: own.id, rejectReason: null });
     const review = (await getVideoFor(f.user, f.video.id)).review!;
     expect(review.status).toBe("no_cumple");
-    expect(review.issues.map(i => i.detalle)).toContain(OWNER_CLIP_KEPT);
   });
-  it("caso 329: un fallo de imagen no bloquea la reparación ejecutable del cierre Seedance", async () => {
+  it("caso 329: ni el fallo de imagen ni el del cierre regeneran nada", async () => {
     const f = await fixture();
     await getDb().update(schema.videos).set({ kind: "replicar", segmentDurationMs: 15750 }).where(eq(schema.videos.id, f.video.id));
     const approvedBefore = (await getVideoFor(f.user, f.video.id)).approvedFrameResultId;
@@ -169,9 +168,10 @@ describe("revisor con PostgreSQL real; medidas y servicios externos simulados", 
     const clip: Finding = { ...defect, tipo: "instruccion_no_cumplida", detalle: "La madre no da la cucharada al niño", segundo: 13, repararEn: "clip", correccion: "La madre da una cucharada de helado al niño en Lidl" };
     await reviewVideo(f.video.id, f.run.id, f.ctx, { measure: async () => ({ ...good, durationS: 15.75 }), verdict: async () => ({ cumple: false, fallos: [image, clip] }), repair });
     const after = await getVideoFor(f.user, f.video.id);
-    expect(after.review).toMatchObject({ status: "reparando", repairs: 1, action: { kind: "clip" } });
+    expect(after.review).toMatchObject({ status: "no_cumple", repairs: 0 });
     expect(after.review!.issues).toContainEqual(image);
-    expect(repair).toHaveBeenCalledWith(f.video.id, "clip", expect.stringContaining("cucharada de helado"));
+    expect(after.review!.issues).toContainEqual(clip);
+    expect(repair).not.toHaveBeenCalled();
     expect(after.approvedFrameResultId).toBe(approvedBefore);
   });
   it("un fallo de imagen no genera nada", async () => {

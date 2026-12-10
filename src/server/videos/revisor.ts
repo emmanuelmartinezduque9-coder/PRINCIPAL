@@ -49,7 +49,9 @@ export interface VideoReview {
 export interface Phrase { desde: number; hasta: number; texto: string; idioma?: string | null; no_habla: number; prob?: number }
 export interface Measurements { durationS: number; cuts: number[]; audio: boolean; silencio: boolean; frases: Phrase[] }
 export interface Expectations { durationS: number; shots?: number; language: string; speechRequired: boolean; speechWindows?: Array<{ startS: number; endS: number }>; songLyrics?: string }
-const limits: Record<Repair, number> = { montaje: 2, clip: 1, desglose: 1, imagen: 0 };
+// Nunca se regenera un clip a espaldas del dueño (10/12/2026: todos los vídeos salían dos veces en Higgsfield).
+// El revisor anota el fallo del clip y se lo enseña; rechazar es corregir y solo él corrige.
+const limits: Record<Repair, number> = { montaje: 2, clip: 0, desglose: 1, imagen: 0 };
 const normalize = (s: string) => s.toLocaleLowerCase().normalize("NFKD").replace(/\p{M}/gu, "").replace(/[^\p{L}\p{N}]+/gu, " ").trim();
 export function languageCode(s: string): string {
   const value = normalize(s);
