@@ -21,7 +21,7 @@ vi.mock("@/server/higgsfield", () => ({
   accountChangedSince: async () => hf.changed,
 }));
 
-import { bandsFromAnswer, captionCacheKey, referenceCaptionBands, referenceFrameWithoutCaptions, referenceWithoutCaptions, takeBands } from "@/server/videos/referencia-sin-rotulos";
+import { bandsFromAnswer, referenceCaptionBands, referenceFrameWithoutCaptions, referenceWithoutCaptions, takeBands } from "@/server/videos/referencia-sin-rotulos";
 
 const W = 360;
 const H = 640;
@@ -92,27 +92,13 @@ describe("franjas con ventana de tiempo", () => {
 });
 
 describe("referenceWithoutCaptions (la única puerta de la referencia hacia Higgsfield)", () => {
-  it("referencia entera con rótulos: sube una copia con la franja difuminada, solo mientras se ve, y no la de la tarjeta", async () => {
+  it("referencia entera con rótulos: va limpia, sin franja difuminada ni mirar sus rótulos (orden de Emmanuel, 10/12/2026)", async () => {
     const v = video(1);
     await putReference(v);
     const llm = gateway();
-    const media = await referenceWithoutCaptions(v, {}, { captions: { store, gateway: llm } });
-    expect(media).toBe("subida-1");
-    expect(media).not.toBe(v.referenceMediaId);
-    const out = path.join(dir, "salida-1.mp4");
-    fs.writeFileSync(out, hf.uploads[0].bytes);
-    const original = bandSpread(path.join(dir, "referencia.mp4"), 0.5, 0.17, 0.28);
-    expect(original).toBeGreaterThan(80);
-    // Tapado mientras está en pantalla (el tablero queda casi liso)…
-    expect(bandSpread(out, 0.5, 0.17, 0.28)).toBeLessThan(original / 4);
-    // …y nítido fuera de su ventana, y el resto del fotograma intacto.
-    expect(bandSpread(out, 3, 0.17, 0.28)).toBeGreaterThan(original * 0.8);
-    expect(bandSpread(out, 0.5, 0.5, 0.7)).toBeLessThan(5);
-    // Las franjas se miran una vez y se guardan: la segunda vez no se vuelve a llamar a la visión.
-    expect(llm.call).toHaveBeenCalledTimes(1);
-    await referenceWithoutCaptions(v, {}, { captions: { store, gateway: llm } });
-    expect(llm.call).toHaveBeenCalledTimes(1);
-    expect(await store.head(captionCacheKey(v.referenceStorageKey!))).not.toBeNull();
+    expect(await referenceWithoutCaptions(v, {}, { captions: { store, gateway: llm } })).toBe("tarjeta-1");
+    expect(hf.uploads).toHaveLength(0);
+    expect(llm.call).not.toHaveBeenCalled();
   });
 
   it("referencia entera sin rótulos: vale la subida de la tarjeta (sin subir otra), salvo que cambiara la cuenta", async () => {
@@ -125,16 +111,14 @@ describe("referenceWithoutCaptions (la única puerta de la referencia hacia Higg
     expect(await referenceWithoutCaptions(v, {}, { captions: { store, gateway: empty } })).toBe("subida-1");
   });
 
-  it("un tramo (corrección, toma de «desde cero»): difumina en los tiempos del tramo, también con relleno congelado", async () => {
+  it("un tramo (corrección, toma de «desde cero»): se recorta sin tapar el rótulo", async () => {
     const v = video(3);
     await putReference(v);
     await referenceWithoutCaptions(v, {}, { range: { startMs: 1000, endMs: 3000 }, padToMs: 3000, silent: true, captions: { store, gateway: gateway() } });
     const out = path.join(dir, "salida-3.mp4");
     fs.writeFileSync(out, hf.uploads[0].bytes);
-    // Local 0,3 s = 1,3 s de la referencia (rótulo visible): tapado.
-    expect(bandSpread(out, 0.3, 0.17, 0.28)).toBeLessThan(20);
-    // Local 1,5 s = 2,5 s de la referencia (ya sin rótulo): nítido.
-    expect(bandSpread(out, 1.5, 0.17, 0.28)).toBeGreaterThan(80);
+    // Local 0,3 s = 1,3 s de la referencia (rótulo visible): sigue nítido, sin banda.
+    expect(bandSpread(out, 0.3, 0.17, 0.28)).toBeGreaterThan(80);
   });
 
   it("«solo gancho»: el principio recortado nunca reutiliza la subida entera de la tarjeta", async () => {
@@ -150,18 +134,13 @@ describe("referenceWithoutCaptions (la única puerta de la referencia hacia Higg
 });
 
 describe("fotograma de la referencia para la imagen inicial", () => {
-  it("va con los rótulos de su momento difuminados (vídeo 306)", async () => {
+  it("va tal cual, sin difuminar sus rótulos (orden de Emmanuel, 10/12/2026)", async () => {
     const v = video(6);
     await putReference(v);
-    const jpeg = ffmpeg(["-ss", "0.2", "-i", path.join(dir, "referencia.mp4"), "-frames:v", "1", "-f", "image2pipe", "-c:v", "mjpeg", "pipe:1"]);
-    const frame = await referenceFrameWithoutCaptions(v, { mime: "image/jpeg", data: jpeg }, 0, { store, gateway: gateway() });
-    const before = path.join(dir, "antes.jpg");
-    const after = path.join(dir, "despues.jpg");
-    fs.writeFileSync(before, jpeg);
-    fs.writeFileSync(after, frame.data);
-    expect(bandSpread(before, 0, 0.17, 0.28)).toBeGreaterThan(80);
-    expect(bandSpread(after, 0, 0.17, 0.28)).toBeLessThan(20);
-    expect(bandSpread(after, 0, 0.5, 0.7)).toBeLessThan(5);
+    const jpeg = Buffer.from("sin-banda");
+    const llm = gateway();
+    expect((await referenceFrameWithoutCaptions(v, { mime: "image/jpeg", data: jpeg }, 0, { store, gateway: llm })).data).toBe(jpeg);
+    expect(llm.call).not.toHaveBeenCalled();
   });
   it("sin rótulos en ese momento, el fotograma va tal cual", async () => {
     const v = video(7);
