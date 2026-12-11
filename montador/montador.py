@@ -563,9 +563,13 @@ def text_timing(texts, cuts, dur, P, escenas=None):
         orden = sorted(range(len(texts)), key=lambda i: starts[i][0])
         for k, i in enumerate(orden):
             s, why = starts[i]
-            e = starts[orden[k + 1]][0] if k + 1 < len(orden) else dur
+            # Varios rótulos que empiezan a la vez (vídeo 379 de GrummelBall: la frase de la pareja y «Ich:» en el 0)
+            # se ven juntos, uno debajo de otro (`pila`), hasta el siguiente rótulo que empieza después. Antes el
+            # primero acababa donde empezaba el segundo (duración 0) y desaparecía.
+            pila = sum(1 for j in orden[:k] if abs(starts[j][0] - s) <= 1e-6)
+            e = next((starts[j][0] for j in orden[k + 1:] if starts[j][0] - s > 1e-6), dur)
             if e - s > 1e-6:
-                out.append(dict(texts[i], start=r4(s), end=r4(e), text=texts[i]['text'], lines=texts[i].get('lines'), motivo=why))
+                out.append(dict(texts[i], start=r4(s), end=r4(e), text=texts[i]['text'], lines=texts[i].get('lines'), motivo=why, pila=pila))
         return out
     last_cut = cuts[-1] if cuts else 0.0
     if dur - last_cut < P['cta_min_s']:
@@ -628,6 +632,34 @@ def render_texts(cues, dur, work, font):
     except ImportError:
         return rotulos_pillow(cues, dur, work, font)
     return rotulos_06b(cues, dur, work, font)
+
+
+PILA_HUECO_PX = 10
+
+
+def apilar_rotulos(cues):
+    """Los rótulos que se ven a la vez (`pila` > 0, de `text_timing`) van debajo del anterior en vez de encima: su
+    imagen se alarga hacia abajo con el texto desplazado bajo el que tiene delante. Sin pilas, pasa tal cual."""
+    if not any(c.get('pila') for c in cues):
+        return cues
+    from PIL import Image
+    bottom = {}  # (pila, start, end) -> fila más baja con texto en el lienzo
+    for c in sorted(cues, key=lambda c: int(c.get('pila') or 0)):
+        pila = int(c.get('pila') or 0)
+        im = Image.open(c['png']).convert('RGBA')
+        box = im.getbbox()
+        if pila > 0 and box:
+            a, b = float(c['start']), float(c['end'])
+            arriba = [v for (p, s, e), v in bottom.items() if p == pila - 1 and s < b - 1e-6 and e > a + 1e-6]
+            if arriba:
+                dy = max(0, max(arriba) + PILA_HUECO_PX - box[1])
+                lienzo = Image.new('RGBA', (im.width, im.height + dy), (0, 0, 0, 0))
+                lienzo.alpha_composite(im, (0, dy))
+                lienzo.save(c['png'])
+                im, box = lienzo, (box[0], box[1] + dy, box[2], box[3] + dy)
+        if box:
+            bottom[(pila, float(c['start']), float(c['end']))] = box[3]
+    return cues
 
 
 # ---------------------------------------------------------------- mini-zooms (apagados por defecto)
@@ -1118,7 +1150,8 @@ def render(segs, cues, zooms, z, au, plan, work, out, dur, t_prod):
     # de decodificadores (letra palabra a palabra) y rompía al reconfigurar filtros o por hilos (tarjetas 87 y 89).
     n_cues = 0
     if cues:
-        lista = overlay_track(cues, dur, work)
+        # montar_auto sustituye `render_texts`: el apilado va aquí para que valga con cualquier dibujo.
+        lista = overlay_track(apilar_rotulos(cues), dur, work)
         inputs += ['-f', 'concat', '-safe', '0', '-i', str(lista)]
         graph.append(f"[{len(segs)}:v]fps={FPS},format=rgba[capas]")
         graph.append(f"[{last}][capas]overlay={BOX['x']}:{BOX['y']}:eof_action=pass[tcap]")
