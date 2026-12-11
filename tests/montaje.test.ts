@@ -21,7 +21,6 @@ import { currentCardPlan } from "@/server/videos/card-plan-current";
 import { CARD_QUESTION_PREFIX, PLAN_CHANGED_REASON, releaseFalsePlanChangeStops } from "@/server/videos/card-plan-recovery";
 import {
   claimRun,
-  CLAUDE_WAIT_MS,
   editLoopTick,
   INTERRUPTED,
   MAX_RUN_ATTEMPTS,
@@ -668,13 +667,17 @@ describe("enlaces para el montaje", () => {
     expect(await editRows(video.id)).toHaveLength(0);
   });
 
-  it("si Claude sigue sin poder pasadas 3 horas falla sin fabricar la edición", async () => {
-    const noCredit: LlmGateway = { call: async () => { throw new LlmCapReachedError("saldo", "Sin saldo."); } };
+  it("con el Mac apagado más de 3 horas sigue esperando: ni falla ni fabrica la edición (vídeo 395, lote 104)", async () => {
+    const macOff: LlmGateway = { call: async () => { throw new LlmCapReachedError("persona", "Esperando al Mac del dueño: se reanuda cuando vuelva a estar conectado."); } };
     const video = await videoWithClip(dueno, { editReferenceUrl: REEL });
     const { runId } = await startEdit(dueno, video.id, T0);
-    const run = (await claimRun(later(CLAUDE_WAIT_MS + 60_000)))!;
+    const late = later(3 * 60 * 60_000 + 60_000);
+    const run = (await claimRun(late))!;
     expect(run.id).toBe(runId);
-    expect(await runEdit(run, deps({ runYtDlp: ytDlp(true), gateway: noCredit, now: () => later(CLAUDE_WAIT_MS + 60_000) }))).toBe("failed");
+    expect(await runEdit(run, deps({ runYtDlp: ytDlp(true), gateway: macOff, now: () => late }))).toBe("deferred");
+    expect(await runRow(runId)).toMatchObject({ status: "queued", error: WAITING_CLAUDE });
+    expect((await getVideoFor(dueno, video.id)).editStatus).toBe("en_marcha");
+    expect(await editRows(video.id)).toHaveLength(0);
   });
 
   it("una vez: los montajes de lote fallidos o hechos sin leer la referencia se vuelven a montar", async () => {

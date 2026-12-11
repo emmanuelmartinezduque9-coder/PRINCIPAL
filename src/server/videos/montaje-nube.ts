@@ -166,10 +166,11 @@ async function finishFailed(run: Run, shown: string, detail: string, now: Date, 
 }
 
 /**
- * Lo más que espera un montaje a que Claude pueda leer la edición de su referencia (la API sin saldo y
- * el Mac del dueño apagado o sin sesión). Pasado este tiempo falla sin fabricar una edición.
+ * Un montaje que espera a Claude (la API sin saldo, o el Mac del dueño apagado o sin sesión) espera lo que haga
+ * falta: nunca falla por la espera ni fabrica una edición. Antes fallaba a las 3 horas con «error interno del
+ * montaje» aunque el aviso prometía que se reanudaba (vídeo 395, lote 104, 11/12/2026). Al volver el Mac se
+ * adelanta solo (`wakeRunsWaitingForClaude`).
  */
-export const CLAUDE_WAIT_MS = 3 * 60 * 60_000;
 /** TEMPORAL (hasta el 25/11/2026): enlaces firmados (2 h) del último montaje de esos vídeos, en el registro. */
 export async function logVerifyLinks(videoIds: number[], now: Date = new Date()): Promise<void> {
   const store = getObjectStore();
@@ -749,7 +750,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       } catch (error) {
         // Sin Claude por ahora (API sin saldo, Mac apagado o sin sesión): se espera a que lo haya en vez de
         // montar peor. Al tener el Mac listo se adelanta (`wakeRunsWaitingForClaude`).
-        if (error instanceof LlmCapReachedError && nowOf(deps).getTime() - run.createdAt.getTime() < CLAUDE_WAIT_MS) {
+        if (error instanceof LlmCapReachedError) {
           console.warn(`[montaje] Vídeo ${spec.videoId}: Claude no está disponible (${error.message}); el montaje espera.`);
           await getDb().update(runs).set({ error: WAITING_CLAUDE }).where(eq(runs.id, run.id));
           await defer(run, CLAUDE_RETRY_MS, nowOf(deps));
@@ -818,7 +819,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           gateway: deps.gateway,
         });
       } catch (error) {
-        if (error instanceof LlmCapReachedError && nowOf(deps).getTime() - run.createdAt.getTime() < CLAUDE_WAIT_MS) {
+        if (error instanceof LlmCapReachedError) {
           console.warn(`[montaje] Vídeo ${spec.videoId}: Claude no está disponible para el cambio pedido (${error.message}); el montaje espera.`);
           await getDb().update(runs).set({ error: WAITING_CLAUDE }).where(eq(runs.id, run.id));
           await defer(run, CLAUDE_RETRY_MS, nowOf(deps));
