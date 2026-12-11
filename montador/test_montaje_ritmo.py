@@ -240,5 +240,39 @@ class MontajeDeVerdad(unittest.TestCase):
         self.assertIn('¿Qué canción?', result['error'])
 
 
+class RotulosALaVez(unittest.TestCase):
+    """Vídeo 379 de GrummelBall (11/12/2026): el dueño fijó la frase de la pareja y «Ich:» en el segundo 0. El primero
+    acababa donde empezaba el segundo (duración 0) y desaparecía; ahora se ven los dos, uno debajo de otro."""
+
+    def test_dos_rotulos_en_el_mismo_segundo_se_ven_los_dos(self):
+        import montador as m
+        texts = [dict(role='main', text='„Schatz, kauf dem Hund nicht so\'n Mist!“ 🙄', fijo=True, start=0.0, plano=1),
+                 dict(role='extra', text='Ich:', fijo=True, start=0.0, plano=1),
+                 dict(role='cta', text='Kommentiere „GrummelBall“!', fijo=True, start=4.04)]
+        out = m.text_timing(texts, [2.88, 4.04, 5.54], 10.0, m.P if hasattr(m, 'P') else {'cta_min_s': 1.0}, escenas=[0.0, 2.88, 4.04, 5.54])
+        por_texto = {c['text']: c for c in out}
+        self.assertIn('„Schatz, kauf dem Hund nicht so\'n Mist!“ 🙄', por_texto)
+        self.assertEqual((por_texto['„Schatz, kauf dem Hund nicht so\'n Mist!“ 🙄']['start'], por_texto['„Schatz, kauf dem Hund nicht so\'n Mist!“ 🙄']['end']), (0.0, 4.04))
+        self.assertEqual((por_texto['Ich:']['start'], por_texto['Ich:']['end'], por_texto['Ich:']['pila']), (0.0, 4.04, 1))
+        self.assertEqual(por_texto['Kommentiere „GrummelBall“!']['start'], 4.04)
+
+    @unittest.skipUnless(HAS_PIL, 'falta Pillow')
+    def test_el_segundo_va_debajo_del_primero(self):
+        import montador as m
+        from PIL import Image, ImageDraw
+        with tempfile.TemporaryDirectory() as d:
+            cues = []
+            for i, pila in enumerate((0, 1)):
+                im = Image.new('RGBA', (886, 318), (0, 0, 0, 0))
+                ImageDraw.Draw(im).rectangle((100, 100, 700, 200), fill='white')
+                path = str(Path(d) / f'c{i}.png')
+                im.save(path)
+                cues.append(dict(png=path, start=0.0, end=4.0, pila=pila))
+            m.apilar_rotulos(cues)
+            arriba = Image.open(cues[0]['png']).getbbox()
+            abajo = Image.open(cues[1]['png']).getbbox()
+            self.assertGreater(abajo[1], arriba[3])
+
+
 if __name__ == '__main__':
     unittest.main(verbosity=1)
