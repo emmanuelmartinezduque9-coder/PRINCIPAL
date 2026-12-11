@@ -342,6 +342,60 @@ describe("modelo del clip: las opciones de Codex", () => {
     expect(videoParams(request as HfVideoRequest)).toMatchObject({ model: "wan3_0_prime", duration: 13, aspect_ratio: "auto", generate_audio: true, enable_thinking: false, use_unlim: false });
   });
 
+  // Orden de Emmanuel (11/12/2026): con el prompt largo de Wan, Happy Wan copiaba los fondos de la referencia. El método
+  // que funcionó a mano (TaschenKniff, job 6f173ea2): «generate» sin start_image, vídeo entero + frame, producto, caja y
+  // una foto por entorno de varios clips, y el prompt corto toma por toma con los cortes medidos.
+  it("Happy Wan Prime en réplica: prompt corto toma por toma, frame-producto-caja-entorno, 720p, 9:16", async () => {
+    const approvedJobId = await readyForClip();
+    await addProductPhoto(ana, producto.id, red, "embalaje");
+    const room = await addProductPhoto(ana, producto.id, green, "entorno");
+    await getPool().query("update videos set segment_duration_ms = 12397, reference_duration_ms = 12397, cuts_ms = $2, environment_photo_id = $3 where id = $1", [v.id, JSON.stringify([2000, 4000, 8000]), room.id]);
+    await withModel("happy_wan_prime", "happy_wan_prime", GENJUTSU_PROMPT);
+    await getPool().query("update video_analyses set result = $2 where video_id = $1", [v.id, {
+      shots: [
+        { startS: 0, endS: 2.1, seen: "tienda", action: "paga con tarjeta", onScreenText: "", clip: "her hand taps the card on the terminal" },
+        { startS: 2.1, endS: 3.9, seen: "tienda", action: "coge la caja", onScreenText: "", clip: "she takes the box of Image 3 across the counter" },
+        { startS: 4, endS: 8, seen: "coche", action: "abre la caja", onScreenText: "", clip: "she opens the box" },
+        { startS: 8, endS: 12.4, seen: "coche", action: "levanta el bolso", onScreenText: "", clip: "she lifts the bag towards the camera" },
+      ],
+      places: [
+        { startS: 0, endS: 4, place: "boutique", action: "pagar", keepObjects: ["counter"], ownerEnvironment: false, imagePrompt: "", videoPrompt: "" },
+        { startS: 4, endS: 12.4, place: "car interior", action: "abrir", keepObjects: ["seat"], ownerEnvironment: true, imagePrompt: "", videoPrompt: "" },
+      ],
+      productLook: "a brown monogram shoulder bag",
+    }]);
+    const { request } = await buildClipRequest(ana, await fresh(), deps);
+    const wan = request as HfVideoRequest & { duration: number; aspectRatio: string };
+    expect(wan).toMatchObject({ model: "happy_wan_prime", resolution: "720p", duration: 13, aspectRatio: "9:16", generateAudio: true });
+    // Vídeo fuente entero; después frame, producto, caja y la foto del entorno del coche; nunca start_image.
+    expect(wan.medias.map((m) => m.role)).toEqual(["video_references", "image_references", "image_references", "image_references", "image_references"]);
+    expect(wan.medias[0]).toEqual({ role: "video_references", value: "ref-media" });
+    expect(wan.medias[1]).toEqual({ role: "image_references", value: approvedJobId });
+    expect(wan.prompt.startsWith("Replicate Video 1 shot by shot: same four shots, same cuts (2 s, 4 s, 8 s), same camera angles, framing and pacing. Change only what is listed; take nothing else from Video 1's places, people or products. Every place and every person is different from Video 1")).toBe(true);
+    expect(wan.prompt).toContain("Product: Image 2 is the exact product, a brown monogram shoulder bag:");
+    expect(wan.prompt).toContain("Image 3 is its exact box.");
+    expect(wan.prompt).toContain("Image 4 is the new car interior");
+    expect(wan.prompt).toContain("Shot 1 (0-2 s): starts exactly on Image 1, in the boutique of Image 1: her hand taps the card on the terminal.");
+    expect(wan.prompt).toContain("Shot 2 (2-4 s): same boutique of Image 1: she takes the box of Image 3 across the counter.");
+    expect(wan.prompt).toContain("Shot 3 (4-8 s): the car interior of Image 4: she opens the box; every box is the one of Image 3.");
+    expect(wan.prompt).toContain("Shot 4 (8-12.4 s): same car interior of Image 4 (also in close-ups: its surfaces, bedding and textiles come from Image 4): she lifts the bag towards the camera; the product is the one of Image 2.");
+    expect(wan.prompt).toContain("chosen by the owner: the background must visibly be that image");
+    // Nada del prompt largo de Wan ni de las etiquetas de Genjutsu.
+    expect(wan.prompt).not.toContain(WAN_NEW_LOOK);
+    expect(wan.prompt).not.toMatch(/image \[\d\]/);
+    expect(videoParams(wan)).toMatchObject({ model: "happy_wan_prime", mode: "generate", resolution: "720p", duration: 13, aspect_ratio: "9:16", generate_audio: true });
+    expect(videoParams(wan)).not.toHaveProperty("start_image");
+  });
+
+  it("Wan 3.0 Prime normal no cambia: sigue con su prompt largo y aspect_ratio auto", async () => {
+    await readyForClip();
+    await getPool().query("update videos set segment_duration_ms = 12397, reference_duration_ms = 12397 where id = $1", [v.id]);
+    await withModel("wan3_0_prime", "wan3_0_prime", GENJUTSU_PROMPT);
+    const { request } = await buildClipRequest(ana, await fresh(), deps);
+    expect((request as HfVideoRequest).prompt.startsWith(WAN_NEW_LOOK)).toBe(true);
+    expect((request as HfVideoRequest).prompt).not.toContain("shot by shot");
+  });
+
   it("un modelo elegido que no admite el tramo no se cambia solo: se pregunta antes de gastar", async () => {
     await readyForClip();
     await getPool().query("update videos set segment_duration_ms = 3000, reference_duration_ms = 3000 where id = $1", [v.id]);
