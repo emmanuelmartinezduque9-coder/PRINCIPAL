@@ -24,15 +24,16 @@ describe("Happy Wan Prime en réplica: el prompt corto", () => {
   });
 
   it("empieza con la cabecera del método y nombra la imagen del sitio en cada toma", () => {
-    expect(prompt.startsWith("Replicate Video 1 shot by shot: same four shots, same cuts (1.2 s, 2.4 s, 3.2 s), same camera angles, framing and pacing. Change only what is listed; take nothing else from Video 1's places, people or products.")).toBe(true);
+    expect(prompt.startsWith("Replicate Video 1 shot by shot: same four shots, same cuts (1.2 s, 2.4 s, 3.2 s), same camera angles, framing and pacing. Change only what is listed; take nothing else from Video 1's places, people or products. Every place and every person is different from Video 1")).toBe(true);
     expect(prompt).toContain("Product: Image 2 is the exact chosen variant of the product");
     expect(prompt).toContain("Image 3 is its exact box.");
     expect(prompt).toContain("the product, box and colours of Video 1 never appear");
     expect(prompt).toContain("Shot 1 (0-1.2 s): starts exactly on Image 1, in the luxury boutique of Image 1:");
     expect(prompt).toContain("Shot 2 (1.2-2.4 s): same luxury boutique of Image 1: she takes the box; every box is the one of Image 3.");
     // Tras la prueba real (copia del vídeo 370): sin nombrar la imagen, volvía la caja de la referencia en el coche.;
-    // La toma corta conserva su tipo de sitio y lo que exige la acción, sin foto.
-    expect(prompt).toContain("Shot 3 (2.4-3.2 s): a newly designed kitchen, keeping the fridge the action needs (same type of place as in Video 1");
+    // La toma corta sin foto (el coche de la copia del vídeo 370 salió idéntico): mismo tipo de sitio, acción y encuadre,
+    // con otro diseño localizado al país; nunca la copia de la referencia.
+    expect(prompt).toContain("Shot 3 (2.4-3.2 s): a different kitchen from the one in Video 1 (same type of place, same action and framing, but a new design localized to the target country: another model, layout, materials, colours and light; never the identical place of Video 1 nor another shot's setting). It keeps only the fridge the action needs, redesigned too. There: en el coche.");
     expect(prompt).toContain("Shot 4 (3.2-5 s): the car interior of Image 4: she opens the box; every box is the one of Image 3.");
     expect(prompt).toContain("Image 4 is the new car interior: use its room, furniture, walls, light and everything inside it as the background");
     expect(happyWanPromptProblems(prompt, 4)).toEqual([]);

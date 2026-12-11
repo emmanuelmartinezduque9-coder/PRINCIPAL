@@ -118,10 +118,10 @@ function whereOf(shot: HappyWanShot, index: number, places: HappyWanPlace[], pre
   const name = place.place === "place" ? "place" : place.place;
   if (index === 0) return `starts exactly on Image 1${name === "place" ? "" : `, in the ${name} of Image 1`}`;
   if (place.image === null) {
-    const keep = place.keepObjects.length ? `, keeping the ${place.keepObjects.join(", ")} the action needs` : "";
-    return `a newly designed ${name}${keep} (same type of place as in Video 1, restyled for the ad and the target country, never another shot's setting)`;
+    const keep = place.keepObjects.length ? ` It keeps only the ${place.keepObjects.join(", ")} the action needs, redesigned too.` : "";
+    return `a different ${name} from the one in Video 1 (same type of place, same action and framing, but a new design localized to the target country: another model, layout, materials, colours and light; never the identical place of Video 1 nor another shot's setting).${keep} There`;
   }
-  if (previous === place) return `same ${name} of Image ${place.image}`;
+  if (previous === place) return `same ${name} of Image ${place.image}${place.image > 1 ? ` (also in close-ups: its surfaces, bedding and textiles come from Image ${place.image})` : ""}`;
   return `the ${name} of Image ${place.image}`;
 }
 
@@ -141,7 +141,8 @@ function objectsOf(action: string, input: HappyWanPromptInput): string {
 export function happyWanReplicaPrompt(input: HappyWanPromptInput): string {
   const { shots, places } = input;
   const cuts = shots.slice(1).map((s) => `${secs(s.startMs)} s`);
-  const header = `${input.verb ?? "Replicate"} Video 1 shot by shot: same ${count(shots.length)} shot${shots.length === 1 ? "" : "s"}${cuts.length ? `, same cuts (${cuts.join(", ")})` : ""}, same camera angles, framing and pacing. Change only what is listed; take nothing else from Video 1's places, people or products.`;
+  // Happy Wan, como Wan (orden del 06/12/2026, PR #111): fondos y personas siempre distintos a la referencia.
+  const header = `${input.verb ?? "Replicate"} Video 1 shot by shot: same ${count(shots.length)} shot${shots.length === 1 ? "" : "s"}${cuts.length ? `, same cuts (${cuts.join(", ")})` : ""}, same camera angles, framing and pacing. Change only what is listed; take nothing else from Video 1's places, people or products. Every place and every person is different from Video 1 (other design, furniture, colours, materials and light; other faces and clothes); only the actions, framing, camera and timing come from Video 1.`;
   const product = [
     `Product: ${list(input.productImages)} ${input.productImages.length === 1 ? "is" : "are"} the exact ${input.variant ? "chosen variant of the " : ""}product${input.productLook?.trim() ? `, ${input.productLook.trim().replace(/\.$/, "")}` : ""}: keep its exact shape, colours, pattern, finish and size in the hand.`,
     input.boxImages.length ? `${list(input.boxImages)} ${input.boxImages.length === 1 ? "is" : "are"} its exact box.` : "",
