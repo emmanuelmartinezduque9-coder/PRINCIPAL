@@ -93,8 +93,8 @@ describe("una sola puerta: ningún camino sube la referencia por su cuenta", () 
     ];
     const bad = found.filter((entry) => !allowed.some((re) => re.test(entry.slice(entry.indexOf(": ") + 2))));
     expect(bad).toEqual([]);
-    // En clip.ts: la referencia entera y el tramo o el principio recortado.
-    expect(found.filter((entry) => entry.includes("referenceWithoutCaptions")).map((entry) => entry.split(":")[0])).toEqual(["src/server/videos/clip.ts", "src/server/videos/clip.ts"]);
+    // En clip.ts: la referencia entera, el tramo o el principio recortado y la réplica con Happy Wan (entera o prefijo).
+    expect(found.filter((entry) => entry.includes("referenceWithoutCaptions")).map((entry) => entry.split(":")[0])).toEqual(["src/server/videos/clip.ts", "src/server/videos/clip.ts", "src/server/videos/clip.ts"]);
   });
 
   it("los vídeos de «desde cero» (tomas de Wan y corrección con Genjutsu) salen de la misma función", () => {
