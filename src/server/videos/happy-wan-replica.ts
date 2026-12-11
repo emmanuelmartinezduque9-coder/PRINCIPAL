@@ -97,12 +97,20 @@ export function happyWanPlaces(places: Tramo[] | null, durationMs: number, image
     return {
       startMs: p.startMs,
       endMs: p.endMs,
-      place: p.place,
+      place: placeType(p.place),
       keepObjects: p.keepObjects,
       image: p.index === 0 ? 1 : (found?.image ?? null),
       owner: p.index === 0 ? p.ownerEnvironment : found?.owner,
     };
   });
+}
+
+/**
+ * Solo el tipo de sitio («Parked car interior in Germany»), sin la descripción del de la referencia («, black leather
+ * passenger seat», «with … a quilted satin bedspread»): esa descripción hacía copiar el coche y la colcha del original.
+ */
+export function placeType(place: string): string {
+  return place.split(/,|;|\s+with\s+|\s+-\s+/)[0].trim() || place;
 }
 
 /** El sitio de una toma: el que contiene su inicio (o el último que empezó antes). */

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { happyWanPlaces, happyWanPromptProblems, happyWanReplicaPrompt, happyWanShots } from "@/server/videos/happy-wan-replica";
+import { placeType, happyWanPlaces, happyWanPromptProblems, happyWanReplicaPrompt, happyWanShots } from "@/server/videos/happy-wan-replica";
 
 // Método de Happy Wan Prime que funcionó a mano (TaschenKniff, 10/12/2026, job 6f173ea2): prompt corto toma por toma.
 describe("Happy Wan Prime en réplica: el prompt corto", () => {
@@ -37,6 +37,12 @@ describe("Happy Wan Prime en réplica: el prompt corto", () => {
     expect(prompt).toContain("Shot 4 (3.2-5 s): the car interior of Image 4: she opens the box; every box is the one of Image 3.");
     expect(prompt).toContain("Image 4 is the new car interior: use its room, furniture, walls, light and everything inside it as the background");
     expect(happyWanPromptProblems(prompt, 4)).toEqual([]);
+  });
+
+  it("del sitio solo va su tipo, nunca la descripción del de la referencia", () => {
+    expect(placeType("Parked car interior in Germany, black leather passenger seat")).toBe("Parked car interior in Germany");
+    expect(placeType("Cosy German bedroom with warm fairy lights and a quilted satin bedspread")).toBe("Cosy German bedroom");
+    expect(placeType("kitchen")).toBe("kitchen");
   });
 
   it("antes de gastar: una imagen sin papel, una de más o una dirección paran", () => {
