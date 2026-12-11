@@ -384,7 +384,9 @@ export interface Analysis extends PhysicalAnalysis {
   /** Final del último plano solicitado, ajustado a los cortes reales de la referencia. */
   replicarHastaS?: number | null;
   conceptLogic: string;
-  shots: Array<{ startS: number; endS: number; seen: string; action: string; onScreenText: string }>;
+  shots: Array<{ startS: number; endS: number; seen: string; action: string; onScreenText: string; clip?: string | null }>;
+  /** Solo con Happy Wan Prime: cómo es el producto del encargo según sus fotos, en inglés y con palabras genéricas. */
+  productLook?: string | null;
   adaptation: Array<{ original: string; equivalent: string; physicalAction: string; visibleResult: string; kept: string; changed: string; why: string }>;
   risks: Array<{
     kind: "funcion_inexistente" | "reveal_adelantado" | "escala" | "identidad" | "texto_en_pantalla" | "marca_ajena" | "otro";
@@ -472,6 +474,7 @@ export const analysisSchema: z.ZodType<Analysis> = z.object({
   mecanica: adaptationMechanicsSchema.optional(),
   replicarHastaS: z.number().positive().nullable().optional().describe("Solo si note, adaptation o indicaciones del producto piden replicar hasta un plano o momento: segundo del FINAL de ese plano según los cortes detectados. Sin esa orden, null. No confundir con la duración del cuerpo ni del montaje."),
   conceptLogic: filled.describe("La lógica del concepto en una frase, en español."),
+  productLook: z.string().nullable().optional().describe("Solo con Happy Wan Prime: el producto del encargo tal como se ve en sus fotos (forma, colores, material, piezas), en inglés, una frase, sin su marca; null con otros modelos."),
   shots: z
     .array(
       z.object({
@@ -480,6 +483,7 @@ export const analysisSchema: z.ZodType<Analysis> = z.object({
         seen: z.string().describe("Qué se ve."),
         action: z.string().describe("Qué pasa."),
         onScreenText: z.string().describe("Texto en pantalla, literal; vacío si no hay."),
+        clip: z.string().nullable().optional().describe("Solo con Happy Wan Prime: lo que pasa en esta toma en el clip, en inglés, en una frase corta, ya con el producto y la caja del encargo (nunca los de la referencia), las personas y el sitio localizados al país; sin números de imagen ni tiempos."),
       }),
     )
     .min(1),
@@ -778,6 +782,9 @@ function sourceVideoPromptItem(model: ClipModel): string {
   }
   if (model === "hf_mult_replace_object") {
     return `${common} Object Swap: escribe el mapa de sustituciones por toma (qué objeto o persona cambia y qué referencia identifica el resultado), conservando función, contacto, acciones, ritmo y continuidad; adapta el entorno, la decoración y los textiles al producto y a la cuenta. Pide conservar el audio completo generado para la edición.`;
+  }
+  if (model === "happy_wan_prime") {
+    return `${common} Happy Wan Prime: la aplicación escribe el prompt corto toma por toma con los cortes medidos; tú escribe además, en cada toma de shots, clip (qué pasa en esa toma en el clip, en inglés, una frase corta, con el producto y la caja del encargo, nunca los de la referencia, y personas y sitio localizados al país) y productLook (el producto del encargo según sus fotos, en inglés, sin marca). Cada toma conserva el tipo de sitio de la referencia. Si la fuente tiene habla, tradúcela al idioma del anuncio conservando sentido, tono y tiempos, sin añadir diálogo.`;
   }
   return `${common} Wan 3.0 Prime: prompt compacto, con frases breves y directas; acciones y cambios ordenados por toma con sus segundos, la correspondencia exacta de adjuntos y lo que se conserva. Varía el diseño de los mismos escenarios conservando los objetos que usa la acción. Si la fuente tiene habla, tradúcela al idioma del anuncio conservando sentido, tono y tiempos, sin añadir diálogo.`;
 }

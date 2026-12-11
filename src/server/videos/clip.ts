@@ -30,7 +30,7 @@ import { HttpError } from "@/server/http";
 import { readAvatarImage } from "@/server/avatars";
 import { readProductPhoto } from "@/server/photos";
 import { christmasTvSeen, correctionsPrompt, OWNER_CORRECTION_PREFIX, ownerCorrections, readPinterestImage, readyPinterestRefs, requirePinterestRefs, storeIdentityForVideo, ownerEnvironmentParagraph } from "@/server/videos/pinterest";
-import { resolveVideoClipModel, SEEDANCE, SOURCE_LIMITS, sourceProblem, wanDurationSeconds, type ClipModel, replicaLimitMs } from "@/lib/clip-models";
+import { HAPPY_WAN, resolveVideoClipModel, SEEDANCE, SOURCE_LIMITS, sourceProblem, wanDurationSeconds, type ClipModel, replicaLimitMs } from "@/lib/clip-models";
 import { getProductFor } from "@/server/products";
 import { listReferences } from "@/server/videos/referencias";
 import { fileSlug } from "@/server/videos/filename";
@@ -44,6 +44,7 @@ import { applyStoreIdentity, NO_FLOATING_LOGOS } from "@/server/videos/localizat
 import { checkAdaptationPrompt, checkClipPrompt, checkVideoPrompt, PROMPT_ERROR, withoutAddresses, withoutBlacklist } from "@/server/videos/prompt-check";
 import { clipPromptFromAnalysis } from "@/server/videos/clip-manifest";
 import { tramosOf, shortPlacePrompt } from "@/server/videos/tramos";
+import { happyWanPlaces, happyWanPromptProblems, happyWanReplicaPrompt, happyWanShots } from "@/server/videos/happy-wan-replica";
 import {
   BRIEF_CHANGED,
   clipDurationSeconds,
@@ -205,6 +206,31 @@ export function seedanceSound(language: string): string {
   return `Sound: generate the natural audio of this scene, in sync with the picture: the room tone and ambience, the sound of every action (unwrapping, steps, the product working) and the voices and reactions of the people exactly as they happen on screen. Any spoken words are in ${name}. No background music and no narrator: the edit adds its own song.`;
 }
 
+/**
+ * Las fotos del entorno de un sitio de varios clips: su apertura antigua aprobada (`frame:N`), la imagen del dueño si es
+ * de ese tipo de sitio o, si no, las de Pinterest de ese sitio (con sus filtros: `pinterest.ts`).
+ */
+async function placeSources(video: Video, place: import("./tramos").Tramo, manual: Array<{ sha256: string }>): Promise<ManifestItem["source"][]> {
+  const approved = video.tramoApprovals?.[`frame:${place.index}`];
+  const sources: ManifestItem["source"][] = [];
+  if (approved) {
+    const [frame] = await getDb().select({ jobId: schema.generationResults.jobId }).from(schema.generationResults)
+      .innerJoin(schema.generations, eq(schema.generations.id, schema.generationResults.generationId))
+      .where(and(eq(schema.generationResults.id, approved), eq(schema.generationResults.ok, true),
+        eq(schema.generations.videoId, video.id), eq(schema.generations.kind, `frame:${place.index}`)));
+    if (frame) sources.push({ kind: "environment_frame", jobId: frame.jobId });
+  }
+  if (!sources.length && place.ownerEnvironment) {
+    if (video.environmentPhotoId !== null) sources.push({ kind: "photo", photoId: video.environmentPhotoId });
+    else sources.push(...manual.map((ref): ManifestItem["source"] => ({ kind: "pinterest", sha256: ref.sha256 })));
+  }
+  if (!sources.length) {
+    await requirePinterestRefs(video.id, place.index);
+    sources.push(...(await readyPinterestRefs(video.id, place.index)).map((sha256): ManifestItem["source"] => ({ kind: "pinterest", sha256 })));
+  }
+  return sources;
+}
+
 export const buildClipRequest: RequestBuilder = (user, video, deps) => buildReplicaClipRequest(user, video, deps);
 export const buildReplicaOpeningRequest: RequestBuilder = (user, video, deps) => buildReplicaClipRequest(user, video, deps, true);
 async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDeps, openingOnly = false) {
@@ -276,6 +302,9 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   const problem = model === SEEDANCE ? null : sourceProblem(model, correctionSourceMs ?? video.segmentDurationMs!);
   if (problem) throw new HttpError(409, problem);
   const refs = await manifestRefsFor(user, video);
+  if (model === HAPPY_WAN && video.kind === "replicar" && !openingPlan && !openingOnly && !splice) {
+    return { request: await happyWanReplicaRequest({ user, video, deps, analysis: analysis.result as import("@/server/videos/analysis").Analysis, refs, approvedJobId, limit, generationKind, currentReason }), count: 1, snapshot };
+  }
   const manifest = clipManifest(video, refs, undefined, model);
   // Las frases de papel de lo de siempre (apertura, persona, producto…), antes de añadir las fotos de cada
   // entorno: esas llevan su propio párrafo con sus tiempos (nunca «sustituye todo el sitio»).
@@ -331,22 +360,7 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
       continue;
     }
     if (model === SEEDANCE) continue;
-    const sources: ManifestItem["source"][] = [];
-    if (approved) {
-      const [frame] = await getDb().select({ jobId: schema.generationResults.jobId }).from(schema.generationResults)
-        .innerJoin(schema.generations, eq(schema.generations.id, schema.generationResults.generationId))
-        .where(and(eq(schema.generationResults.id, approved), eq(schema.generationResults.ok, true),
-          eq(schema.generations.videoId, video.id), eq(schema.generations.kind, `frame:${place.index}`)));
-      if (frame) sources.push({ kind: "environment_frame", jobId: frame.jobId });
-    }
-    if (!sources.length && place.ownerEnvironment) {
-      if (video.environmentPhotoId !== null) sources.push({ kind: "photo", photoId: video.environmentPhotoId });
-      else sources.push(...manual.map((ref): ManifestItem["source"] => ({ kind: "pinterest", sha256: ref.sha256 })));
-    }
-    if (!sources.length) {
-      await requirePinterestRefs(video.id, place.index);
-      sources.push(...(await readyPinterestRefs(video.id, place.index)).map((sha256): ManifestItem["source"] => ({ kind: "pinterest", sha256 })));
-    }
+    const sources = await placeSources(video, place, manual);
     const first = manifest.length;
     for (const source of sources) {
       const index = manifest.length; // includes source video: first additional image gets the next image number
@@ -451,6 +465,86 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
 
   const request = clipRequest(model, splice ? { ...video, segmentDurationMs: correctionSourceMs! } : video, prompt, medias);
   return { request: Object.assign(request, splice ? { correctionSplice: splice } : {}), count: 1, snapshot };
+}
+
+/**
+ * La réplica con Happy Wan Prime (`happy-wan-replica.ts`): el vídeo fuente entero, las imágenes en orden fijo (frame de
+ * apertura, producto, caja, una foto por entorno de varios clips y, detrás, quien entra más tarde y el producto
+ * funcionando) y el prompt corto toma por toma. Sin el prompt largo de Wan, que copiaba los fondos de la referencia.
+ */
+async function happyWanReplicaRequest(ctx: {
+  user: AuthUser; video: Video; deps: GenDeps; analysis: import("@/server/videos/analysis").Analysis;
+  refs: Awaited<ReturnType<typeof manifestRefsFor>>; approvedJobId: string; limit: number | null; generationKind: "clip" | "clip:2"; currentReason: string;
+}): Promise<HfVideoRequest> {
+  const { user, video, deps, analysis, refs, approvedJobId, limit, generationKind } = ctx;
+  const model = HAPPY_WAN;
+  const durationMs = video.segmentDurationMs!;
+  const base = clipManifest(video, refs, undefined, model);
+  if (base.some((item) => item.source.kind === "avatar_pending")) throw new HttpError(409, NO_AUTO_AVATAR);
+  const max = MAX_IMAGE_REFS[model];
+  const items: ManifestItem[] = [];
+  const add = (source: ManifestItem["source"], role: ManifestItem["role"], extra: Partial<ManifestItem> = {}) => {
+    if (items.length >= max) return null;
+    const index = items.length + 1;
+    const item: ManifestItem = { index, tag: `Image ${index}`, source, role, ...extra };
+    items.push(item);
+    return item;
+  };
+  add({ kind: "approved_frame" }, "imagen_aprobada");
+  const products = base.filter((item) => item.role === "articulo").map((item) => add(item.source, "articulo")!.index);
+  if (!products.length) throw new HttpError(409, "Falta la foto del artículo; el producto debe aparecer siempre.");
+  const boxes = base.filter((item) => item.role === "embalaje").map((item) => add(item.source, "embalaje")!.index);
+  // Un entorno de varios clips → una foto suya (la del dueño manda; si no, Pinterest de ese sitio).
+  const places = await tramosOf(video);
+  const manual = (await listReferences(video.id)).filter((ref) => ref.role === "fondo");
+  const images = new Map<number, { image: number; owner: boolean }>();
+  for (const place of places ?? []) {
+    if (place.index === 0 || place.shortPlaces?.length) continue;
+    const [source] = await placeSources(video, place, manual);
+    const item = source ? add(source, "entorno", { ownerSelected: place.ownerEnvironment || !!video.tramoApprovals?.[`frame:${place.index}`] }) : null;
+    if (item) images.set(place.index, { image: item.index, owner: !!item.ownerSelected });
+  }
+  // Las personas que entran más tarde (las de la apertura ya están en el frame) y el producto funcionando.
+  const extraImages: string[] = [];
+  for (const item of base.filter((m) => m.role === "avatar" && m.person && !m.person.opening)) {
+    const added = add(item.source, "avatar", { person: item.person });
+    if (added) extraImages.push(`Image ${added.index} is the identity (face, hair, skin and hands) of the person who appears from ${item.person!.appearances[0]?.startS ?? 0} s (${item.person!.notes.trim().replace(/\.$/, "")}), a different person from Video 1.`);
+  }
+  const working = refs.photos.find((photo) => photo.role === "funcionamiento");
+  if (working) {
+    const added = add({ kind: "photo", photoId: working.id }, "funcionamiento");
+    if (added) extraImages.push(`Image ${added.index} shows the product working: whenever it works, its effect is exactly that one; never copy its background.`);
+  }
+  const shots = happyWanShots(video.cutsMs, durationMs, analysis.shots ?? []);
+  let prompt = happyWanReplicaPrompt({
+    durationMs, shots, places: happyWanPlaces(places, durationMs, images), productImages: products, boxImages: boxes,
+    productLook: analysis.productLook, variant: video.variantId !== null, extraImages,
+    verb: video.adaptation?.trim() ? "Adapt" : "Replicate",
+  });
+  // Lo de siempre que manda: la tele navideña, la física del producto, sus correcciones y las órdenes de la tarjeta.
+  const tv = christmasTvLine(`${video.videoPrompt ?? ""} ${video.imagePrompt ?? ""}`, {
+    ownerRoom: video.environmentPhotoId !== null || items.some((item) => item.ownerSelected),
+    blockedBefore: await lastWasBlocked(video.id, generationKind),
+    seen: await christmasTvSeen(video.id),
+  });
+  const product = await getProductFor(user, video.productId);
+  const facts = physicalFactsFor(product, analysis);
+  const physics = product.kind === "cancion" ? "" : productPhysicsPrompt(facts, "clip", analysis.installationShots);
+  const owned = await ownerCorrections(video.id, generationKind);
+  const correction = correctionsPrompt(owned, "clip");
+  const [lastClip] = await getDb().select({ reason: schema.generations.rejectReason }).from(schema.generations)
+    .where(and(eq(schema.generations.videoId, video.id), eq(schema.generations.kind, generationKind))).orderBy(desc(schema.generations.id)).limit(1);
+  const system = lastClip?.reason && !owned.includes(lastClip.reason.trim()) && !lastClip.reason.startsWith(OWNER_CORRECTION_PREFIX) ? `Correction for this new clip: ${withoutAddresses(lastClip.reason)}` : "";
+  const ownerOrders = `${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}${phaseOrders(cardPlanOf(analysis), "clip", limit == null ? undefined : "opening")}`;
+  prompt = [prompt, tv, physics.trim(), correction, system].filter(Boolean).join("\n\n");
+  prompt = applyStoreIdentity(prioritizeCorrection(withoutBlacklist(`${prompt}${ownerOrders}`), [ctx.currentReason, correction].filter(Boolean).join("\n\n")), await storeIdentityForVideo(video.id));
+  const physicalErrors = checkProductPhysicsPrompt(prompt, facts, analysis.installationShots);
+  if (physicalErrors.length) throw new HttpError(400, physicalErrors.map((issue) => issue.message).join(" "), PROMPT_ERROR);
+  const problems = happyWanPromptProblems(prompt, items.length);
+  if (problems.length) throw new HttpError(400, problems.join(" "), PROMPT_ERROR);
+  const medias: HfMediaRef[] = [{ role: "video_references", value: await referenceWithoutCaptions(video, deps, limit != null ? { prefix: true } : undefined) }];
+  for (const item of items) medias.push(await mediaRef(user, video, item, model, approvedJobId, deps));
+  return { model, prompt: fitPrompt(prompt), resolution: "720p", duration: wanDurationSeconds(durationMs, model), aspectRatio: "9:16", generateAudio: true, enableThinking: false, medias };
 }
 
 /** El prompt de Seedance sin el vídeo de referencia: fuera las frases que citan `@Video1` y una línea que lo dice. */
