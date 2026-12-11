@@ -125,6 +125,18 @@ function whereOf(shot: HappyWanShot, index: number, places: HappyWanPlace[], pre
   return `the ${name} of Image ${place.image}`;
 }
 
+/**
+ * La caja y el producto de cada toma nombran su imagen (como en el prompt que funcionó a mano: «the Image 3 box rests on
+ * her lap»). Sin eso, tras un corte volvía la caja de la referencia (prueba del 11/12/2026, copia del vídeo 370: la caja
+ * COACH × McDonald's en el coche).
+ */
+function objectsOf(action: string, input: HappyWanPromptInput): string {
+  const parts: string[] = [];
+  if (input.boxImages.length && /\b(box|boxes|carton|packaging|package)\b/i.test(action)) parts.push(`every box is the one of ${list(input.boxImages)}`);
+  if (/\b(product|bag|item)\b/i.test(action) || !action) parts.push(`the product is the one of ${list(input.productImages)}`);
+  return parts.length && !/\bImages? \d/.test(action) ? `; ${parts.join(", ")}` : "";
+}
+
 /** El prompt corto de la réplica con Happy Wan Prime (ver arriba). */
 export function happyWanReplicaPrompt(input: HappyWanPromptInput): string {
   const { shots, places } = input;
@@ -144,7 +156,7 @@ export function happyWanReplicaPrompt(input: HappyWanPromptInput): string {
   const lines = shots.map((shot, i) => {
     const where = whereOf(shot, i, places, previous);
     previous = placeOf(shot, places);
-    return `Shot ${i + 1} (${secs(shot.startMs)}-${secs(shot.endMs)} s): ${where}: ${shot.action || "same action as in Video 1, with the product of Image 2"}.`;
+    return `Shot ${i + 1} (${secs(shot.startMs)}-${secs(shot.endMs)} s): ${where}: ${shot.action || "same action as in Video 1, with the product of Image 2"}${objectsOf(shot.action, input)}.`;
   });
   return [
     header,

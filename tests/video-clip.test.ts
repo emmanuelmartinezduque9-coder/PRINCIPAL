@@ -377,8 +377,8 @@ describe("modelo del clip: las opciones de Codex", () => {
     expect(wan.prompt).toContain("Image 4 is the new car interior");
     expect(wan.prompt).toContain("Shot 1 (0-2 s): starts exactly on Image 1, in the boutique of Image 1: her hand taps the card on the terminal.");
     expect(wan.prompt).toContain("Shot 2 (2-4 s): same boutique of Image 1: she takes the box of Image 3 across the counter.");
-    expect(wan.prompt).toContain("Shot 3 (4-8 s): the car interior of Image 4: she opens the box.");
-    expect(wan.prompt).toContain("Shot 4 (8-12.4 s): same car interior of Image 4: she lifts the bag towards the camera.");
+    expect(wan.prompt).toContain("Shot 3 (4-8 s): the car interior of Image 4: she opens the box; every box is the one of Image 3.");
+    expect(wan.prompt).toContain("Shot 4 (8-12.4 s): same car interior of Image 4: she lifts the bag towards the camera; the product is the one of Image 2.");
     expect(wan.prompt).toContain("chosen by the owner: the background must visibly be that image");
     // Nada del prompt largo de Wan ni de las etiquetas de Genjutsu.
     expect(wan.prompt).not.toContain(WAN_NEW_LOOK);

@@ -29,10 +29,11 @@ describe("Happy Wan Prime en réplica: el prompt corto", () => {
     expect(prompt).toContain("Image 3 is its exact box.");
     expect(prompt).toContain("the product, box and colours of Video 1 never appear");
     expect(prompt).toContain("Shot 1 (0-1.2 s): starts exactly on Image 1, in the luxury boutique of Image 1:");
-    expect(prompt).toContain("Shot 2 (1.2-2.4 s): same luxury boutique of Image 1: she takes the box.");
+    expect(prompt).toContain("Shot 2 (1.2-2.4 s): same luxury boutique of Image 1: she takes the box; every box is the one of Image 3.");
+    // Tras la prueba real (copia del vídeo 370): sin nombrar la imagen, volvía la caja de la referencia en el coche.;
     // La toma corta conserva su tipo de sitio y lo que exige la acción, sin foto.
     expect(prompt).toContain("Shot 3 (2.4-3.2 s): a newly designed kitchen, keeping the fridge the action needs (same type of place as in Video 1");
-    expect(prompt).toContain("Shot 4 (3.2-5 s): the car interior of Image 4: she opens the box.");
+    expect(prompt).toContain("Shot 4 (3.2-5 s): the car interior of Image 4: she opens the box; every box is the one of Image 3.");
     expect(prompt).toContain("Image 4 is the new car interior: use its room, furniture, walls, light and everything inside it as the background");
     expect(happyWanPromptProblems(prompt, 4)).toEqual([]);
   });
