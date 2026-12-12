@@ -5,14 +5,14 @@ const labels = (role: Parameters<typeof navFor>[0]) => navFor(role).map((item) =
 
 describe("menú lateral según el papel", () => {
   it("el dueño ve Productos, Lotes, Biblioteca, Móviles, Canciones, Avatares, Mejoras, Comprobación, Cerebro, Gasto, Reglas, Personas y Ajustes, en ese orden", () => {
-    expect(labels("dueno")).toEqual(["Productos", "Lotes", "Biblioteca", "Móviles", "Canciones", "Avatares", "Mejoras", "Comprobación", "Cerebro", "Gasto", "Reglas", "Personas", "Ajustes"]);
+    expect(labels("dueno")).toEqual(["Productos", "Lotes", "Conceptos virales", "Biblioteca", "Móviles", "Canciones", "Avatares", "Mejoras", "Comprobación", "Cerebro", "Gasto", "Reglas", "Personas", "Ajustes"]);
   });
 
   it("el colaborador ve Productos, Lotes, Biblioteca (sus clips de Higgsfield), Móviles, Canciones y Avatares (comunes), Mejoras (sus reportes), Comprobación y Ajustes (su propia conexión)", () => {
-    expect(labels("colaborador")).toEqual(["Productos", "Lotes", "Biblioteca", "Móviles", "Canciones", "Avatares", "Mejoras", "Comprobación", "Ajustes"]);
+    expect(labels("colaborador")).toEqual(["Productos", "Lotes", "Conceptos virales", "Biblioteca", "Móviles", "Canciones", "Avatares", "Mejoras", "Comprobación", "Ajustes"]);
   });
 
   it("mientras no se sabe quién es, solo se ofrece lo que es de todos", () => {
-    expect(labels(undefined)).toEqual(["Productos", "Lotes", "Biblioteca", "Móviles", "Canciones", "Avatares", "Mejoras", "Comprobación", "Ajustes"]);
+    expect(labels(undefined)).toEqual(["Productos", "Lotes", "Conceptos virales", "Biblioteca", "Móviles", "Canciones", "Avatares", "Mejoras", "Comprobación", "Ajustes"]);
   });
 });

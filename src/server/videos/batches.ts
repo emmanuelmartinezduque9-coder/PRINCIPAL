@@ -122,6 +122,12 @@ async function ownBatch(user: AuthUser, batchId: number, message = ONLY_CREATOR)
 }
 
 /** Enciende o apaga «Desglosar al subir». Solo quien creó el lote. */
+/** Borra un lote recién creado que se quedó sin vídeos (p. ej. «Testear producto» con el Mac desconectado). */
+export async function discardEmptyBatch(batchId: number): Promise<void> {
+  const [video] = await getDb().select({ id: schema.videos.id }).from(schema.videos).where(eq(schema.videos.batchId, batchId)).limit(1);
+  if (!video) await getDb().delete(schema.batches).where(eq(schema.batches.id, batchId));
+}
+
 export async function setBatchAutoAnalyze(user: AuthUser, batchId: number, autoAnalyze: unknown): Promise<Batch> {
   const batch = await ownBatch(user, batchId);
   if (typeof autoAnalyze !== "boolean") throw new HttpError(400, "Valor no válido.");

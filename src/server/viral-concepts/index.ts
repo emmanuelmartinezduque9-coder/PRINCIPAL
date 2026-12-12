@@ -3,7 +3,7 @@ import { getDb, schema } from "@/db/client";
 import type { AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
 import { getProductFor } from "@/server/products";
-import { addVideoToBatch, createBatch } from "@/server/videos/batches";
+import { addVideoToBatch, createBatch, discardEmptyBatch } from "@/server/videos/batches";
 import { checkVariantChoice } from "@/server/videos/videos";
 import { conceptAdaptationText, normalizeReferenceUrls, selectTestConcepts } from "./pure";
 
@@ -64,7 +64,7 @@ export async function testProduct(user: AuthUser, input: { productId?: unknown; 
     } catch (error) {
       if (index === 0 && error instanceof HttpError && error.status === 409) {
         // Mac desconectado u otro bloqueo igual para todos: no se deja un lote vacío.
-        await getDb().delete(schema.batches).where(eq(schema.batches.id, batch.id));
+        await discardEmptyBatch(batch.id);
         throw error;
       }
       if (!(error instanceof HttpError)) console.error("[conceptos-virales] No se pudo añadir el concepto", concept.id, error);

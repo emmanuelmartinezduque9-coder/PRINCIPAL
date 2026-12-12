@@ -11,7 +11,7 @@ vi.mock("@/db/client", async () => ({
 }));
 vi.mock("@/server/products", () => ({ getProductFor: mocks.product }));
 vi.mock("@/server/videos/videos", () => ({ checkVariantChoice: mocks.variant }));
-vi.mock("@/server/videos/batches", () => ({ createBatch: mocks.batch, addVideoToBatch: mocks.add }));
+vi.mock("@/server/videos/batches", () => ({ createBatch: mocks.batch, addVideoToBatch: mocks.add, discardEmptyBatch: async () => {} }));
 import { testProduct } from "@/server/viral-concepts";
 
 const user = { id: 8, role: "colaborador" } as AuthUser;
