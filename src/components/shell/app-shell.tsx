@@ -26,6 +26,7 @@ interface NavItem {
 const NAV: NavItem[] = [
   { href: "/productos", label: "Productos", icon: Package },
   { href: "/lotes", label: "Lotes", icon: Layers },
+  { href: "/conceptos-virales", label: "Conceptos virales", icon: BookOpen },
   { href: "/biblioteca", label: "Biblioteca", icon: Film },
   { href: "/moviles", label: "Móviles", icon: Smartphone },
   { href: "/canciones", label: "Canciones", icon: Music },

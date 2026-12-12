@@ -10,6 +10,7 @@ import {
   index,
   integer,
   smallint,
+  serial,
   real,
   jsonb,
   pgTable,
@@ -2213,3 +2214,16 @@ export const museConceptos = pgTable("muse_conceptos", {
   descripcionPost: text("descripcion_post"),
   createdAt: instant("created_at").notNull().defaultNow(),
 }, (t) => [index("muse_conceptos_batch").on(t.batchId)]);
+
+/** Conceptos virales privados con vídeos de referencia aportados por su propietario. */
+export const viralConcepts = pgTable("viral_concepts", {
+  id: serial("id").primaryKey(),
+  ownerUserId: bigint("owner_user_id", { mode: "number" }).notNull(),
+  name: text("name").notNull(),
+  notes: text("notes"),
+  referenceUrls: jsonb("reference_urls").$type<string[]>().notNull().default([]),
+  active: boolean("active").notNull().default(true),
+  position: integer("position").notNull().default(0),
+  createdAt: instant("created_at").notNull().defaultNow(),
+  updatedAt: instant("updated_at").notNull().defaultNow(),
+}, table => [index("viral_concepts_owner_order_idx").on(table.ownerUserId, table.position, table.id)]);
