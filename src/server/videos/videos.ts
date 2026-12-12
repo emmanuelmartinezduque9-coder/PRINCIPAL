@@ -9,7 +9,7 @@ import { HttpError } from "@/server/http";
 import { MAX_SEGMENT_MS } from "@/server/media/ffmpeg";
 import { avatarSummaries, isChoosableAvatar } from "@/server/avatars";
 import { listProductPhotos, type PhotoRole } from "@/server/photos";
-import { getProductFor } from "@/server/products";
+import { getProductFor, productVideoMemory } from "@/server/products";
 import { songSummaries, type SongSummary } from "@/server/songs";
 import type { Analysis, AnalysisQuestion } from "@/server/videos/analysis";
 import { startingAvatar } from "@/lib/default-avatar";
@@ -763,10 +763,7 @@ export async function manifestRefsFor(user: AuthUser, video: Video, options: { f
  * todos los lotes y también sin lote) y las «Indicaciones» del lote del vídeo para su producto.
  */
 export async function productNotesOf(video: Pick<Video, "batchId" | "productId">): Promise<string | null> {
-  const [product] = await getDb()
-    .select({ memory: schema.products.videoMemory })
-    .from(schema.products)
-    .where(eq(schema.products.id, video.productId));
+  const memory = await productVideoMemory(video.productId);
   let batchNotes: string | null = null;
   if (video.batchId !== null) {
     const [row] = await getDb()
@@ -775,7 +772,7 @@ export async function productNotesOf(video: Pick<Video, "batchId" | "productId">
       .where(and(eq(schema.batchProducts.batchId, video.batchId), eq(schema.batchProducts.productId, video.productId)));
     batchNotes = row?.notes ?? null;
   }
-  return joinProductNotes(product?.memory ?? null, batchNotes);
+  return joinProductNotes(memory, batchNotes);
 }
 
 /** Junta la memoria del producto y las indicaciones del lote; `null` si no hay ninguna. */

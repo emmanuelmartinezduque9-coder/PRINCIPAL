@@ -384,3 +384,9 @@ export async function productMacRequester(productId: number): Promise<{ createdB
     .where(eq(schema.products.id, productId));
   return product;
 }
+
+/** La memoria del producto (`products.video_memory`) para los vídeos, o `null`. Sin comprobar acceso: la usa el motor. */
+export async function productVideoMemory(productId: number): Promise<string | null> {
+  const [row] = await getDb().select({ memory: schema.products.videoMemory }).from(schema.products).where(eq(schema.products.id, productId));
+  return row?.memory ?? null;
+}
