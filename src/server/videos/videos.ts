@@ -758,14 +758,33 @@ export async function manifestRefsFor(user: AuthUser, video: Video, options: { f
   };
 }
 
-/** Las «Indicaciones» del lote del vídeo para su producto, o `null` (sin lote o sin indicaciones). */
+/**
+ * Lo que vale para todos los vídeos del producto, o `null`: la memoria del producto (`products.video_memory`, en
+ * todos los lotes y también sin lote) y las «Indicaciones» del lote del vídeo para su producto.
+ */
 export async function productNotesOf(video: Pick<Video, "batchId" | "productId">): Promise<string | null> {
-  if (video.batchId === null) return null;
-  const [row] = await getDb()
-    .select({ notes: schema.batchProducts.notes })
-    .from(schema.batchProducts)
-    .where(and(eq(schema.batchProducts.batchId, video.batchId), eq(schema.batchProducts.productId, video.productId)));
-  return row?.notes ?? null;
+  const [product] = await getDb()
+    .select({ memory: schema.products.videoMemory })
+    .from(schema.products)
+    .where(eq(schema.products.id, video.productId));
+  let batchNotes: string | null = null;
+  if (video.batchId !== null) {
+    const [row] = await getDb()
+      .select({ notes: schema.batchProducts.notes })
+      .from(schema.batchProducts)
+      .where(and(eq(schema.batchProducts.batchId, video.batchId), eq(schema.batchProducts.productId, video.productId)));
+    batchNotes = row?.notes ?? null;
+  }
+  return joinProductNotes(product?.memory ?? null, batchNotes);
+}
+
+/** Junta la memoria del producto y las indicaciones del lote; `null` si no hay ninguna. */
+export function joinProductNotes(memory: string | null, batchNotes: string | null): string | null {
+  const parts = [
+    memory?.trim() ? `Memoria del producto (se cumple siempre, en todos los vídeos de este producto): ${memory.trim()}` : "",
+    batchNotes?.trim() ? batchNotes.trim() : "",
+  ].filter(Boolean);
+  return parts.length ? parts.join("\n") : null;
 }
 
 /**
