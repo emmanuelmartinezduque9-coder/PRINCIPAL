@@ -131,3 +131,23 @@ sin presupuesto previo ni confirmación adicional; no se reintroducen esas parad
 `audioMode: original` equivale a `songId: null`; `cancion` requiere songId. Las combinaciones contradictorias se rechazan.
 Después de crear o editar, comprueba `ver_lote`: las filas muestran tipo, modelo elegido y resuelto,
 variante, avatar, audioMode/songId, frameCount (null = heredar lote), resolución y doblaje.
+
+## Muse trae los vídeos de referencia de Instagram y Facebook (13/12/2026)
+
+Orden de Emmanuel: los enlaces del Mac (yt-dlp) fallaban por los bloqueos 429 de Instagram y las sesiones, y dejaban
+lotes enteros en «Enlace no disponible». Muse tiene conexión nativa con Meta y descarga el MP4 de reels ajenos
+(comprobado por él en el chat de Muse con un reel de @eiswerrk). Solo cambia **de dónde llega el vídeo de referencia**:
+desglose, imagen, clip, montaje, reglas y lotes no se tocan.
+
+- Muse llama a la app; la app no puede llamar a Muse. Por eso Muse tiene una **tarea programada cada 10 minutos**:
+  `enlaces_pendientes` (vídeos que esperan un enlace de instagram.com, facebook.com o fb.watch, en cola o ya en
+  «Enlace no disponible») y `entregar_referencia` por cada uno.
+- Con `MUSE_CONECTOR_CLAVE` puesta, un enlace nuevo de Instagram o Facebook se encola con `availableAt` =
+  ahora + 20 min (`MUSE_LINK_WAIT_MS`, `museLinkWait` en `src/server/videos/referencia-muse.ts`, usado en `queueLink`
+  de `agent.ts`). Si Muse no lo entrega en ese plazo, lo intenta el Mac como siempre (respaldo). TikTok y YouTube van
+  directos al Mac. Sin la clave, todo funciona exactamente como antes.
+- La entrega cierra la tarea del enlace (`done`, el Mac ya no la coge; si el Mac la tiene reservada en ese momento,
+  409 y Muse vuelve a mirar después) y mete el MP4 por el mismo camino que el archivo del Mac (`finishUpload` con la
+  tarea), así que la referencia queda como «enlace» con su dirección original.
+- `mp4_url`: solo https, nunca la red interna (se resuelve el DNS), como mucho 3 redirecciones y 100 MB; se comprueba
+  que es un MP4 (caja `ftyp`). Pruebas: `tests/agent.test.ts` («Muse trae los enlaces…») y `tests/muse-conector.test.ts`.

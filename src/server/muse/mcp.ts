@@ -14,6 +14,7 @@ import { enlaceRuta, llamarApp, METODOS, motivoProhibido, type LlamadaApp } from
 import { metricasCuentas } from "./metricas";
 import { tarjetaSchema, modelosDescripcion, normalizarAudio } from "./choices";
 import { crearLoteDesdePlan, planSchema } from "./plan";
+import { enlacesPendientesMuse, entregarReferenciaMuse } from "@/server/videos/referencia-muse";
 
 export interface MuseCtx {
   user: AuthUser;
@@ -93,6 +94,27 @@ export function buildMuseServer(ctx: MuseCtx): McpServer {
       nombre_lote: z.string().max(100).optional(),
     }),
   }, run((a) => crearLoteDesdePlan(ctx.user, a.plan, { enviar: a.enviar, nombre: a.nombre_lote })));
+
+  server.registerTool("enlaces_pendientes", {
+    title: "Vídeos de referencia de Instagram/Facebook que esperan",
+    description:
+      "Los vídeos de la app que esperan su vídeo de referencia de un enlace de Instagram o Facebook (estado `esperando`) o que se quedaron en «Enlace no disponible» (`fallido`). " +
+      "Por cada uno, consigue el MP4 de ese enlace con tu conexión de Meta y entrégalo con entregar_referencia. Revísalo cada 10 minutos.",
+    inputSchema: z.object({}),
+    annotations: { readOnlyHint: true },
+  }, run(() => enlacesPendientesMuse(ctx.user)));
+
+  server.registerTool("entregar_referencia", {
+    title: "Entregar el MP4 de un enlace",
+    description:
+      "Entrega el vídeo (MP4) del enlace de Instagram o Facebook que espera un vídeo de enlaces_pendientes: `mp4_url` (enlace https directo al archivo, p. ej. de cdninstagram.com o fbcdn.net) o `mp4_base64`. " +
+      "Tiene que ser exactamente el vídeo de ese enlace, entero y sin cambios. La app lo prepara y el vídeo sigue solo.",
+    inputSchema: z.object({
+      video_id: z.number().int().positive(),
+      mp4_url: z.string().url().max(4000).optional(),
+      mp4_base64: z.string().max(140_000_000).optional(),
+    }),
+  }, run((a) => entregarReferenciaMuse(ctx.user, a.video_id, { mp4_url: a.mp4_url, mp4_base64: a.mp4_base64 })));
 
   server.registerTool("estado_lote", {
     title: "Estado de un lote",
