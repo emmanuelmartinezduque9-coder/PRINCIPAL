@@ -36,7 +36,7 @@ export function cookieArgs(file = COOKIES_FILE, exists = existsSync) {
   return exists(file) ? ["--cookies", file] : ["--cookies-from-browser", "brave"];
 }
 
-export const VERSION = "1.13.0";
+export const VERSION = "1.13.1";
 
 /** Sitios de los que se descarga, con sus subdominios. La misma lista que el servidor. */
 export const LINK_HOSTS = ["instagram.com", "tiktok.com", "youtube.com", "youtu.be", "facebook.com", "fb.watch"];
@@ -682,7 +682,7 @@ export async function runOnce(config, deps) {
 }
 
 /**
- * Enlaces cortos de compartir de Facebook (`facebook.com/share/r/…`, `/share/v/…`, `fb.watch/…`): yt-dlp no los abre
+ * Enlaces cortos de compartir de Facebook (`facebook.com/share/r/…`, `/share/v/…`, `fb.watch/…`) e Instagram (`instagram.com/share/…`): yt-dlp no los abre
  * (vídeo 59 del lote 41, 04/12/2026). Se pide UNA sola redirección, sin seguirla, y solo se acepta si lleva al vídeo
  * directo dentro de facebook.com (`/reel/…`, `/watch…`, `/videos/…`): nunca a otro sitio ni a la red de casa.
  */
@@ -690,7 +690,10 @@ export async function resolveShareLink(raw, fetchFn = fetch) {
   let url;
   try { url = new URL(raw); } catch { return raw; }
   const host = url.hostname.replace(/^(www|m|web)\./, "");
-  const isShare = (host === "facebook.com" && /^\/share\/(r|v)\//.test(url.pathname)) || host === "fb.watch";
+  // Instagram también da enlaces de compartir (`instagram.com/share/…`, `/share/reel/…`) que yt-dlp no abre
+  // («No suitable extractor»): 80 fallos del mismo enlace entre el 12 y el 13/12/2026.
+  const instagram = host === "instagram.com" && /^\/share\//.test(url.pathname);
+  const isShare = (host === "facebook.com" && /^\/share\/(r|v)\//.test(url.pathname)) || host === "fb.watch" || instagram;
   if (!isShare || url.protocol !== "https:") return raw;
   try {
     const response = await fetchFn(url.href, { redirect: "manual", headers: { "User-Agent": "facebookexternalhit/1.1", Accept: "text/html" }, signal: AbortSignal.timeout(20_000) });
@@ -698,6 +701,10 @@ export async function resolveShareLink(raw, fetchFn = fetch) {
     if (!location) return raw;
     const target = new URL(location, url.href);
     const targetHost = target.hostname.replace(/^(www|m|web)\./, "");
+    if (instagram) {
+      const post = target.protocol === "https:" && targetHost === "instagram.com" ? /^\/(reel|reels|p|tv)\/([A-Za-z0-9_-]+)/.exec(target.pathname) : null;
+      return post ? `https://www.instagram.com/${post[1] === "reels" ? "reel" : post[1]}/${post[2]}/` : raw;
+    }
     if (target.protocol !== "https:" || targetHost !== "facebook.com" || !/^\/(reel\/\d+|watch\/?|videos\/|[^/]+\/videos\/)/.test(target.pathname)) return raw;
     const clean = new URL(`https://www.facebook.com${target.pathname}`);
     const v = target.searchParams.get("v");
