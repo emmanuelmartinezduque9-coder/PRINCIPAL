@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, ne } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeHiggsfield } from "@/connectors/higgsfield/fake";
 import { getDb, getPool, schema } from "@/db/client";
@@ -27,6 +27,10 @@ import {
   listAgents,
   MAX_LEASE_AGE_MS,
   MAX_LINK_RETRIES,
+  MAX_RATE_LIMIT_RETRIES,
+  isRateLimited,
+  rateLimitDelayMs,
+  LINK_STAGGER_MS,
   MAX_QUEUE_AGE_MS,
   MAX_TASK_ATTEMPTS,
   QUEUE_WAIT_MS,
@@ -1205,6 +1209,45 @@ describe("entrega del archivo", () => {
     await requestLinkDownload(dueno, v.id, REEL, T0);
     expect(await getVideoFor(dueno, v.id)).toMatchObject({ referenceStatus: "uploading", referenceError: null });
     expect((await tasks()).at(-1)).toMatchObject({ status: "queued", autoRetry: 0, availableAt: null });
+  });
+
+  // 13/12/2026: Instagram cortaba con 429 y todos los lotes salían «Enlace no disponible» en 6 minutos.
+  it("un 429 de Instagram no es un enlace roto: se reintenta más veces, esperando cada vez más, y las demás descargas esperan espaciadas", async () => {
+    const LIMIT = "yt-dlp no pudo descargar el enlace: ERROR: [Instagram] DeGldvJBLsE: Unable to download webpage: HTTP Error 429: Too Many Requests";
+    expect(isRateLimited(LIMIT)).toBe(true);
+    expect(isRateLimited("Requested content is not available")).toBe(false);
+    const { agentId } = await mac();
+    const otro = await createVideo(dueno, v.productId);
+    await requestLinkDownload(dueno, v.id, REEL, T0);
+    await requestLinkDownload(dueno, otro.id, TIKTOK, T0);
+    const first = await claim(agentId);
+    expect(first.url).toBe(REEL);
+    await fail(agentId, first, LIMIT, T0);
+    // El reintento sale a los 5 min; la otra descarga en cola, detrás y espaciada.
+    const retry = (await tasks()).at(-1)!;
+    expect(retry).toMatchObject({ videoId: v.id, autoRetry: 1, availableAt: new Date(T0.getTime() + rateLimitDelayMs(0)) });
+    const other = (await tasks()).find((t) => t.videoId === otro.id && t.status === "queued")!;
+    expect(other.availableAt!.getTime()).toBeGreaterThan(T0.getTime() + rateLimitDelayMs(0));
+    expect(await claimTask(agentId, new Date(T0.getTime() + 60_000))).toBeNull();
+    // Un enlace nuevo durante el bloqueo también espera, detrás de los demás.
+    const tercero = await createVideo(dueno, v.productId);
+    await requestLinkDownload(dueno, tercero.id, REEL, new Date(T0.getTime() + 1000));
+    const nuevo = (await tasks()).at(-1)!;
+    expect(nuevo.availableAt!.getTime()).toBe(other.availableAt!.getTime() + LINK_STAGGER_MS);
+    // Con 429 se pasa de los 3 reintentos normales y la espera crece; el vídeo sigue esperando.
+    await getDb().update(schema.agentTasks).set({ autoRetry: MAX_LINK_RETRIES }).where(eq(schema.agentTasks.id, retry.id));
+    const later4 = new Date(T0.getTime() + 3 * 60 * MINUTE);
+    await getDb().update(schema.agentTasks).set({ availableAt: new Date(later4.getTime() + 60 * MINUTE) }).where(and(eq(schema.agentTasks.status, "queued"), ne(schema.agentTasks.id, retry.id)));
+    const again = await claim(agentId, later4);
+    expect(again.taskId).toBe(retry.id);
+    await fail(agentId, again, LIMIT, later4);
+    expect((await tasks()).find((t) => t.videoId === v.id && t.status === "queued")).toMatchObject({
+      autoRetry: MAX_LINK_RETRIES + 1,
+      availableAt: new Date(later4.getTime() + rateLimitDelayMs(MAX_LINK_RETRIES)),
+    });
+    expect((await getVideoFor(dueno, v.id)).referenceStatus).toBe("uploading");
+    expect(rateLimitDelayMs(20)).toBe(60 * MINUTE);
+    expect(MAX_RATE_LIMIT_RETRIES).toBeGreaterThan(MAX_LINK_RETRIES);
   });
 
   it("un reintento automático no se hace si el vídeo ya no espera ese enlace", async () => {
