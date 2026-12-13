@@ -77,7 +77,7 @@ export function audioPath(uploadId: string): string {
   return `${uploadPath(uploadId)}.audio.m4a`;
 }
 
-const totalChunksOf = (totalBytes: number) => Math.ceil(totalBytes / CHUNK_BYTES);
+export const totalChunksOf = (totalBytes: number) => Math.ceil(totalBytes / CHUNK_BYTES);
 /** Los trozos que caben en el máximo: una subida sin tamaño anunciado no admite más. */
 const MAX_CHUNKS = totalChunksOf(MAX_REFERENCE_BYTES);
 

@@ -111,3 +111,33 @@ export async function macOnline(now: Date = new Date()): Promise<boolean> {
     .limit(1);
   return !!row?.lastSeenAt && now.getTime() - row.lastSeenAt.getTime() <= 90_000;
 }
+
+/** Enlaces de vídeo que entrega Muse (conexión nativa con Instagram y Facebook, 13/12/2026). */
+export function isMuseLink(url: string | null | undefined): boolean {
+  if (!url) return false;
+  try {
+    const host = new URL(url).hostname.toLowerCase().replace(/^(www|m|web)\./, "");
+    return host === "instagram.com" || host === "facebook.com" || host === "fb.watch";
+  } catch {
+    return false;
+  }
+}
+
+/** Una tarea de enlace tal como la necesita la entrega de Muse. */
+export async function linkTaskForMuse(executor: Pick<Db, "select">, taskId: number): Promise<{ url: string | null; status: string; kind: string } | null> {
+  const [row] = await executor.select({ url: agentTasks.url, status: agentTasks.status, kind: agentTasks.kind }).from(agentTasks).where(eq(agentTasks.id, taskId));
+  return row ?? null;
+}
+
+/**
+ * Muse entregó el vídeo de la tarea `taskId` (en cola, o fallida si el Mac no pudo): queda hecha, así el Mac ya no
+ * la reserva. Devuelve si la cerró. Quien llama tiene el vídeo bloqueado.
+ */
+export async function closeLinkTaskByMuse(executor: Pick<Db, "update">, taskId: number, now: Date = new Date()): Promise<boolean> {
+  const rows = await executor
+    .update(agentTasks)
+    .set({ status: "done", error: null, leaseExpiresAt: null, updatedAt: now })
+    .where(and(eq(agentTasks.id, taskId), eq(agentTasks.kind, LINK_TASK), inArray(agentTasks.status, ["queued", "failed"])))
+    .returning({ id: agentTasks.id });
+  return rows.length > 0;
+}
