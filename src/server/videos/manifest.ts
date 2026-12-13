@@ -195,6 +195,30 @@ function productRefs(video: Video, refs: ManifestRefs, clip = false): Ref[] {
  * así no cambian los números que ya cita el prompt del desglose).
  */
 export function imageManifest(video: Video, input: ManifestRefs | PhotoInfo[]): ManifestItem[] {
+  return capImageMedia(buildImageManifest(video, input));
+}
+
+/** Higgsfield acepta como mucho 20 medios por petición, también en la imagen inicial. */
+export const MAX_IMAGE_MEDIA = 20;
+
+/**
+ * Lote 118 de RollSchick, vídeo 440 (13/12/2026): varias personas, artículo, caja y Pinterest sumaron 21 y Higgsfield
+ * rechazó la imagen («Too many media references: got 21, at most 20»). Sobran primero las últimas fotos de Pinterest
+ * (las que no eligió el dueño); como van al final, los números que cita el prompt no cambian.
+ */
+export function capImageMedia(items: ManifestItem[]): ManifestItem[] {
+  const out = [...items];
+  // Solo por el final y nunca la primera foto de Pinterest (la sala): así ningún número cambia.
+  while (out.length > MAX_IMAGE_MEDIA) {
+    const last = out[out.length - 1];
+    const firstPin = out.findIndex((item) => item.source.kind === "pinterest");
+    if (last.source.kind !== "pinterest" || last.ownerSelected || firstPin === out.length - 1) break;
+    out.pop();
+  }
+  return out.slice(0, MAX_IMAGE_MEDIA);
+}
+
+function buildImageManifest(video: Video, input: ManifestRefs | PhotoInfo[]): ManifestItem[] {
   const refs = refsOf(input);
   const environment = chosen(refs.photos, video.environmentPhotoId, "entorno");
   const bank = environment.length === 0 ? (refs.pinterest ?? []) : [];
