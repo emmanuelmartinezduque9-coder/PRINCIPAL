@@ -1,3 +1,4 @@
+import { variantProductMap } from "@/server/variants";
 import { selectConceptSnapshot } from "@/server/concept-library/selection";
 import { referenceReady } from "./reference-state";
 import fs from "node:fs/promises";
@@ -919,9 +920,7 @@ export async function duplicateBatch(user: AuthUser, batchId: number, input: { n
       throw new HttpError(404, VIDEO_NOT_IN_BATCH);
     }
 
-    const variants = schema.productVariants;
-    const choices = await tx.select({ id: variants.id, productId: variants.productId }).from(variants).where(inArray(variants.productId, productIds));
-    const productOf = new Map(choices.map(v => [v.id, v.productId]));
+    const productOf = await variantProductMap(productIds, tx);
     const batch = await createBatch(user, input.name, { autoAnalyze, frameCount, dubDialogue }, tx);
     const groups = schema.batchProducts;
     const settings = await tx.select().from(groups).where(and(eq(groups.batchId, batchId), inArray(groups.productId, productIds)));
