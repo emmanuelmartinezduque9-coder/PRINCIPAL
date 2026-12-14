@@ -10,6 +10,7 @@ import { getGateway, type LlmGateway } from "@/llm/gateway";
 import type { Brief } from "@/server/videos/brief";
 import { lastOrFirstShots } from "@/server/videos/body-note-trims";
 import { languageCode, otherLanguage, spokenText } from "@/server/videos/dialogue-contract";
+import { referenceDialoguePrompt } from "@/server/videos/habla-referencia";
 import { HAPPY_WAN, MOTION_TRANSFER, OBJECT_SWAP, SEEDANCE, WAN_PRIME, type ClipModel } from "@/lib/clip-models";
 
 export const CARD_PHASES = ["desglose", "imagen", "clip", "montaje", "audio", "textos"] as const;
@@ -21,6 +22,8 @@ export const cardPlanSchema = z.object({
   sourceText: z.string().optional(),
   segments: z.array(narrativeSegmentSchema).optional(),
   functionalRevision: z.string().nullable().optional(),
+  /** Lo que se dice en la referencia, ya en el idioma del anuncio (`habla-referencia.ts`, vídeos 444 y 446). */
+  referenceDialogue: z.array(z.object({ speaker: z.string(), language: z.string(), text: z.string(), startS: z.number(), endS: z.number() })).optional(),
 });
 export type CardPlan = z.infer<typeof cardPlanSchema>;
 
@@ -84,7 +87,9 @@ export function phaseOrders(plan: CardPlan | null | undefined, phase: CardPhase,
   const selected = plan?.segments?.filter(s => !part || s.part === part || s.part === "whole");
   const ids = selected?.length ? new Set(selected.flatMap(s => s.requirementIds)) : null;
   const orders = plan?.orders.filter((order) => order.phases.includes(phase) && (!part || !ids || ids.has(order.id))) ?? [];
-  const segments = phase === "clip" || phase === "desglose" || phase === "audio" ? segmentPrompt(selected ?? [], part) : "";
+  const range = part && selected?.length ? { startS: Math.min(...selected.map(s => s.startS)), endS: Math.max(...selected.map(s => s.endS)) } : undefined;
+  const spoken = phase === "clip" || phase === "desglose" || phase === "audio" ? referenceDialoguePrompt(plan?.referenceDialogue, range) : "";
+  const segments = (phase === "clip" || phase === "desglose" || phase === "audio" ? segmentPrompt(selected ?? [], part) : "") + spoken;
   if (!orders.length) return segments;
   return `\n\nPLAN DE LA TARJETA — ÓRDENES OBLIGATORIAS (${phase}). Prevalecen sobre cualquier regla genérica, referencia o variante global incompatible; respeta colores y sitios por clip tal como se piden.\n${orders.map((order) => `${order.id}. ${order.text}\nComprobar: ${order.verification}`).join("\n")}\n${segments}`;
 }

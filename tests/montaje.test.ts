@@ -194,6 +194,22 @@ const editRows = (videoId: number) =>
     .orderBy(schema.edits.version);
 
 describe("ficha de montaje", () => {
+  it.each(["happy_wan_prime", "hf_mult_motion_control"])("audio de la ficha de réplica con %s", async clipModel => {
+    const video = await videoWithClip(dueno, {
+      kind: "replicar", clipModel, segmentDurationMs: 15800, editReferenceUrl: REEL, dubDialogue: true,
+    });
+    await getDb().insert(schema.videoReferenceAudio).values({
+      videoId: video.id, mime: "audio/mp4", size: 3, durationMs: 15800, data: Buffer.from("m4a"),
+    });
+    const spec = await specOf((await startEdit(dueno, video.id)).runId);
+    if (clipModel === "happy_wan_prime") {
+      expect(spec).toMatchObject({ preserveClipAudio: true, dubDialogue: false, referenceAudio: null });
+    } else {
+      expect(spec).toMatchObject({ fullMotionMs: 15800, hookMs: null, dubDialogue: true, referenceAudio: { source: "web" } });
+    }
+  });
+
+
   it.each(["replicar", "adaptacion_concepto", "solo_gancho", "desde_cero"] as const)("%s conserva la canción elegida hasta el montador de la nube", async (kind) => {
     const desdeCero = await import("@/server/videos/desde-cero");
     const splice = vi.spyOn(desdeCero, "splicePlan").mockResolvedValue([{ index: 0, durationMs: 3000 }]);
@@ -603,6 +619,24 @@ describe("enlaces para el montaje", () => {
     expect(await editRows(video.id)).toHaveLength(0);
   });
 
+  it("la ficha definitiva conserva la edición al volver a montar y respeta un CTA manual", async () => {
+    const video = await videoWithClip(dueno, { editReferenceUrl: REEL, editMainText: "Propuesta", autoEditTexts: { main: "Propuesta" } });
+    const main = "Jeder EISLIEBHABER BRAUCHT das 😋🍨✨";
+    const call = vi.fn().mockResolvedValueOnce({ data: { rotulos: [
+      { desde_s: 0, es_cta: false, texto_original: main, franja_superior: .1, franja_inferior: .3 },
+    ] } }).mockResolvedValueOnce({ data: { textos: [main] } });
+    const options = deps({ runYtDlp: ytDlp(true), gateway: { call } as unknown as LlmGateway });
+    const first = await startEdit(dueno, video.id);
+    expect(await runEdit((await claimRun(new Date()))!, options)).toBe("done");
+    expect(await specOf(first.runId)).toMatchObject({ texts: { main }, textOrigins: { main: "edicion", cta: "estandar" } });
+    expect((await getVideoFor(dueno, video.id)).editMainText).toBe(main);
+    await setEditTexts(dueno, video.id, { cta: "Mein CTA" });
+    const second = await startEdit(dueno, video.id);
+    expect(await runEdit((await claimRun(new Date()))!, options)).toBe("done");
+    expect(await specOf(second.runId)).toMatchObject({ texts: { main, cta: "Mein CTA" }, textOrigins: { main: "edicion", cta: "manual" } });
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
   it("la referencia de edición se trae en la nube si se puede (una sola vez por enlace)", async () => {
     const video = await videoWithClip(dueno, { editReferenceUrl: REEL });
     await startEdit(dueno, video.id);
@@ -636,9 +670,21 @@ describe("enlaces para el montaje", () => {
     expect(await runEdit((await claimRun(new Date()))!, deps())).toBe("done");
   });
 
-  it("si el Mac no responde no inventa una edición sin referencia (caso 14)", async () => {
+  it.each(["Mac desconectado", "modelo sin saldo", "modelo roto"])("edición inaccesible (%s): termina con nota", async motivo => {
     await mac(new Date(Date.now() - 10 * 60_000));
     const video = await videoWithClip(dueno, { editReferenceUrl: REEL });
+    const { runId } = await startEdit(dueno, video.id);
+    const gateway: LlmGateway = { call: async () => {
+      if (motivo === "modelo sin saldo") throw new LlmCapReachedError("saldo", "Sin saldo");
+      throw new Error("roto");
+    } };
+    expect(await runEdit((await claimRun(new Date()))!, deps({ runYtDlp: ytDlp(motivo !== "Mac desconectado"), gateway }))).toBe("done");
+    expect((await runRow(runId)).notes).toContainEqual(expect.stringContaining("No se pudo leer la edición"));
+  });
+
+  it("si el Mac no responde no inventa una edición sin referencia (caso 14)", async () => {
+    await mac(new Date(Date.now() - 10 * 60_000));
+    const video = await videoWithClip(dueno, { referenceSource: "link", referenceUrl: REEL });
     await startEdit(dueno, video.id);
     expect(await runEdit((await claimRun(new Date()))!, deps())).toBe("failed");
     expect(await editRows(video.id)).toHaveLength(0);
@@ -647,7 +693,7 @@ describe("enlaces para el montaje", () => {
 
   it("sin Claude (API sin saldo y sin Mac) el montaje espera en vez de montar peor; al estar el Mac listo, sigue", async () => {
     const noCredit: LlmGateway = { call: async () => { throw new LlmCapReachedError("saldo", "Sin saldo en la API de Claude."); } };
-    const video = await videoWithClip(dueno, { editReferenceUrl: REEL });
+    const video = await videoWithClip(dueno, { referenceSource: "link", referenceUrl: REEL });
     const { runId } = await startEdit(dueno, video.id);
     expect(await runEdit((await claimRun(new Date()))!, deps({ runYtDlp: ytDlp(true), gateway: noCredit }))).toBe("deferred");
     expect(await runRow(runId)).toMatchObject({ status: "queued", attempts: 0, error: WAITING_CLAUDE });
@@ -669,7 +715,7 @@ describe("enlaces para el montaje", () => {
 
   it("con el Mac apagado más de 3 horas sigue esperando: ni falla ni fabrica la edición (vídeo 395, lote 104)", async () => {
     const macOff: LlmGateway = { call: async () => { throw new LlmCapReachedError("persona", "Esperando al Mac del dueño: se reanuda cuando vuelva a estar conectado."); } };
-    const video = await videoWithClip(dueno, { editReferenceUrl: REEL });
+    const video = await videoWithClip(dueno, { referenceSource: "link", referenceUrl: REEL });
     const { runId } = await startEdit(dueno, video.id, T0);
     const late = later(3 * 60 * 60_000 + 60_000);
     const run = (await claimRun(late))!;
@@ -834,7 +880,7 @@ describe("plan de la tarjeta en el montaje (lote 17, vídeos 143–145)", () => 
 });
 
 
-it("desde cero sin referencia: canción obligatoria y ficha sin audio ni referencia editorial", async () => {
+it("desde cero sin referencia: canción obligatoria y audio nativo sin referencia editorial", async () => {
   const desdeCero = await import("@/server/videos/desde-cero");
   // El autopiloto llega al montaje con las tomas hechas y su plan de empalme.
   const splice = vi.spyOn(desdeCero, "splicePlan").mockResolvedValue([{ index: 0, durationMs: 3000 }]);
@@ -844,6 +890,6 @@ it("desde cero sin referencia: canción obligatoria y ficha sin audio ni referen
     const { song } = await uploadSong(dueno, mp3, { title: "Elegida" });
     await getDb().update(schema.videos).set({ songId: song.id, audioMode: "cancion" }).where(eq(schema.videos.id, video.id));
     const spec = await specOf((await startEdit(dueno, video.id)).runId);
-    expect(spec).toMatchObject({ song: { id: song.id }, referenceAudio: null, editReferenceUrl: null, replicaReference: null, musicOnly: true, dubDialogue: false });
+    expect(spec).toMatchObject({ song: { id: song.id }, referenceAudio: null, editReferenceUrl: null, replicaReference: null, preserveClipAudio: true, dubDialogue: false });
   } finally { splice.mockRestore(); }
 });

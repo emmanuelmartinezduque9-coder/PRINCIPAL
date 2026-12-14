@@ -14,6 +14,7 @@ interface DraftContext {
   draft: Draft;
   /** Hay un borrador sin enviar (para el punto de «Lotes» en el menú). */
   hasDraft: boolean;
+  setFrameCount(value: number): void;
   setName(name: string): void;
   setAutoAnalyze(value: boolean): void;
   setBatchId(id: number | null): void;
@@ -29,39 +30,43 @@ interface DraftContext {
 
 const Context = createContext<DraftContext | null>(null);
 
-function readStored(): Draft | null {
+function readStored(key: string): Draft | null {
   try {
-    return parseDraft(JSON.parse(localStorage.getItem(DRAFT_STORAGE_KEY) ?? "null"));
+    return parseDraft(JSON.parse(localStorage.getItem(key) ?? "null"));
   } catch {
     return null;
   }
 }
 
-function writeStored(draft: Draft) {
+function writeStored(key: string, draft: Draft) {
   try {
-    if (hasContent(draft)) localStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(serializeDraft(draft)));
-    else localStorage.removeItem(DRAFT_STORAGE_KEY);
+    if (hasContent(draft)) localStorage.setItem(key, JSON.stringify(serializeDraft(draft)));
+    else localStorage.removeItem(key);
   } catch {
     // Sin almacenamiento (ventana privada): el borrador sigue en memoria mientras la pestaña esté abierta.
   }
 }
 
-export function NewBatchDraftProvider({ children }: { children: React.ReactNode }) {
-  const [draft, setDraft] = useState<Draft>(emptyDraft);
+/**
+ * `storageKey`: la copia de un lote («Duplicar lote») se guarda aparte, con su propia clave, para que
+ * recargar no pierda lo que el dueño ya cambió en ella (14/12/2026) ni pise el borrador normal.
+ */
+export function NewBatchDraftProvider({ children, initial, storageKey = DRAFT_STORAGE_KEY }: { children: React.ReactNode; initial?: Draft; storageKey?: string }) {
+  const [draft, setDraft] = useState<Draft>(initial ?? emptyDraft);
   const [loaded, setLoaded] = useState(false);
   const previews = useRef(new Set<string>());
 
   // Lo guardado se lee después de montar: el servidor no tiene `localStorage`.
   useEffect(() => {
-    const stored = readStored();
+    const stored = readStored(storageKey);
     // eslint-disable-next-line react-hooks/set-state-in-effect -- una sola vez, al montar
     if (stored) setDraft(stored);
     setLoaded(true);
-  }, []);
+  }, [storageKey]);
 
   useEffect(() => {
-    if (loaded) writeStored(draft);
-  }, [draft, loaded]);
+    if (loaded) writeStored(storageKey, draft);
+  }, [draft, loaded, storageKey]);
 
   useEffect(() => {
     const all = previews.current;
@@ -92,6 +97,7 @@ export function NewBatchDraftProvider({ children }: { children: React.ReactNode 
     () => ({
       draft,
       hasDraft: hasContent(draft),
+      setFrameCount: (frameCount) => setDraft((d) => ({ ...d, frameCount })),
       setName: (name) => setDraft((d) => ({ ...d, name })),
       setAutoAnalyze: (autoAnalyze) => setDraft((d) => ({ ...d, autoAnalyze })),
       setBatchId: (batchId) => setDraft((d) => ({ ...d, batchId })),

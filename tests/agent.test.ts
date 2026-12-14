@@ -48,6 +48,7 @@ import { processReference } from "@/server/videos/intake";
 import { videoSweep } from "@/server/videos/sweep";
 import { appendChunk, CHUNK_BYTES, finishUpload, startUpload, uploadPath, uploadProgress } from "@/server/videos/upload";
 import { createVideo, getVideoFor, videoView, type Video } from "@/server/videos/videos";
+import { enlacesPendientesMuse, entregarReferenciaMuse, MUSE_LINK_WAIT_MS } from "@/server/videos/referencia-muse";
 import { POST as heartbeatRoute } from "@/app/api/agente/latido/route";
 import { POST as claimRoute } from "@/app/api/agente/tareas/reclamar/route";
 import { POST as leaseRoute } from "@/app/api/agente/tareas/[taskId]/latido/route";
@@ -1577,5 +1578,70 @@ describe("rutas", () => {
     expect((await revokeRoute(json("DELETE", { agentId }))).status).toBe(200);
     expect(await (await statusRoute()).json()).toEqual({ online: false, lastSeenAt: null, agents: [] });
     expect((await heartbeatRoute(agentRequest(token, { body: "{}" }))).status).toBe(401);
+  });
+});
+
+describe("Muse trae los enlaces de Instagram y Facebook (13/12/2026)", () => {
+  const CLAVE = "c".repeat(32);
+  beforeEach(() => {
+    process.env.MUSE_CONECTOR_CLAVE = CLAVE;
+  });
+  afterAll(() => {
+    delete process.env.MUSE_CONECTOR_CLAVE;
+  });
+  const noPrivate = { isPrivate: async () => false };
+
+  it("con Muse conectado, un enlace de Instagram espera a Muse y el Mac solo lo coge pasado el plazo; TikTok va directo al Mac", async () => {
+    const { agentId } = await mac();
+    const { taskId } = await requestLinkDownload(dueno, v.id, REEL, T0);
+    expect((await taskOf(taskId)).availableAt).toEqual(later(MUSE_LINK_WAIT_MS));
+    expect(await claimTask(agentId, later(MINUTE))).toBeNull();
+    expect((await enlacesPendientesMuse(dueno)).pendientes).toMatchObject([{ video_id: v.id, enlace: REEL, estado: "esperando" }]);
+    const tiktok = await requestLinkDownload(ana, deAna.id, TIKTOK, T0).catch(() => null);
+    if (tiktok) expect((await taskOf(tiktok.taskId)).availableAt).toBeNull();
+    const claimed = await claimTask(agentId, later(MUSE_LINK_WAIT_MS + MINUTE));
+    expect(claimed).toMatchObject({ taskId, url: REEL });
+  });
+
+  it("sin la clave de Muse, todo sigue como antes (el Mac lo coge al momento)", async () => {
+    delete process.env.MUSE_CONECTOR_CLAVE;
+    await mac();
+    const { taskId } = await requestLinkDownload(dueno, v.id, REEL, T0);
+    expect((await taskOf(taskId)).availableAt).toBeNull();
+  });
+
+  it("Muse entrega el MP4: la tarea queda hecha, el Mac ya no la coge y la referencia se prepara con el enlace original", async () => {
+    const { agentId } = await mac();
+    const { taskId } = await requestLinkDownload(dueno, v.id, REEL, T0);
+    const entrega = await entregarReferenciaMuse(dueno, v.id, { mp4_base64: samples.tres.toString("base64") });
+    expect(entrega.video_id).toBe(v.id);
+    expect(await taskOf(taskId)).toMatchObject({ status: "done", error: null });
+    expect(["processing", "ready"]).toContain((await getVideoFor(dueno, v.id)).referenceStatus);
+    expect(await claimTask(agentId, later(MUSE_LINK_WAIT_MS + MINUTE))).toBeNull();
+    expect((await enlacesPendientesMuse(dueno)).pendientes).toEqual([]);
+    await processReference(v.id, (await sessionRows())[0].id, { higgsfield: createFakeHiggsfield().port });
+    expect(await getVideoFor(dueno, v.id)).toMatchObject({ referenceStatus: "ready", referenceSource: "link", referenceUrl: REEL });
+  });
+
+  it("también recupera un vídeo en «Enlace no disponible» y descarga por mp4_url (https, sin red interna)", async () => {
+    const { agentId } = await mac();
+    await requestLinkDownload(dueno, v.id, REEL, T0);
+    await failForGood(agentId, await claim(agentId, later(MUSE_LINK_WAIT_MS + MINUTE)), "HTTP Error 429", later(MUSE_LINK_WAIT_MS + MINUTE));
+    expect((await getVideoFor(dueno, v.id)).referenceStatus).toBe("failed");
+    expect((await enlacesPendientesMuse(dueno)).pendientes).toMatchObject([{ video_id: v.id, estado: "fallido" }]);
+    await expect(entregarReferenciaMuse(dueno, v.id, { mp4_url: "http://scontent.cdninstagram.com/v.mp4" }, noPrivate)).rejects.toMatchObject({ status: 400 });
+    await expect(entregarReferenciaMuse(dueno, v.id, { mp4_url: "https://169.254.169.254/x" })).rejects.toMatchObject({ status: 400 });
+    await expect(entregarReferenciaMuse(dueno, v.id, { mp4_base64: PDF_BYTES.toString("base64") })).rejects.toMatchObject({ status: 400 });
+    const fetch = async () => new Response(new Uint8Array(samples.tres), { status: 200 });
+    await entregarReferenciaMuse(dueno, v.id, { mp4_url: "https://scontent.cdninstagram.com/v.mp4" }, { ...noPrivate, fetch });
+    expect((await getVideoFor(dueno, v.id)).referenceStatus).toBe("processing");
+  });
+
+  it("no pisa al Mac que ya lo está trayendo ni acepta enlaces que no son de Meta o vídeos ajenos", async () => {
+    const { agentId } = await mac();
+    await requestLinkDownload(dueno, v.id, REEL, T0);
+    await claim(agentId, later(MUSE_LINK_WAIT_MS + MINUTE));
+    await expect(entregarReferenciaMuse(dueno, v.id, { mp4_base64: samples.tres.toString("base64") })).rejects.toMatchObject({ status: 409 });
+    await expect(entregarReferenciaMuse(ana, v.id, { mp4_base64: samples.tres.toString("base64") })).rejects.toMatchObject({ status: 404 });
   });
 });

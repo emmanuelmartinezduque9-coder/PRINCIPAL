@@ -29,11 +29,16 @@ export type Source =
   | { type: "link"; url: string }
   | { type: "missing"; name: string; size: number }
   /** «Regenerar un vídeo»: un vídeo anterior del producto cuya referencia preparada se reutiliza. */
-  | { type: "video"; videoId: number; title: string; version: string }
+  | { type: "video"; playable?: boolean; videoId: number; title: string; version: string }
   /** Adaptación: selección aprobada de cualquier cuenta propia; el hash impide cambiar el origen al enviar. */
   | { type: "adaptation"; videoId: number; title: string; version: string; productId: number; variantId: number | null; account: string; tramos: string[]; shots?: string[]; snapshotSha256: string; sourceSongId: number | null; mechanics?: { atencion?: string; expectativa?: string; ordenImprescindible?: string | string[] } | null };
 
 export interface Row {
+  environmentPhotoId?: number | null;
+  clipResolution?: string;
+  frameCount?: number | null;
+  editMainText?: string | null;
+  editCtaText?: string | null;
   key: string;
   source: Source;
   /** Referencia conservada al probar un gancho de biblioteca; permite volver sin perderla. */
@@ -74,6 +79,7 @@ export interface Row {
 
 /** Un producto del lote con sus «Indicaciones» y sus vídeos. */
 export interface Group {
+  clipModelExplicit?: boolean;
   key: string;
   productId: number | null;
   notes: string;
@@ -93,6 +99,7 @@ export interface Group {
 }
 
 export interface Draft {
+  frameCount?: number;
   name: string;
   autoAnalyze: boolean;
   groups: Group[];

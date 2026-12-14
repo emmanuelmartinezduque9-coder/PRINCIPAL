@@ -158,3 +158,8 @@ export function resolveVideoClipModel(video: { kind?: string; clipModel?: string
     : video.clipModel;
   return resolveClipModel(choice, video.segmentDurationMs);
 }
+
+/** Higgsfield no admite generateAudio en Genjutsu (Motion Transfer ni Object Swap). */
+export function generatesAudio(model: unknown): boolean {
+  return isWan(model) || model === SEEDANCE;
+}

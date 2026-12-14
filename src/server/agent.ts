@@ -44,6 +44,7 @@ import {
   requireHiggsfieldConnected,
   startAgentUpload,
 } from "@/server/videos/upload";
+import { museLinkWait } from "@/server/videos/referencia-muse";
 import { createVideo, getVideoFor, MAX_REFERENCE_BYTES, requireVideoOwner, type NewVideoExtras, type Video } from "@/server/videos/videos";
 
 /**
@@ -323,7 +324,8 @@ async function queueLink(tx: Tx, user: AuthUser, video: Video, link: string, now
   await cancelLinkTasks(tx, video.id, SUPERSEDED, now);
   const [task] = await tx
     .insert(agentTasks)
-    .values({ kind: "link_download", videoId: video.id, url: link, createdBy: user.id, createdAt: now, updatedAt: now })
+    // Con Muse conectado, un enlace de Instagram o Facebook le espera un rato antes de que lo intente el Mac.
+    .values({ kind: "link_download", videoId: video.id, url: link, createdBy: user.id, availableAt: museLinkWait(link, now), createdAt: now, updatedAt: now })
     .returning({ id: agentTasks.id });
   return { taskId: task.id, discarded: await expectLinkReference(tx, video.id, task.id) };
 }

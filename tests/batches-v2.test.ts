@@ -1,3 +1,4 @@
+import { batchDraftFor } from "@/server/videos/batch-draft";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { getPool } from "@/db/client";
 import { stopWorker } from "@/jobs/boss";
@@ -13,6 +14,7 @@ import {
   addVideoToBatch,
   batchView,
   createBatch,
+  duplicateBatch,
   duplicateBatchVideo,
   removeBatchVideo,
   setBatchAutoAnalyze,
@@ -597,5 +599,95 @@ describe("desglose automático al subir", () => {
     const ok = await patchBatchRoute(json({ autoAnalyze: true }, "PATCH"), ctx);
     expect(ok.status).toBe(200);
     expect((await ok.json()).batch).toMatchObject({ autoAnalyze: true });
+  });
+});
+
+async function variante(productId: number): Promise<number> {
+  const { rows } = await getPool().query("insert into product_variants (product_id, name, created_by) values ($1, 'Azul', $2) returning id", [productId, ana.id]);
+  return rows[0].id;
+}
+
+describe("Duplicar lote", () => {
+  it("crea un borrador del dueño con los ajustes y solo reutiliza el desglose de la misma variante", async () => {
+    const settings = { autoAnalyze: false, frameCount: 2, dubDialogue: true };
+    const lote = await createBatch(ana, "Original", settings);
+    await setBatchProductNotes(ana, lote.id, lampara.id, "Luz cálida");
+    await setBatchProductClipModel(ana, lote.id, lampara.id, "hf_mult_replace_object");
+    const video = await batchVideo(lote.id);
+    await batchVideo(lote.id);
+    await readyReference(video.id);
+    const pool = getPool();
+    await pool.query(`insert into video_analyses (video_id, version, status, reference_media_id, product_notes, created_by)
+      values ($1, 1, 'done', 'media-1', 'Luz cálida', $2)`, [video.id, ana.id]);
+    await pool.query(`insert into generations (video_id, kind, round, status, user_id, request, count, quoted_credits)
+      values ($1, 'frame', 1, 'failed', $2, '{}', 2, 4)`, [video.id, ana.id]);
+    const azul = await variante(lampara.id);
+    const copy = await duplicateBatch(dueno, lote.id, {
+      name: " Copia ", items: [null, azul].map(variantId => ({ videoId: video.id, variantId })),
+    });
+    expect(copy).toMatchObject({ ...settings, name: "Copia", status: "borrador", createdBy: dueno.id });
+    expect(copy.id).not.toBe(lote.id);
+    expect((await pool.query("select notes, clip_model from batch_products where batch_id = $1", [copy.id])).rows)
+      .toEqual([{ notes: "Luz cálida", clip_model: "hf_mult_replace_object" }]);
+    const { rows } = await pool.query("select id, variant_id, skip_auto_analysis, reference_media_id from videos where batch_id = $1 order by id", [copy.id]);
+    expect(rows).toHaveLength(2);
+    expect(rows[0].variant_id).toBeNull();
+    expect(rows[1]).toMatchObject({ variant_id: azul, skip_auto_analysis: false, reference_media_id: "media-1" });
+    expect(await analysesOf(rows[0].id)).toHaveLength(1);
+    expect(await analysesOf(rows[1].id)).toEqual([]);
+    expect((await pool.query("select video_id from generations")).rows).toEqual([{ video_id: video.id }]);
+  });
+
+  it("rechaza lotes ajenos, vídeos externos y variantes de otro producto sin dejar copias parciales", async () => {
+    const lote = await createBatch(ana, "Original");
+    const video = await batchVideo(lote.id);
+    const otro = await batchVideo((await createBatch(ana, "Otro")).id);
+    const item = { videoId: video.id, variantId: null };
+    await expect(duplicateBatch(luis, lote.id, { name: "Copia", items: [item] })).rejects.toMatchObject({ status: 404 });
+    await expect(duplicateBatch(ana, lote.id, { name: "Copia", items: [{ ...item, videoId: otro.id }] })).rejects.toMatchObject({ status: 404 });
+    const variantId = await variante(botella.id);
+    await expect(duplicateBatch(ana, lote.id, { name: "Copia", items: [item, { ...item, variantId }] })).rejects.toMatchObject({ status: 400 });
+    expect((await getPool().query("select id from batches where name = 'Copia'")).rows).toEqual([]);
+  });
+});
+
+describe("Duplicar lote en Nuevo lote", () => {
+  it("reconstruye grupos y tarjetas editables sin crear vídeos ni lotes", async () => {
+    const lote = await createBatch(ana, "Prueba", { frameCount: 3, autoAnalyze: false, dubDialogue: true });
+    await setBatchProductNotes(ana, lote.id, lampara.id, "Luz cálida");
+    await setBatchProductClipModel(ana, lote.id, lampara.id, "hf_mult_replace_object");
+    const environmentPhotoId = (await addProductPhoto(ana, lampara.id, JPEG, "entorno")).id;
+    const video = await batchVideo(lote.id, { note: "Sin manos", kind: "solo_gancho", hookSeconds: 5,
+      environmentPhotoId, frameCount: 2, clipResolution: "720p", editMainText: "Hola", editCtaText: "Más", dubDialogue: true });
+    await readyReference(video.id);
+    await getPool().query("update videos set reference_storage_key = 'original.mp4' where id = $1", [video.id]);
+    await batchVideo(lote.id, { kind: "desde_cero", source: { type: "scratch" }, adaptation: "Una idea" });
+    await batchVideo(lote.id, { productId: botella.id, avatarPhotoId: null, avatarMode: "nadie" });
+    await expect(batchDraftFor(luis, lote.id)).rejects.toMatchObject({ status: 404 });
+    const draft = await batchDraftFor(dueno, lote.id);
+    expect(draft).toMatchObject({ batchId: null, name: "Prueba · copia", autoAnalyze: false, frameCount: 3, dubDialogue: true });
+    expect(draft.groups).toHaveLength(2);
+    expect(draft.groups[0]).toMatchObject({ productId: lampara.id, notes: "Luz cálida", clipModel: "hf_mult_replace_object" });
+    const [first, second] = draft.groups[0].rows;
+    expect(first).toMatchObject({ source: { type: "video", videoId: video.id, playable: true }, avatar, note: "Sin manos",
+      kind: "solo_gancho", hookSeconds: 5, environmentPhotoId, frameCount: 2, clipResolution: "720p", editMainText: "Hola", editCtaText: "Más", dubDialogue: true });
+    expect(second).toMatchObject({ source: { type: "scratch" }, adaptation: "Una idea" });
+    expect(first.key).not.toBe(second.key);
+    expect(draft.groups[1].rows[0]).toMatchObject({ source: { type: "missing" }, avatar: "nadie" });
+    expect((await getPool().query("select id from batches")).rowCount).toBe(1);
+    expect((await getPool().query("select id from videos")).rowCount).toBe(3);
+  });
+
+  it("reutiliza la referencia con otra variante sin heredar el desglose", async () => {
+    const lote = await createBatch(ana, "Original");
+    const video = await batchVideo(lote.id);
+    await readyReference(video.id);
+    await getPool().query(`insert into video_analyses (video_id, version, status, reference_media_id, created_by)
+      values ($1, 1, 'done', 'media-1', $2)`, [video.id, ana.id]);
+    const variantId = await variante(lampara.id);
+    const copy = await createBatch(ana, "Copia");
+    const target = await batchVideo(copy.id, { regenerateFrom: video.id, variantId, note: "Nuevo texto" });
+    expect(target).toMatchObject({ referenceMediaId: "media-1", variantId, note: "Nuevo texto", referenceStatus: "ready" });
+    expect((await getPool().query("select id from video_analyses where video_id = $1", [target.id])).rowCount).toBe(0);
   });
 });
