@@ -14,6 +14,7 @@ interface DraftContext {
   draft: Draft;
   /** Hay un borrador sin enviar (para el punto de «Lotes» en el menú). */
   hasDraft: boolean;
+  setFrameCount(value: number): void;
   setName(name: string): void;
   setAutoAnalyze(value: boolean): void;
   setBatchId(id: number | null): void;
@@ -46,18 +47,19 @@ function writeStored(draft: Draft) {
   }
 }
 
-export function NewBatchDraftProvider({ children }: { children: React.ReactNode }) {
-  const [draft, setDraft] = useState<Draft>(emptyDraft);
+export function NewBatchDraftProvider({ children, initial }: { children: React.ReactNode; initial?: Draft }) {
+  const [draft, setDraft] = useState<Draft>(initial ?? emptyDraft);
   const [loaded, setLoaded] = useState(false);
   const previews = useRef(new Set<string>());
 
   // Lo guardado se lee después de montar: el servidor no tiene `localStorage`.
   useEffect(() => {
+    if (initial) return;
     const stored = readStored();
     // eslint-disable-next-line react-hooks/set-state-in-effect -- una sola vez, al montar
     if (stored) setDraft(stored);
     setLoaded(true);
-  }, []);
+  }, [initial]);
 
   useEffect(() => {
     if (loaded) writeStored(draft);
@@ -92,6 +94,7 @@ export function NewBatchDraftProvider({ children }: { children: React.ReactNode 
     () => ({
       draft,
       hasDraft: hasContent(draft),
+      setFrameCount: (frameCount) => setDraft((d) => ({ ...d, frameCount })),
       setName: (name) => setDraft((d) => ({ ...d, name })),
       setAutoAnalyze: (autoAnalyze) => setDraft((d) => ({ ...d, autoAnalyze })),
       setBatchId: (batchId) => setDraft((d) => ({ ...d, batchId })),
