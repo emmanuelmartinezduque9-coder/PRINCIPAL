@@ -983,13 +983,13 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     // 2b. «Desde cero» con Wan (genera audio): cada clip entra con su voz nativa y sus efectos, sin la música que traiga
     // (vídeo 301: la música y el «Okay, fine.» de la referencia salían en los clips). Ver `voz-nativa.ts`.
     let nativeVoice = !!spec.nativeAudio;
-    if (!nativeVoice && spec.metodoWan && spec.kind === "desde_cero") {
+    if (spec.metodoWan && spec.kind === "desde_cero") {
       const { cleanNativeClipAudio } = await import("@/server/videos/voz-nativa");
       const kept = await cleanNativeClipAudio({
         clips: clips.map((clip, i) => ({ path: clip.path, speech: spec.clips[i]?.speech ?? null })),
         language: spec.product.language, dir, doblar, notes,
       });
-      nativeVoice = kept.length > 0;
+      nativeVoice = nativeVoice || kept.length > 0;
     }
 
     // 3. El montador.
