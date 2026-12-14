@@ -48,7 +48,7 @@ import { ReferenceImagesButton, ReferenceImagesField } from "@/components/videos
 import type { ReferenceImage } from "@/lib/reference-images";
 import { DRAFT_STORAGE_KEY, ownClipModel, submittedClipModel, effectiveEditReference, effectiveRefs, newGroup, nextKey, type Group, type Row, type Source } from "./draft";
 import { ClipModelSelect } from "@/components/videos/clip-model-picker";
-import { DESDE_CERO_CLIP_MODELS, CLIP_MODEL_HINT, DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE } from "@/lib/clip-models";
+import { generatesAudio, DESDE_CERO_CLIP_MODELS, CLIP_MODEL_HINT, DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE } from "@/lib/clip-models";
 import { PhotoPick } from "@/components/videos/photo-pick";
 import type { Draft } from "./draft";
 import { NewBatchDraftProvider, useNewBatchDraft } from "./draft-provider";
@@ -502,7 +502,7 @@ function RowCard({
             </label> : null}
             {/* Con canción elegida, el diálogo doblado suena encima de ella (PR 35, orden del dueño del 04/12/2026: no se
                 esconde al elegir canción). «Desde cero» no tiene diálogo de la referencia. */}
-            {!row.preserveSourceSong && row.kind !== "desde_cero" ? (
+            {!row.preserveSourceSong && row.kind !== "desde_cero" && !generatesAudio(ownClipModel(row)) ? (
               <TranslationSwitch
                 label={`Traducción de ${name}`}
                 checked={row.dubDialogue === true}
@@ -1014,7 +1014,7 @@ export function NewBatch() {
                 // El modelo del vídeo: el de la tarjeta o, en «Automático», el de su grupo.
                 clipModel: submittedClipModel(row),
                 // «Traducción»: el diálogo se dobla con ElevenLabs desde el primer montaje.
-                dubDialogue: row.dubDialogue === true,
+                dubDialogue: !generatesAudio(ownClipModel(row)) && row.dubDialogue === true,
                 // Las imágenes de referencia subidas a mano: las de la tarjeta o, si no tiene, las de su grupo.
                 references: effectiveRefs(group, row),
                 // La «Edición de referencia»: la de la tarjeta o, si no tiene, la de su grupo.

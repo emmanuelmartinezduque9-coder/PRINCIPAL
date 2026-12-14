@@ -1,3 +1,4 @@
+import { generatesAudio, resolveVideoClipModel } from "@/lib/clip-models";
 import { reuseSpeechSkip } from "./voz-sobre-cancion";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
 import crypto from "node:crypto";
@@ -54,13 +55,14 @@ type Dub = typeof dubs.$inferSelect;
 const LIVE = sql<number>`(case when ${schema.dubs.status} in ('submitting', 'submitted', 'done', 'skipped') then 1 else 0 end)`;
 
 /**
- * Si el montaje dobla el diálogo: SIEMPRE, salvo que el dueño lo apague en la tarjeta (regla fija del 24/11/2026).
+ * Solo se dobla el diálogo de referencia en modelos sin audio propio.
  * Doblar no gasta si no hace falta: sin diálogo o con el diálogo ya en el idioma del anuncio, no se envía nada.
  */
-export async function dubDialogueOf(video: { dubDialogue: boolean | null; note?: string | null; adaptation?: string | null; kind?: string }): Promise<boolean> {
+export async function dubDialogueOf(video: { dubDialogue: boolean | null; clipModel?: string | null; segmentDurationMs?: number | null; note?: string | null; adaptation?: string | null; kind?: string }): Promise<boolean> {
   // Orden del dueño (29/11/2026): solo se traduce con «Traducción» marcada en la tarjeta o en la fila del lote; sin
   // marcar, el vídeo va con su audio original intacto. Y se marca sola si la tarjeta pide el diálogo en un idioma
   // («el diálogo de los policías tiene que ser en alemán», vídeo 143): la tarjeta manda; siempre con ElevenLabs.
+  if (video.clipModel !== undefined && generatesAudio(resolveVideoClipModel(video))) return false;
   return video.dubDialogue === true || cardAsksDubbing([video.note, video.kind === "adaptacion_concepto" || video.kind === "desde_cero" ? video.adaptation : null]);
 }
 

@@ -1544,7 +1544,14 @@ async function executeAnalysis(analysisId: number, deps: { gateway?: LlmGateway 
     if (texts) {
       await tx
         .update(schema.videos)
-        .set({ editMainText: sql`coalesce(${schema.videos.editMainText}, ${texts.main})`, editCtaText: sql`coalesce(${schema.videos.editCtaText}, ${texts.cta})` })
+        .set({
+          editMainText: sql`coalesce(${schema.videos.editMainText}, ${texts.main})`,
+          editCtaText: sql`coalesce(${schema.videos.editCtaText}, ${texts.cta})`,
+          autoEditTexts: sql`coalesce(${schema.videos.autoEditTexts}, '{}'::jsonb)
+            || jsonb_strip_nulls(jsonb_build_object(
+              'main', case when ${schema.videos.editMainText} is null then ${texts.main}::text end,
+              'cta', case when ${schema.videos.editCtaText} is null then ${texts.cta}::text end))`,
+        })
         .where(eq(schema.videos.id, saved.videoId));
     }
     return true;
