@@ -1,3 +1,4 @@
+import { variantProductMap } from "@/server/variants";
 import { selectConceptSnapshot } from "@/server/concept-library/selection";
 import { referenceReady } from "./reference-state";
 import fs from "node:fs/promises";
@@ -81,7 +82,7 @@ async function visibleProducts(user: AuthUser): Promise<Map<number, string>> {
  * Crea un lote vacío con nombre (1–100 caracteres; la pantalla pone uno automático si se deja
  * vacío) y «Desglosar al subir» (encendido si no se dice).
  */
-export async function createBatch(user: AuthUser, name: string, options: { autoAnalyze?: unknown; frameCount?: unknown; dubDialogue?: unknown; autoConfirm?: unknown; budgetCredits?: unknown } = {}): Promise<Batch> {
+export async function createBatch(user: AuthUser, name: string, options: { autoAnalyze?: unknown; frameCount?: unknown; dubDialogue?: unknown; autoConfirm?: unknown; budgetCredits?: unknown } = {}, db = getDb()): Promise<Batch> {
   const clean = typeof name === "string" ? name.trim() : "";
   if (!clean) throw new HttpError(400, "Escribe el nombre del lote.");
   if (clean.length > MAX_NAME) throw new HttpError(400, `El nombre no puede tener más de ${MAX_NAME} caracteres.`);
@@ -89,7 +90,7 @@ export async function createBatch(user: AuthUser, name: string, options: { autoA
   if (options.frameCount !== undefined && !isFrameCount(options.frameCount)) throw new HttpError(400, BAD_FRAME_COUNT);
   if (options.dubDialogue !== undefined && typeof options.dubDialogue !== "boolean") throw new HttpError(400, "Valor no válido.");
   checkBatchSettings(options);
-  const [batch] = await getDb()
+  const [batch] = await db
     .insert(batches)
     .values({ name: clean, createdBy: user.id, autoAnalyze: options.autoAnalyze ?? true, frameCount: options.frameCount ?? DEFAULT_FRAME_COUNT, dubDialogue: options.dubDialogue === true, autoConfirm: options.autoConfirm as boolean | undefined, budgetCredits: options.budgetCredits as number | null | undefined })
     .returning();
@@ -893,95 +894,142 @@ async function ownBatchVideo(user: AuthUser, batchId: number, videoId: number): 
 export async function duplicateBatchVideo(user: AuthUser, batchId: number, videoId: number): Promise<Video> {
   const { batch, video } = await ownBatchVideo(user, batchId, videoId);
   requireOpen(batch);
+  const notes = await productNotesOf(video);
+  const duplicated = await getDb().transaction((tx) => copyBatchVideo(tx, user, batch.id, video, video.variantId, notes));
+  await captureVideoSignals(duplicated.id);
+  return duplicated;
+}
+
+type BatchItem = { videoId: number; variantId: number | null };
+
+/** El dueño también puede partir de un lote ajeno. La copia pertenece a quien la solicita. */
+export async function duplicateBatch(user: AuthUser, batchId: number, input: { name: string; items: BatchItem[] }): Promise<Batch> {
+  const { autoAnalyze, frameCount, dubDialogue } = await getBatchFor(user, batchId);
+  if (!Array.isArray(input?.items) || !input.items.length) throw new HttpError(400, "Selecciona al menos un vídeo.");
+  const { items } = input;
+  for (const item of items) {
+    if (!Number.isSafeInteger(item?.videoId) || item.videoId <= 0) throw new HttpError(400, "Vídeo no válido.");
+    if (item.variantId !== null && (!Number.isSafeInteger(item.variantId) || item.variantId <= 0)) throw new HttpError(400, "Variante no válida.");
+  }
+  const visible = await visibleProducts(user);
+  return getDb().transaction(async (tx) => {
+    const sources = await tx.select().from(videos).where(and(eq(videos.batchId, batchId), inArray(videos.id, items.map(i => i.videoId))));
+    const byId = new Map(sources.map(v => [v.id, v]));
+    const productIds = [...new Set(sources.map(v => v.productId))];
+    if (byId.size !== new Set(items.map(i => i.videoId)).size || productIds.some(id => !visible.has(id))) {
+      throw new HttpError(404, VIDEO_NOT_IN_BATCH);
+    }
+
+    const productOf = await variantProductMap(productIds, tx);
+    const batch = await createBatch(user, input.name, { autoAnalyze, frameCount, dubDialogue }, tx);
+    const groups = schema.batchProducts;
+    const settings = await tx.select().from(groups).where(and(eq(groups.batchId, batchId), inArray(groups.productId, productIds)));
+    if (settings.length) {
+      await tx.insert(groups).values(settings.map(({ productId, notes, clipModel, editReferenceUrl }) =>
+        ({ batchId: batch.id, productId, notes, clipModel, editReferenceUrl })));
+    }
+    const notes = new Map(settings.map(group => [group.productId, group.notes]));
+    // Orden estable para tomar los cerrojos de título de cada producto.
+    const ordered = [...items].sort((a, b) => byId.get(a.videoId)!.productId - byId.get(b.videoId)!.productId);
+    for (const { videoId, variantId } of ordered) {
+      const video = byId.get(videoId)!;
+      if (variantId !== null && productOf.get(variantId) !== video.productId) {
+        throw new HttpError(400, "Elige una variante del producto del vídeo.");
+      }
+      await copyBatchVideo(tx, user, batch.id, video, variantId, notes.get(video.productId) ?? null);
+    }
+    return batch;
+  });
+}
+
+async function copyBatchVideo(
+  tx: Parameters<typeof insertVideo>[0], user: AuthUser, batchId: number, video: Video, variantId: number | null, productNotes: string | null,
+): Promise<Video> {
+  const sameVariant = variantId === video.variantId;
   const ready = referenceReady(video);
-  const db = getDb();
-  const [latest] = ready
-    ? await db
+  const [latest] = ready && sameVariant
+    ? await tx
         .select()
         .from(schema.videoAnalyses)
         .where(and(eq(schema.videoAnalyses.videoId, video.id), eq(schema.videoAnalyses.status, "done")))
         .orderBy(desc(schema.videoAnalyses.version))
         .limit(1)
     : [];
-  const valid = latest && staleness(latest, { ...video, productNotes: await productNotesOf(video) }).staleReason === null ? latest : null;
+  const valid = latest && staleness(latest, { ...video, productNotes }).staleReason === null ? latest : null;
 
-  const duplicated = await db.transaction(async (tx) => {
-    const copy = await insertVideo(tx, user, video.productId, {
-      batchId: batch.id,
-      note: video.note,
-      editReferenceUrl: video.editReferenceUrl,
-      avatarPhotoId: video.avatarPhotoId,
-      avatarLibraryId: video.avatarLibraryId,
-      avatarMode: video.avatarMode,
-      variantId: video.variantId,
-      kind: video.kind,
-      conceptSnapshot: video.conceptSnapshot,
-      adaptation: video.adaptation,
-      hookSeconds: video.hookSeconds,
-      bodyClipIds: video.bodyClipIds,
-      bodyClipTrims: video.bodyClipTrims,
-      environmentPhotoId: video.environmentPhotoId,
-      clipResolution: video.clipResolution,
-      clipModel: video.clipModel,
-      songId: video.songId,
-      audioMode: video.audioMode,
-      dubDialogue: video.dubDialogue,
-      ownerAnswers: video.ownerAnswers,
-      ...(ready
-        ? {
-            referenceStatus: video.referenceStatus,
-            referenceSource: video.referenceSource,
-            referenceUrl: video.referenceUrl,
-            referenceDurationMs: video.referenceDurationMs,
-            referenceWidth: video.referenceWidth,
-            referenceHeight: video.referenceHeight,
-            referenceMediaId: video.referenceMediaId,
-            segmentDurationMs: video.segmentDurationMs,
-            cutsMs: video.cutsMs,
-            skipAutoAnalysis: valid === null,
-          }
-        : {}),
-      ...(valid ? { imagePrompt: video.imagePrompt, videoPrompt: video.videoPrompt, frameUse: video.frameUse } : {}),
-    });
-    // Las referencias subidas a mano viajan con el duplicado.
-    await tx.execute(sql`insert into video_references (video_id, sha256, role, position)
-      select ${copy.id}, sha256, role, position from video_references where video_id = ${video.id}`);
-    if (ready) {
-      await tx.execute(sql`insert into video_frames (video_id, index, time_ms, mime, size, data)
-        select ${copy.id}, index, time_ms, mime, size, data from video_frames where video_id = ${video.id}`);
-      // Y su audio («Audio original» en el montaje).
-      await tx.execute(sql`insert into video_reference_audio (video_id, mime, size, duration_ms, data)
-        select ${copy.id}, mime, size, duration_ms, data from video_reference_audio where video_id = ${video.id}`);
-    }
-    if (valid) {
-      await tx.insert(schema.videoAnalyses).values({
-        videoId: copy.id,
-        version: 1,
-        status: "done",
-        result: valid.result,
-        referenceMediaId: valid.referenceMediaId,
-        ruleVersions: valid.ruleVersions,
-        kind: valid.kind,
-        avatarMode: valid.avatarMode,
-        avatarPhotoId: valid.avatarPhotoId,
-        avatarLibraryId: valid.avatarLibraryId,
-        variantId: valid.variantId,
-        autoAvatarId: valid.autoAvatarId,
-        note: valid.note,
-        adaptation: valid.adaptation,
-        hookSeconds: valid.hookSeconds,
-        productNotes: valid.productNotes,
-        clipModel: valid.clipModel,
-        answers: valid.answers,
-        // Sin cargo: lo que costó ya cuenta en el original.
-        spendEntryId: null,
-        createdBy: user.id,
-      });
-    }
-    return copy;
+  const copy = await insertVideo(tx, user, video.productId, {
+    batchId,
+    note: video.note,
+    editReferenceUrl: video.editReferenceUrl,
+    avatarPhotoId: video.avatarPhotoId,
+    avatarLibraryId: video.avatarLibraryId,
+    avatarMode: video.avatarMode,
+    variantId,
+    kind: video.kind,
+    conceptSnapshot: video.conceptSnapshot,
+    adaptation: video.adaptation,
+    hookSeconds: video.hookSeconds,
+    bodyClipIds: video.bodyClipIds,
+    bodyClipTrims: video.bodyClipTrims,
+    environmentPhotoId: video.environmentPhotoId,
+    clipResolution: video.clipResolution,
+    clipModel: video.clipModel,
+    songId: video.songId,
+    audioMode: video.audioMode,
+    dubDialogue: video.dubDialogue,
+    ownerAnswers: video.ownerAnswers,
+    ...(ready
+      ? {
+          referenceStatus: video.referenceStatus,
+          referenceSource: video.referenceSource,
+          referenceUrl: video.referenceUrl,
+          referenceDurationMs: video.referenceDurationMs,
+          referenceWidth: video.referenceWidth,
+          referenceHeight: video.referenceHeight,
+          referenceMediaId: video.referenceMediaId,
+          segmentDurationMs: video.segmentDurationMs,
+          cutsMs: video.cutsMs,
+          skipAutoAnalysis: sameVariant && valid === null,
+        }
+      : {}),
+    ...(valid ? { imagePrompt: video.imagePrompt, videoPrompt: video.videoPrompt, frameUse: video.frameUse } : {}),
   });
-  await captureVideoSignals(duplicated.id);
-  return duplicated;
+  // Las referencias subidas a mano viajan con el duplicado.
+  await tx.execute(sql`insert into video_references (video_id, sha256, role, position)
+    select ${copy.id}, sha256, role, position from video_references where video_id = ${video.id}`);
+  if (ready) {
+    await tx.execute(sql`insert into video_frames (video_id, index, time_ms, mime, size, data)
+      select ${copy.id}, index, time_ms, mime, size, data from video_frames where video_id = ${video.id}`);
+    // Y su audio («Audio original» en el montaje).
+    await tx.execute(sql`insert into video_reference_audio (video_id, mime, size, duration_ms, data)
+      select ${copy.id}, mime, size, duration_ms, data from video_reference_audio where video_id = ${video.id}`);
+  }
+  if (valid) {
+    await tx.insert(schema.videoAnalyses).values({
+      videoId: copy.id,
+      version: 1,
+      status: "done",
+      result: valid.result,
+      referenceMediaId: valid.referenceMediaId,
+      ruleVersions: valid.ruleVersions,
+      kind: valid.kind,
+      avatarMode: valid.avatarMode,
+      avatarPhotoId: valid.avatarPhotoId,
+      avatarLibraryId: valid.avatarLibraryId,
+      variantId: valid.variantId,
+      autoAvatarId: valid.autoAvatarId,
+      note: valid.note,
+      adaptation: valid.adaptation,
+      hookSeconds: valid.hookSeconds,
+      productNotes: valid.productNotes,
+      clipModel: valid.clipModel,
+      answers: valid.answers,
+      // Sin cargo: lo que costó ya cuenta en el original.
+      spendEntryId: null,
+      createdBy: user.id,
+    });
+  }
+  return copy;
 }
 
 const ANALYSIS_RUNNING = "Este vídeo se está desglosando: espera a que termine para quitarlo.";

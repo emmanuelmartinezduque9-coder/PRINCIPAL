@@ -38,6 +38,7 @@ import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/lib/use-mobile";
 import { AutoAction, AutoStepper, PauseBanner, SendBatchButton } from "./auto-send";
 import type { VariantJson } from "./batch-fields";
+import { DuplicateBatch } from "./duplicate-batch";
 import { FrameCountPicker, GroupHeader, RowActions, RowTranslation } from "./board-parts";
 import { checkLink, EditReferenceField, rowSupportsEditReference } from "./edit-reference";
 import {
@@ -643,6 +644,7 @@ export function BatchBoard({ batchId }: { batchId: number }) {
         back={back}
         title={data.batch.name}
         actions={<>
+          {rows.length > 0 && <DuplicateBatch batchId={batchId} name={data.batch.name} rows={rows} variantsOf={variantsOf} />}
           {videoReviewCount > 0 ? <Link href={`/lotes/${batchId}/revisar-videos`} className={buttonVariants()}>Revisar vídeos ({videoReviewCount})</Link> : null}
           {rows.length > 0 ? <Link href={`/comprobacion?lote=${batchId}`} className={buttonVariants({ variant: "outline" })}>Comprobación</Link> : null}
           {data.batch.mine && rows.length > 0 && (anyBulk || toReview.length > 0 || onlyReview) ? (
