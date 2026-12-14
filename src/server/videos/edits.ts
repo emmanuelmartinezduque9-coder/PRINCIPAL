@@ -144,6 +144,8 @@ export interface EditSpec {
    */
   referenceAudio: { source: "web" } | { source: "enlace"; url: string } | null;
   texts: { main: string; cta: string };
+  textOrigins?: Record<"main" | "cta", "manual" | "edicion" | "automatico" | "estandar">;
+  approvedCues?: Array<{ startS: number; text: string; cta: boolean }>;
   editReferenceUrl: string | null;
   /**
    * Sin «referencia de edición», la edición se copia del MISMO vídeo que se replicó (regla de Codex:
@@ -182,24 +184,23 @@ function noteText(note: string | null): string | null {
   return null;
 }
 
-/**
- * Los rótulos que lleva el montaje: los guardados en el vídeo; si no hay, los que propuso Claude en
- * el desglose (`editTexts`); si tampoco, los que salen de las indicaciones (una línea «Texto: …»
- * o, si no hay, el nombre del producto) y el CTA de siempre del dueño.
- */
+/** Manual por campo, edición adaptada, desglose y, al final, nota o nombre. */
 export function editTextsFor(
-  video: Pick<Video, "editMainText" | "editCtaText" | "note">,
+  video: Pick<Video, "editMainText" | "editCtaText" | "note"> & Partial<Pick<Video, "autoEditTexts">>,
   product: Pick<Product, "name" | "language"> & { countries?: string[] | null },
   analysis: Pick<Analysis, "editTexts" | "localization"> | null,
+  reference?: { main?: string; cta?: string },
 ): { main: string; cta: string } {
   // Los que propone el desglose pasan por la localización al país del producto (regla del dueño,
   // 24/11/2026: Target → Action, «in den USA» → «in Berlin», $ → €); los que escribió él, tal cual.
   const market = marketOf(product);
   const local = (text: string | null) => (text === null ? null : localizeText(text, market, analysis?.localization ?? []));
   const proposed = analysis?.editTexts ?? null;
+  const main = reference && video.autoEditTexts?.main === video.editMainText ? null : cleanText(video.editMainText);
+  const cta = reference && video.autoEditTexts?.cta === video.editCtaText ? null : cleanText(video.editCtaText);
   return {
-    main: cleanText(video.editMainText) ?? local(cleanText(proposed?.main)) ?? noteText(video.note) ?? `${product.name.toUpperCase()} 😍`,
-    cta: cleanText(video.editCtaText) ?? local(cleanText(proposed?.cta)) ?? standardCta(product.name, product.language),
+    main: main ?? reference?.main ?? local(cleanText(proposed?.main)) ?? noteText(video.note) ?? `${product.name.toUpperCase()} 😍`,
+    cta: cta ?? (reference ? reference.cta : local(cleanText(proposed?.cta))) ?? standardCta(product.name, product.language),
   };
 }
 
@@ -397,7 +398,16 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   const original = personalized || video.kind === "desde_cero" ? null : await referenceAudioSource(video);
   const editReference = withoutReference(video) ? null : await effectiveEditReferenceUrl(video);
   const variant = video.variantId ? await variantName(video.variantId) : null;
-  const texts = editTextsFor(video, product, replicaAnalysis);
+  // Antes de 0090 solo podemos reconocer los valores que coinciden con la propuesta automática.
+  const automatic = video.autoEditTexts ?? (!video.editOverride?.cambios.length
+    ? editTextsFor({ ...video, editMainText: null, editCtaText: null }, product, replicaAnalysis) : {});
+  const legacy = video.autoEditTexts === null && !video.editOverride?.cambios.length;
+  const manualMain = !!video.editMainText && video.editMainText !== automatic.main &&
+    !(legacy && video.editMainText === replicaAnalysis?.editTexts?.main);
+  const manualCta = !!video.editCtaText && video.editCtaText !== automatic.cta &&
+    !(legacy && video.editCtaText === replicaAnalysis?.editTexts?.cta);
+  const texts = editTextsFor(editReference ? { ...video, editMainText: manualMain ? video.editMainText : null,
+    editCtaText: manualCta ? video.editCtaText : null } : video, product, replicaAnalysis);
   await requireAdaptedEditTexts(video.id, [texts.main, texts.cta]);
   return {
     version: 2,
@@ -425,6 +435,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     ...(lyrics ? { lyrics } : {}),
     referenceAudio: original === "web" ? { source: "web" } : original ? { source: "enlace", url: original.link } : null,
     texts,
+    textOrigins: { main: manualMain ? "manual" : "automatico", cta: manualCta ? "manual" : "automatico" },
     // La del vídeo o, si no tiene, la de su producto en el lote.
     editReferenceUrl: editReference,
     replicaReference: editReference
@@ -562,6 +573,10 @@ export async function queueEdit(video: Video, product: Product, requestedBy: num
         editStatus: "en_marcha",
         editError: null,
         editRunId: run.id,
+        autoEditTexts: {
+          ...(spec.textOrigins?.main === "automatico" ? { main: locked.editMainText ?? spec.texts.main } : {}),
+          ...(spec.textOrigins?.cta === "automatico" ? { cta: locked.editCtaText ?? spec.texts.cta } : {}),
+        },
         editMainText: locked.editMainText ?? spec.texts.main,
         editCtaText: locked.editCtaText ?? spec.texts.cta,
       })
@@ -1131,7 +1146,12 @@ export async function setEditTexts(user: AuthUser, videoId: number, input: { mai
     if (cta === null) throw new HttpError(400, BAD_TEXT);
     changes.editCtaText = cta;
   }
-  if (Object.keys(changes).length > 0) await getDb().update(videos).set(changes).where(eq(videos.id, video.id));
+  if (Object.keys(changes).length > 0) {
+    const automatic = { ...video.autoEditTexts };
+    if (changes.editMainText) delete automatic.main;
+    if (changes.editCtaText) delete automatic.cta;
+    await getDb().update(videos).set({ ...changes, autoEditTexts: automatic }).where(eq(videos.id, video.id));
+  }
   const { main, cta } = await editTextsView(user, { ...video, ...changes });
   return { main, cta };
 }

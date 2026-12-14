@@ -1,3 +1,5 @@
+import { MAX_EDIT_TEXT } from "@/db/schema";
+import { approveCaptions, rotulosEdicion } from "./rotulos-edicion";
 import { requireDialogueVerification, requiredDialogue } from "@/server/videos/dialogue-contract";
 import { answersText } from "@/server/videos/brief";
 import { bodyRangeFromPlan, phaseOrders, sameCardPlan } from "@/server/videos/card-plan";
@@ -354,7 +356,7 @@ async function restoreUpscaledAudio(videoId: number, clip: EditSpec["clips"][num
   await fs.rename(restored, target);
 }
 
-type LinkOutcome = { file: string | null; breakdown: string | null; defer: boolean };
+type LinkOutcome = { linkId?: number; file: string | null; breakdown: string | null; defer: boolean };
 
 /**
  * Lo que hace falta de un enlace (`kind`: referencia de edición o audio de la referencia). Lo
@@ -403,7 +405,10 @@ async function resolveLink(
     return none;
   }
   const file = path.join(dir, kind === "edicion" ? "referencia-edicion.mp4" : "referencia-audio.mp4");
-  await downloadLinkMedia(row, file, { store });
+  if (!await downloadLinkMedia(row, file, { store })) {
+    notes.push(`No se pudo descargar ${what}`);
+    return none;
+  }
   if (kind === "audio") return { file, breakdown: null, defer: false };
 
   // El desglose de rea-video se hace una vez por enlace.
@@ -413,10 +418,10 @@ async function resolveLink(
     await saveBreakdown(row.id, breakdown, nowOf(deps));
     if (!breakdown) notes.push("rea-video no pudo analizar la referencia de edición: se lee por fotogramas con el editor");
   }
-  if (!breakdown) return { file, breakdown: null, defer: false };
+  if (!breakdown) return { linkId: row.id, file, breakdown: null, defer: false };
   const breakdownFile = path.join(dir, "breakdown.json");
   await fs.writeFile(breakdownFile, JSON.stringify(breakdown));
-  return { file, breakdown: breakdownFile, defer: false };
+  return { linkId: row.id, file, breakdown: breakdownFile, defer: false };
 }
 
 /** rea-video `decompose` de un vídeo: su `breakdown.json` o `null`. */
@@ -556,14 +561,18 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
     // 1. Enlaces (antes de bajar nada: si hay que esperar al Mac, no se ha gastado nada).
     // Sin referencia de edición, la de la réplica (regla de Codex): su enlace, si no está guardada entera.
     const replicaLink = !spec.editReferenceUrl && spec.replicaReference?.source === "enlace" ? spec.replicaReference.url : null;
-    const editRef = spec.editReferenceUrl || replicaLink ? await resolveLink((spec.editReferenceUrl ?? replicaLink)!, "edicion", run, dir, store, notes, deps) : null;
+    const editRef = spec.editReferenceUrl || replicaLink ? await resolveLink((spec.editReferenceUrl ?? replicaLink)!, "edicion", run, dir, store, notes, deps).catch(error => {
+      if (!spec.editReferenceUrl) throw error;
+      notes.push("No se pudo descargar la edición de referencia");
+      return null;
+    }) : null;
     const audioLink = spec.referenceAudio?.source === "enlace" ? await resolveLink(spec.referenceAudio.url, "audio", run, dir, store, notes, deps) : null;
     if (editRef?.defer || audioLink?.defer) {
       await defer(run, LINK_RECHECK_MS, nowOf(deps));
       return "deferred";
     }
 
-    if ((spec.editReferenceUrl || replicaLink) && !editRef?.file) {
+    if (replicaLink && !editRef?.file) {
       throw new Error("No se puede acceder a la referencia de edición; no se sustituye por un montaje genérico.");
     }
 
@@ -720,10 +729,26 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
       const { captionContext } = await import("@/server/videos/desde-cero");
       fromScratch = video ? await captionContext(video) : null;
     }
-    if ((spec.editReferenceUrl || spec.replicaReference) && !referenceFile) {
+    if (!spec.editReferenceUrl && spec.replicaReference && !referenceFile) {
       throw new Error("Falta la referencia de edición; no se sustituye por un montaje genérico.");
     }
-    if (referenceFile) {
+    if (spec.editReferenceUrl) {
+      if (referenceFile && editRef?.linkId && owner) {
+        try {
+          edicion = await rotulosEdicion(editRef.linkId, {
+            file: referenceFile, dir, gateway: deps.gateway, userId: owner.userId,
+            product: { ...spec.product, id: owner.productId }, place, shop,
+            indications: [cardNotes, batchProduct?.notes, phaseOrders(spec.cardPlan, "textos")].filter(Boolean).join("\n"),
+          });
+          if (!edicion.cues.length) notes.push("La edición de referencia no trae rótulos. Se usa el titular de la ficha.");
+          approveCaptions(spec, edicion);
+        } catch (error) {
+          console.warn(`[montaje] Vídeo ${spec.videoId}: lectura de rótulos fallida`, messageOf(error));
+          edicion = null;
+        }
+      }
+      if (!edicion) notes.push("No se pudo leer la edición de la referencia. Se usan los rótulos de la ficha.");
+    } else if (referenceFile) {
       try {
         edicion = await referenceEdit({
           place,
@@ -766,7 +791,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     const override = owner?.editOverride ?? null;
     // Rótulos que vienen de un cambio que dictó el dueño: la localización automática no los toca (él manda), tampoco
     // en los montajes siguientes: un cambio ya hecho no se pierde al volver a montar (orden de Emmanuel, 29/11/2026).
-    let ownerTexts = (override?.cambios.length ?? 0) > 0;
+    let ownerTexts = (override?.cambios.length ?? 0) > 0 || !!spec.editReferenceUrl;
     // Rótulos fijados con el mapa del montaje (vídeo 172): en segundos del vídeo montado o por plano; el montador los
     // pone tal cual en cualquier tipo de montaje y después se comprueba en el render que están donde se pidió.
     // El CTA en los 2 últimos planos aunque se fijara antes en el último sin pedirlo (vídeos 283, 302 y 303; `ctaInLastTwo`).
@@ -833,7 +858,15 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         notes.push(`No se pudo aplicar parte del cambio pedido: ${changed.notApplied}`);
         console.warn(`[montaje] Vídeo ${spec.videoId}: parte del cambio no aplicable, se monta con el resto: ${changed.notApplied}`);
       }
-      await saveEditChange(spec.videoId, override, changed, edicion !== null, nowOf(deps));
+      // Una reparación automática puede cambiar el audio o los cortes, nunca reescribir los rótulos aprobados.
+      const protect = !!spec.editReferenceUrl && override.pendiente.automaticReview;
+      if (protect) {
+        changed.texts = spec.texts;
+        changed.cues = fixedCues?.map(r => ({ startS: r.desde_s, source: "", text: r.texto, es: "", cta: r.cta, plano: r.plano }))
+          ?? edicion?.cues ?? [];
+        changed.cuesInOutput = fixedCues !== null;
+      }
+      await saveEditChange(spec.videoId, override, changed, !protect && edicion !== null, nowOf(deps));
       console.log(`[montaje] Vídeo ${spec.videoId}: cambio pedido aplicado (montaje ${run.id}): ${changeSummary(changed)}`);
       if (changed.songId !== undefined || changed.dub !== undefined || changed.voice !== undefined || changed.strongSeparation || changed.onlyPhrases !== undefined) {
         // Otra voz (vídeo 165): el montaje vuelve a empezar y el doblaje rehace la voz con las indicaciones ya guardadas.
@@ -867,7 +900,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           if (!(error instanceof MediaError)) throw error;
         }
       }
-      if (!referenceAudio && (spec.replicaReference || spec.editReferenceUrl || spec.kind === "adaptacion_concepto")) {
+      if (!referenceAudio && !(spec.editReferenceUrl && !referenceFile) && (spec.replicaReference || spec.editReferenceUrl || spec.kind === "adaptacion_concepto")) {
         throw new Error("No se pudo recuperar el audio de la referencia. Elige una canción; no se selecciona otra automáticamente.");
       }
       if (!referenceAudio) {
@@ -949,6 +982,17 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     const work = path.join(dir, "trabajo");
     await fs.mkdir(work);
     await requireAdaptedEditTexts(spec.videoId, [spec.texts.main, spec.texts.cta, ...(edicion?.cues.map((cue) => cue.text) ?? []), ...(fixedCues?.map((cue) => cue.texto) ?? [])]);
+    if (spec.editReferenceUrl) {
+      const cues = fixedCues?.map(c => ({ text: c.texto, startS: c.desde_s, cta: c.cta })) ??
+        edicion?.cues.map(({ text, startS, cta }) => ({ text, startS, cta })) ?? [];
+      if (override?.rotulos || (override?.pendiente && !override.pendiente.automaticReview)) {
+        spec.textOrigins = { main: "manual", cta: "manual" };
+      }
+      spec.approvedCues = cues;
+      spec.texts.main = cues.find(c => !c.cta)?.text ?? spec.texts.main;
+      spec.texts.cta = cues.find(c => c.cta)?.text ?? spec.texts.cta;
+      await getDb().update(runs).set({ spec }).where(eq(runs.id, run.id));
+    }
     const specPath = path.join(dir, "ficha.json");
     await fs.writeFile(
       specPath,
@@ -1308,7 +1352,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       try {
         checked = await checkMountedCardPlan({
           plan: spec.cardPlan, file: output, dir, runId: run.id,
-          metadata: { generationProvenance: await readClipProvenance(spec), measuredRender: await readMountedEvidence(work, song?.path ?? null), song: song ? { id: song.id, title: song.title, startMs: song.startMs, dropMs: song.dropMs } : null, referenceAudio: referenceAudio !== null, texts: spec.texts, cues: edicion?.cues ?? [], clips: spec.clips.map((clip, i) => ({ ...clip, url: undefined, actualTrim: clips[i]?.trim })) },
+          metadata: { rotulos_aprobados: spec.approvedCues, origen: spec.textOrigins, generationProvenance: await readClipProvenance(spec), measuredRender: await readMountedEvidence(work, song?.path ?? null), song: song ? { id: song.id, title: song.title, startMs: song.startMs, dropMs: song.dropMs } : null, referenceAudio: referenceAudio !== null, texts: spec.texts, cues: edicion?.cues ?? [], clips: spec.clips.map((clip, i) => ({ ...clip, url: undefined, actualTrim: clips[i]?.trim })) },
           ctx: { jobName: "video.tarjeta.comprobacion", userId: owner?.userId ?? run.requestedBy, productId: owner?.productId ?? null }, gateway: deps.gateway,
         });
       } catch (error) {
@@ -1355,6 +1399,17 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         .where(and(eq(runs.id, run.id), eq(runs.status, "running")))
         .returning({ id: runs.id });
       if (!row) return false;
+      if (spec.editReferenceUrl && edicion && !override?.rotulos && !override?.pendiente) {
+        const automatic = {
+          ...(spec.textOrigins?.main !== "manual" && spec.texts.main.length <= MAX_EDIT_TEXT ? { main: spec.texts.main } : {}),
+          ...(spec.textOrigins?.cta !== "manual" && spec.texts.cta.length <= MAX_EDIT_TEXT ? { cta: spec.texts.cta } : {}),
+        };
+        await tx.update(schema.videos).set({
+          editMainText: automatic.main, editCtaText: automatic.cta, autoEditTexts: automatic,
+        }).where(and(eq(schema.videos.id, spec.videoId), eq(schema.videos.editRunId, run.id),
+          automatic.main ? sql`${schema.videos.autoEditTexts}->>'main' = ${schema.videos.editMainText}` : undefined,
+          automatic.cta ? sql`${schema.videos.autoEditTexts}->>'cta' = ${schema.videos.editCtaText}` : undefined));
+      }
       await saveEdit(tx, { videoId: spec.videoId, runId: run.id, size, storageKey: key, bytes, durationMs, selfCheck: check }, nowOf(deps));
       return true;
     });

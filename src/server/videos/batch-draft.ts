@@ -48,7 +48,7 @@ export function buildBatchDraft(batch: Pick<Batch, "name" | "frameCount" | "auto
       hookSeconds: v.hookSeconds ?? group.hookSeconds, bodies: v.bodyClipIds, bodyClipTrims: v.bodyClipTrims,
       note: v.note ?? "", editReference: v.editReferenceUrl === group.editReference ? "" : v.editReferenceUrl ?? "",
       song, refs, dubDialogue: v.dubDialogue === true, environmentPhotoId: v.environmentPhotoId,
-      frameCount: v.frameCount, clipResolution: v.clipResolution, editMainText: v.editMainText, editCtaText: v.editCtaText,
+      frameCount: v.frameCount, clipResolution: v.clipResolution, editMainText: v.autoEditTexts?.main === v.editMainText ? null : v.editMainText, editCtaText: v.autoEditTexts?.cta === v.editCtaText ? null : v.editCtaText,
       clipModel: isClipModelChoice(v.clipModel) ? v.clipModel : group.clipModel,
       clipModelExplicit: isClipModelChoice(v.clipModel), open: false, error: null,
     });

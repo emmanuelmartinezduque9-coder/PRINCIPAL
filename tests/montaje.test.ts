@@ -604,6 +604,24 @@ describe("enlaces para el montaje", () => {
     expect(await editRows(video.id)).toHaveLength(0);
   });
 
+  it("la ficha definitiva conserva la edición al volver a montar y respeta un CTA manual", async () => {
+    const video = await videoWithClip(dueno, { editReferenceUrl: REEL, editMainText: "Propuesta", autoEditTexts: { main: "Propuesta" } });
+    const main = "Jeder EISLIEBHABER BRAUCHT das 😋🍨✨";
+    const call = vi.fn().mockResolvedValueOnce({ data: { rotulos: [
+      { desde_s: 0, es_cta: false, texto_original: main, franja_superior: .1, franja_inferior: .3 },
+    ] } }).mockResolvedValueOnce({ data: { textos: [main] } });
+    const options = deps({ runYtDlp: ytDlp(true), gateway: { call } as unknown as LlmGateway });
+    const first = await startEdit(dueno, video.id);
+    expect(await runEdit((await claimRun(new Date()))!, options)).toBe("done");
+    expect(await specOf(first.runId)).toMatchObject({ texts: { main }, textOrigins: { main: "edicion", cta: "estandar" } });
+    expect((await getVideoFor(dueno, video.id)).editMainText).toBe(main);
+    await setEditTexts(dueno, video.id, { cta: "Mein CTA" });
+    const second = await startEdit(dueno, video.id);
+    expect(await runEdit((await claimRun(new Date()))!, options)).toBe("done");
+    expect(await specOf(second.runId)).toMatchObject({ texts: { main, cta: "Mein CTA" }, textOrigins: { main: "edicion", cta: "manual" } });
+    expect(call).toHaveBeenCalledTimes(2);
+  });
+
   it("la referencia de edición se trae en la nube si se puede (una sola vez por enlace)", async () => {
     const video = await videoWithClip(dueno, { editReferenceUrl: REEL });
     await startEdit(dueno, video.id);
@@ -637,9 +655,21 @@ describe("enlaces para el montaje", () => {
     expect(await runEdit((await claimRun(new Date()))!, deps())).toBe("done");
   });
 
-  it("si el Mac no responde no inventa una edición sin referencia (caso 14)", async () => {
+  it.each(["Mac desconectado", "modelo sin saldo", "modelo roto"])("edición inaccesible (%s): termina con nota", async motivo => {
     await mac(new Date(Date.now() - 10 * 60_000));
     const video = await videoWithClip(dueno, { editReferenceUrl: REEL });
+    const { runId } = await startEdit(dueno, video.id);
+    const gateway: LlmGateway = { call: async () => {
+      if (motivo === "modelo sin saldo") throw new LlmCapReachedError("saldo", "Sin saldo");
+      throw new Error("roto");
+    } };
+    expect(await runEdit((await claimRun(new Date()))!, deps({ runYtDlp: ytDlp(motivo !== "Mac desconectado"), gateway }))).toBe("done");
+    expect((await runRow(runId)).notes).toContainEqual(expect.stringContaining("No se pudo leer la edición"));
+  });
+
+  it("si el Mac no responde no inventa una edición sin referencia (caso 14)", async () => {
+    await mac(new Date(Date.now() - 10 * 60_000));
+    const video = await videoWithClip(dueno, { referenceSource: "link", referenceUrl: REEL });
     await startEdit(dueno, video.id);
     expect(await runEdit((await claimRun(new Date()))!, deps())).toBe("failed");
     expect(await editRows(video.id)).toHaveLength(0);
@@ -648,7 +678,7 @@ describe("enlaces para el montaje", () => {
 
   it("sin Claude (API sin saldo y sin Mac) el montaje espera en vez de montar peor; al estar el Mac listo, sigue", async () => {
     const noCredit: LlmGateway = { call: async () => { throw new LlmCapReachedError("saldo", "Sin saldo en la API de Claude."); } };
-    const video = await videoWithClip(dueno, { editReferenceUrl: REEL });
+    const video = await videoWithClip(dueno, { referenceSource: "link", referenceUrl: REEL });
     const { runId } = await startEdit(dueno, video.id);
     expect(await runEdit((await claimRun(new Date()))!, deps({ runYtDlp: ytDlp(true), gateway: noCredit }))).toBe("deferred");
     expect(await runRow(runId)).toMatchObject({ status: "queued", attempts: 0, error: WAITING_CLAUDE });
@@ -670,7 +700,7 @@ describe("enlaces para el montaje", () => {
 
   it("si Claude sigue sin poder pasadas 3 horas falla sin fabricar la edición", async () => {
     const noCredit: LlmGateway = { call: async () => { throw new LlmCapReachedError("saldo", "Sin saldo."); } };
-    const video = await videoWithClip(dueno, { editReferenceUrl: REEL });
+    const video = await videoWithClip(dueno, { referenceSource: "link", referenceUrl: REEL });
     const { runId } = await startEdit(dueno, video.id, T0);
     const run = (await claimRun(later(CLAUDE_WAIT_MS + 60_000)))!;
     expect(run.id).toBe(runId);
