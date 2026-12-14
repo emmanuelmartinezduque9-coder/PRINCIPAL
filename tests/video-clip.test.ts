@@ -26,6 +26,7 @@ import { releaseSpend, reserveSpend, settleInterruptedSpend, settleSpend, spendS
 import { analysisStepKey, requestAnalysis, runAnalysis, type Analysis } from "@/server/videos/analysis";
 import {
   buildClipRequest,
+  buildReplicaOpeningRequest,
   CLIP_MODEL,
   CLIP_TOO_BIG,
   CLIP_TOO_SLOW,
@@ -1081,4 +1082,35 @@ describe("caso 335: concepto del gancho sin cierre generado", () => {
       opening.mockRestore(); crops.mockRestore(); setObjectStoreForTests(undefined);
     }
   });
+});
+
+it.each([true, false])("apertura Happy Wan sin vídeo, con fotos adicionales=%s", async photos => {
+  const approved = await readyForClip();
+  const model = "happy_wan_prime";
+  await withModel(model, model, GENJUTSU_PROMPT);
+  const analysis = replica335Analysis();
+  const segments = analysis.cardPlan.segments.map((s, i) => ({
+    ...s, requestedModel: model, effectiveModel: model, reuse: false,
+    ...(i === 0 ? { endS: 4.033, prompt: "Keep the sheet closed." } : i === 1 ? { startS: 4.033 } : {}),
+  }));
+  await getPool().query("update videos set kind='replicar', reference_duration_ms=12750, segment_duration_ms=12750 where id=$1", [v.id]);
+  await getPool().query("update video_analyses set result=$2::jsonb where video_id=$1", [v.id, {
+    ...analysis, cardPlan: { ...analysis.cardPlan, segments }, generatedBody: photos ? analysis.generatedBody : [],
+  }]);
+  const manifests = await import("@/server/videos/manifest");
+  const original = manifests.clipManifest;
+  const spy = vi.spyOn(manifests, "clipManifest").mockImplementation((...args) => original(...args)
+    .filter(m => photos || m.source.kind === "approved_frame" || m.source.kind === "reference_video"));
+  try {
+    const { request } = await buildReplicaOpeningRequest(ana, await fresh(), deps);
+    expect(request).toMatchObject({ model, aspectRatio: "9:16", duration: 5 });
+    expect(request.prompt).toContain("Keep the sheet closed.");
+    expect(request.prompt).not.toContain(WAN_NEW_LOOK);
+    if (photos) {
+      expect(request.prompt).toContain("Eins, Zwei, Drei");
+      expect(request.medias[0]).toEqual({ role: "image_references", value: approved });
+      expect(request.medias.length).toBeGreaterThan(1);
+      expect(request.medias.every(m => m.role === "image_references")).toBe(true);
+    } else expect(request.medias).toEqual([{ role: "start_image", value: approved }]);
+  } finally { spy.mockRestore(); }
 });

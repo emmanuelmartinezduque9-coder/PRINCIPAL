@@ -8,7 +8,7 @@ const video = {
   id: 8, productId: 3, title: "Vídeo 8", referenceStatus: "ready", referenceMediaId: "media",
   referenceStorageKey: "privado", updatedAt: new Date(0), variantId: 2, avatarMode: "biblioteca", avatarLibraryId: 9,
   kind: "solo_gancho", hookSeconds: 6, bodyClipIds: [5], bodyClipTrims: { 5: { fromS: 1, toS: 3 } },
-  clipModel: "wan3_0_prime", note: "Misma calle", clipResolution: "1080p", editCtaText: "Aquí", dubDialogue: false,
+  clipModel: "wan3_0_prime", note: "Misma calle", clipResolution: "1080p", editCtaText: "Aquí", autoEditTexts: {}, dubDialogue: false,
   editRunId: 45, imagePrompt: "no copiar",
 } as unknown as Video;
 
@@ -44,5 +44,15 @@ describe("Tarjetas desde un lote", () => {
       { type: "library", snapshot: { version: "v1" }, scope: "completo" },
       { type: "link", url: "https://youtu.be/x" }, { type: "missing" },
     ]);
+  });
+
+  it("la copia no arrastra rótulos que puso la app: los vuelve a sacar con su nota (lote 128 de TaschenKniff)", () => {
+    const original = { ...video, note: "Nie wieder Tüten … Gucci-Tasche", editMainText: "… meiner LV-Tasche 🛍️", editCtaText: "Kommentiere „TaschenKniff“" };
+    const rows = buildBatchDraft(batch, [], [
+      { video: { ...original, autoEditTexts: null }, refs: [], song: null },
+      { video: { ...original, autoEditTexts: { main: original.editMainText, cta: original.editCtaText } }, refs: [], song: null },
+      { video: { ...original, autoEditTexts: { cta: original.editCtaText } }, refs: [], song: null },
+    ]).groups[0].rows;
+    expect(rows.map(r => [r.editMainText, r.editCtaText])).toEqual([[null, null], [null, null], ["… meiner LV-Tasche 🛍️", null]]);
   });
 });

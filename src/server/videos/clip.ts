@@ -30,7 +30,7 @@ import { HttpError } from "@/server/http";
 import { readAvatarImage } from "@/server/avatars";
 import { readProductPhoto } from "@/server/photos";
 import { christmasTvSeen, correctionsPrompt, OWNER_CORRECTION_PREFIX, ownerCorrections, readPinterestImage, readyPinterestRefs, requirePinterestRefs, storeIdentityForVideo, ownerEnvironmentParagraph } from "@/server/videos/pinterest";
-import { resolveVideoClipModel, SEEDANCE, SOURCE_LIMITS, sourceProblem, wanDurationSeconds, type ClipModel, replicaLimitMs } from "@/lib/clip-models";
+import { resolveVideoClipModel, SEEDANCE, isWan, SOURCE_LIMITS, sourceProblem, wanDurationSeconds, type ClipModel, replicaLimitMs } from "@/lib/clip-models";
 import { getProductFor } from "@/server/products";
 import { listReferences } from "@/server/videos/referencias";
 import { fileSlug } from "@/server/videos/filename";
@@ -273,28 +273,27 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
     approvedJobId = await correctionOpening(user, video, correctionWindow ?? { startMs: 0, endMs: video.segmentDurationMs! }, currentReason, { generationId: correctionSource.generationId, url: correctionSource.url, jobId: correctionSource.jobId }, deps);
   }
   const correctionSourceMs = splice ? Math.max(splice.endMs - splice.startMs, SOURCE_LIMITS[model].min * 1000) : null;
-  const problem = model === SEEDANCE ? null : sourceProblem(model, correctionSourceMs ?? video.segmentDurationMs!);
+  const wanOpening = openingOnly && isWan(model);
+  const problem = model === SEEDANCE || wanOpening ? null : sourceProblem(model, correctionSourceMs ?? video.segmentDurationMs!);
   if (problem) throw new HttpError(409, problem);
   const refs = await manifestRefsFor(user, video);
-  const manifest = clipManifest(video, refs, undefined, model);
+  const manifest = clipManifest(video, refs, undefined, model).filter(item => !wanOpening || item.source.kind !== "reference_video");
   // Las frases de papel de lo de siempre (apertura, persona, producto…), antes de añadir las fotos de cada
   // entorno: esas llevan su propio párrafo con sus tiempos (nunca «sustituye todo el sitio»).
-  // Sin escena de concepto (el gancho es el de la referencia, vídeo 10 de BecherWacht) se usa el prompt de la réplica
-  // con sus segmentos de apertura, como con un cierre.
-  const conceptOpening = openingOnly && !segments.some(s => s.part === "tail")
-    && !!(analysis.result as { generatedBody?: { videoPrompt?: string }[] } | null)?.generatedBody?.[0]?.videoPrompt?.trim();
+  // Wan sin escena de concepto usa solo los segmentos del gancho. El prompt general copia la referencia.
+  const scenePrompt = openingOnly && !segments.some(s => s.part === "tail")
+    ? (analysis.result as { generatedBody?: { videoPrompt?: string }[] } | null)?.generatedBody?.[0]?.videoPrompt?.trim() ?? ""
+    : "";
   let basePrompt: string;
-  if (conceptOpening) {
-    const scene = (analysis.result as { generatedBody?: { videoPrompt?: string }[] } | null)?.generatedBody?.[0];
-    if (!scene?.videoPrompt?.trim()) throw new HttpError(409, "Falta el prompt del concepto de la apertura");
+  if (scenePrompt || wanOpening) {
     const { resolvePlaceholders } = await import("./desde-cero");
     const personTag = new Map(manifest.filter(m => m.person).map(m => [m.person!.id, m.tag]));
     // La imagen aprobada también fija la identidad de las personas del gancho.
     const startTag = manifest.find(m => m.source.kind === "approved_frame")?.tag;
-    for (const id of scene.videoPrompt.matchAll(/\{PERSON:([^}\s]+)\}/g)) {
+    for (const id of scenePrompt.matchAll(/\{PERSON:([^}\s]+)\}/g)) {
       if (!personTag.has(id[1]) && startTag) personTag.set(id[1], startTag);
     }
-    const resolvedScene = resolvePlaceholders(scene.videoPrompt, manifest, personTag);
+    const resolvedScene = resolvePlaceholders(scenePrompt, manifest, personTag);
     // Cada @ImageN del manifiesto lleva su papel aunque la escena no la cite (la comprobación de Seedance lo exige).
     const roleLine = (m: (typeof manifest)[number]) => m.role === "avatar"
       ? `${m.tag} is the real person of this opening: keep exactly that face, hair, skin and build; only the outfit described here changes.`
@@ -302,8 +301,8 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
       : m.role === "embalaje" ? `${m.tag} is the product's exact printed retail box.`
       : m.role === "imagen_aprobada" ? `${m.tag} is the approved opening image: the first frame, its people, place and look.`
       : `${m.tag} is a real reference photo of the place and look of this opening.`;
-    const uncited = manifest.filter(m => m.tag.startsWith("@Image") && !new RegExp(`${m.tag}\\b`).test(resolvedScene));
-    basePrompt = resolvedScene + uncited.map(m => ` ${roleLine(m)}`).join("")
+    const roles = wanOpening ? manifest : manifest.filter(m => m.tag.startsWith("@Image") && !new RegExp(`${m.tag}\\b`).test(resolvedScene));
+    basePrompt = (wanOpening ? "Start exactly from image [1]. Follow only the new opening action below. " : "") + resolvedScene + roles.map(m => ` ${roleLine(m)}`).join("")
       + (manifest.some(m => m.source.kind === "reference_video") ? " Use @Video1 only for camera movement and gesture; the opening concept above determines the scene, action and place." : "");
   } else if (model === SEEDANCE) {
     // Seedance (`@ImageN`): el avatar principal es la apertura; se completan las personas que entran después.
@@ -320,7 +319,7 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
     if (resolved.unknown.length) throw new HttpError(400, `El prompt del clip cita ${resolved.unknown.map((n) => `image [${n}]`).join(", ")}, que no estaba en las referencias del desglose: se rehace el desglose.`, PROMPT_ERROR);
     basePrompt = resolved.prompt;
   }
-  const places = await tramosOf(video);
+  const places = wanOpening ? [] : await tramosOf(video);
   const paragraphs: string[] = [];
   const manual = (await listReferences(video.id)).filter((ref) => ref.role === "fondo");
   for (const place of places ?? []) {
@@ -360,10 +359,10 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   // de Object Swap: sin ella, Genjutsu conserva el efecto de la fuente o lo inventa (lote 10, 25/11/2026).
   if (model !== SEEDANCE && !manifest.some((item) => item.role === "funcionamiento")) {
     const working = refs.photos.find((photo) => photo.role === "funcionamiento");
-    if (working && manifest.length <= MAX_IMAGE_REFS[model]) {
-      const index = manifest.length;
+    const index = manifest.length + (wanOpening ? 1 : 0); // sin vídeo, la primera imagen ocupa la posición 0
+    if (working && index <= MAX_IMAGE_REFS[model]) {
       manifest.push({ index, tag: genjutsuImageTag(index), source: { kind: "photo", photoId: working.id }, role: "funcionamiento" });
-      paragraphs.push(`${genjutsuImageTag(index)} shows the exact selected product working: whenever the product works in the source, its effect is exactly the one in ${genjutsuImageTag(index)} (same shape, colours and light), replacing the original effect completely; never physical objects, floating graphics or pasted flat artwork. Do not copy the animal, person or background of ${genjutsuImageTag(index)}.`);
+      paragraphs.push(wanOpening ? `${genjutsuImageTag(index)} shows only how the product works. Keep the opening action and reveal timing.` : `${genjutsuImageTag(index)} shows the exact selected product working: whenever the product works in the source, its effect is exactly the one in ${genjutsuImageTag(index)} (same shape, colours and light), replacing the original effect completely; never physical objects, floating graphics or pasted flat artwork. Do not copy the animal, person or background of ${genjutsuImageTag(index)}.`);
     }
   }
   // Se anexan al manifiesto final: los índices anteriores no se desplazan.
@@ -400,9 +399,9 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
     seen: await christmasTvSeen(video.id),
   });
   const ownerOrders = `${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}${phaseOrders(cardPlanOf(analysis.result), "clip", openingPlan ? (openingOnly ? "opening" : "body") : limit == null ? undefined : "opening")}`;
-  const language = model === SEEDANCE || video.adaptedFrom ? await getProductFor(user, video.productId).then((p) => p.language, () => "") : "";
+  const language = model === SEEDANCE || wanOpening || video.adaptedFrom ? await getProductFor(user, video.productId).then((p) => p.language, () => "") : "";
   const sound = model === SEEDANCE ? `\n\n${seedanceSound(language)}` : "";
-  const countdown = isCountdownTemplate(video.conceptSnapshot) ? countdownClipConstraint(language, revealCorrection([video.note, video.adaptation].filter(Boolean).join("\n"))) : video.adaptedFrom ? await (await import("@/server/videos/adaptation-context")).adaptationCountdownRule(video, "clip", language) : "";
+  const countdown = openingPlan && !openingOnly && isWan(openingPlan.model) ? "" : isCountdownTemplate(video.conceptSnapshot) ? countdownClipConstraint(language, revealCorrection([video.note, video.adaptation].filter(Boolean).join("\n"))) : video.adaptedFrom ? await (await import("@/server/videos/adaptation-context")).adaptationCountdownRule(video, "clip", language) : "";
   const physicalAnalysis = analysis.result as PhysicalAnalysis | null;
   const physicalProduct = await getProductFor(user, video.productId);
   if (manifest.some(item => item.backgroundExtras?.length)) basePrompt += ` Background extras must look local to ${physicalProduct.countries.join(", ")}.`;
@@ -439,17 +438,19 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   }
   const medias: HfMediaRef[] = [];
   // Una a una y en orden: así la numeración de `@ImageN` / `image [N]` es la del manifiesto.
-  const openingReferenceEndMs = openingPlan && conceptOpening
+  const openingReferenceEndMs = openingPlan && scenePrompt && !wanOpening
     ? Math.min(openingPlan.endMs, ...(video.cutsMs ?? []).filter(c => c > openingPlan.startMs && c < openingPlan.endMs))
     : openingPlan?.endMs;
+  // Wan sin vídeo admite start_image solo si la aprobada es la única imagen (vídeo 296).
+  const openingStart = openingOnly && (!wanOpening || manifest.length === 1);
   for (const item of manifest) {
     const cropRange = splice ?? (openingPlan ? (openingOnly ? { startMs: openingPlan.startMs, endMs: openingReferenceEndMs! } : range) : undefined);
     medias.push(item.source.kind === "reference_video" && (limit != null || splice || openingPlan)
       ? { role: "video_references", value: await referenceWithoutCaptions(video, deps, cropRange ? { range: cropRange, padToMs: correctionSourceMs ?? undefined, takes: openingPlan ? (analysis.result as { referenceTakes?: import("./tomas").ReferenceTake[] } | null)?.referenceTakes : undefined } : { prefix: true }) }
-      : openingOnly && item.source.kind === "approved_frame" ? { role: "start_image", value: approvedJobId } : await mediaRef(user, video, item, model, approvedJobId, deps));
+      : openingStart && item.source.kind === "approved_frame" ? { role: "start_image", value: approvedJobId } : await mediaRef(user, video, item, model, approvedJobId, deps));
   }
 
-  const request = clipRequest(model, splice ? { ...video, segmentDurationMs: correctionSourceMs! } : video, prompt, medias);
+  const request = clipRequest(model, splice ? { ...video, segmentDurationMs: correctionSourceMs! } : video, prompt, medias, wanOpening);
   return { request: Object.assign(request, splice ? { correctionSplice: splice } : {}), count: 1, snapshot };
 }
 
@@ -516,10 +517,10 @@ export function wanPrompt(prompt: string): string {
 }
 
 /** La petición del modelo, con los parámetros que enviaba Codex para cada uno. */
-function clipRequest(model: ClipModel, video: Video, prompt: string, medias: HfMediaRef[]): HfVideoRequest {
+function clipRequest(model: ClipModel, video: Video, prompt: string, medias: HfMediaRef[], wanOpening: boolean): HfVideoRequest {
   const resolution = video.clipResolution as HfVideoRequest["resolution"];
   if (model === "wan3_0_prime" || model === "happy_wan_prime") {
-    return { model, prompt: fitPrompt(wanPrompt(prompt)), resolution, duration: wanDurationSeconds(video.segmentDurationMs!, model), aspectRatio: "auto", generateAudio: true, enableThinking: false, medias };
+    return { model, prompt: fitPrompt(wanOpening ? prompt : wanPrompt(prompt)), resolution, duration: wanDurationSeconds(video.segmentDurationMs!, model), aspectRatio: wanOpening ? "9:16" : "auto", generateAudio: true, enableThinking: false, medias };
   }
   if (model === "hf_mult_motion_control" || model === "hf_mult_replace_object") return { model, prompt, resolution, medias };
   return {
