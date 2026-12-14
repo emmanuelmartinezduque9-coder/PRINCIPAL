@@ -44,8 +44,13 @@ export function otherLanguage(language: string | null | undefined, target: strin
 export function requiredDialogue(plan: unknown, productLanguage?: string): RequiredDialogue[] {
   if (!plan || typeof plan !== "object") return [];
   const segments = (plan as { segments?: unknown }).segments;
-  if (!Array.isArray(segments)) return [];
-  return segments.flatMap((segment) => {
+  // Lo que se dice en la referencia (vídeos 444 y 446 de EisGrinch): se exige como el diálogo de la tarjeta.
+  const heard = (plan as { referenceDialogue?: unknown }).referenceDialogue;
+  const fromReference: RequiredDialogue[] = Array.isArray(heard)
+    ? heard.map((line: Partial<RequiredDialogue>) => ({ speaker: line.speaker ?? "principal", text: spokenText(line.text), language: productLanguage ? languageCode(productLanguage) : line.language ?? "", startS: Number(line.startS) || 0, endS: Number(line.endS) || 0 })).filter((line) => line.text)
+    : [];
+  if (!Array.isArray(segments)) return fromReference;
+  return [...fromReference, ...segments.flatMap((segment) => {
     if (!segment || typeof segment !== "object") return [];
     const audio = segment.audio;
     if (!audio || !Array.isArray(audio.dialogue)) return [];
@@ -54,7 +59,7 @@ export function requiredDialogue(plan: unknown, productLanguage?: string): Requi
       language: productLanguage && !otherLanguage(line.language, productLanguage) ? languageCode(productLanguage) : line.language ?? "",
       startS: Number(segment.startS) || 0, endS: Number(segment.endS) || 0,
     })).filter((line: RequiredDialogue) => line.text && !otherLanguage(line.language, productLanguage));
-  });
+  })];
 }
 
 /**
