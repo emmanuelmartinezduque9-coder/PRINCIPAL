@@ -46,7 +46,7 @@ import {
 import { autoBatchName } from "./labels";
 import { ReferenceImagesButton, ReferenceImagesField } from "@/components/videos/reference-images";
 import type { ReferenceImage } from "@/lib/reference-images";
-import { ownClipModel, submittedClipModel, effectiveEditReference, effectiveRefs, newGroup, nextKey, type Group, type Row, type Source } from "./draft";
+import { DRAFT_STORAGE_KEY, ownClipModel, submittedClipModel, effectiveEditReference, effectiveRefs, newGroup, nextKey, type Group, type Row, type Source } from "./draft";
 import { ClipModelSelect } from "@/components/videos/clip-model-picker";
 import { DESDE_CERO_CLIP_MODELS, CLIP_MODEL_HINT, DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE } from "@/lib/clip-models";
 import { PhotoPick } from "@/components/videos/photo-pick";
@@ -779,7 +779,7 @@ export function CopyBatch({ id }: { id: string }) {
   });
   if (copy.isError) return <p role="alert">{copy.error.message}</p>;
   if (!copy.data) return <p>Cargando lote…</p>;
-  return <NewBatchDraftProvider initial={copy.data}><NewBatch /></NewBatchDraftProvider>;
+  return <NewBatchDraftProvider initial={copy.data} storageKey={`${DRAFT_STORAGE_KEY}:copia:${id}`}><NewBatch /></NewBatchDraftProvider>;
 }
 
 /**
