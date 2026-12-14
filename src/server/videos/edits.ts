@@ -471,7 +471,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     ...policy,
     // Con «Traducción» marcada se traduce el diálogo, pero las canciones nunca: siempre se decide habla o canto.
     dubForced: false,
-    ...(video.kind === "desde_cero" && !policy.nativeAudio ? { musicOnly: true } : {}),
+    ...(video.kind === "desde_cero" ? { musicOnly: true } : {}),
   };
 }
 
