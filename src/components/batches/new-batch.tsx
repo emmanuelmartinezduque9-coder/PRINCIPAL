@@ -46,10 +46,12 @@ import {
 import { autoBatchName } from "./labels";
 import { ReferenceImagesButton, ReferenceImagesField } from "@/components/videos/reference-images";
 import type { ReferenceImage } from "@/lib/reference-images";
-import { ownClipModel, submittedClipModel, effectiveEditReference, effectiveRefs, newGroup, nextKey, type Group, type Row, type Source } from "./draft";
+import { DRAFT_STORAGE_KEY, ownClipModel, submittedClipModel, effectiveEditReference, effectiveRefs, newGroup, nextKey, type Group, type Row, type Source } from "./draft";
 import { ClipModelSelect } from "@/components/videos/clip-model-picker";
 import { DESDE_CERO_CLIP_MODELS, CLIP_MODEL_HINT, DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE } from "@/lib/clip-models";
-import { useNewBatchDraft } from "./draft-provider";
+import { PhotoPick } from "@/components/videos/photo-pick";
+import type { Draft } from "./draft";
+import { NewBatchDraftProvider, useNewBatchDraft } from "./draft-provider";
 import { checkLink, EditReferenceButton, EditReferenceField } from "./edit-reference";
 import { Indications } from "./indications";
 import { ADAPTATION_OPERATIONS, ADAPTATION_OPERATION_LABELS, adaptationSummary, inferredAdaptationOperation, type AdaptationOperation } from "@/lib/adaptation-summary";
@@ -75,7 +77,7 @@ const rowName = (row: Row) => {
   if (row.source.type === "scratch") return "Desde cero";
   if (row.source.type === "file") return row.source.file.name;
   if (row.source.type === "missing") return row.source.name;
-  if (row.source.type === "video") return `Regenerar · ${row.source.title}`;
+  if (row.source.type === "video") return row.source.playable !== undefined ? row.source.title : `Regenerar · ${row.source.title}`;
   if (row.source.type === "adaptation") return `Adaptar · ${row.source.account} · ${row.source.title}`;
   const { host, code } = linkLabel(row.source.url);
   return code ? `${host} ${code}` : host;
@@ -83,6 +85,12 @@ const rowName = (row: Row) => {
 
 /** Miniatura 9:16 de la tarjeta: el primer fotograma del archivo, o la portada del enlace. */
 function RowPreview({ row }: { row: Row }) {
+  if (row.source.type === "video" && row.source.playable) {
+    return <video controls playsInline preload="none" aria-label={row.source.title}
+      poster={frameUrl(row.source.videoId, 0, row.source.version)}
+      src={`/api/videos/${row.source.videoId}/referencia`}
+      className="aspect-[9/16] w-36 shrink-0 self-start rounded-lg bg-black object-contain" />;
+  }
   return (
     <div className="relative grid h-[6.25rem] w-14 shrink-0 place-items-center overflow-hidden rounded-lg bg-muted text-muted-foreground ring-1 ring-foreground/[0.06] max-sm:hidden">
       {row.source.type === "file" ? (
@@ -422,6 +430,7 @@ function RowCard({
   product,
   coverPhotoId,
   index,
+  photos,
   avatars,
   loadingAvatars,
   avatar,
@@ -442,6 +451,7 @@ function RowCard({
   product?: ProductView;
   coverPhotoId: number | null;
   index: number;
+  photos: ProductPhoto[];
   avatars: ProductPhoto[];
   loadingAvatars: boolean;
   avatar: AvatarChoice | null;
@@ -469,7 +479,7 @@ function RowCard({
   const [refOpen, setRefOpen] = useState(false);
   const [imagesOpen, setImagesOpen] = useState(false);
   return (
-    <li className="group/row flex gap-4 px-5 py-4 transition-colors hover:bg-foreground/[0.015]">
+    <li className="group/row flex max-sm:flex-col gap-4 px-5 py-4 transition-colors hover:bg-foreground/[0.015]">
       <RowPreview row={row} />
       <div className="flex min-w-0 flex-1 flex-col gap-3">
         <div className="flex min-w-0 flex-wrap items-start justify-between gap-3">
@@ -544,6 +554,27 @@ function RowCard({
             <DictateButton iconOnly className="absolute top-1 right-1" onText={(text) => onChange({ note: appendDictation(row.note, text).slice(0, MAX_NOTE) })} />
           </div>
         </div>
+        {row.source.type === "video" && row.kind === "adaptacion_concepto" && row.adaptationOperation && (
+          <select aria-label="Operación de adaptación" className="h-9 rounded-md border bg-background px-2 text-sm" disabled={busy}
+            value={row.adaptationOperation} onChange={e => onChange({ adaptationOperation: e.target.value as AdaptationOperation })}>
+            {ADAPTATION_OPERATIONS.map(value => <option key={value} value={value}>{ADAPTATION_OPERATION_LABELS[value]}</option>)}
+          </select>
+        )}
+        {row.clipResolution !== undefined && <details className="text-sm">
+          <summary className="cursor-pointer">Entorno, resolución, imágenes y rótulos · {row.clipResolution}</summary>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            {productId && <PhotoPick role="entorno" productId={productId} photos={photos} selectedId={row.environmentPhotoId ?? null} onSelect={environmentPhotoId => onChange({ environmentPhotoId })} readOnly={busy} />}
+            <label>Resolución <select value={row.clipResolution} onChange={e => onChange({ clipResolution: e.target.value })}>
+              {["480p", "720p", "1080p"].map(r => <option key={r}>{r}</option>)}
+            </select></label>
+            <label>Imágenes <select value={row.frameCount ?? ""} onChange={e => onChange({ frameCount: Number(e.target.value) || null })}>
+              <option value="">Del lote</option>
+              {[1,2,3,4].map(n => <option key={n}>{n}</option>)}
+            </select></label>
+            <Input aria-label="Rótulo principal" placeholder="Rótulo principal" maxLength={200} value={row.editMainText ?? ""} onChange={e => onChange({ editMainText: e.target.value || null })} />
+            <Input aria-label="CTA" placeholder="CTA" maxLength={200} value={row.editCtaText ?? ""} onChange={e => onChange({ editCtaText: e.target.value || null })} />
+          </div>
+        </details>}
         {row.kind === "solo_gancho" && productId !== null ? <div className="flex flex-wrap items-center gap-2">
           <input ref={referenceInput} type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" className="hidden" aria-label="Vídeo de referencia del gancho" onChange={(event) => { const file = event.target.files?.[0]; if (file) onRedrop(file); event.target.value = ""; }} />
           <Button type="button" variant={row.source.type === "library" ? "ghost" : "secondary"} className="h-9" disabled={busy} onClick={() => { if (row.source.type === "library" && row.referenceSource) onChange({ source: row.referenceSource }); else referenceInput.current?.click(); }}>Desde referencia</Button>
@@ -687,7 +718,7 @@ function GroupHeader({
             ) : null}
           </div>
           <div className="ml-auto flex items-center gap-2">
-            {/* El tipo y el modelo se eligen en cada tarjeta, no en el grupo (orden de Emmanuel, 24/11/2026). */}
+            {group.clipModelExplicit && <ClipModelSelect compact label="Modelo del producto" value={group.clipModel} onChange={clipModel => clipModel && onChange({ clipModel })} />}
             {group.kind === "solo_gancho" ? <HookStepper value={group.hookSeconds} onChange={(hookSeconds) => onChange({ hookSeconds })} disabled={busy} /> : null}
             {removable ? (
               <Tooltip>
@@ -737,6 +768,20 @@ function GroupHeader({
   );
 }
 
+export function CopyBatch({ id }: { id: string }) {
+  const copy = useQuery({
+    queryKey: ["duplicate-batch", id],
+    queryFn: () => api<Draft>(`/api/lotes/${encodeURIComponent(id)}/duplicar`),
+    retry: false,
+    gcTime: 0,
+    refetchOnWindowFocus: false,
+    refetchOnReconnect: false,
+  });
+  if (copy.isError) return <p role="alert">{copy.error.message}</p>;
+  if (!copy.data) return <p>Cargando lote…</p>;
+  return <NewBatchDraftProvider initial={copy.data} storageKey={`${DRAFT_STORAGE_KEY}:copia:${id}`}><NewBatch /></NewBatchDraftProvider>;
+}
+
 /**
  * `/lotes/nuevo`, agrupado por producto: cada grupo tiene su producto (portada grande y variantes
  * como muestras), sus «Indicaciones» y sus tarjetas (una por referencia que se suelta o enlace que
@@ -756,7 +801,7 @@ export function NewBatch() {
   const mac = useMac();
   const editReference = true; // el servidor ya guarda `editReferenceUrl`
   // Todo el formulario vive en el borrador del diseño: salir y volver no pierde nada.
-  const { draft, hasDraft, setName, setGroups, setBatchId, setDubDialogue, preview, release, clear } = useNewBatchDraft();
+  const { draft, setFrameCount, setAutoAnalyze, hasDraft, setName, setGroups, setBatchId, setDubDialogue, preview, release, clear } = useNewBatchDraft();
   const { name, autoAnalyze, groups, batchId } = draft;
   const [busy, setBusy] = useState(false);
 
@@ -798,7 +843,7 @@ export function NewBatch() {
   };
 
   /** Una tarjeta nueva, con el tipo, la duración del gancho y la variante que tenga elegidos su grupo. */
-  const newRow = (source: Source, group: Pick<Group, "kind" | "hookSeconds" | "variant">): Row => ({
+  const newRow = (source: Source, group: Pick<Group, "kind" | "hookSeconds" | "variant" | "clipModel" | "clipModelExplicit">): Row => ({
     key: nextKey("fila"),
     source,
     avatar: null,
@@ -811,8 +856,8 @@ export function NewBatch() {
     note: "",
     editReference: "",
     song: null,
-    clipModel: DEFAULT_CLIP_MODEL_CHOICE,
-    clipModelExplicit: false,
+    clipModel: group.clipModelExplicit ? group.clipModel : DEFAULT_CLIP_MODEL_CHOICE,
+    clipModelExplicit: group.clipModelExplicit ?? false,
     refs: [],
     // La «Traducción» de todo el lote, si está marcada.
     dubDialogue: draft.dubDialogue === true,
@@ -845,7 +890,7 @@ export function NewBatch() {
   }
 
   /** El mismo cambio de producto desde la cabecera y desde los dos selectores. */
-  const groupWithProduct = (group: Group, productId: number): Group => group.productId === productId ? group : ({ ...group, productId, variant: null, rows: group.rows.map((row) => ({ ...row, avatar: null, variant: null, bodies: [], bodyClipTrims: {} })) });
+  const groupWithProduct = (group: Group, productId: number): Group => group.productId === productId ? group : ({ ...group, productId, variant: null, rows: group.rows.map((row) => ({ ...row, avatar: null, environmentPhotoId: null, variant: null, bodies: [], bodyClipTrims: {} })) });
 
   /** «Regenerar un vídeo»: reutiliza la referencia y el tipo del vídeo elegido. */
   function addRegeneration(groupKey: string, choice: RegenerateChoice) {
@@ -923,7 +968,7 @@ export function NewBatch() {
     try {
       let id = batchId;
       if (id === null) {
-        const body = { name: name.trim() || automaticName, autoAnalyze, dubDialogue: draft.dubDialogue === true };
+        const body = { name: name.trim() || automaticName, autoAnalyze, frameCount: draft.frameCount, dubDialogue: draft.dubDialogue === true };
         id = (await api<{ batch: { id: number } }>("/api/lotes", { method: "POST", body: JSON.stringify(body) })).batch.id;
         setBatchId(id);
       }
@@ -937,8 +982,7 @@ export function NewBatch() {
               notes: group.notes.trim() || null,
               ...(editReference ? { editReferenceUrl: group.editReference.trim() || null } : {}),
               // El modelo del grupo (pasa a los vídeos del grupo sin uno propio).
-              // El grupo ya no elige modelo: cada tarjeta lleva el suyo.
-              clipModel: null,
+              clipModel: group.clipModelExplicit ? group.clipModel : null,
             }),
           });
         } catch (error) {
@@ -955,6 +999,11 @@ export function NewBatch() {
                 productId: group.productId,
                 ...avatarBody(avatar!),
                 variantId: row.variant,
+                environmentPhotoId: row.environmentPhotoId,
+                clipResolution: row.clipResolution,
+                frameCount: row.frameCount,
+                editMainText: row.editMainText,
+                editCtaText: row.editCtaText,
                 kind: row.kind,
                 // Lo escrito en «Indicaciones» basta como adaptación (orden de Emmanuel, 01/12/2026: no se exige rellenar las dos).
                 adaptation: ["adaptacion_concepto", "desde_cero"].includes(row.kind) ? row.adaptation.trim() || row.note.trim() : null,
@@ -975,7 +1024,7 @@ export function NewBatch() {
                 ...(row.source.type === "library" ? { conceptVersion: row.source.snapshot.version, conceptScope: row.source.scope } : {}),
                 ...(row.source.type === "link" ? { linkUrl: row.source.url } : {}),
                 // «Regenerar un vídeo»: reutiliza la referencia preparada (y el desglose) de ese vídeo.
-                ...(row.source.type === "video" ? { regenerateFrom: row.source.videoId } : {}),
+                ...(row.source.type === "video" ? { regenerateFrom: row.source.videoId, adaptationOperation: row.adaptationOperation } : {}),
                 ...(row.source.type === "adaptation" ? { adaptFrom: row.source.videoId, ...(row.source.shots ? { adaptationShots: row.source.shots } : { adaptationTramos: row.source.tramos }), adaptationSnapshotSha256: row.source.snapshotSha256, preserveSourceSong: row.preserveSourceSong === true, ...(row.adaptationOperation ? { adaptationOperation: row.adaptationOperation } : {}) } : {}),
               }),
             });
@@ -1018,6 +1067,12 @@ export function NewBatch() {
     <div className="flex flex-1 flex-col gap-6">
       <PageHeader back={{ href: "/lotes", label: "Lotes" }} title="Nuevo lote" actions={hasDraft && !busy ? <DiscardDraft onDiscard={clear} /> : null} />
 
+      {draft.frameCount !== undefined && <div className="flex flex-wrap gap-4 text-sm">
+        <label><input type="checkbox" disabled={busy || batchId !== null} checked={autoAnalyze} onChange={e => setAutoAnalyze(e.target.checked)} /> Desglosar al subir</label>
+        <label>Imágenes por vídeo <select disabled={busy || batchId !== null} value={draft.frameCount} onChange={e => setFrameCount(Number(e.target.value))}>
+          {[1,2,3,4].map(n => <option key={n}>{n}</option>)}
+        </select></label>
+      </div>}
       {groups.map((group) => {
         const product = productOf(group.productId);
         const { loading, avatars } = avatarsOf(group.productId);
@@ -1053,6 +1108,7 @@ export function NewBatch() {
                     productId={group.productId}
                     coverPhotoId={product?.coverPhotoId ?? null}
                     index={index}
+                    photos={photoQueries[productIds.indexOf(group.productId ?? -1)]?.data?.photos ?? []}
                     avatars={avatars}
                     loadingAvatars={group.productId !== null && loading}
                     avatar={group.productId === null ? null : avatarOf(group, row)}
@@ -1113,7 +1169,7 @@ export function NewBatch() {
             </div>
             <TranslationSwitch
               label="Traducción de todo el lote"
-              checked={rowCount > 0 ? allRows.every((row) => row.dubDialogue === true) : draft.dubDialogue === true}
+              checked={draft.frameCount === undefined && rowCount > 0 ? allRows.every((row) => row.dubDialogue === true) : draft.dubDialogue === true}
               language={lotLanguage}
               disabled={busy}
               onChange={setDubDialogue}

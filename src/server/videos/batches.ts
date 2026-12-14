@@ -5,13 +5,14 @@ import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { getObjectStore } from "@/lib/object-store";
+import { accountKey, higgsfieldAccountFor } from "@/connectors/higgsfield/account";
 import { ensureMedia } from "@/server/higgsfield";
 import { normalizeClip } from "@/server/media/ffmpeg";
 import { adaptationShotSource, selectAdaptationShotSnapshot, prepareAdaptationReference, saveAdaptationReference } from "./adaptation-reference";
 import { adaptationSource, adaptationProvenance, operacionDeAdaptacion, resolveAdaptationProductPhotos } from "@/server/videos/adaptacion-cuentas";
 import { captureBatchSignals, captureVideoSignals } from "@/server/videos/aprendizaje/senales";
 import { pinterestView, type PinterestView } from "@/server/videos/pinterest";
-import { checkReferences, writeReferences } from "@/server/videos/referencias";
+import { checkReferences, listReferences, writeReferences } from "@/server/videos/referencias";
 import { resolveVideoClipModel, type ClipModel } from "@/lib/clip-models";
 import { and, asc, count, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
@@ -42,6 +43,7 @@ import {
   DEFAULT_FRAME_COUNT,
   getVideoFor,
   isFrameCount,
+  isClipResolution,
   MAX_FRAME_COUNT,
   insertVideo,
   productNotesOf,
@@ -367,6 +369,11 @@ export async function addVideoToBatch(
   input: {
     productId: number;
     source?: unknown;
+    environmentPhotoId?: unknown;
+    frameCount?: unknown;
+    clipResolution?: unknown;
+    editMainText?: unknown;
+    editCtaText?: unknown;
     conceptVersion?: unknown;
     conceptScope?: unknown;
     avatarPhotoId: number | null;
@@ -428,7 +435,7 @@ export async function addVideoToBatch(
   if (snapshot?.shots && snapshot.sourceVideo.productId === input.productId) throw new HttpError(400, "Elige un producto de destino de otra cuenta.");
   const selectedOnly = snapshot && completeSnapshot && snapshot.tramos.length !== completeSnapshot.tramos.length;
   const source = snapshot?.sourceVideo ?? (input.regenerateFrom === undefined || input.regenerateFrom === null ? null : await regenerationSource(user, input.productId, input.regenerateFrom));
-  // Se resuelve antes de crear el destino: un creador distinto necesita su propia subida.
+  // Solo se trasladan los medios si la conexión de destino es distinta.
   const referenceMediaId = source && !snapshot?.shots ? await reusableReferenceMedia(user, source) : null;
   if (source && input.linkUrl != null) throw new HttpError(400, "Un vídeo que se regenera no lleva enlace.");
 
@@ -462,15 +469,39 @@ export async function addVideoToBatch(
   if (input.avatarPhotoId !== null && !photos.some((photo) => photo.id === input.avatarPhotoId && photo.role === "avatar")) {
     throw new HttpError(400, BAD_AVATAR);
   }
+  const environmentPhotoId = input.environmentPhotoId ?? null;
+  if (environmentPhotoId !== null && (typeof environmentPhotoId !== "number" || !photos.some(p => p.id === environmentPhotoId && p.role === "entorno"))) {
+    throw new HttpError(400, "Elige una foto de entorno del producto.");
+  }
+  if (input.frameCount != null && !isFrameCount(input.frameCount)) throw new HttpError(400, BAD_FRAME_COUNT);
+  if (input.clipResolution !== undefined && !isClipResolution(input.clipResolution)) throw new HttpError(400, "Resolución no válida.");
+  function caption(value: unknown) {
+    if (value == null) return null;
+    if (typeof value !== "string" || value.length > schema.MAX_EDIT_TEXT) throw new HttpError(400, "Rótulo no válido.");
+    return value;
+  }
   let bodyClipIds = input.bodyClipIds === undefined ? undefined : await checkVideoBodies(input.productId, input.bodyClipIds);
   if (snapshot && !snapshot.shots && snapshot.bodyClipIds.length > 0 && !bodyClipIds?.length) bodyClipIds = await productBodyIds(input.productId);
   const songId = (await checkSongChoice(input.songId == null && snapshot && input.preserveSourceSong === true ? snapshot.songId : input.songId)) ?? null;
   let variantId = input.variantId === undefined || input.variantId === null ? null : await checkVariantChoice(user, input.productId, input.variantId);
-  const targetPhotos = snapshot ? await resolveAdaptationProductPhotos(user, input.productId, variantId) : null;
+  // Una adaptación ya preparada conserva la selección congelada, sin reconstruir el montaje.
+  const [savedAdaptation] = !snapshot && source?.adaptedFrom && input.kind === "adaptacion_concepto"
+    ? await getDb().select().from(schema.videoAdaptationSources).where(eq(schema.videoAdaptationSources.videoId, source.id))
+    : [];
+  const selection = snapshot ?? savedAdaptation?.snapshot;
+  const targetPhotos = selection ? await resolveAdaptationProductPhotos(user, input.productId, variantId) : null;
   if (targetPhotos) variantId = targetPhotos.variantId;
   const bodyClipTrims = await checkVideoBodyTrims(input.productId, bodyClipIds ?? [], input.bodyClipTrims ?? {});
-  const adaptedFrom = snapshot ? adaptationProvenance(snapshot, operacionDeAdaptacion({ productId: snapshot.sourceVideo.productId, variantId: snapshot.sourceVariantId }, { productId: input.productId, variantId, operation: input.adaptationOperation }), targetPhotos!) : null;
+  const adaptedFrom = selection ? adaptationProvenance(selection, operacionDeAdaptacion(
+    { productId: selection.sourceVideo.productId, variantId: selection.sourceVariantId },
+    { productId: input.productId, variantId, operation: input.adaptationOperation ?? savedAdaptation?.operation },
+  ), targetPhotos!) : null;
   const extras = {
+    environmentPhotoId,
+    frameCount: input.frameCount ?? null,
+    clipResolution: input.clipResolution,
+    editMainText: caption(input.editMainText),
+    editCtaText: caption(input.editCtaText),
     ...(adaptedFrom ? { adaptedFrom } : {}),
     ...(scratch || concept ? { referenceStatus: "not_required" } : {}),
     ...(concept ? { conceptSnapshot: concept, segmentDurationMs: concept.scope === "solo_gancho" ? (hookSeconds ?? (concept.template.family === "1,2,3" ? 6 : 4)) * 1000 : 15000 } : {}),
@@ -490,13 +521,18 @@ export async function addVideoToBatch(
     ...(clipModel !== null || kind === "adaptacion_concepto" ? { clipModel } : {}),
     ...(input.dubDialogue === true ? { dubDialogue: true } : {}),
   };
+  // Los fondos y la operación no forman parte de analysisStaleness, pero sí afectan al prompt.
+  const copyAnalysis = source && !snapshot && source.productId === input.productId && source.variantId === variantId
+    && source.environmentPhotoId === environmentPhotoId
+    && source.adaptedFrom?.operation === adaptedFrom?.operation
+    && JSON.stringify(await listReferences(source.id)) === JSON.stringify(references);
   const preparedReference = snapshot?.shots ? await prepareAdaptationReference(user, snapshot) : null;
-  let video = input.linkUrl == null ? await createVideo(user, input.productId, extras, snapshot && adaptedFrom ? async (tx, created) => {
-    await tx.insert(schema.videoAdaptationSources).values({ videoId: created.id, sourceVideoId: snapshot.sourceVideo.id, operation: adaptedFrom.operation, snapshot, snapshotSha256: snapshot.snapshotSha256 });
+  let video = input.linkUrl == null ? await createVideo(user, input.productId, extras, selection && adaptedFrom ? async (tx, created) => {
+    await tx.insert(schema.videoAdaptationSources).values({ videoId: created.id, sourceVideoId: selection.sourceVideo.id, operation: adaptedFrom.operation, snapshot: selection, snapshotSha256: selection.snapshotSha256 });
   } : undefined) : await createVideoFromLink(user, input.productId, input.linkUrl, extras);
   if (references.length > 0) await getDb().transaction((tx) => writeReferences(tx, video.id, references));
   if (preparedReference) video = await saveAdaptationReference(video.id, preparedReference);
-  else if (source) video = await reuseReference(user, source, video, { copyAnalysis: !snapshot, referenceMediaId: referenceMediaId!, ...(selectedOnly && snapshot ? { selectedDurationMs: snapshot.tramos.reduce((total, tramo) => {
+  else if (source) video = await reuseReference(user, source, video, { copyAnalysis: !!copyAnalysis, referenceMediaId: referenceMediaId!, ...(selectedOnly && snapshot ? { selectedDurationMs: snapshot.tramos.reduce((total, tramo) => {
     const start = Number(tramo.scene?.startS);
     const end = Number(tramo.scene?.endS);
     const seconds = Number.isFinite(start) && Number.isFinite(end) && end > start ? end - start : Number(tramo.params.duration);
@@ -507,18 +543,23 @@ export async function addVideoToBatch(
 
 const NOT_REGENERABLE = "Ese vídeo no se puede regenerar: su referencia no está preparada.";
 
-/** El vídeo que se regenera: de este producto, visible para quien pide y con la referencia preparada. */
-export async function regenerationSource(user: AuthUser, productId: number | null, value: unknown): Promise<Video> {
+/**
+ * El vídeo que se regenera: visible para quien pide y con la referencia preparada. Puede ser de otro
+ * producto (orden del dueño, 14/12/2026): su referencia sirve para generar el vídeo con el producto de la
+ * tarjeta; en ese caso su desglose no se copia (ver `copyAnalysis`).
+ */
+export async function regenerationSource(user: AuthUser, _productId: number | null, value: unknown): Promise<Video> {
   if (!Number.isSafeInteger(value) || (value as number) <= 0) throw new HttpError(400, "Elige el vídeo que quieres regenerar.");
   const source = await getVideoFor(user, value as number);
-  if (productId !== null && source.productId !== productId) throw new HttpError(400, "Ese vídeo es de otro producto.");
   if (source.referenceStatus !== "ready" || !source.referenceMediaId) throw new HttpError(400, NOT_REGENERABLE);
   return source;
 }
 
-/** El media_id pertenece a una conexión; jamás se copia entre creadores. */
+/** El media_id pertenece a una conexión; se reutiliza también si ambos creadores comparten cuenta. */
 async function reusableReferenceMedia(user: AuthUser, source: Video): Promise<string> {
   if (source.createdBy === user.id) return source.referenceMediaId!;
+  const [origin, target] = await Promise.all([higgsfieldAccountFor(source.createdBy), higgsfieldAccountFor(user.id)]);
+  if (accountKey(origin) === accountKey(target)) return source.referenceMediaId!;
   const store = getObjectStore();
   if (!store || !source.referenceStorageKey) throw new HttpError(409, "Falta el original para trasladar la referencia a tu cuenta.");
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "adaptacion-referencia-"));
