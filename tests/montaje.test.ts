@@ -195,6 +195,22 @@ const editRows = (videoId: number) =>
     .orderBy(schema.edits.version);
 
 describe("ficha de montaje", () => {
+  it.each(["happy_wan_prime", "hf_mult_motion_control"])("audio de la ficha de réplica con %s", async clipModel => {
+    const video = await videoWithClip(dueno, {
+      kind: "replicar", clipModel, segmentDurationMs: 15800, editReferenceUrl: REEL, dubDialogue: true,
+    });
+    await getDb().insert(schema.videoReferenceAudio).values({
+      videoId: video.id, mime: "audio/mp4", size: 3, durationMs: 15800, data: Buffer.from("m4a"),
+    });
+    const spec = await specOf((await startEdit(dueno, video.id)).runId);
+    if (clipModel === "happy_wan_prime") {
+      expect(spec).toMatchObject({ preserveClipAudio: true, dubDialogue: false, referenceAudio: null });
+    } else {
+      expect(spec).toMatchObject({ fullMotionMs: 15800, hookMs: null, dubDialogue: true, referenceAudio: { source: "web" } });
+    }
+  });
+
+
   it.each(["replicar", "adaptacion_concepto", "solo_gancho", "desde_cero"] as const)("%s conserva la canción elegida hasta el montador de la nube", async (kind) => {
     const desdeCero = await import("@/server/videos/desde-cero");
     const splice = vi.spyOn(desdeCero, "splicePlan").mockResolvedValue([{ index: 0, durationMs: 3000 }]);
@@ -861,7 +877,7 @@ describe("plan de la tarjeta en el montaje (lote 17, vídeos 143–145)", () => 
 });
 
 
-it("desde cero sin referencia: canción obligatoria y ficha sin audio ni referencia editorial", async () => {
+it("desde cero sin referencia: canción obligatoria y audio nativo sin referencia editorial", async () => {
   const desdeCero = await import("@/server/videos/desde-cero");
   // El autopiloto llega al montaje con las tomas hechas y su plan de empalme.
   const splice = vi.spyOn(desdeCero, "splicePlan").mockResolvedValue([{ index: 0, durationMs: 3000 }]);
@@ -871,6 +887,6 @@ it("desde cero sin referencia: canción obligatoria y ficha sin audio ni referen
     const { song } = await uploadSong(dueno, mp3, { title: "Elegida" });
     await getDb().update(schema.videos).set({ songId: song.id, audioMode: "cancion" }).where(eq(schema.videos.id, video.id));
     const spec = await specOf((await startEdit(dueno, video.id)).runId);
-    expect(spec).toMatchObject({ song: { id: song.id }, referenceAudio: null, editReferenceUrl: null, replicaReference: null, musicOnly: true, dubDialogue: false });
+    expect(spec).toMatchObject({ song: { id: song.id }, referenceAudio: null, editReferenceUrl: null, replicaReference: null, preserveClipAudio: true, dubDialogue: false });
   } finally { splice.mockRestore(); }
 });

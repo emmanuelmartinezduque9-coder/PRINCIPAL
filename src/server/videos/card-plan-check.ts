@@ -85,7 +85,7 @@ export async function readMountedEvidence(work: string, songPath: string | null)
 }
 
 /** Model provenance comes from accepted requests/library metadata, never from their prompts. */
-export async function readClipProvenance(spec: EditSpec) {
+export async function readClipProvenance(spec: Pick<EditSpec, "clips">) {
   const jobs = new Set(spec.clips.flatMap((clip) => [clip.jobId, ...(clip.parts ?? []).map((part) => part.jobId)]).filter((id): id is string => !!id));
   const provenance: Array<{ jobId: string; model: string | null; durationSeconds: number | null; kind: string; sourceJobs?: string[] }> = [];
   let pending = [...jobs];

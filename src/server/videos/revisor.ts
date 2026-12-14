@@ -180,7 +180,8 @@ function replicaEndSecond(segmentDurationMs: number | null, result: Record<strin
 }
 
 /** Gancho, rango replicado y cierre se suman una sola vez. */
-export function expectedReplicaDuration(segmentDurationMs: number | null, result: Record<string, unknown>): number {
+export function expectedReplicaDuration(segmentDurationMs: number | null, result: Record<string, unknown>, fullMotionMs?: number): number {
+  if (fullMotionMs) return fullMotionMs / 1000;
   const prefix = replicaEndSecond(segmentDurationMs, result);
   return prefix + (bodyScenesOf(result)?.totalS ?? 0);
 }
@@ -260,7 +261,7 @@ export async function reviewVideo(videoId: number, editRunId: number, ctx: JobCo
     const referenceSilent = run.notes?.some(n => n.includes("la referencia no tiene diálogo hablado")) === true;
     const speechRequired = dialogue.length > 0 || segments.some(s => "speech" in s && !!s.speech) || (translation && !referenceSilent && (!reference || reference.some(f => !f.tipo) || !!referenceSpoken?.length));
     const expected: Expectations = {
-      durationS: ["desde_cero", "adaptacion_concepto"].includes(video.kind) && segments.length ? segments.reduce((n, s) => n + s.endS - s.startS, 0) : expectedReplicaDuration(video.segmentDurationMs, result),
+      durationS: ["desde_cero", "adaptacion_concepto"].includes(video.kind) && segments.length ? segments.reduce((n, s) => n + s.endS - s.startS, 0) : expectedReplicaDuration(video.segmentDurationMs, result, spec.fullMotionMs),
       shots: video.kind === "desde_cero" ? segments.length : undefined,
       language: spec.product.language, speechRequired, songLyrics: spec.lyrics?.words.map(w => w.word).join(" "),
       speechWindows: dialogue.length ? dialogue : translation && referenceSpoken?.length ? referenceSpoken.map(f => ({ startS: f.desde, endS: f.hasta })) : undefined,

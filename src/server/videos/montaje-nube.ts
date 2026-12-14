@@ -290,7 +290,7 @@ async function fetchClip(clip: EditSpec["clips"][number], target: string, store:
         Object.assign(part, validateShotWindow(window, part.durationMs, (await probeVideo(file)).durationMs, !!part.speech));
       }
     }
-    files.push({ path: file, durationMs: part.durationMs, startMs: part.startMs, speed: part.speed });
+    files.push({ path: file, durationMs: part.durationMs, startMs: part.startMs ?? 0, speed: part.speed });
   }
   await spliceClips(files, target);
   console.log(`[montaje] Empalme de ${files.length} tomas: ${files.map((f) => `${(f.durationMs / 1000).toFixed(2)} s`).join(" + ")}.`);
@@ -511,7 +511,8 @@ async function refreshCardPlan(run: Run, spec: EditSpec, now: Date, gateway?: Mo
     await recoverCardCompliance(run, { kind: "repair", phase: "desglose", reason: PLAN_CHANGED_REASON }, now);
     return "failed";
   }
-  if (!spec.cardPlan && current) {
+  // Fichas en cola anteriores a la política de audio nativo y Motion Transfer íntegro.
+  if (spec.nativeAudio === undefined || (!spec.cardPlan && current)) {
     await getDb().update(runs).set({ spec: await currentSpec(run.videoId) }).where(eq(runs.id, run.id));
     await defer(run, 0, now);
     return "deferred";
@@ -530,6 +531,10 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
   }
   const store = deps.store === undefined ? getObjectStore() : deps.store;
   const spec = run.spec as EditSpec;
+  if (spec.nativeAudio) {
+    spec.dubDialogue = spec.dubForced = false;
+    spec.referenceAudio = null;
+  }
   try {
     const cardRefresh = await refreshCardPlan(run, spec, nowOf(deps), deps.gateway);
     if (cardRefresh !== "same") return cardRefresh;
@@ -888,11 +893,20 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
 
     // Ningún montaje sale mudo (orden del 24/11/2026): sin canción ni audio de la referencia guardado, el audio del
     // vídeo de referencia (el de la réplica o el de edición); si tampoco, una canción de la biblioteca. Y se avisa.
-    if (!personalized && !spec.song && !referenceAudio && !spec.conceptVersion) {
-      if (referenceFile) {
+    if (!spec.nativeAudio && !personalized && !spec.song && !referenceAudio && !spec.conceptVersion) {
+      let audioSource = referenceFile;
+      if (spec.fullMotionMs && spec.editReferenceUrl) {
+        // La edición puede terminar antes. Recuperar la fuente, nunca su pista recortada.
+        audioSource = null;
+        if (spec.replicaReference?.source === "almacen" && store) {
+          audioSource = path.join(dir, "fuente-completa.mp4");
+          await store.download(spec.replicaReference.key, audioSource);
+        }
+      }
+      if (audioSource) {
         const out = path.join(dir, "referencia-audio-respaldo.m4a");
         try {
-          if (await extractAudio(referenceFile, out)) {
+          if (await extractAudio(audioSource, out)) {
             referenceAudio = { path: out };
             notes.push("No estaba guardado el audio de la referencia: se usa el del vídeo de referencia");
           }
@@ -900,7 +914,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           if (!(error instanceof MediaError)) throw error;
         }
       }
-      if (!referenceAudio && !(spec.editReferenceUrl && !referenceFile) && (spec.replicaReference || spec.editReferenceUrl || spec.kind === "adaptacion_concepto")) {
+      if (!referenceAudio && (spec.fullMotionMs || !(spec.editReferenceUrl && !referenceFile)) && (spec.replicaReference || spec.editReferenceUrl || spec.kind === "adaptacion_concepto")) {
         throw new Error("No se pudo recuperar el audio de la referencia. Elige una canción; no se selecciona otra automáticamente.");
       }
       if (!referenceAudio) {
@@ -968,8 +982,8 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
 
     // 2b. «Desde cero» con Wan (genera audio): cada clip entra con su voz nativa y sus efectos, sin la música que traiga
     // (vídeo 301: la música y el «Okay, fine.» de la referencia salían en los clips). Ver `voz-nativa.ts`.
-    let nativeVoice = false;
-    if (spec.metodoWan && spec.kind === "desde_cero") {
+    let nativeVoice = !!spec.nativeAudio;
+    if (!nativeVoice && spec.metodoWan && spec.kind === "desde_cero") {
       const { cleanNativeClipAudio } = await import("@/server/videos/voz-nativa");
       const kept = await cleanNativeClipAudio({
         clips: clips.map((clip, i) => ({ path: clip.path, speech: spec.clips[i]?.speech ?? null })),
@@ -1074,7 +1088,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     // sin canción lo sustituye; con canción va debajo (`audio-propio.ts`). Después se comprueba que esos tramos suenan.
     let ownAudio: OwnAudioResult | null = null;
     const dialogue = spec.dialogueRequired ?? requiredDialogue(spec.cardPlan);
-    const ownPlan = ownAudioPlan(
+    const ownPlan = spec.nativeAudio ? null : ownAudioPlan(
       spec.clips.map((c, i) => ({ role: c.role, jobId: c.jobId, path: clips[i]?.path ?? "" })),
       await seedanceJobIds(spec.videoId, spec.clips.map((c) => c.jobId ?? "")),
       { song: song !== null, referenceAudio: referenceAudio !== null, kind: spec.kind, dialogueRequired: dialogue.length > 0 },
@@ -1178,7 +1192,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     }
 
     // 3c. «Desde cero»: las frases de la idea, habladas en el idioma del anuncio y mezcladas sobre la canción.
-    const spokenParts = spec.kind === "desde_cero" ? spec.clips[0]?.parts : undefined;
+    const spokenParts = !nativeVoice && spec.kind === "desde_cero" ? spec.clips[0]?.parts : undefined;
     if (spokenParts?.some((part) => part.speech)) {
       const { buildVoiceTrack, mixVoices } = await import("@/server/videos/voces-desde-cero");
       let offsetMs = 0;
@@ -1194,7 +1208,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
 
     // Las frases de las tomas generadas detrás del tramo replicado (vídeo 143: el diálogo en alemán), a su tiempo.
     // Con el gancho generado (vídeos 286 y 287), su frase («Eins, zwei, drei!») va desde el 0.
-    const spokenBodies = spec.kind !== "desde_cero" && spec.hookExact ? spec.clips.map((clip, i) => ({ clip, i })).filter(({ clip }) => clip.role === "body" || (spec.generatedOpening && clip.role === "hook")) : [];
+    const spokenBodies = !nativeVoice && spec.kind !== "desde_cero" && spec.hookExact ? spec.clips.map((clip, i) => ({ clip, i })).filter(({ clip }) => clip.role === "body" || (spec.generatedOpening && clip.role === "hook")) : [];
     if (spokenBodies.some(({ clip }) => clip.speech)) {
       const { buildVoiceTrack, mixVoices } = await import("@/server/videos/voces-desde-cero");
       let offsetMs = spec.generatedOpening ? 0 : spec.hookMs ?? 0;
