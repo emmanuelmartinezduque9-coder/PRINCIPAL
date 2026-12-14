@@ -616,7 +616,14 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
         # Réplica con Wan sin lectura de la edición: los segundos y cortes de la referencia de la tarjeta.
         edicion = dict(edicion or {}, duracion_s=float(exacta['duracionS']), cortes_s=list(exacta.get('cortesS') or []))
     copia = None  # réplica editada como su referencia (Codex): clip entero, rótulos y drop de la referencia
-    if tipo == 'replica' and len(clips) == 1 and edicion and ((edicion.get('rotulos') or []) or exacta):
+    if spec.get('fullMotionMs') and tipo == 'replica' and len(clips) == 1:
+        # La transferencia ya está sincronizada. Solo importan los rótulos, en su segundo original.
+        frames = m.video_frames(clips[0][1])
+        plan_clips = [dict(role='replica', path=clips[0][1], in_frame=0, out_frame=frames, speed=1)]
+        if edicion:
+            rot = rotulos_replica(dict(edicion, duracion_s=frames / FPS, cortes_s=[]), frames)
+            copia = dict(rotulos=rot, drop_t=0, modo='entero', tramos=[(0, frames)], franjas=[])
+    elif tipo == 'replica' and len(clips) == 1 and edicion and ((edicion.get('rotulos') or []) or exacta):
         frames = m.video_frames(clips[0][1])
         tramos, modo, ref_cuts = planos_como_referencia(clips[0][1], frames, edicion)
         rot = rotulos_replica(edicion, frames, tramos, modo)
@@ -660,6 +667,8 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
         if spec.get('metodoWan'):
             # La mezcla aprobada: canción ×2,6 y sonido de los clips ×0,8, con limitador (montador.build_wan_mix).
             audio['mezcla_clips'] = dict(WAN_MEZCLA)
+    elif spec.get('nativeAudio'):
+        audio = dict(mode='nativo')
     elif (spec.get('referenceAudio') or {}).get('path'):
         # Modo «referencia»: el montador lo hace con su audio externo, desde 0 y recortado a la duración.
         audio = dict(mode='externo', path=spec['referenceAudio']['path'], offset=0, nota=NOTA_REFERENCIA)
@@ -668,6 +677,10 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
     else:
         audio = dict(mode='silencio')
         avisos.append(SIN_AUDIO)
+    if spec.get('nativeAudio') and song:
+        audio['mezcla_clips'] = dict(WAN_MEZCLA, cancion=0.35, clips=1.0)
+        for clip in plan_clips:
+            clip['voz'] = True
     # El contrato viaja hasta el render y su informe; audio_propio añade la voz con la canción debajo.
     if spec.get('dialogueRequired'):
         audio['dialogue_required'] = spec['dialogueRequired']

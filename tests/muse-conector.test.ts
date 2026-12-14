@@ -109,7 +109,7 @@ describe("conector MCP de Muse: acceso y protocolo", () => {
     const { body } = await rpc("tools/list");
     expect(body.result.tools.map((t: { name: string }) => t.name).sort()).toEqual(
       [
-        "aprobar", "apuntar_en_cerebro", "crear_lote_desde_plan", "editar_lote", "editar_tarjeta", "enlace_descarga", "enviar_lote", "estado_lote", "imagenes_y_clips",
+        "aprobar", "apuntar_en_cerebro", "crear_lote_desde_plan", "editar_lote", "editar_tarjeta", "enlace_descarga", "enlaces_pendientes", "entregar_referencia", "enviar_lote", "estado_lote", "imagenes_y_clips",
         "leer_cerebro", "llamar_app", "metricas_cuentas", "rechazar", "rehacer_desde_tarjeta", "ver_lote", "ver_video", "videos_listos",
       ],
     );

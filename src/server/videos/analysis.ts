@@ -103,6 +103,14 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
   let cardPlan = await ensureCardPlan(ctx, { ...video, functionalRevision: functional.revision, functionalKnowledge: functional.knowledge, conceptLanguage: product.language, conceptDestination: { name: product.name, language: product.language, countries: product.countries } }, brief, deps.gateway);
   cardPlan = withConceptPlan(cardPlan, video.conceptSnapshot, { language: product.language, notes: conceptNotes, model: brief.clipModel, variantId: video.variantId });
   if (functional.revision !== "not-required") cardPlan.functionalRevision = functional.revision;
+  // Lo que se dice en la referencia (vídeos 444 y 446 de EisGrinch, 14/12/2026): el clip lo dice palabra por palabra en el
+  // idioma del anuncio y el montaje lo exige; antes el plan salía sin diálogo y Wan balbuceaba.
+  const { hearsReference, referenceDialogue } = await import("@/server/videos/habla-referencia");
+  const { requiredDialogue } = await import("@/server/videos/dialogue-contract");
+  if (hearsReference({ kind: brief.kind, model: brief.clipModel, hasConcept: !!video.conceptSnapshot, planHasDialogue: requiredDialogue(cardPlan).length > 0, hasReference: !!video.referenceMediaId })) {
+    const heard = await referenceDialogue(ctx, { videoId: video.id, language: product.language, cardText: conceptNotes, productName: product.name }, deps.gateway);
+    if (heard.length) cardPlan = { ...cardPlan, referenceDialogue: heard };
+  }
   const planContent = textPart(phaseOrders(cardPlan, "desglose") + "\nPlan completo: " + JSON.stringify(cardPlan) + (product.kind === "cancion" ? "" : productPhysicsPrompt(product.physicalFacts ?? null, "clip") + "\nLa escala y el punto de montaje del DESTINO mandan sobre el original en cada toma. Si falta un dato, pídelo al conocimiento_funcional suministrado con su fuente; sin evidencia, tamaño desconocido sin exagerarlo. Escribe cm y relación con mano, rueda y caja en cada aparición."));
   extra = [...(typeof extra === "string" ? [textPart(extra)] : extra), planContent];
   if (brief.kind === "adaptacion_concepto" || brief.kind === "desde_cero") extra = [...extra, ...await (await import("@/server/videos/estilo-competencia")).competitorStyleContent(ctx, { variantId: video.variantId, corrections: [brief.note, brief.adaptation, brief.answers, brief.productNotes].filter(Boolean).join("\n") })];
@@ -1536,7 +1544,14 @@ async function executeAnalysis(analysisId: number, deps: { gateway?: LlmGateway 
     if (texts) {
       await tx
         .update(schema.videos)
-        .set({ editMainText: sql`coalesce(${schema.videos.editMainText}, ${texts.main})`, editCtaText: sql`coalesce(${schema.videos.editCtaText}, ${texts.cta})` })
+        .set({
+          editMainText: sql`coalesce(${schema.videos.editMainText}, ${texts.main})`,
+          editCtaText: sql`coalesce(${schema.videos.editCtaText}, ${texts.cta})`,
+          autoEditTexts: sql`coalesce(${schema.videos.autoEditTexts}, '{}'::jsonb)
+            || jsonb_strip_nulls(jsonb_build_object(
+              'main', case when ${schema.videos.editMainText} is null then ${texts.main}::text end,
+              'cta', case when ${schema.videos.editCtaText} is null then ${texts.cta}::text end))`,
+        })
         .where(eq(schema.videos.id, saved.videoId));
     }
     return true;

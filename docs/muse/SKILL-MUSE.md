@@ -33,6 +33,7 @@ web, así que las reglas de la app se cumplen solas.
 | Rechazar con «¿Qué corrijo?»: sale **un solo** intento nuevo con esa corrección | `rechazar` (`correccion` concreta: qué tiene que verse) |
 | Cambiar la tarjeta de un vídeo (indicaciones, variante, avatar, canción, modelo…) y luego rehacerlo | `editar_tarjeta`, `rehacer_desde_tarjeta` |
 | Enviar un lote creado sin enviar | `enviar_lote` |
+| **Cada 10 minutos (tarea programada):** traer los vídeos de referencia de Instagram y Facebook que espera la app | `enlaces_pendientes` y, por cada uno, `entregar_referencia` con el MP4 exacto de ese enlace (`mp4_url` https directo o `mp4_base64`) |
 | Abrir o descargar una foto, miniatura, clip, montaje, canción o el zip de montajes | `enlace_descarga` (enlace de 7 días) |
 | Cualquier otra cosa de la app (productos, variantes, canciones, avatares, personas, biblioteca, gasto, comprobación, preguntas de un lote, montar…) | `llamar_app` (GET para leer; POST/PUT/PATCH para actuar) |
 

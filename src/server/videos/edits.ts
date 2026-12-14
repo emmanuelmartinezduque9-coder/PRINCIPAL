@@ -1,6 +1,6 @@
 import { withoutReference } from "./reference-state";
 import { dialogueFromShots, requiredDialogue, type RequiredDialogue } from "@/server/videos/dialogue-contract";
-import { isWan, replicaLimitMs, resolveVideoClipModel } from "@/lib/clip-models";
+import { generatesAudio, MOTION_TRANSFER, isWan, replicaLimitMs, resolveVideoClipModel } from "@/lib/clip-models";
 import { allowsLibraryBody, type CardPlan } from "@/server/videos/card-plan";
 import { requireBatchRunning, ownerRedoPending } from "@/server/videos/batch-pause";
 import { and, desc, eq, inArray, max, sql } from "drizzle-orm";
@@ -107,6 +107,10 @@ export interface EditSpec {
   /** Voz obligatoria por segmento; música siempre por debajo. */
   dialogueRequired?: RequiredDialogue[];
   preserveClipAudio?: boolean;
+  /** Todos los clips tienen pista generada. No sustituirla ni sintetizar voces. */
+  nativeAudio?: boolean;
+  /** Transferencia íntegra, con la duración de la fuente en lugar de la edición. */
+  fullMotionMs?: number;
   /** Biblioteca sin vídeo fuente: el sonido procede del clip generado, nunca de una referencia inexistente. */
   conceptVersion?: string;
   /**
@@ -138,17 +142,19 @@ export interface EditSpec {
   song: { id: number; title: string; dropMs: number | null; startMs: number; durationMs: number } | null;
   /**
    * «Audio original» (sin canción): el audio del vídeo de REFERENCIA, desde 0 y recortado a lo que
-   * dure el montaje (los clips de Seedance salen mudos). `web`: la pista guardada al preparar la
+   * dure el montaje cuando no hay audio nativo. `web`: la pista guardada al preparar la
    * referencia. `enlace`: si no se guardó, el enlace de la referencia (se trae como la referencia de
    * edición: `link-media.ts`). `null`: con canción, o sin ninguna de las dos.
    */
   referenceAudio: { source: "web" } | { source: "enlace"; url: string } | null;
   texts: { main: string; cta: string };
+  textOrigins?: Record<"main" | "cta", "manual" | "edicion" | "automatico" | "estandar">;
+  approvedCues?: Array<{ startS: number; text: string; cta: boolean }>;
   editReferenceUrl: string | null;
   /**
    * Sin «referencia de edición», la edición se copia del MISMO vídeo que se replicó (regla de Codex:
    * «vacío NO significa sin edición»): el archivo entero del almacén o, en los de antes del 23/11/2026,
-   * su enlace. `null` con referencia de edición o si no hay ninguno de los dos.
+   * su enlace. En Motion Transfer completo se conserva también como respaldo de audio.
    */
   replicaReference?: { source: "almacen"; key: string } | { source: "enlace"; url: string } | null;
   /**
@@ -182,24 +188,23 @@ function noteText(note: string | null): string | null {
   return null;
 }
 
-/**
- * Los rótulos que lleva el montaje: los guardados en el vídeo; si no hay, los que propuso Claude en
- * el desglose (`editTexts`); si tampoco, los que salen de las indicaciones (una línea «Texto: …»
- * o, si no hay, el nombre del producto) y el CTA de siempre del dueño.
- */
+/** Manual por campo, edición adaptada, desglose y, al final, nota o nombre. */
 export function editTextsFor(
-  video: Pick<Video, "editMainText" | "editCtaText" | "note">,
+  video: Pick<Video, "editMainText" | "editCtaText" | "note"> & Partial<Pick<Video, "autoEditTexts">>,
   product: Pick<Product, "name" | "language"> & { countries?: string[] | null },
   analysis: Pick<Analysis, "editTexts" | "localization"> | null,
+  reference?: { main?: string; cta?: string },
 ): { main: string; cta: string } {
   // Los que propone el desglose pasan por la localización al país del producto (regla del dueño,
   // 24/11/2026: Target → Action, «in den USA» → «in Berlin», $ → €); los que escribió él, tal cual.
   const market = marketOf(product);
   const local = (text: string | null) => (text === null ? null : localizeText(text, market, analysis?.localization ?? []));
   const proposed = analysis?.editTexts ?? null;
+  const main = reference && video.autoEditTexts?.main === video.editMainText ? null : cleanText(video.editMainText);
+  const cta = reference && video.autoEditTexts?.cta === video.editCtaText ? null : cleanText(video.editCtaText);
   return {
-    main: cleanText(video.editMainText) ?? local(cleanText(proposed?.main)) ?? noteText(video.note) ?? `${product.name.toUpperCase()} 😍`,
-    cta: cleanText(video.editCtaText) ?? local(cleanText(proposed?.cta)) ?? standardCta(product.name, product.language),
+    main: main ?? reference?.main ?? local(cleanText(proposed?.main)) ?? noteText(video.note) ?? `${product.name.toUpperCase()} 😍`,
+    cta: cta ?? (reference ? reference.cta : local(cleanText(proposed?.cta))) ?? standardCta(product.name, product.language),
   };
 }
 
@@ -271,10 +276,15 @@ export function assertClipCoverage(clips: EditSpec["clips"], active: Array<{ kin
   if (missing.length) throw new HttpError(409, `Hay clips terminados fuera del montaje: ${missing.map(row => row.kind).join(", ")}`, "CLIP_OUTSIDE_SPEC");
 }
 
-/**
- * La ficha de montaje de `video`: los clips (409 si falta alguno o no se puede descargar), la
- * canción, los rótulos y el resto. Se calcula antes de abrir la transacción.
- */
+/** Los límites explícitos de una réplica parcial se respetan. */
+export function clipPolicy(models: readonly string[], kind: string, segmentMs: number | null, limitMs: number | null, dub: boolean) {
+  const nativeAudio = models.length > 0 && models.every(generatesAudio);
+  const fullMotionMs = kind === "replicar" && models.length === 1 && models[0] === MOTION_TRANSFER &&
+    segmentMs && (limitMs == null || limitMs >= segmentMs) ? segmentMs : undefined;
+  return { nativeAudio, ...(nativeAudio ? { preserveClipAudio: true } : {}), fullMotionMs, dubDialogue: !nativeAudio && dub };
+}
+
+/** Ficha de montaje calculada antes de abrir la transacción. */
 async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   const currentAnalysis = await latestDoneAnalysis(video);
   if (currentAnalysis?.staleReason) throw new HttpError(409, "Las indicaciones cambiaron: hay que repetir el desglose antes de montar.");
@@ -394,10 +404,32 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     : [];
   // «Desde cero» (orden de Emmanuel, 29/11/2026): nunca suena el audio de la referencia; la canción la elige él.
   if (video.kind === "desde_cero" && !song) throw new HttpError(409, NO_SONG_FROM_SCRATCH);
-  const original = personalized || video.kind === "desde_cero" ? null : await referenceAudioSource(video);
+  // El modelo del trabajo manda sobre el selector, también tras un escalado de Topaz.
+  const { readClipProvenance } = await import("./card-plan-check");
+  const sources = await readClipProvenance({ clips });
+  const models = clips.flatMap<{ jobId: string | null; bodyId?: number }>(c => c.parts?.length ? c.parts : [c]).map(c => {
+    let source = sources.find(s => s.jobId === c.jobId);
+    if (source?.model === "topaz_video" && "sourceJobs" in source) {
+      const id = source.sourceJobs?.[0];
+      source = sources.find(s => s.jobId === id);
+    }
+    return source?.model ?? (c.bodyId != null ? "library" : resolveVideoClipModel(video));
+  });
+  const policy = clipPolicy(models, video.kind, video.segmentDurationMs, limitMs,
+    !personalized && video.kind !== "desde_cero" && await dubDialogueOf(video));
+  const original = policy.nativeAudio || personalized || video.kind === "desde_cero" ? null : await referenceAudioSource(video);
   const editReference = withoutReference(video) ? null : await effectiveEditReferenceUrl(video);
   const variant = video.variantId ? await variantName(video.variantId) : null;
-  const texts = editTextsFor(video, product, replicaAnalysis);
+  // Antes de 0090 solo podemos reconocer los valores que coinciden con la propuesta automática.
+  const automatic = video.autoEditTexts ?? (!video.editOverride?.cambios.length
+    ? editTextsFor({ ...video, editMainText: null, editCtaText: null }, product, replicaAnalysis) : {});
+  const legacy = video.autoEditTexts === null && !video.editOverride?.cambios.length;
+  const manualMain = !!video.editMainText && video.editMainText !== automatic.main &&
+    !(legacy && video.editMainText === replicaAnalysis?.editTexts?.main);
+  const manualCta = !!video.editCtaText && video.editCtaText !== automatic.cta &&
+    !(legacy && video.editCtaText === replicaAnalysis?.editTexts?.cta);
+  const texts = editTextsFor(editReference ? { ...video, editMainText: manualMain ? video.editMainText : null,
+    editCtaText: manualCta ? video.editCtaText : null } : video, product, replicaAnalysis);
   await requireAdaptedEditTexts(video.id, [texts.main, texts.cta]);
   return {
     version: 2,
@@ -416,7 +448,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
       : {}),
     ...(wanMethod ? { metodoWan: true } : {}),
     ...(wanMethod && wanTakes ? { tomasReferencia: true } : {}),
-    hookMs: openingPlan ? openingPlan.endMs : wanMethod ? (wanTakes && clips[0]?.durationMs ? clips[0].durationMs : WAN_HOOK_MS) : openingMs != null ? openingMs : generated
+    hookMs: policy.fullMotionMs ? null : openingPlan ? openingPlan.endMs : wanMethod ? (wanTakes && clips[0]?.durationMs ? clips[0].durationMs : WAN_HOOK_MS) : openingMs != null ? openingMs : generated
       ? (replicaLimit != null ? Math.round(replicaLimit * 1000) : video.kind === "solo_gancho" ? hookTiming(video)?.hookMs ?? null : video.segmentDurationMs)
       : video.kind === "adaptacion_concepto" && clips.some((clip) => clip.role === "body")
       ? (video.editOverride?.ganchoHastaS ? Math.round(video.editOverride.ganchoHastaS * 1000) : video.segmentDurationMs)
@@ -425,9 +457,10 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     ...(lyrics ? { lyrics } : {}),
     referenceAudio: original === "web" ? { source: "web" } : original ? { source: "enlace", url: original.link } : null,
     texts,
+    textOrigins: { main: manualMain ? "manual" : "automatico", cta: manualCta ? "manual" : "automatico" },
     // La del vídeo o, si no tiene, la de su producto en el lote.
     editReferenceUrl: editReference,
-    replicaReference: editReference
+    replicaReference: editReference && !policy.fullMotionMs
       ? null
       : video.referenceStorageKey
         ? { source: "almacen", key: video.referenceStorageKey }
@@ -435,7 +468,7 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
           ? { source: "enlace", url: video.referenceUrl }
           : null,
     // «Desde cero»: la referencia solo pone la música; su voz no suena ni se dobla.
-    dubDialogue: personalized || video.kind === "desde_cero" ? false : await dubDialogueOf(video),
+    ...policy,
     // Con «Traducción» marcada se traduce el diálogo, pero las canciones nunca: siempre se decide habla o canto.
     dubForced: false,
     ...(video.kind === "desde_cero" ? { musicOnly: true } : {}),
@@ -498,8 +531,8 @@ export async function currentSpec(videoId: number): Promise<EditSpec> {
  */
 export async function remountForTranslation(before: Video, after: Video, now: Date = new Date()): Promise<boolean> {
   if ((before.dubDialogue === true) === (after.dubDialogue === true)) return false;
-  // Con canción o «desde cero» el diálogo de la referencia no suena: la traducción no cambia el montaje.
-  if (after.kind === "desde_cero") return false;
+  // Con audio nativo la traducción no cambia el montaje.
+  if (after.kind === "desde_cero" || generatesAudio(resolveVideoClipModel(after))) return false;
   const [queued] = await getDb()
     .select({ id: schema.editRuns.id })
     .from(schema.editRuns)
@@ -562,6 +595,10 @@ export async function queueEdit(video: Video, product: Product, requestedBy: num
         editStatus: "en_marcha",
         editError: null,
         editRunId: run.id,
+        autoEditTexts: {
+          ...(spec.textOrigins?.main === "automatico" ? { main: locked.editMainText ?? spec.texts.main } : {}),
+          ...(spec.textOrigins?.cta === "automatico" ? { cta: locked.editCtaText ?? spec.texts.cta } : {}),
+        },
         editMainText: locked.editMainText ?? spec.texts.main,
         editCtaText: locked.editCtaText ?? spec.texts.cta,
       })
@@ -718,7 +755,7 @@ export async function recheckDubbedEdits(now: Date = new Date()): Promise<number
   for (const { id } of rows) {
     const [video] = await getDb().select().from(videos).where(eq(videos.id, id));
     const creator = video ? await getActiveUser(video.createdBy) : null;
-    if (!video || !creator || video.dubDialogue !== true) continue;
+    if (!video || !creator || generatesAudio(resolveVideoClipModel(video)) || video.dubDialogue !== true) continue;
     try {
       await queueEdit(video, await getProductFor(creator, video.productId), creator.id, now);
       queued += 1;
@@ -745,7 +782,7 @@ export async function remountDubbedWithoutEdit(now: Date = new Date()): Promise<
   for (const { video_id } of rows.rows) {
     const [video] = await getDb().select().from(videos).where(eq(videos.id, Number(video_id)));
     const creator = video ? await getActiveUser(video.createdBy) : null;
-    if (!video || !creator || video.dubDialogue !== true) continue;
+    if (!video || !creator || generatesAudio(resolveVideoClipModel(video)) || video.dubDialogue !== true) continue;
     try {
       await queueEdit(video, await getProductFor(creator, video.productId), creator.id, now);
       queued += 1;
@@ -1131,7 +1168,12 @@ export async function setEditTexts(user: AuthUser, videoId: number, input: { mai
     if (cta === null) throw new HttpError(400, BAD_TEXT);
     changes.editCtaText = cta;
   }
-  if (Object.keys(changes).length > 0) await getDb().update(videos).set(changes).where(eq(videos.id, video.id));
+  if (Object.keys(changes).length > 0) {
+    const automatic = { ...video.autoEditTexts };
+    if (changes.editMainText) delete automatic.main;
+    if (changes.editCtaText) delete automatic.cta;
+    await getDb().update(videos).set({ ...changes, autoEditTexts: automatic }).where(eq(videos.id, video.id));
+  }
   const { main, cta } = await editTextsView(user, { ...video, ...changes });
   return { main, cta };
 }

@@ -1,4 +1,4 @@
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import type { AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
@@ -226,6 +226,13 @@ export async function importVariants(owner: AuthUser, productId: number, body: u
 export async function variantName(variantId: number): Promise<string | null> {
   const [row] = await getDb().select({ name: schema.productVariants.name }).from(schema.productVariants).where(eq(schema.productVariants.id, variantId));
   return row?.name ?? null;
+}
+
+/** Producto de cada variante de esos productos (para validar variantes elegidas al duplicar un lote). */
+export async function variantProductMap(productIds: number[], db: ProductTx | ReturnType<typeof getDb> = getDb()): Promise<Map<number, number>> {
+  if (!productIds.length) return new Map();
+  const rows = await db.select({ id: variants.id, productId: variants.productId }).from(variants).where(inArray(variants.productId, productIds));
+  return new Map(rows.map((v) => [v.id, v.productId]));
 }
 
 /** Acceso interno dentro de la transacción de aprobación de embalaje. */

@@ -1,3 +1,5 @@
+import { MAX_EDIT_TEXT } from "@/db/schema";
+import { approveCaptions, rotulosEdicion } from "./rotulos-edicion";
 import { requireDialogueVerification, requiredDialogue } from "@/server/videos/dialogue-contract";
 import { answersText } from "@/server/videos/brief";
 import { bodyRangeFromPlan, phaseOrders, sameCardPlan } from "@/server/videos/card-plan";
@@ -288,7 +290,7 @@ async function fetchClip(clip: EditSpec["clips"][number], target: string, store:
         Object.assign(part, validateShotWindow(window, part.durationMs, (await probeVideo(file)).durationMs, !!part.speech));
       }
     }
-    files.push({ path: file, durationMs: part.durationMs, startMs: part.startMs, speed: part.speed });
+    files.push({ path: file, durationMs: part.durationMs, startMs: part.startMs ?? 0, speed: part.speed });
   }
   await spliceClips(files, target);
   console.log(`[montaje] Empalme de ${files.length} tomas: ${files.map((f) => `${(f.durationMs / 1000).toFixed(2)} s`).join(" + ")}.`);
@@ -354,7 +356,7 @@ async function restoreUpscaledAudio(videoId: number, clip: EditSpec["clips"][num
   await fs.rename(restored, target);
 }
 
-type LinkOutcome = { file: string | null; breakdown: string | null; defer: boolean };
+type LinkOutcome = { linkId?: number; file: string | null; breakdown: string | null; defer: boolean };
 
 /**
  * Lo que hace falta de un enlace (`kind`: referencia de edición o audio de la referencia). Lo
@@ -403,7 +405,10 @@ async function resolveLink(
     return none;
   }
   const file = path.join(dir, kind === "edicion" ? "referencia-edicion.mp4" : "referencia-audio.mp4");
-  await downloadLinkMedia(row, file, { store });
+  if (!await downloadLinkMedia(row, file, { store })) {
+    notes.push(`No se pudo descargar ${what}`);
+    return none;
+  }
   if (kind === "audio") return { file, breakdown: null, defer: false };
 
   // El desglose de rea-video se hace una vez por enlace.
@@ -413,10 +418,10 @@ async function resolveLink(
     await saveBreakdown(row.id, breakdown, nowOf(deps));
     if (!breakdown) notes.push("rea-video no pudo analizar la referencia de edición: se lee por fotogramas con el editor");
   }
-  if (!breakdown) return { file, breakdown: null, defer: false };
+  if (!breakdown) return { linkId: row.id, file, breakdown: null, defer: false };
   const breakdownFile = path.join(dir, "breakdown.json");
   await fs.writeFile(breakdownFile, JSON.stringify(breakdown));
-  return { file, breakdown: breakdownFile, defer: false };
+  return { linkId: row.id, file, breakdown: breakdownFile, defer: false };
 }
 
 /** rea-video `decompose` de un vídeo: su `breakdown.json` o `null`. */
@@ -506,7 +511,8 @@ async function refreshCardPlan(run: Run, spec: EditSpec, now: Date, gateway?: Mo
     await recoverCardCompliance(run, { kind: "repair", phase: "desglose", reason: PLAN_CHANGED_REASON }, now);
     return "failed";
   }
-  if (!spec.cardPlan && current) {
+  // Fichas en cola anteriores a la política de audio nativo y Motion Transfer íntegro.
+  if (spec.nativeAudio === undefined || (!spec.cardPlan && current)) {
     await getDb().update(runs).set({ spec: await currentSpec(run.videoId) }).where(eq(runs.id, run.id));
     await defer(run, 0, now);
     return "deferred";
@@ -525,6 +531,10 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
   }
   const store = deps.store === undefined ? getObjectStore() : deps.store;
   const spec = run.spec as EditSpec;
+  if (spec.nativeAudio) {
+    spec.dubDialogue = spec.dubForced = false;
+    spec.referenceAudio = null;
+  }
   try {
     const cardRefresh = await refreshCardPlan(run, spec, nowOf(deps), deps.gateway);
     if (cardRefresh !== "same") return cardRefresh;
@@ -556,14 +566,18 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
     // 1. Enlaces (antes de bajar nada: si hay que esperar al Mac, no se ha gastado nada).
     // Sin referencia de edición, la de la réplica (regla de Codex): su enlace, si no está guardada entera.
     const replicaLink = !spec.editReferenceUrl && spec.replicaReference?.source === "enlace" ? spec.replicaReference.url : null;
-    const editRef = spec.editReferenceUrl || replicaLink ? await resolveLink((spec.editReferenceUrl ?? replicaLink)!, "edicion", run, dir, store, notes, deps) : null;
+    const editRef = spec.editReferenceUrl || replicaLink ? await resolveLink((spec.editReferenceUrl ?? replicaLink)!, "edicion", run, dir, store, notes, deps).catch(error => {
+      if (!spec.editReferenceUrl) throw error;
+      notes.push("No se pudo descargar la edición de referencia");
+      return null;
+    }) : null;
     const audioLink = spec.referenceAudio?.source === "enlace" ? await resolveLink(spec.referenceAudio.url, "audio", run, dir, store, notes, deps) : null;
     if (editRef?.defer || audioLink?.defer) {
       await defer(run, LINK_RECHECK_MS, nowOf(deps));
       return "deferred";
     }
 
-    if ((spec.editReferenceUrl || replicaLink) && !editRef?.file) {
+    if (replicaLink && !editRef?.file) {
       throw new Error("No se puede acceder a la referencia de edición; no se sustituye por un montaje genérico.");
     }
 
@@ -720,10 +734,26 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
       const { captionContext } = await import("@/server/videos/desde-cero");
       fromScratch = video ? await captionContext(video) : null;
     }
-    if ((spec.editReferenceUrl || spec.replicaReference) && !referenceFile) {
+    if (!spec.editReferenceUrl && spec.replicaReference && !referenceFile) {
       throw new Error("Falta la referencia de edición; no se sustituye por un montaje genérico.");
     }
-    if (referenceFile) {
+    if (spec.editReferenceUrl) {
+      if (referenceFile && editRef?.linkId && owner) {
+        try {
+          edicion = await rotulosEdicion(editRef.linkId, {
+            file: referenceFile, dir, gateway: deps.gateway, userId: owner.userId,
+            product: { ...spec.product, id: owner.productId }, place, shop,
+            indications: [cardNotes, batchProduct?.notes, phaseOrders(spec.cardPlan, "textos")].filter(Boolean).join("\n"),
+          });
+          if (!edicion.cues.length) notes.push("La edición de referencia no trae rótulos. Se usa el titular de la ficha.");
+          approveCaptions(spec, edicion);
+        } catch (error) {
+          console.warn(`[montaje] Vídeo ${spec.videoId}: lectura de rótulos fallida`, messageOf(error));
+          edicion = null;
+        }
+      }
+      if (!edicion) notes.push("No se pudo leer la edición de la referencia. Se usan los rótulos de la ficha.");
+    } else if (referenceFile) {
       try {
         edicion = await referenceEdit({
           place,
@@ -766,7 +796,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     const override = owner?.editOverride ?? null;
     // Rótulos que vienen de un cambio que dictó el dueño: la localización automática no los toca (él manda), tampoco
     // en los montajes siguientes: un cambio ya hecho no se pierde al volver a montar (orden de Emmanuel, 29/11/2026).
-    let ownerTexts = (override?.cambios.length ?? 0) > 0;
+    let ownerTexts = (override?.cambios.length ?? 0) > 0 || !!spec.editReferenceUrl;
     // Rótulos fijados con el mapa del montaje (vídeo 172): en segundos del vídeo montado o por plano; el montador los
     // pone tal cual en cualquier tipo de montaje y después se comprueba en el render que están donde se pidió.
     // El CTA en los 2 últimos planos aunque se fijara antes en el último sin pedirlo (vídeos 283, 302 y 303; `ctaInLastTwo`).
@@ -833,7 +863,15 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         notes.push(`No se pudo aplicar parte del cambio pedido: ${changed.notApplied}`);
         console.warn(`[montaje] Vídeo ${spec.videoId}: parte del cambio no aplicable, se monta con el resto: ${changed.notApplied}`);
       }
-      await saveEditChange(spec.videoId, override, changed, edicion !== null, nowOf(deps));
+      // Una reparación automática puede cambiar el audio o los cortes, nunca reescribir los rótulos aprobados.
+      const protect = !!spec.editReferenceUrl && override.pendiente.automaticReview;
+      if (protect) {
+        changed.texts = spec.texts;
+        changed.cues = fixedCues?.map(r => ({ startS: r.desde_s, source: "", text: r.texto, es: "", cta: r.cta, plano: r.plano }))
+          ?? edicion?.cues ?? [];
+        changed.cuesInOutput = fixedCues !== null;
+      }
+      await saveEditChange(spec.videoId, override, changed, !protect && edicion !== null, nowOf(deps));
       console.log(`[montaje] Vídeo ${spec.videoId}: cambio pedido aplicado (montaje ${run.id}): ${changeSummary(changed)}`);
       if (changed.songId !== undefined || changed.dub !== undefined || changed.voice !== undefined || changed.strongSeparation || changed.onlyPhrases !== undefined) {
         // Otra voz (vídeo 165): el montaje vuelve a empezar y el doblaje rehace la voz con las indicaciones ya guardadas.
@@ -855,11 +893,20 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
 
     // Ningún montaje sale mudo (orden del 24/11/2026): sin canción ni audio de la referencia guardado, el audio del
     // vídeo de referencia (el de la réplica o el de edición); si tampoco, una canción de la biblioteca. Y se avisa.
-    if (!personalized && !spec.song && !referenceAudio && !spec.conceptVersion) {
-      if (referenceFile) {
+    if (!spec.nativeAudio && !personalized && !spec.song && !referenceAudio && !spec.conceptVersion) {
+      let audioSource = referenceFile;
+      if (spec.fullMotionMs && spec.editReferenceUrl) {
+        // La edición puede terminar antes. Recuperar la fuente, nunca su pista recortada.
+        audioSource = null;
+        if (spec.replicaReference?.source === "almacen" && store) {
+          audioSource = path.join(dir, "fuente-completa.mp4");
+          await store.download(spec.replicaReference.key, audioSource);
+        }
+      }
+      if (audioSource) {
         const out = path.join(dir, "referencia-audio-respaldo.m4a");
         try {
-          if (await extractAudio(referenceFile, out)) {
+          if (await extractAudio(audioSource, out)) {
             referenceAudio = { path: out };
             notes.push("No estaba guardado el audio de la referencia: se usa el del vídeo de referencia");
           }
@@ -867,7 +914,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           if (!(error instanceof MediaError)) throw error;
         }
       }
-      if (!referenceAudio && (spec.replicaReference || spec.editReferenceUrl || spec.kind === "adaptacion_concepto")) {
+      if (!referenceAudio && (spec.fullMotionMs || !(spec.editReferenceUrl && !referenceFile)) && (spec.replicaReference || spec.editReferenceUrl || spec.kind === "adaptacion_concepto")) {
         throw new Error("No se pudo recuperar el audio de la referencia. Elige una canción; no se selecciona otra automáticamente.");
       }
       if (!referenceAudio) {
@@ -935,20 +982,31 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
 
     // 2b. «Desde cero» con Wan (genera audio): cada clip entra con su voz nativa y sus efectos, sin la música que traiga
     // (vídeo 301: la música y el «Okay, fine.» de la referencia salían en los clips). Ver `voz-nativa.ts`.
-    let nativeVoice = false;
+    let nativeVoice = !!spec.nativeAudio;
     if (spec.metodoWan && spec.kind === "desde_cero") {
       const { cleanNativeClipAudio } = await import("@/server/videos/voz-nativa");
       const kept = await cleanNativeClipAudio({
         clips: clips.map((clip, i) => ({ path: clip.path, speech: spec.clips[i]?.speech ?? null })),
         language: spec.product.language, dir, doblar, notes,
       });
-      nativeVoice = kept.length > 0;
+      nativeVoice = nativeVoice || kept.length > 0;
     }
 
     // 3. El montador.
     const work = path.join(dir, "trabajo");
     await fs.mkdir(work);
     await requireAdaptedEditTexts(spec.videoId, [spec.texts.main, spec.texts.cta, ...(edicion?.cues.map((cue) => cue.text) ?? []), ...(fixedCues?.map((cue) => cue.texto) ?? [])]);
+    if (spec.editReferenceUrl) {
+      const cues = fixedCues?.map(c => ({ text: c.texto, startS: c.desde_s, cta: c.cta })) ??
+        edicion?.cues.map(({ text, startS, cta }) => ({ text, startS, cta })) ?? [];
+      if (override?.rotulos || (override?.pendiente && !override.pendiente.automaticReview)) {
+        spec.textOrigins = { main: "manual", cta: "manual" };
+      }
+      spec.approvedCues = cues;
+      spec.texts.main = cues.find(c => !c.cta)?.text ?? spec.texts.main;
+      spec.texts.cta = cues.find(c => c.cta)?.text ?? spec.texts.cta;
+      await getDb().update(runs).set({ spec }).where(eq(runs.id, run.id));
+    }
     const specPath = path.join(dir, "ficha.json");
     await fs.writeFile(
       specPath,
@@ -1030,7 +1088,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     // sin canción lo sustituye; con canción va debajo (`audio-propio.ts`). Después se comprueba que esos tramos suenan.
     let ownAudio: OwnAudioResult | null = null;
     const dialogue = spec.dialogueRequired ?? requiredDialogue(spec.cardPlan);
-    const ownPlan = ownAudioPlan(
+    const ownPlan = spec.nativeAudio ? null : ownAudioPlan(
       spec.clips.map((c, i) => ({ role: c.role, jobId: c.jobId, path: clips[i]?.path ?? "" })),
       await seedanceJobIds(spec.videoId, spec.clips.map((c) => c.jobId ?? "")),
       { song: song !== null, referenceAudio: referenceAudio !== null, kind: spec.kind, dialogueRequired: dialogue.length > 0 },
@@ -1134,7 +1192,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     }
 
     // 3c. «Desde cero»: las frases de la idea, habladas en el idioma del anuncio y mezcladas sobre la canción.
-    const spokenParts = spec.kind === "desde_cero" ? spec.clips[0]?.parts : undefined;
+    const spokenParts = !nativeVoice && spec.kind === "desde_cero" ? spec.clips[0]?.parts : undefined;
     if (spokenParts?.some((part) => part.speech)) {
       const { buildVoiceTrack, mixVoices } = await import("@/server/videos/voces-desde-cero");
       let offsetMs = 0;
@@ -1150,7 +1208,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
 
     // Las frases de las tomas generadas detrás del tramo replicado (vídeo 143: el diálogo en alemán), a su tiempo.
     // Con el gancho generado (vídeos 286 y 287), su frase («Eins, zwei, drei!») va desde el 0.
-    const spokenBodies = spec.kind !== "desde_cero" && spec.hookExact ? spec.clips.map((clip, i) => ({ clip, i })).filter(({ clip }) => clip.role === "body" || (spec.generatedOpening && clip.role === "hook")) : [];
+    const spokenBodies = !nativeVoice && spec.kind !== "desde_cero" && spec.hookExact ? spec.clips.map((clip, i) => ({ clip, i })).filter(({ clip }) => clip.role === "body" || (spec.generatedOpening && clip.role === "hook")) : [];
     if (spokenBodies.some(({ clip }) => clip.speech)) {
       const { buildVoiceTrack, mixVoices } = await import("@/server/videos/voces-desde-cero");
       let offsetMs = spec.generatedOpening ? 0 : spec.hookMs ?? 0;
@@ -1308,7 +1366,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       try {
         checked = await checkMountedCardPlan({
           plan: spec.cardPlan, file: output, dir, runId: run.id,
-          metadata: { generationProvenance: await readClipProvenance(spec), measuredRender: await readMountedEvidence(work, song?.path ?? null), song: song ? { id: song.id, title: song.title, startMs: song.startMs, dropMs: song.dropMs } : null, referenceAudio: referenceAudio !== null, texts: spec.texts, cues: edicion?.cues ?? [], clips: spec.clips.map((clip, i) => ({ ...clip, url: undefined, actualTrim: clips[i]?.trim })) },
+          metadata: { rotulos_aprobados: spec.approvedCues, origen: spec.textOrigins, generationProvenance: await readClipProvenance(spec), measuredRender: await readMountedEvidence(work, song?.path ?? null), song: song ? { id: song.id, title: song.title, startMs: song.startMs, dropMs: song.dropMs } : null, referenceAudio: referenceAudio !== null, texts: spec.texts, cues: edicion?.cues ?? [], clips: spec.clips.map((clip, i) => ({ ...clip, url: undefined, actualTrim: clips[i]?.trim })) },
           ctx: { jobName: "video.tarjeta.comprobacion", userId: owner?.userId ?? run.requestedBy, productId: owner?.productId ?? null }, gateway: deps.gateway,
         });
       } catch (error) {
@@ -1355,6 +1413,17 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         .where(and(eq(runs.id, run.id), eq(runs.status, "running")))
         .returning({ id: runs.id });
       if (!row) return false;
+      if (spec.editReferenceUrl && edicion && !override?.rotulos && !override?.pendiente) {
+        const automatic = {
+          ...(spec.textOrigins?.main !== "manual" && spec.texts.main.length <= MAX_EDIT_TEXT ? { main: spec.texts.main } : {}),
+          ...(spec.textOrigins?.cta !== "manual" && spec.texts.cta.length <= MAX_EDIT_TEXT ? { cta: spec.texts.cta } : {}),
+        };
+        await tx.update(schema.videos).set({
+          editMainText: automatic.main, editCtaText: automatic.cta, autoEditTexts: automatic,
+        }).where(and(eq(schema.videos.id, spec.videoId), eq(schema.videos.editRunId, run.id),
+          automatic.main ? sql`${schema.videos.autoEditTexts}->>'main' = ${schema.videos.editMainText}` : undefined,
+          automatic.cta ? sql`${schema.videos.autoEditTexts}->>'cta' = ${schema.videos.editCtaText}` : undefined));
+      }
       await saveEdit(tx, { videoId: spec.videoId, runId: run.id, size, storageKey: key, bytes, durationMs, selfCheck: check }, nowOf(deps));
       return true;
     });

@@ -643,6 +643,7 @@ export function BatchBoard({ batchId }: { batchId: number }) {
         back={back}
         title={data.batch.name}
         actions={<>
+          {rows.length > 0 && <Link className={buttonVariants({ variant: "outline" })} href={`/lotes/nuevo?duplicar=${batchId}`}>Duplicar lote</Link>}
           {videoReviewCount > 0 ? <Link href={`/lotes/${batchId}/revisar-videos`} className={buttonVariants()}>Revisar vídeos ({videoReviewCount})</Link> : null}
           {rows.length > 0 ? <Link href={`/comprobacion?lote=${batchId}`} className={buttonVariants({ variant: "outline" })}>Comprobación</Link> : null}
           {data.batch.mine && rows.length > 0 && (anyBulk || toReview.length > 0 || onlyReview) ? (

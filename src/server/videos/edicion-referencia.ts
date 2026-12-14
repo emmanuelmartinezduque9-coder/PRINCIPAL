@@ -102,7 +102,7 @@ export function captionsByPhase(cues: ReferenceCue[], plan: NarrativeCaptionPlan
   return [...before, ...after].sort((a, b) => a.startS - b.startS);
 }
 
-const answerSchema = z.object({
+export const answerSchema = z.object({
   rotulos: z
     .array(
       z.object({
@@ -257,16 +257,18 @@ async function sha256File(file: string): Promise<string> {
 }
 
 /** Los fotogramas de muestra (JPEG) a `SAMPLES_PER_SECOND`, con su tiempo. */
-async function samples(file: string, durationS: number, dir: string): Promise<Array<{ t: number; jpeg: Buffer }>> {
+export async function samples(file: string, durationS: number, dir: string, full = false): Promise<Array<{ t: number; jpeg: Buffer }>> {
   const out = path.join(dir, "muestras");
   await fs.mkdir(out, { recursive: true });
-  const limit = Math.min(durationS, MAX_REFERENCE_S);
+  const limit = full ? durationS : Math.min(durationS, MAX_REFERENCE_S);
+  // En una edición larga repartimos las mismas 60 imágenes hasta el CTA final.
+  const fps = Math.min(SAMPLES_PER_SECOND, MAX_REFERENCE_S * SAMPLES_PER_SECOND / limit);
   await ffmpegOutput([
     "-nostdin", "-v", "error", "-y", "-t", limit.toFixed(3), "-i", file,
-    "-vf", `fps=${SAMPLES_PER_SECOND}:start_time=0,scale=${SAMPLE_WIDTH}:-2`, "-q:v", "4", path.join(out, "m-%04d.jpg"),
+    "-vf", `fps=${fps}:start_time=0,scale=${SAMPLE_WIDTH}:-2`, "-q:v", "4", path.join(out, "m-%04d.jpg"),
   ]);
   const files = (await fs.readdir(out)).filter((f) => f.endsWith(".jpg")).sort();
-  return Promise.all(files.map(async (f, i) => ({ t: i / SAMPLES_PER_SECOND, jpeg: await fs.readFile(path.join(out, f)) })));
+  return Promise.all(files.map(async (f, i) => ({ t: i / fps, jpeg: await fs.readFile(path.join(out, f)) })));
 }
 
 /**
@@ -302,7 +304,7 @@ export async function refineSwitch(file: string, from: number, to: number, top: 
 }
 
 /** Cambios de plano de la referencia (filtro de escena de ffmpeg, como el motor de Codex: umbral 0,3, ≥ 0,28 s). */
-async function sceneCuts(file: string, durationS: number): Promise<number[]> {
+export async function sceneCuts(file: string, durationS: number): Promise<number[]> {
   const log = await ffmpegLog(["-nostdin", "-t", Math.min(durationS, MAX_REFERENCE_S).toFixed(3), "-i", file, "-vf", "select='gt(scene,0.3)',showinfo", "-an", "-f", "null", "-"]);
   const cuts: number[] = [];
   for (const m of log.matchAll(/pts_time:([\d.]+)/g)) {

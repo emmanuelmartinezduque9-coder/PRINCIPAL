@@ -20,7 +20,7 @@ function EditTexts({ view }: { view: VideoViewJson }) {
   const [cta, setCta] = useState(saved.cta);
   const changed = main.trim() !== saved.main || cta.trim() !== saved.cta;
   const save = useMutation({
-    mutationFn: () => api(`/api/videos/${view.video.id}/montaje/textos`, { method: "PUT", body: JSON.stringify({ main, cta }) }),
+    mutationFn: () => api(`/api/videos/${view.video.id}/montaje/textos`, { method: "PUT", body: JSON.stringify({ main: main.trim() !== saved.main ? main : undefined, cta: cta.trim() !== saved.cta ? cta : undefined }) }),
     onSuccess: () => void client.invalidateQueries({ queryKey: ["video", view.video.id] }),
     onError: (error) => toast.error(error instanceof Error ? error.message : "No se pudo guardar."),
   });
