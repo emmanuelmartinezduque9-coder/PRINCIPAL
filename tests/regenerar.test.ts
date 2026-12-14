@@ -92,10 +92,13 @@ describe("regenerar un vídeo", () => {
     expect(await latestDoneAnalysis(video)).toBeNull();
   });
 
-  it("solo vídeos de este producto con la referencia preparada", async () => {
+  it("también desde un vídeo de otro producto (sin copiar su desglose), siempre con la referencia preparada", async () => {
     const source = await previousVideo();
     const batch = await createBatch(ana, "Lote");
-    await expect(addVideoToBatch(ana, batch.id, { ...card({ regenerateFrom: source }), productId: otro.id })).rejects.toMatchObject({ status: 400 });
+    const ajeno = await addVideoToBatch(ana, batch.id, { ...card({ regenerateFrom: source }), productId: otro.id });
+    expect(ajeno.productId).toBe(otro.id);
+    expect(ajeno.referenceStatus).toBe("ready");
+    expect(await latestDoneAnalysis(ajeno)).toBeNull();
     const empty = await createVideo(ana, producto.id, { avatarMode: "automatico", avatarPhotoId: null });
     await expect(addVideoToBatch(ana, batch.id, card({ regenerateFrom: empty.id }))).rejects.toMatchObject({ status: 400 });
     await expect(addVideoToBatch(ana, batch.id, card({ regenerateFrom: source, linkUrl: "https://www.tiktok.com/@a/video/1" }))).rejects.toMatchObject({ status: 400 });

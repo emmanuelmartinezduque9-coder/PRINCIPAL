@@ -522,7 +522,7 @@ export async function addVideoToBatch(
     ...(input.dubDialogue === true ? { dubDialogue: true } : {}),
   };
   // Los fondos y la operación no forman parte de analysisStaleness, pero sí afectan al prompt.
-  const copyAnalysis = source && !snapshot && source.variantId === variantId
+  const copyAnalysis = source && !snapshot && source.productId === input.productId && source.variantId === variantId
     && source.environmentPhotoId === environmentPhotoId
     && source.adaptedFrom?.operation === adaptedFrom?.operation
     && JSON.stringify(await listReferences(source.id)) === JSON.stringify(references);
@@ -543,11 +543,14 @@ export async function addVideoToBatch(
 
 const NOT_REGENERABLE = "Ese vídeo no se puede regenerar: su referencia no está preparada.";
 
-/** El vídeo que se regenera: de este producto, visible para quien pide y con la referencia preparada. */
-export async function regenerationSource(user: AuthUser, productId: number | null, value: unknown): Promise<Video> {
+/**
+ * El vídeo que se regenera: visible para quien pide y con la referencia preparada. Puede ser de otro
+ * producto (orden del dueño, 14/12/2026): su referencia sirve para generar el vídeo con el producto de la
+ * tarjeta; en ese caso su desglose no se copia (ver `copyAnalysis`).
+ */
+export async function regenerationSource(user: AuthUser, _productId: number | null, value: unknown): Promise<Video> {
   if (!Number.isSafeInteger(value) || (value as number) <= 0) throw new HttpError(400, "Elige el vídeo que quieres regenerar.");
   const source = await getVideoFor(user, value as number);
-  if (productId !== null && source.productId !== productId) throw new HttpError(400, "Ese vídeo es de otro producto.");
   if (source.referenceStatus !== "ready" || !source.referenceMediaId) throw new HttpError(400, NOT_REGENERABLE);
   return source;
 }
