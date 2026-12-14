@@ -146,6 +146,19 @@ export interface CleanReferenceOptions {
 export async function referenceWithoutCaptions(video: Video, deps: GenDeps, options: CleanReferenceOptions = {}): Promise<string> {
   const store = options.captions?.store === undefined ? getObjectStore() : options.captions.store;
   const whole = !options.range && !options.prefix;
+  // Wan con la referencia entera: sus rótulos quemados se borran antes (`referencia-limpia.ts`), sin franjas.
+  if (whole && !options.silent) {
+    const { cleanReferenceForWan } = await import("./referencia-limpia");
+    const clean = await cleanReferenceForWan(video, {
+      store, higgsfield: deps.higgsfield,
+      bands: () => referenceCaptionBands(video, null, { store, gateway: options.captions?.gateway }),
+    }).catch((error: unknown) => {
+      if (error instanceof HttpError && error.status === 409) throw error;
+      console.warn(`[referencia-limpia] Vídeo ${video.id}: ${error instanceof Error ? error.message : error}; va la referencia tal cual.`);
+      return null;
+    });
+    if (clean) return clean;
+  }
   // Vídeos antiguos sin el original guardado: no hay de dónde tapar nada; va la subida de la tarjeta.
   if (whole && (!store || !video.referenceStorageKey) && video.referenceMediaId) return video.referenceMediaId;
   if (!store || !video.referenceStorageKey) throw new HttpError(409, "Falta el original para recortar la réplica. Vuelve a subir la referencia.");

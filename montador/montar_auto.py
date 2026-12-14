@@ -677,7 +677,10 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
     else:
         audio = dict(mode='silencio')
         avisos.append(SIN_AUDIO)
-    if spec.get('nativeAudio') and song:
+    # Con canción y un plan que no pide diálogo, el audio del clip no entra: Wan se inventa voces y cuentas que nadie
+    # pidió (vídeos 22 y 8 de TaschenKniff, lotes 121 y 128, 14/12/2026). Solo suena la canción.
+    sin_dialogo = 'dialogueRequired' in spec and not spec.get('dialogueRequired')
+    if spec.get('nativeAudio') and song and not sin_dialogo:
         audio['mezcla_clips'] = dict(WAN_MEZCLA, cancion=0.35, clips=1.0)
         for clip in plan_clips:
             clip['voz'] = True
