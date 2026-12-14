@@ -36,7 +36,7 @@ export function cookieArgs(file = COOKIES_FILE, exists = existsSync) {
   return exists(file) ? ["--cookies", file] : ["--cookies-from-browser", "brave"];
 }
 
-export const VERSION = "1.13.0";
+export const VERSION = "1.14.0";
 
 /** Sitios de los que se descarga, con sus subdominios. La misma lista que el servidor. */
 export const LINK_HOSTS = ["instagram.com", "tiktok.com", "youtube.com", "youtu.be", "facebook.com", "fb.watch"];
@@ -714,6 +714,14 @@ export function needsSession(error) {
   return /empty media response|HTTP Error 401|login required|log ?in|age[- ]restricted|restricted|not available|isn't available|can't be seen|certain audiences/i.test(String(error ?? ""));
 }
 
+/**
+ * Instagram corta las descargas de este Mac por exceso de peticiones (HTTP 429). Con la sesión de Brave del dueño
+ * los mismos reels bajan bien (lotes 118 de RollSchick y 119 de EisGrinch, 13/12/2026: 310 fallos 429 en 3 días).
+ */
+export function blockedByInstagram(error) {
+  return /HTTP Error 429|Too Many Requests|rate[- ]?limit/i.test(String(error ?? ""));
+}
+
 /** Otras sesiones que probar, en orden, después de la de siempre: Brave con la sesión del dueño, la de perfiles y sin sesión. */
 export function sessionFallbacks(first = cookieArgs(), exists = existsSync) {
   const options = [...(exists(BRAVE_SESSION_FILE) ? [["--cookies", BRAVE_SESSION_FILE]] : []), ["--cookies-from-browser", "brave"], ...(exists(INSTAGRAM_SESSION_FILE) ? [["--cookies", INSTAGRAM_SESSION_FILE]] : []), []];
@@ -722,13 +730,15 @@ export function sessionFallbacks(first = cookieArgs(), exists = existsSync) {
 
 /**
  * Descarga con la sesión de siempre y, si Instagram pide una cuenta (reel solo para mayores de 25, vídeos 31 y
- * 32 de EisWerk del 29/11/2026), lo vuelve a intentar solo con las otras sesiones de este Mac antes de rendirse.
+ * 32 de EisWerk del 29/11/2026) o corta por exceso de peticiones (429), lo vuelve a intentar solo con las otras
+ * sesiones de este Mac antes de rendirse: primero la de Brave del dueño.
  */
 async function downloadWithSession(config, deps, task, argsFor) {
   let result = await download(config, deps, task, argsFor(cookieArgs()));
-  if (result.ok || result.lost || result.local || !needsSession(result.error)) return result;
+  if (result.ok || result.lost || result.local || !(needsSession(result.error) || blockedByInstagram(result.error))) return result;
+  const why = blockedByInstagram(result.error) ? "Instagram corta las descargas (429)" : "Instagram pide una sesión";
   for (const cookies of sessionFallbacks()) {
-    deps.log(scrub(config, `Instagram pide una sesión: se reintenta con ${cookies.length ? cookies.join(" ").replace(os.homedir(), "~") : "ninguna"}.`));
+    deps.log(scrub(config, `${why}: se reintenta con ${cookies.length ? cookies.join(" ").replace(os.homedir(), "~") : "ninguna"}.`));
     const retry = await download(config, deps, task, argsFor(cookies));
     if (retry.ok || retry.lost || retry.local) return retry;
     result = retry;

@@ -517,8 +517,8 @@ describe("canciones", () => {
     };
   }
 
-  it("el Mac es de la versión 1.13.0 (reintenta con sesión los reels restringidos, publica en el móvil, trae enlaces, lee perfiles, busca en Pinterest, mide datos de mercado y hace las llamadas del dueño con Claude Code o Codex)", () => {
-    expect(VERSION).toBe("1.13.0");
+  it("el Mac es de la versión 1.14.0 (reintenta con la sesión de Brave los reels restringidos y los cortes 429 de Instagram, publica en el móvil, trae enlaces, lee perfiles, busca en Pinterest, mide datos de mercado y hace las llamadas del dueño con Claude Code o Codex)", () => {
+    expect(VERSION).toBe("1.14.0");
   });
 
   it("saca el audio como MP3 con una lista de argumentos fija y el enlace detrás de `--`", () => {
@@ -1087,6 +1087,13 @@ describe("reels que piden una sesión de Instagram (EisWerk 31 y 32, 29/11/2026)
     expect(fallbacks).toContainEqual(["--cookies-from-browser", "brave"]);
     expect(fallbacks.at(-1)).toEqual([]);
     expect(sessionFallbacks(["--cookies-from-browser", "brave"], () => false)).toEqual([[]]);
+  });
+
+  it("un corte 429 de Instagram se reintenta con la sesión de Brave del dueño (lotes 118 y 119, 13/12/2026)", async () => {
+    const { blockedByInstagram } = await import("../agente-mac/lib.mjs");
+    expect(blockedByInstagram("ERROR: [Instagram] DbvxgE9Mn8_: Unable to download webpage: HTTP Error 429: Too Many Requests (caused by <HTTPError 429: Too Many Requests>)")).toBe(true);
+    expect(blockedByInstagram("yt-dlp no dejó ningún archivo")).toBe(false);
+    expect(blockedByInstagram("HTTP Error 404: Not Found")).toBe(false);
   });
 });
 
