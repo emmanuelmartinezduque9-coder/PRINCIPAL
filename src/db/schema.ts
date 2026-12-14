@@ -719,6 +719,7 @@ export const videos = pgTable(
     review: jsonb("review").$type<import("@/server/videos/revisor").VideoReview>(),
     editRunId: bigint("edit_run_id", { mode: "number" }).references((): AnyPgColumn => editRuns.id, { onDelete: "set null" }),
     /** Rótulos del montaje (el principal y el CTA). Los propone el desglose; quien creó el vídeo o el dueño los cambia. */
+    autoEditTexts: jsonb("auto_edit_texts").$type<{ main?: string; cta?: string }>().default({}),
     editMainText: text("edit_main_text"),
     editCtaText: text("edit_cta_text"),
     /**
@@ -1388,6 +1389,7 @@ export const linkMedia = pgTable(
     mime: text("mime"),
     size: bigint("size", { mode: "number" }),
     durationMs: integer("duration_ms"),
+    editCaptions: jsonb("edit_captions"),
     breakdown: jsonb("breakdown"),
     /** `null` (aún no), `done` o `failed` (rea-video no pudo; no se repite). */
     breakdownStatus: text("breakdown_status"),
@@ -1667,7 +1669,7 @@ export const videoReferences = pgTable(
 /** Ver `videos.edit_override`. */
 export interface EditOverride {
   /** `clip`: la corrección con la que se volvió a generar el clip antes de este montaje (orden de Emmanuel, 30/11/2026). */
-  pendiente: { texto: string; por: number; reportId: number | null; at: string; clip?: string } | null;
+  pendiente: { texto: string; por: number; reportId: number | null; at: string; clip?: string; automaticReview?: boolean } | null;
   /** `plano`: el plano del montaje en el que empieza (1 = el primero, −1 = el último), si se pidió por planos. */
   /** `posicionPedida`: en el CTA, el dueño dijo dónde va (si no, va en los 2 últimos planos, `ctaInLastTwo`). */
   rotulos: Array<{ desde_s: number; texto: string; cta: boolean; plano?: number | null; fase?: "problem" | "solution" | "other"; motivo?: string; posicionPedida?: boolean }> | null;

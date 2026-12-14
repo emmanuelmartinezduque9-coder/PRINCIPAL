@@ -1160,7 +1160,17 @@ def render(segs, cues, zooms, z, au, plan, work, out, dur, t_prod):
     vargs = ['-c:v', EXPORT['vcodec'], '-profile:v', EXPORT['profile'], '-pix_fmt', EXPORT['pix_fmt'],
              '-crf', str(EXPORT['crf']), '-preset', EXPORT['preset'], '-r', str(FPS)]
     aidx = len(segs) + n_cues
-    if au['mode'] == 'original':
+    if au['mode'] == 'nativo':
+        # Seguir cada corte y velocidad de la imagen, incluso con varias tomas del mismo archivo.
+        for s in segs:
+            i = s['index']
+            graph.append(f"[{i}:a]atrim=start={s['in_frame']/FPS}:end={s['out_frame']/FPS},"
+                         f"asetpts=PTS-STARTPTS,atempo={s['speed']},aresample=44100,"
+                         f"aformat=channel_layouts=stereo,apad,atrim=duration={(s['out_end']-s['out_first'])/FPS}[a{i}]")
+        graph.append(''.join(f"[a{s['index']}]" for s in segs) + f'concat=n={len(segs)}:v=0:a=1[nativo]')
+        aargs = ['-map', '[nativo]', '-c:a', EXPORT['acodec'], '-b:a', EXPORT['abitrate'], '-ar', str(EXPORT['ar'])]
+        info = dict(mode='nativo')
+    elif au['mode'] == 'original':
         s = segs[0]
         whole = len(segs) == 1 and s['speed'] == 1 and not s['in_frame'] and s['out_frame'] == s['src_frames']
         if whole:
@@ -1222,7 +1232,7 @@ def expand_shots(plan, analyses, P, vetos):
             out.append(dict(c, clip=s['clip'], section='fijo'))
         else:
             out.append(dict(role=c['role'], path=c['path'], clip=s['clip'], in_frame=s['in_frame'],
-                            out_frame=s['out_frame'], section=s['section'], usable=s['usable'], nota=s['nota']))
+                            out_frame=s['out_frame'], voz=c.get('voz', False), section=s['section'], usable=s['usable'], nota=s['nota']))
     return out, shots
 
 

@@ -274,6 +274,25 @@ class EdicionDeLaReferencia(unittest.TestCase):
     def tearDown(self):
         ma.m.video_frames, ma.m.scene_cuts = self._frames, self._cuts
 
+    def test_motion_completo_con_edicion_mas_corta(self):
+        ma.m.video_frames = lambda path: round(15.8 * ma.FPS)
+        spec = dict(SPEC, kind='replicar', fullMotionMs=15800, hookMs=13200, song=None,
+                    referenceAudio=dict(path='/original.m4a'), edicionReferencia=dict(EDICION, duracion_s=13.2))
+        plan, _ = ma.construir_plan(spec, [('clip', '/w/0.mp4')], '/w', '/f.ttf')
+        clip, = plan['clips']
+        self.assertEqual((clip['in_frame'], clip['speed'], plan['audio']['offset']), (0, 1, 0))
+        self.assertAlmostEqual(clip['out_frame'] / ma.FPS, 15.8, delta=1/ma.FPS)
+        self.assertEqual(plan['texts'][-1]['start'], 6)
+        self.assertEqual(plan['texts'][-1]['end'], round(clip['out_frame'] / ma.FPS, 4))
+
+    def test_audio_nativo_con_y_sin_cancion(self):
+        spec = dict(SPEC, kind='replicar', nativeAudio=True, preserveClipAudio=True)
+        plan, _ = ma.construir_plan(spec, [('clip', '/w/0.mp4')], '/w', '/f.ttf')
+        self.assertTrue(plan['clips'][0]['voz'])
+        self.assertLess(plan['audio']['mezcla_clips']['cancion'], plan['audio']['mezcla_clips']['clips'])
+        plan, _ = ma.construir_plan(dict(spec, song=None), [('clip', '/w/0.mp4')], '/w', '/f.ttf')
+        self.assertEqual(plan['audio']['mode'], 'nativo')
+
     def test_rotulos_en_el_punto_proporcional_del_clip(self):
         rot = ma.rotulos_replica(EDICION, 240)
         # 6 s de 8 en la referencia → 180 de 240 fotogramas = 7,5 s en el clip.
@@ -391,6 +410,21 @@ class MontajeDeVerdad(unittest.TestCase):
         self.assertLessEqual(plan['clips'][0]['out_frame'] - plan['clips'][0]['in_frame'], 3 * FPS)
         # La caché del análisis va a MONTADOR_CACHE, no junto al montador.
         self.assertTrue((self.tmp / 'cache' / 'analisis_clips').is_dir())
+
+    def test_render_audio_nativo(self):
+        clip = self.tmp / 'nativo.mp4'
+        ffmpeg('-i', str(self.body), '-f', 'lavfi', '-i', 'sine=frequency=440:duration=4',
+               '-c:v', 'copy', '-c:a', 'aac', str(clip))
+        spec = dict(SPEC, kind='replicar', hookMs=None, nativeAudio=True, preserveClipAudio=True,
+                    song=None, clips=[dict(role='clip', path=str(clip))], edicionReferencia=EDICION)
+        code, result, work = self.montar('nativo', spec)
+        self.assertEqual(code, 0, result)
+        self.assertTrue(any(s['codec_type'] == 'audio' for s in self.probe(work / 'salida.mp4')['streams']))
+        spec['song'] = dict(path=str(self.song), dropMs=6000, startMs=0, durationMs=30000)
+        code, result, work = self.montar('nativo-cancion', spec)
+        self.assertEqual(code, 0, result)
+        applied = json.loads((work / 'revision' / 'salida - plan-aplicado.json').read_text())
+        self.assertTrue(applied['audio']['ducking'])
 
     def test_replica_sin_cancion_ni_audio_queda_en_silencio(self):
         spec = dict(SPEC, kind='replicar', hookMs=None, song=None, clips=[dict(role='clip', path=str(self.body))])
