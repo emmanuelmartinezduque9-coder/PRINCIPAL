@@ -415,8 +415,14 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
     }
     return source?.model ?? (c.bodyId != null ? "library" : resolveVideoClipModel(video));
   });
-  const policy = clipPolicy(models, video.kind, video.segmentDurationMs, limitMs,
-    !personalized && video.kind !== "desde_cero" && await dubDialogueOf(video));
+  const dub = !personalized && video.kind !== "desde_cero" && await dubDialogueOf(video);
+  let policy = clipPolicy(models, video.kind, video.segmentDurationMs, limitMs, dub);
+  // «Audio original» sin diálogo pedido: suena la música del reel de referencia, no el sonido que inventa Wan (lote 131
+  // de TaschenKniff, 14/12/2026: todos los vídeos salieron sin su música tras pasar Wan a audio nativo).
+  const planDialogue = cardPlan ? (shotDialogue ?? requiredDialogue(cardPlan, product.language)) : null;
+  const keepReference = policy.nativeAudio && video.songId === null && video.audioMode !== "cancion" && video.kind === "replicar"
+    && !personalized && planDialogue !== null && planDialogue.length === 0 && (await referenceAudioSource(video)) !== null;
+  if (keepReference) policy = clipPolicy([], video.kind, video.segmentDurationMs, limitMs, dub);
   const original = policy.nativeAudio || personalized || video.kind === "desde_cero" ? null : await referenceAudioSource(video);
   const editReference = withoutReference(video) ? null : await effectiveEditReferenceUrl(video);
   const variant = video.variantId ? await variantName(video.variantId) : null;
