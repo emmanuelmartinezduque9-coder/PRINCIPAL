@@ -28,3 +28,15 @@ describe("enlaces cortos de compartir de Facebook", () => {
     expect(await resolveShareLink("https://www.facebook.com/share/v/x/", async () => { throw new Error("red"); })).toBe("https://www.facebook.com/share/v/x/");
   });
 });
+
+// 12–13/12/2026: «instagram.com/share/…» falló 80 veces con «No suitable extractor».
+describe("enlaces de compartir de Instagram", () => {
+  it("resuelve /share/ al reel directo sin rastreo", async () => {
+    expect(await resolveShareLink("https://www.instagram.com/share/_4Psy1AYt", redirect("https://www.instagram.com/reel/DgjNz_XOKVa/?knvt=aXV5"))).toBe("https://www.instagram.com/reel/DgjNz_XOKVa/");
+    expect(await resolveShareLink("https://www.instagram.com/share/reel/abc", redirect("https://www.instagram.com/p/Xy_1/"))).toBe("https://www.instagram.com/p/Xy_1/");
+  });
+  it("si Instagram manda a iniciar sesión u otro sitio, deja el enlace como estaba", async () => {
+    expect(await resolveShareLink("https://www.instagram.com/share/x", redirect("https://www.instagram.com/accounts/login/?next=x"))).toBe("https://www.instagram.com/share/x");
+    expect(await resolveShareLink("https://www.instagram.com/share/x", redirect("https://evil.example/reel/1/"))).toBe("https://www.instagram.com/share/x");
+  });
+});

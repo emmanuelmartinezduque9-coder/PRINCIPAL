@@ -22,9 +22,13 @@ import { getVideoFor, MAX_REFERENCE_BYTES } from "./videos";
 /** Lo que espera un enlace de Instagram o Facebook a que lo entregue Muse antes de que lo intente el Mac. */
 export const MUSE_LINK_WAIT_MS = 20 * 60_000;
 
-/** Muse está conectado (tiene su clave): solo entonces los enlaces de Instagram y Facebook le esperan. */
+/**
+ * Muse trae los enlaces de Instagram y Facebook. APAGADO desde el 15/12/2026 por orden de Emmanuel («sí, sin cuentas»):
+ * Instagram le bloqueó también la cuenta conectada a Muse. Los enlaces los baja el Mac sin ninguna sesión, y Muse no
+ * recibe ninguno pendiente aunque su tarea programada siga preguntando. Solo se enciende con `MUSE_TRAE_ENLACES=1`.
+ */
 export function museEnabled(): boolean {
-  return (process.env.MUSE_CONECTOR_CLAVE ?? "").trim().length >= 24;
+  return process.env.MUSE_TRAE_ENLACES === "1" && (process.env.MUSE_CONECTOR_CLAVE ?? "").trim().length >= 24;
 }
 
 /** Hora a la que el Mac puede reservar un enlace nuevo: con Muse conectado, un enlace de Meta espera a Muse. */
@@ -44,6 +48,7 @@ export interface EnlacePendiente {
 
 /** Los vídeos que esperan su referencia de Instagram o Facebook (o se quedaron en «Enlace no disponible»). */
 export async function enlacesPendientesMuse(user: AuthUser): Promise<{ pendientes: EnlacePendiente[] }> {
+  if (!museEnabled()) return { pendientes: [] };
   const v = schema.videos;
   const t = schema.agentTasks;
   const rows = await getDb()

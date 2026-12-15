@@ -100,6 +100,27 @@ export const MAX_QUEUE_AGE_MS = 6 * 60 * 60_000;
  */
 export const MAX_LINK_RETRIES = 3;
 export const LINK_RETRY_DELAY_MS = 2 * 60_000;
+/**
+ * Instagram (y otras redes) cortan con «HTTP Error 429: Too Many Requests» cuando el Mac pide muchos enlaces
+ * seguidos: no es un enlace roto. El 13/12/2026 todos los lotes salían con «Enlace no disponible» porque los 3
+ * reintentos se gastaban en unos minutos dentro del mismo bloqueo. Con un 429 el enlace se reintenta hasta
+ * `MAX_RATE_LIMIT_RETRIES` veces, esperando cada vez más (`rateLimitDelayMs`), y las demás descargas de enlaces en
+ * cola se retrasan y se espacian (`LINK_STAGGER_MS`) para no seguir golpeando a la red.
+ */
+export const MAX_RATE_LIMIT_RETRIES = 10;
+export const LINK_STAGGER_MS = 45_000;
+const RATE_LIMIT_BASE_MS = 5 * 60_000;
+const RATE_LIMIT_MAX_MS = 60 * 60_000;
+
+/** El fallo del Mac es un bloqueo temporal por exceso de peticiones (429), no un enlace roto. */
+export function isRateLimited(error: string | null | undefined): boolean {
+  return !!error && /\b429\b|too many requests|rate[- ]?limit|please wait a few minutes|try again later/i.test(error);
+}
+
+/** Cuánto se espera antes del reintento número `retry` (0, 1, 2…) tras un 429: 5, 10, 20, 40 y después 60 min. */
+export function rateLimitDelayMs(retry: number): number {
+  return Math.min(RATE_LIMIT_BASE_MS * 2 ** Math.max(0, retry), RATE_LIMIT_MAX_MS);
+}
 // Qué enlaces se admiten está en `@/lib/links` (lo comparten las pantallas); se reexporta aquí.
 export { LINK_HOSTS, linkOf };
 
@@ -293,14 +314,15 @@ export async function agentStatus(user: AuthUser, now: Date = new Date()): Promi
 
 /**
  * Lo que hace falta para pegar un enlace, antes de tocar nada: un enlace admitido (400), el
- * Higgsfield de `user` conectado (los 409 de una subida) y un Mac suyo conectado (409). Devuelve
- * el enlace ya normalizado.
+ * Higgsfield de `user` conectado (los 409 de una subida) y un Mac suyo dado de alta (409),
+ * aunque esté desconectado un rato: el enlace le espera. Devuelve el enlace ya normalizado.
  */
 export async function checkLinkRequest(user: AuthUser, url: unknown, now: Date = new Date()): Promise<string> {
   const link = linkOf(url);
   if (!link) throw new HttpError(400, BAD_LINK);
   await requireHiggsfieldConnected(user.id);
-  if (!(await agentStatus(user, now)).online) throw new HttpError(409, MAC_OFFLINE);
+  // Un Mac que ahora mismo no da señales (se durmió, va cargado) no impide enviar el lote: el enlace le espera en cola.
+  if ((await agentStatus(user, now)).lastSeenAt === null) throw new HttpError(409, MAC_OFFLINE);
   return link;
 }
 
@@ -324,8 +346,7 @@ async function queueLink(tx: Tx, user: AuthUser, video: Video, link: string, now
   await cancelLinkTasks(tx, video.id, SUPERSEDED, now);
   const [task] = await tx
     .insert(agentTasks)
-    // Con Muse conectado, un enlace de Instagram o Facebook le espera un rato antes de que lo intente el Mac.
-    .values({ kind: "link_download", videoId: video.id, url: link, createdBy: user.id, availableAt: museLinkWait(link, now), createdAt: now, updatedAt: now })
+    .values({ kind: "link_download", videoId: video.id, url: link, createdBy: user.id, availableAt: museLinkWait(link, now) ?? (await linkCooldownSlot(tx, now)), createdAt: now, updatedAt: now })
     .returning({ id: agentTasks.id });
   return { taskId: task.id, discarded: await expectLinkReference(tx, video.id, task.id) };
 }
@@ -661,7 +682,7 @@ export async function finishTask(agentId: number, taskId: number, result: TaskRe
         .where(leasedBy(agentId, task.id))
         .returning({ id: agentTasks.id });
       if (closed.length === 0) throw taskLost();
-      return retryOrFailLink(tx, task.id, task.videoId, now);
+      return retryOrFailLink(tx, task.id, task.videoId, now, result.error);
     });
     await removeUploadFiles(discarded);
     return;
@@ -683,17 +704,21 @@ export async function finishTask(agentId: number, taskId: number, result: TaskRe
  * no, el vídeo dice «Enlace no disponible» (`failLinkReference`). Devuelve las sesiones de subida
  * descartadas, cuyo archivo se borra fuera de la transacción.
  */
-async function retryOrFailLink(tx: Tx, taskId: number, videoId: number, now: Date): Promise<string[]> {
+async function retryOrFailLink(tx: Tx, taskId: number, videoId: number, now: Date, error = ""): Promise<string[]> {
   const [task] = await tx
     .select({ url: agentTasks.url, createdBy: agentTasks.createdBy, autoRetry: agentTasks.autoRetry })
     .from(agentTasks)
     .where(eq(agentTasks.id, taskId));
   const video = await lockVideoReference(tx, videoId);
   const waiting = video !== null && video.linkTaskId === taskId && video.referenceStatus !== "processing";
-  if (!task || !waiting || task.autoRetry >= MAX_LINK_RETRIES) {
+  const limited = isRateLimited(error);
+  if (!task || !waiting || task.autoRetry >= (limited ? MAX_RATE_LIMIT_RETRIES : MAX_LINK_RETRIES)) {
     await failLinkReference(tx, videoId, taskId, LINK_FAILED);
     return [];
   }
+  const delay = limited ? rateLimitDelayMs(task.autoRetry) : LINK_RETRY_DELAY_MS;
+  const availableAt = new Date(now.getTime() + delay);
+  if (limited) await delayQueuedLinks(tx, availableAt);
   const [retry] = await tx
     .insert(agentTasks)
     .values({
@@ -702,12 +727,48 @@ async function retryOrFailLink(tx: Tx, taskId: number, videoId: number, now: Dat
       url: task.url,
       createdBy: task.createdBy,
       autoRetry: task.autoRetry + 1,
-      availableAt: new Date(now.getTime() + LINK_RETRY_DELAY_MS),
+      availableAt,
       createdAt: now,
       updatedAt: now,
     })
     .returning({ id: agentTasks.id });
   return expectLinkReference(tx, videoId, retry.id);
+}
+
+/**
+ * Hora a la que puede salir un enlace nuevo: `null` (ya) salvo que en la última hora el Mac haya recibido un 429;
+ * entonces va detrás de las que esperan el fin del bloqueo, a `LINK_STAGGER_MS` de la última (o a 5 min si no hay
+ * ninguna esperando). Así el vigilante o un lote nuevo no vuelven a disparar el bloqueo.
+ */
+async function linkCooldownSlot(tx: Tx, now: Date): Promise<Date | null> {
+  const recent = await tx
+    .select({ error: agentTasks.error })
+    .from(agentTasks)
+    .where(and(eq(agentTasks.kind, "link_download"), eq(agentTasks.status, "failed"), gte(agentTasks.updatedAt, new Date(now.getTime() - RATE_LIMIT_MAX_MS))));
+  if (!recent.some((row) => isRateLimited(row.error))) return null;
+  const [last] = await tx
+    .select({ at: max(agentTasks.availableAt) })
+    .from(agentTasks)
+    .where(and(eq(agentTasks.status, "queued"), eq(agentTasks.kind, "link_download")));
+  const base = last?.at && last.at > now ? last.at.getTime() : now.getTime() + RATE_LIMIT_BASE_MS - LINK_STAGGER_MS;
+  return new Date(base + LINK_STAGGER_MS);
+}
+
+/**
+ * Tras un 429, las demás descargas de enlaces en cola no salen hasta `from` y salen de una en una, separadas
+ * `LINK_STAGGER_MS` (la primera en cola, la primera). Una que ya esperaba más tarde se queda como estaba.
+ */
+async function delayQueuedLinks(tx: Tx, from: Date): Promise<void> {
+  const queued = await tx
+    .select({ id: agentTasks.id, availableAt: agentTasks.availableAt })
+    .from(agentTasks)
+    .where(and(eq(agentTasks.status, "queued"), eq(agentTasks.kind, "link_download")))
+    .orderBy(asc(agentTasks.id));
+  for (const [i, row] of queued.entries()) {
+    const at = new Date(from.getTime() + (i + 1) * LINK_STAGGER_MS);
+    if (row.availableAt && row.availableAt >= at) continue;
+    await tx.update(agentTasks).set({ availableAt: at }).where(eq(agentTasks.id, row.id));
+  }
 }
 
 /**
@@ -748,7 +809,7 @@ async function failTask(task: { id: number; videoId: number | null; kind: string
  * Seguimiento de las tareas (dentro de `videoSweep`, cada minuto). Fallan, y el vídeo lo dice: la
  * reserva de más de 30 minutos (aunque lata), la tarea que lleva 6 horas en la cola (aunque su
  * Mac siga vivo), la reserva caducada en su tercer intento y la que lleva 10 minutos en la cola
- * sin señales de ningún Mac de quien la pidió. Una reserva sin latido en 5 minutos, con intentos
+ * sin señales de ningún Mac de quien la pidió (salvo los enlaces de los vídeos, que esperan esas 6 horas). Una reserva sin latido en 5 minutos, con intentos
  * por delante, vuelve a la cola.
  */
 export async function expireLeases(now: Date = new Date()): Promise<void> {
@@ -768,7 +829,8 @@ export async function expireLeases(now: Date = new Date()): Promise<void> {
     { condition: and(eq(agentTasks.status, "leased"), lt(agentTasks.leasedAt, new Date(now.getTime() - MAX_LEASE_AGE_MS))), reason: TASK_TOO_OLD },
     { condition: and(eq(agentTasks.status, "queued"), lt(agentTasks.createdAt, new Date(now.getTime() - MAX_QUEUE_AGE_MS))), reason: TASK_TOO_OLD },
     { condition: and(expired, gte(agentTasks.attempts, MAX_TASK_ATTEMPTS)), reason: NO_HEARTBEAT },
-    { condition: and(eq(agentTasks.status, "queued"), lt(agentTasks.updatedAt, waitLimit), liveRequesters.length ? sql`${agentTasks.createdBy} not in (${sql.join(liveRequesters.map((id) => sql`${id}`), sql`, `)})` : sql`true`), reason: UNCLAIMED },
+    // Los enlaces de los vídeos esperan a que el Mac vuelva (hasta `MAX_QUEUE_AGE_MS`): 15/12/2026.
+    { condition: and(eq(agentTasks.status, "queued"), ne(agentTasks.kind, "link_download"), lt(agentTasks.updatedAt, waitLimit), liveRequesters.length ? sql`${agentTasks.createdBy} not in (${sql.join(liveRequesters.map((id) => sql`${id}`), sql`, `)})` : sql`true`), reason: UNCLAIMED },
   ];
   for (const { condition, reason } of failures) {
     const tasks = await db.select({ id: agentTasks.id, videoId: agentTasks.videoId, kind: agentTasks.kind }).from(agentTasks).where(condition);

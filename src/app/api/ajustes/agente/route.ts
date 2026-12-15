@@ -2,13 +2,14 @@ import { agentStatus, createAgentToken, listAgents, revokeAgent } from "@/server
 import { handle } from "@/server/http";
 
 /**
+ * `enlaces`: hay un Mac dado de alta, así que se pueden pegar enlaces aunque ahora esté desconectado (esperan en cola).
  * Si quien pregunta tiene un Mac disponible (propio o de su organización, `{ online }`), puede pegar enlaces. El dueño
  * ve además cuándo dio señales por última vez y sus Mac con ficha en vigor.
  */
 export async function GET() {
   return handle(async (user) => {
     const status = await agentStatus(user!);
-    const body = user!.role === "dueno" ? { ...status, agents: await listAgents(user!) } : { online: status.online };
+    const body = user!.role === "dueno" ? { ...status, enlaces: status.lastSeenAt !== null, agents: await listAgents(user!) } : { online: status.online, enlaces: status.lastSeenAt !== null };
     return Response.json(body, { headers: { "Cache-Control": "no-store" } });
   });
 }
