@@ -151,3 +151,12 @@ desglose, imagen, clip, montaje, reglas y lotes no se tocan.
   tarea), así que la referencia queda como «enlace» con su dirección original.
 - `mp4_url`: solo https, nunca la red interna (se resuelve el DNS), como mucho 3 redirecciones y 100 MB; se comprueba
   que es un MP4 (caja `ftyp`). Pruebas: `tests/agent.test.ts` («Muse trae los enlaces…») y `tests/muse-conector.test.ts`.
+
+## Muse ya no trae los enlaces (15/12/2026)
+
+Orden de Emmanuel («sí, sin cuentas»): Instagram le bloqueó también la cuenta conectada a Muse. Los enlaces los baja el
+Mac al momento y sin sesión. `enlaces_pendientes` devuelve siempre una lista vacía, así que la tarea programada de Muse
+no pide nada a Instagram. Solo vuelve con `MUSE_TRAE_ENLACES=1`.
+
+Además, enviar un lote ya no exige que el Mac esté conectado en ese instante: el enlace espera en cola hasta 6 horas a
+que vuelva. Los cortes 429 de Instagram se reintentan cada vez más tarde (`docs/enlaces-bloqueo-429.md`).

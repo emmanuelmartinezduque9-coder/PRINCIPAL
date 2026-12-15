@@ -7,6 +7,8 @@ import type { AgentInfo } from "@/server/agent";
 /** `GET /api/ajustes/agente`: todos reciben `online`; el dueño, además, sus Mac. */
 export interface MacStatus {
   online: boolean;
+  /** Se pueden pegar enlaces aunque el Mac esté desconectado: esperan en cola. */
+  enlaces?: boolean;
   lastSeenAt?: string | null;
   agents?: Array<Serialized<AgentInfo>>;
 }
@@ -26,7 +28,8 @@ export function useMac(options: { every?: number } = {}) {
   });
   const own = query.data?.agents !== undefined;
   const online = query.data?.online === true;
-  return { query, data: query.data, own, online, available: own || online };
+  const links = online || query.data?.enlaces === true;
+  return { query, data: query.data, own, online, links, available: own || links };
 }
 
 /** Pide al Mac que traiga `url` como referencia del vídeo (también para reintentar un enlace que falló). */
