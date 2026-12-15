@@ -5,7 +5,7 @@ import { sweepOwnerRedos } from "@/server/videos/owner-redo";
 import { sweepPublications } from "@/server/videos/publications";
 import { and, eq, inArray, lt } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
-import { expireLeases } from "@/server/agent";
+import { expireLeases, recoverLostLinks } from "@/server/agent";
 import { ANALYSIS_INTERRUPTED, ANALYSIS_STALE_MS, autoAnalyzePending, failOrphanedPausedAnalyses } from "@/server/videos/analysis";
 import { settleEditedBatches } from "@/server/videos/edits";
 import { sweepGenerations, type GenDeps } from "@/server/videos/generations";
@@ -71,6 +71,12 @@ export async function videoSweep(now: Date = new Date(), deps: GenDeps = {}): Pr
     await expireLeases(now);
   } catch (error) {
     console.error("[videos] No se pudieron revisar las tareas del Mac:", error);
+  }
+  try {
+    const recovered = await recoverLostLinks(now);
+    if (recovered > 0) console.warn(`[videos] ${recovered} enlace(s) se perdieron al reiniciarse la app: se vuelven a pedir.`);
+  } catch (error) {
+    console.error("[videos] No se pudieron recuperar los enlaces perdidos:", error);
   }
   try {
     const stuck = await failStuckReferences(now);

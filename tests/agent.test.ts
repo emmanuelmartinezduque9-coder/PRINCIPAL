@@ -33,6 +33,7 @@ import {
   LINK_STAGGER_MS,
   MAX_QUEUE_AGE_MS,
   MAX_TASK_ATTEMPTS,
+  recoverLostLinks,
   QUEUE_WAIT_MS,
   requestLinkDownload,
   requireAgent,
@@ -50,7 +51,7 @@ import "@/server/videos/clip";
 import { quoteGeneration } from "@/server/videos/generations";
 import { processReference } from "@/server/videos/intake";
 import { videoSweep } from "@/server/videos/sweep";
-import { appendChunk, CHUNK_BYTES, finishUpload, startUpload, uploadPath, uploadProgress } from "@/server/videos/upload";
+import { appendChunk, CHUNK_BYTES, finishUpload, LINK_LOST, startUpload, UPLOAD_GONE, uploadPath, uploadProgress } from "@/server/videos/upload";
 import { createVideo, getVideoFor, videoView, type Video } from "@/server/videos/videos";
 import { enlacesPendientesMuse, entregarReferenciaMuse, MUSE_LINK_WAIT_MS } from "@/server/videos/referencia-muse";
 import { POST as heartbeatRoute } from "@/app/api/agente/latido/route";
@@ -1128,6 +1129,49 @@ describe("entrega del archivo", () => {
     // Ya terminada, no admite un fallo tardío.
     await expect(fail(agentId, task)).rejects.toMatchObject(TASK_LOST);
     expect((await getVideoFor(dueno, v.id)).referenceStatus).toBe("processing");
+  });
+
+  it("si la app se reinicia y pierde el archivo de un enlace ya entregado, el enlace se vuelve a pedir solo (hasta 3 descargas)", async () => {
+    const now = new Date();
+    const { agentId } = await mac(dueno, now);
+    const deliverAndLose = async () => {
+      const task = await claim(agentId, now);
+      await send(agentId, task, 0, mp4(300), now);
+      await succeed(agentId, task, 300, now);
+      fs.rmSync(uploadPath(task.uploadId));
+      await expect(processReference(v.id, task.uploadId, { higgsfield: createFakeHiggsfield().port })).rejects.toThrow(LINK_LOST);
+      expect(await getVideoFor(dueno, v.id)).toMatchObject({ referenceStatus: "failed", referenceError: LINK_LOST });
+    };
+    await requestLinkDownload(dueno, v.id, REEL, now);
+    for (let round = 1; round < 3; round++) {
+      await deliverAndLose();
+      expect(await recoverLostLinks(now)).toBe(1);
+      expect(await getVideoFor(dueno, v.id)).toMatchObject({ referenceStatus: "uploading", referenceError: null });
+      expect((await tasks()).at(-1)).toMatchObject({ status: "queued", url: REEL, videoId: v.id });
+      // Ya pedido, la siguiente pasada no lo repite.
+      expect(await recoverLostLinks(now)).toBe(0);
+      // Si había espera entre enlaces, aquí no cuenta.
+      await getDb().update(schema.agentTasks).set({ availableAt: null }).where(eq(schema.agentTasks.status, "queued"));
+    }
+    await deliverAndLose();
+    expect(await recoverLostLinks(now)).toBe(0);
+  });
+
+  it("un archivo subido a mano que se pierde no trae de vuelta un enlace anterior", async () => {
+    const now = new Date();
+    const { agentId } = await mac(dueno, now);
+    await requestLinkDownload(dueno, v.id, REEL, now);
+    const task = await claim(agentId, now);
+    await send(agentId, task, 0, mp4(300), now);
+    await succeed(agentId, task, 300, now);
+    await getDb().update(schema.videos).set({ referenceStatus: "failed", referenceError: "x" }).where(eq(schema.videos.id, v.id));
+    const { uploadId } = await startUpload(dueno, v.id, { filename: "a.mp4", totalBytes: 300 });
+    await appendChunk(uploadId, 0, mp4(300), { userId: dueno.id });
+    await finishUpload(uploadId, { userId: dueno.id });
+    fs.rmSync(uploadPath(uploadId));
+    await expect(processReference(v.id, uploadId, { higgsfield: createFakeHiggsfield().port })).rejects.toThrow(UPLOAD_GONE);
+    expect(await recoverLostLinks(now)).toBe(0);
+    expect((await getVideoFor(dueno, v.id)).referenceStatus).toBe("failed");
   });
 
   it("un archivo ya entregado no se borra aunque la tarea se cierre con retraso", async () => {
