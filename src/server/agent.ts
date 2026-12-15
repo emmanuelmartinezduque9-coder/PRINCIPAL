@@ -14,7 +14,7 @@ import {
 } from "@/server/pinterest-searches";
 import { CLAUDE_CODE_TASK, claimClaudeCodeTask, failClaudeCodeTask, finishClaudeCodeTask, type ClaimedClaudeCode, type ClaudeCodeResult } from "@/server/claude-mac";
 import crypto from "node:crypto";
-import { and, asc, eq, gte, inArray, isNull, lt, lte, max, ne, or, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, lte, max, ne, or, sql, type SQL } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { cancelLinkTasks, LINK_FAILED, TASK_TOO_OLD } from "@/server/agent-tasks";
 import { getActiveUser, type AuthUser } from "@/server/auth";
@@ -39,6 +39,7 @@ import {
   expectLinkReference,
   failLinkReference,
   finishUpload,
+  LINK_LOST,
   lockVideoReference,
   removeUploadFiles,
   requireHiggsfieldConnected,
@@ -349,6 +350,54 @@ async function queueLink(tx: Tx, user: AuthUser, video: Video, link: string, now
     .values({ kind: "link_download", videoId: video.id, url: link, createdBy: user.id, availableAt: museLinkWait(link, now) ?? (await linkCooldownSlot(tx, now)), createdAt: now, updatedAt: now })
     .returning({ id: agentTasks.id });
   return { taskId: task.id, discarded: await expectLinkReference(tx, video.id, task.id) };
+}
+
+/** Descargas completas de un mismo vídeo en un día tras las que ya no se vuelve a pedir solo. */
+const MAX_DELIVERED_LINKS = 3;
+const RECOVER_LINK_MS = 24 * 60 * 60_000;
+
+/**
+ * El archivo de un enlace espera en una carpeta temporal hasta prepararse: si la app se reinicia
+ * justo entonces (una publicación), se pierde y el vídeo queda en error con `LINK_LOST`. El enlace
+ * se sabe, así que se vuelve a pedir solo, como mucho `MAX_DELIVERED_LINKS` descargas al día por
+ * vídeo. Un archivo subido a mano no se puede recuperar así: queda con `UPLOAD_GONE`. Devuelve
+ * cuántos pidió.
+ */
+export async function recoverLostLinks(now: Date = new Date()): Promise<number> {
+  const { videos } = schema;
+  const lost = await getDb()
+    .select({ id: videos.id, createdBy: videos.createdBy })
+    .from(videos)
+    .where(
+      and(
+        eq(videos.referenceStatus, "failed"),
+        eq(videos.referenceError, LINK_LOST),
+        isNull(videos.linkTaskId),
+        eq(videos.autoSkipped, false),
+        gte(videos.updatedAt, new Date(now.getTime() - RECOVER_LINK_MS)),
+      ),
+    );
+  let recovered = 0;
+  for (const row of lost) {
+    const links = await getDb()
+      .select({ url: agentTasks.url, status: agentTasks.status, createdAt: agentTasks.createdAt })
+      .from(agentTasks)
+      .where(and(eq(agentTasks.videoId, row.id), eq(agentTasks.kind, "link_download")))
+      .orderBy(desc(agentTasks.id));
+    const last = links[0];
+    if (!last?.url || last.status !== "done") continue;
+    const delivered = links.filter((link) => link.status === "done" && link.createdAt.getTime() >= now.getTime() - RECOVER_LINK_MS);
+    if (delivered.length >= MAX_DELIVERED_LINKS) continue;
+    try {
+      const user = await getActiveUser(row.createdBy);
+      if (!user) continue;
+      await startLinkDownload(user, await getVideoFor(user, row.id), last.url, now);
+      recovered += 1;
+    } catch (error) {
+      console.error(`[videos] No se pudo volver a pedir el enlace del vídeo ${row.id}:`, error);
+    }
+  }
+  return recovered;
 }
 
 /**

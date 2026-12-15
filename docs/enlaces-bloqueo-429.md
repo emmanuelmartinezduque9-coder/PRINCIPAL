@@ -25,3 +25,10 @@ abre los enlaces de compartir, y el vigilante lo volvía a pedir cada hora (más
 Mac 1.13.1 (`resolveShareLink` en `agente-mac/lib.mjs`) pide una sola redirección con el agente de vista previa
 (`facebookexternalhit`) y usa el reel directo (`/reel/…`, `/p/…`, `/tv/…`) si Instagram lo da; si manda a iniciar
 sesión u otro sitio, el enlace queda como estaba. Pruebas: `tests/agente-mac-compartir.test.ts`.
+
+## Enlaces perdidos al reiniciarse la app (15/12/2026)
+
+El archivo de un enlace espera en una carpeta temporal hasta prepararse. Si la app se reinicia justo entonces (una
+publicación), se pierde. Caso real: vídeos 137 y 138 de EisWerk, lote 145. Ahora ese fallo queda como `LINK_LOST` y el
+seguimiento de cada minuto vuelve a pedir el enlace solo (`recoverLostLinks`), hasta 3 descargas al día por vídeo. Un
+archivo subido a mano no se puede recuperar así: sigue pidiendo que se elija otra vez.
