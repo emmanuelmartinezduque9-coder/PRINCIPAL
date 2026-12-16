@@ -36,7 +36,7 @@ import { describeOwnAudio, ownAudioPlan, ownAudioWindows, seedanceJobIds, type O
 import { keepOriginalVoice, keepsReferenceVoice } from "@/server/videos/voz-original";
 import { selectedSongOverlay, describeOverSong, placeOnEdit, type AppliedPlan, type OverSongResult } from "@/server/videos/voz-sobre-cancion";
 import { referenceEdit, targetPlace, withLocalPlaces, type ReferenceEdit } from "@/server/videos/edicion-referencia";
-import { applyEditChange, changeSummary, ctaInLastTwo, recordChangeCheck, saveEditChange, type EditChangeResult } from "@/server/videos/cambio-montaje";
+import { applyEditChange, changeSummary, ctaInLastTwo, recordChangeCheck, saveEditChange, withoutRepeatedCues, type EditChangeResult } from "@/server/videos/cambio-montaje";
 import { checkOwnerCues, latestEditMap, mapFromCuts, type AppliedRender, type OwnerCue } from "@/server/videos/mapa-montaje";
 import { localizeText, marketOf, shopOfLocalization, type LocalizationItem } from "@/server/videos/localization";
 import { batchOfVideo, cleanSelfCheck, requireSuccessfulEditCheck, requireAdaptedEditTexts, currentSpec, failEdit, MAX_EDIT_BYTES, queueEdit, readReferenceAudio, saveEdit, settleBatch, type EditSpec } from "@/server/videos/edits";
@@ -801,9 +801,9 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     // Rótulos fijados con el mapa del montaje (vídeo 172): en segundos del vídeo montado o por plano; el montador los
     // pone tal cual en cualquier tipo de montaje y después se comprueba en el render que están donde se pidió.
     // El CTA en los 2 últimos planos aunque se fijara antes en el último sin pedirlo (vídeos 283, 302 y 303; `ctaInLastTwo`).
-    let fixedCues: OwnerCue[] | null = override?.rotulosEnSalida && override.rotulos?.length ? ctaInLastTwo(override.rotulos) : null;
+    let fixedCues: OwnerCue[] | null = override?.rotulosEnSalida && override.rotulos?.length ? ctaInLastTwo(withoutRepeatedCues(override.rotulos, (r) => r.texto)) : null;
     if (override?.rotulos && edicion && !fixedCues) {
-      edicion = { ...edicion, cues: override.rotulos.map((r) => ({ startS: r.desde_s, source: "", text: r.texto, es: "", cta: r.cta, phase: r.fase, reason: r.motivo })) };
+      edicion = { ...edicion, cues: withoutRepeatedCues(override.rotulos, (r) => r.texto).map((r) => ({ startS: r.desde_s, source: "", text: r.texto, es: "", cta: r.cta, phase: r.fase, reason: r.motivo })) };
     }
     const doblar = async (args: string[]) => {
       const montadorDir = deps.montadorDir ?? path.join(process.cwd(), "montador");

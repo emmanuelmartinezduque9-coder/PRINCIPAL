@@ -325,7 +325,7 @@ async function applyEditChangeInner(input: EditChangeInput): Promise<EditChangeR
   if (input.automatic) songId = undefined;
   const ctaRequested = (data.cta_posicion_pedida === true && !input.automatic) || input.cues.some((c) => c.cta && "posicionPedida" in c && c.posicionPedida === true);
   const withPlanes = !!input.map || !!input.cuesInOutput;
-  const rows = [...data.rotulos].sort((a, b) => a.desde_s - b.desde_s).map((row) => ({ startS: row.desde_s, source: "", text: row.texto.trim(), es: "", cta: row.cta, phase: row.fase ?? input.cues.find((c) => c.startS === row.desde_s)?.phase, reason: row.motivo ?? input.cues.find((c) => c.startS === row.desde_s)?.reason, plano: withPlanes && row.plano ? row.plano : null, ...(row.cta && ctaRequested ? { posicionPedida: true } : {}) }));
+  const rows = withoutRepeatedCues([...data.rotulos].sort((a, b) => a.desde_s - b.desde_s), (row) => row.texto).map((row) => ({ startS: row.desde_s, source: "", text: row.texto.trim(), es: "", cta: row.cta, phase: row.fase ?? input.cues.find((c) => c.startS === row.desde_s)?.phase, reason: row.motivo ?? input.cues.find((c) => c.startS === row.desde_s)?.reason, plano: withPlanes && row.plano ? row.plano : null, ...(row.cta && ctaRequested ? { posicionPedida: true } : {}) }));
   const cues = withPlanes ? ctaInLastTwo(rows).map((c) => (c.cta && c.plano === -2 && input.map && input.map.planos.length >= 2 ? { ...c, startS: input.map.planos[input.map.planos.length - 2].desdeS } : c)).sort((a, b) => a.startS - b.startS) : rows;
   const result: EditChangeResult = {
     cues,
@@ -385,6 +385,15 @@ export function ctaInLastTwo<T extends { cta: boolean; plano?: number | null; po
   if (i < 0 || cues[i].posicionPedida || cues[i].plano !== -1) return cues;
   if (cues.some((c, k) => k !== i && (c.plano === -1 || c.plano === -2))) return cues;
   return cues.map((c, k) => (k === i ? { ...c, plano: -2 } : c));
+}
+
+/**
+ * Un rótulo repetido justo detrás de sí mismo es el mismo rótulo: se queda el primero, que sigue en pantalla hasta el
+ * siguiente. EisWerk vídeo 134: «Vs...» guardado dos veces en el mismo segundo salía pintado doble.
+ */
+export function withoutRepeatedCues<T extends { cta: boolean }>(cues: T[], textOf: (cue: T) => string): T[] {
+  const key = (c: T) => `${c.cta}|${textOf(c).replace(/…/g, "...").replace(/\s+/g, " ").trim().toLowerCase()}`;
+  return cues.filter((c, i) => i === 0 || key(c) !== key(cues[i - 1]));
 }
 
 /** ¿La ficha queda exactamente igual que antes del cambio? */
