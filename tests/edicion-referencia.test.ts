@@ -555,7 +555,7 @@ describe("«¿Qué quieres cambiar?» en el montaje", () => {
       expect(await clips(video.id)).toHaveLength(1);
     });
 
-    it("«Volver a generar el vídeo con esta corrección» lo fuerza; solo el dueño", async () => {
+    it("«Volver a generar el vídeo con esta corrección» lo fuerza; solo quien creó el vídeo (se paga con su Higgsfield)", async () => {
       const video = await mounted();
       const samuel = await makeUser("colaborador", { name: "Samuel" });
       await setAssignments(ana, samuel.id, [video.productId]);

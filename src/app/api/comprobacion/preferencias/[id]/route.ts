@@ -1,7 +1,7 @@
 import { handle, HttpError } from "@/server/http";
 import { setPreferenceActive } from "@/server/videos/comprobacion";
 
-/** Activa o desactiva lo aprendido de una corrección suya: `{ "activa": true | false }`. Solo el dueño. */
+/** Activa o desactiva lo aprendido de una corrección suya: `{ "activa": true | false }`. */
 export async function POST(request: Request, { params }: { params: Promise<{ id: string }> }) {
   return handle(async (user) => {
     const id = Number((await params).id);

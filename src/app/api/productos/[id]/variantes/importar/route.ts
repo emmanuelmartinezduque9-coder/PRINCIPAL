@@ -15,7 +15,5 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
       const { id } = await params;
       const body = await request.json().catch(() => null);
       return Response.json(await importVariants(user!, parseId(id), body));
-    },
-    { role: "dueno" },
-  );
+    });
 }

@@ -172,7 +172,6 @@ export type CerebroView = Awaited<ReturnType<typeof cerebroView>>;
  * regla (paso 1, el gancho; paso 2, el texto si el gancho volvió a funcionar…). El lote se envía solo, como cualquiera.
  */
 export async function createSplitTest(user: AuthUser, postId: number, now: Date = new Date()): Promise<{ batchId: number; splitTestId: number; sent: boolean }> {
-  if (user.role !== "dueno") throw new HttpError(403, "Solo el dueño crea split tests.");
   const data = await loadModelData();
   const scored = scorePosts(data.accounts, data.posts);
   const candidate = splitCandidates(data.accounts, scored, data.history, now, 1000).find((c) => c.post.id === postId);

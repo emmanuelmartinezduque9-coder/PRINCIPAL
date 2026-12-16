@@ -39,7 +39,5 @@ export async function POST(request: Request) {
       }
       const { song, created } = await uploadSong(user!, Buffer.from(await file.arrayBuffer()), meta);
       return Response.json({ song, created }, { status: created ? 201 : 200 });
-    },
-    { role: "dueno" },
-  );
+    });
 }

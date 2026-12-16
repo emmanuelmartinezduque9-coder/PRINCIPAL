@@ -104,19 +104,16 @@ describe("tipo de audio por el contenido", () => {
 });
 
 describe("quién puede cambiar las canciones", () => {
-  it("solo el dueño sube, cambia y borra; un colaborador recibe 403 y nada cambia", async () => {
+  it("un colaborador sube, cambia y borra igual que el dueño", async () => {
     const { song } = await uploadSong(dueno, mp3, { title: "Uno" });
     await as(ana);
-    expect((await uploadRoute(uploadRequest(otherMp3))).status).toBe(403);
+    expect((await uploadRoute(uploadRequest(otherMp3))).status).toBe(201);
     const patch = await patchRoute(new Request("http://localhost/x", { method: "PATCH", body: JSON.stringify({ dropMs: 1000 }) }), params(song.id));
-    expect(patch.status).toBe(403);
-    expect((await deleteRoute(new Request("http://localhost/x", { method: "DELETE" }), params(song.id))).status).toBe(403);
-    await expect(uploadSong(ana, otherMp3)).rejects.toMatchObject({ status: 403 });
-    await expect(updateSong(ana, song.id, { title: "Otro" })).rejects.toMatchObject({ status: 403 });
-    await expect(deleteSong(ana, song.id)).rejects.toMatchObject({ status: 403 });
+    expect(patch.status).toBe(200);
+    expect((await deleteRoute(new Request("http://localhost/x", { method: "DELETE" }), params(song.id))).ok).toBe(true);
     const songs = await listSongs();
     expect(songs).toHaveLength(1);
-    expect(songs[0]).toMatchObject({ title: "Uno", dropMs: null });
+    expect(songs[0].id).not.toBe(song.id);
   });
 
   it("todas las personas ven la lista y escuchan; sin sesión, 401", async () => {

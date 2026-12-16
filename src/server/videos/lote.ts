@@ -803,7 +803,7 @@ export async function answerQuestion(user: AuthUser, batchId: number, input: { v
       const last = generations.find(g => baseKindOf(g.kind) !== "upscale" && !approvedImage(g.kind));
       if (last) {
         if (last.status === "done" && !last.rejectReason) await rejectRound(user, video.id, last.kind as GenerationKind, readStop(video.autoStop)!.text.slice(0, 300));
-        await requestGeneration(user, video.id, last.kind as GenerationKind, { ownerOverride: user.role === "dueno" });
+        await requestGeneration(user, video.id, last.kind as GenerationKind, { ownerOverride: true });
       }
     }
     await getDb().update(schema.videos).set({ ...releaseStopPatch(), updatedAt: new Date() }).where(eq(schema.videos.id, video.id));

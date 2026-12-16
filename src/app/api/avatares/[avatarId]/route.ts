@@ -15,7 +15,5 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ av
       const input = body && typeof body === "object" && !Array.isArray(body) ? body : {};
       const { name, group, number, ageYears, tags, description, retired } = input;
       return Response.json({ avatar: await updateAvatar(user!, parseId(avatarId), { name, group, number, ageYears, tags, description, retired }) });
-    },
-    { role: "dueno" },
-  );
+    });
 }

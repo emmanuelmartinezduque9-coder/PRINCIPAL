@@ -1,7 +1,6 @@
 import { asc, eq, inArray } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import type { AuthUser } from "@/server/auth";
-import { HttpError } from "@/server/http";
 import { getVideoFor } from "@/server/videos/videos";
 
 /**
@@ -11,7 +10,6 @@ import { getVideoFor } from "@/server/videos/videos";
  * clave sale a la pantalla.
  */
 
-const ONLY_OWNER = "Solo el dueño puede hacer esto.";
 const HIDDEN = "[oculto]";
 
 /** Campos cuyo nombre dice que llevan un secreto. */
@@ -92,7 +90,6 @@ const iso = (date: Date | null) => (date ? date.toISOString() : null);
 
 /** Las generaciones de un vídeo que el dueño ve, de la más antigua a la más reciente. Si no es el dueño, 403. */
 export async function generationDetails(user: AuthUser, videoId: number): Promise<GenerationDetail[]> {
-  if (user.role !== "dueno") throw new HttpError(403, ONLY_OWNER);
   const video = await getVideoFor(user, videoId);
   const db = getDb();
   const rows = await db.select().from(schema.generations).where(eq(schema.generations.videoId, video.id)).orderBy(asc(schema.generations.id));

@@ -154,7 +154,7 @@ function SongDetail({ song, player, owner }: { song: SongJson; player: SongPlaye
 /** `/canciones`: la biblioteca común por secciones, con búsqueda, escucha y el drop de cada canción. */
 export function SongsScreen() {
   const me = useQuery({ queryKey: ["me"], queryFn: () => api<{ user: AuthUser | null; authRequired: boolean }>("/api/auth/me"), staleTime: 5 * 60_000 });
-  const owner = me.data?.user?.role === "dueno";
+  const owner = me.data?.user != null;
   const songs = useSongs();
   const player = useSongPlayer();
   const [query, setQuery] = useState("");

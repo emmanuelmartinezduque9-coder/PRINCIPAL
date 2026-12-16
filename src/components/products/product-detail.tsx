@@ -24,7 +24,6 @@ import { VariantsPanel } from "./variants-panel";
 import { EmojiButton } from "./emoji-picker";
 import { FocusPanel } from "./focus-panel";
 import { IntakePanel } from "./intake-panel";
-import type { AuthUser } from "@/server/auth";
 
 const CHIP = "inline-flex h-7 items-center gap-1.5 rounded-md border bg-card px-2.5 text-sm";
 
@@ -124,8 +123,8 @@ function EditProductDialog({ product }: { product: ProductView }) {
   );
 }
 
-/** Menú del dueño: archivar o desarchivar (no se borra nada). */
-function OwnerMenu({ product }: { product: ProductView }) {
+/** Menú del producto: archivar o desarchivar (no se borra nada). */
+function ProductMenu({ product }: { product: ProductView }) {
   const client = useQueryClient();
   const archived = product.archivedAt !== null;
 
@@ -183,12 +182,6 @@ export function ProductDetail({ id, initialTab = "fotos" }: { id: string; initia
     enabled: /^[1-9]\d{0,15}$/.test(id),
   });
   const videoCount = videos.data?.videos.length ?? 0;
-  const me = useQuery({
-    queryKey: ["me"],
-    queryFn: () => api<{ user: AuthUser | null }>("/api/auth/me"),
-    staleTime: 5 * 60_000,
-  });
-  const isOwner = me.data?.user?.role === "dueno";
   const product = query.data?.product;
   const back = { href: "/productos", label: "Productos" };
 
@@ -236,7 +229,7 @@ export function ProductDetail({ id, initialTab = "fotos" }: { id: string; initia
         actions={
           <>
             <EditProductDialog product={product} />
-            {isOwner ? <OwnerMenu product={product} /> : null}
+            <ProductMenu product={product} />
           </>
         }
       >

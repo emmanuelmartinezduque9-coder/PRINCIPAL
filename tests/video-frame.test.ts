@@ -224,7 +224,7 @@ describe("petición de la imagen inicial", () => {
   });
 
   it("con el ajuste en Nano Banana Pro cambia el modelo y sigue pidiendo 2K", async () => {
-    await setImageModel(dueno, "nano_banana_pro");
+    await setImageModel(ana, "nano_banana_pro");
     const { request } = await buildFrameRequest(ana, v, deps);
     expect(request).toMatchObject({ model: "nano_banana_pro", resolution: "2k", aspectRatio: "9:16" });
   });
@@ -492,9 +492,8 @@ describe("aprobar y rechazar la imagen", () => {
 // ───────────────────────── Modelo de imagen ─────────────────────────
 
 describe("modelo de imagen", () => {
-  it("solo el dueño cambia el modelo de imagen, y solo a uno de la lista", async () => {
+  it("cualquiera cambia el modelo de imagen, y solo a uno de la lista", async () => {
     expect(await getImageModel()).toBe("nano_banana_2_1");
-    await expect(setImageModel(ana, "nano_banana_pro")).rejects.toMatchObject({ status: 403 });
     await expect(setImageModel(dueno, "otro")).rejects.toMatchObject({ status: 400, message: "Modelo de imagen no disponible." });
     expect(await getImageModel()).toBe("nano_banana_2_1");
     await setImageModel(dueno, "nano_banana_pro");
@@ -506,7 +505,7 @@ describe("modelo de imagen", () => {
     expect(await getImageModel()).toBe("nano_banana_2_1");
   });
 
-  it("GET lo ve cualquiera con sesión; PUT solo el dueño", async () => {
+  it("GET y PUT, cualquiera con sesión", async () => {
     await as(ana);
     const seen = await (await getModelRoute()).json();
     expect(seen).toEqual({
@@ -517,8 +516,6 @@ describe("modelo de imagen", () => {
       ],
     });
     const put = (model: unknown) => new Request("http://localhost/x", { method: "PUT", body: JSON.stringify({ model }) });
-    expect((await putModelRoute(put("nano_banana_pro"))).status).toBe(403);
-    await as(dueno);
     expect(await (await putModelRoute(put(7))).json()).toEqual({ error: "Modelo de imagen no disponible." });
     const changed = await putModelRoute(put("nano_banana_pro"));
     expect(changed.status).toBe(200);

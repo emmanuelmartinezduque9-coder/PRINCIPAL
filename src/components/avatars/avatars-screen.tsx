@@ -16,7 +16,6 @@ import { Textarea } from "@/components/ui/textarea";
 import { api } from "@/lib/api";
 import { AVATAR_GROUPS, normalizeTag, type AvatarGroup } from "@/lib/avatar-groups";
 import { cn } from "@/lib/utils";
-import type { AuthUser } from "@/server/auth";
 import { ImportAvatars } from "./import-avatars";
 import { UploadPhotos } from "./upload-photos";
 import { avatarImageUrl, AVATARS_KEY, GROUP_LABELS, type AvatarJson } from "./labels";
@@ -28,7 +27,7 @@ export function useAvatars() {
 const CHIP = "inline-flex h-7 items-center gap-1.5 rounded-full px-2.5 text-xs font-medium outline-none focus-visible:ring-3 focus-visible:ring-ring/50";
 const chipClass = (on: boolean) => cn(CHIP, on ? "bg-foreground text-background" : "bg-muted text-muted-foreground hover:text-foreground");
 
-/** Edad, rasgos, descripción, grupo y retirar: solo el dueño. */
+/** Edad, rasgos, descripción, grupo y retirar. */
 function EditAvatar({ avatar, onClose }: { avatar: AvatarJson; onClose: () => void }) {
   const client = useQueryClient();
   const [group, setGroup] = useState<AvatarGroup>(avatar.group);
@@ -188,10 +187,8 @@ function AvatarCard({ avatar, onOpen }: { avatar: AvatarJson; onOpen: (() => voi
   );
 }
 
-/** `/avatares`: la biblioteca global de avatares, con filtros por grupo y edad; el dueño edita e importa. */
+/** `/avatares`: la biblioteca global de avatares, con filtros por grupo y edad, editar e importar. */
 export function AvatarsScreen() {
-  const me = useQuery({ queryKey: ["me"], queryFn: () => api<{ user: AuthUser | null }>("/api/auth/me"), staleTime: 5 * 60_000 });
-  const owner = me.data?.user?.role === "dueno";
   const avatars = useAvatars();
   const [group, setGroup] = useState<AvatarGroup | null>(null);
   const [noAge, setNoAge] = useState(false);
@@ -199,7 +196,7 @@ export function AvatarsScreen() {
   const [maxAge, setMaxAge] = useState("");
   const [editing, setEditing] = useState<number | null>(null);
 
-  const all = useMemo(() => (avatars.data?.avatars ?? []).filter((avatar) => owner || !avatar.retired), [avatars.data, owner]);
+  const all = useMemo(() => (avatars.data?.avatars ?? []), [avatars.data]);
   const groups = AVATAR_GROUPS.filter((g) => all.some((avatar) => avatar.group === g));
   const withoutAge = all.filter((avatar) => avatar.ageYears === null).length;
   const min = minAge === "" ? null : Number(minAge);
@@ -215,7 +212,7 @@ export function AvatarsScreen() {
 
   return (
     <div className="flex flex-col gap-5">
-      <PageHeader title="Avatares" actions={owner ? <div className="flex flex-wrap gap-2"><UploadPhotos /><ImportAvatars /></div> : null} />
+      <PageHeader title="Avatares" actions={<div className="flex flex-wrap gap-2"><UploadPhotos /><ImportAvatars /></div>} />
 
       {avatars.isLoading ? (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6" aria-label="Cargando los avatares">
@@ -284,7 +281,7 @@ export function AvatarsScreen() {
             <ul className="grid grid-cols-2 gap-2 sm:grid-cols-4 lg:grid-cols-6 xl:grid-cols-7">
               {shown.map((avatar) => (
                 <li key={avatar.id}>
-                  <AvatarCard avatar={avatar} onOpen={owner ? () => setEditing(avatar.id) : null} />
+                  <AvatarCard avatar={avatar} onOpen={() => setEditing(avatar.id)} />
                 </li>
               ))}
             </ul>

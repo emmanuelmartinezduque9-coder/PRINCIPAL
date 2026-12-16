@@ -98,13 +98,14 @@ const deliver = async (task: ClaimedTask, bytes: Buffer, title?: string, now: Da
 const fileExists = (uploadId: string) => fs.existsSync(uploadPath(uploadId));
 
 describe("pegar el enlace de una canción", () => {
-  it("solo el dueño; un colaborador recibe 403 y no se crea nada", async () => {
-    await expect(requestSongDownload(ana, SONG, T0)).rejects.toMatchObject({ status: 403 });
-    await as(ana);
-    expect((await paste(SONG)).status).toBe(403);
-    expect((await listLinksRoute()).status).toBe(403);
-    expect(await listSongLinks(ana)).toEqual([]);
-    expect(await getDb().select().from(schema.agentTasks)).toEqual([]);
+  it("un colaborador pega su enlace, lo trae el Mac del dueño y la canción queda en la biblioteca", async () => {
+    const { taskId } = await requestSongDownload(ana, SONG, T0);
+    expect((await listSongLinks(ana, T0)).map((l) => l.id)).toEqual([taskId]);
+    expect(await listSongLinks(dueno, T0)).toEqual([]);
+    const task = await claim();
+    expect(task.taskId).toBe(taskId);
+    await deliver(task, mp3, "De Ana");
+    expect(await taskOf(taskId)).toMatchObject({ status: "done" });
   });
 
   it("admite YouTube, TikTok, Instagram, Facebook y SoundCloud; nada más", async () => {
@@ -335,15 +336,15 @@ describe("plazos de la tarea", () => {
 });
 
 describe("quitar de la lista", () => {
-  it("solo los terminados y solo el dueño; uno en marcha no se quita", async () => {
+  it("solo los terminados y solo los propios; uno en marcha no se quita", async () => {
     const { taskId } = await requestSongDownload(dueno, SONG, T0);
     await expect(dismissSongLink(dueno, taskId)).rejects.toMatchObject({ status: 404 });
-    await expect(dismissSongLink(ana, taskId)).rejects.toMatchObject({ status: 403 });
+    await expect(dismissSongLink(ana, taskId)).rejects.toMatchObject({ status: 404 });
     const task = await claim();
     await finishTask(agentId, taskId, { ok: false, uploadId: task.uploadId, error: "x" }, T0);
     await as(ana);
     const params = { params: Promise.resolve({ taskId: String(taskId) }) };
-    expect((await dismissRoute(new Request("http://localhost", { method: "DELETE" }), params)).status).toBe(403);
+    expect((await dismissRoute(new Request("http://localhost", { method: "DELETE" }), params)).status).toBe(404);
     await as(dueno);
     expect((await dismissRoute(new Request("http://localhost", { method: "DELETE" }), params)).status).toBe(204);
     expect(await taskOf(taskId)).toBeUndefined();

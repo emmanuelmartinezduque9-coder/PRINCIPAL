@@ -46,10 +46,10 @@ export function SettingsView({ result, reason }: { result: string | null; reason
               <HiggsfieldCard slot={2} />
             </section>
             <MacCard />
-            <ImageModelCard />
             <DiagnosticsPanel />
           </div>
         ) : null}
+        <ImageModelCard />
       </div>
     </div>
   );

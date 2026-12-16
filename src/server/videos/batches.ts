@@ -865,7 +865,7 @@ export async function batchView(user: AuthUser, batchId: number): Promise<BatchV
         bodies: bodiesOf.get(video.id)?.length ?? 0,
         needsAdaptation: (video.kind === "adaptacion_concepto" || video.kind === "desde_cero") && !video.adaptation,
         mine: video.createdBy === user.id,
-        ownerCanRedo: video.createdBy === user.id && user.role === "dueno",
+        ownerCanRedo: video.createdBy === user.id,
         redoPending: video.ownerRedo != null,
         redo: await (await import("@/server/videos/redo-progress")).redoProgressOf(video),
         createdAt: video.createdAt,
