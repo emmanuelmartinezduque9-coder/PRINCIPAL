@@ -114,14 +114,13 @@ describe("reglas versionadas", () => {
     await expect(saveRuleVersion(dueno, "no-existe", "x", "")).rejects.toMatchObject({ status: 404 });
   });
 
-  it("un colaborador no puede guardar reglas ni leerlas por la API", async () => {
-    await expect(saveRuleVersion(ana, A, "x", "")).rejects.toMatchObject({ status: 403 });
+  it("un colaborador lee y guarda reglas igual que el dueño", async () => {
     cookie.value = await tokenOf(ana);
-    expect((await getReglasRoute()).status).toBe(403);
-    expect((await getReglaRoute(new Request(`http://localhost/api/reglas/${A}`), bySlug(A))).status).toBe(403);
+    expect((await getReglasRoute()).status).toBe(200);
+    expect((await getReglaRoute(new Request(`http://localhost/api/reglas/${A}`), bySlug(A))).status).toBe(200);
     const post = new Request(`http://localhost/api/reglas/${A}`, { method: "POST", body: JSON.stringify({ body: "x" }) });
-    expect((await postReglaRoute(post, bySlug(A))).status).toBe(403);
-    expect((await getRule(A)).current.version).toBe(1);
+    expect((await postReglaRoute(post, bySlug(A))).ok).toBe(true);
+    expect((await getRule(A)).current.version).toBe(2);
   });
 
   it("el dueño lee, ve una versión antigua y guarda por la API", async () => {

@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { asc, eq } from "drizzle-orm";
+import { and, asc, eq, ne } from "drizzle-orm";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeHiggsfield } from "@/connectors/higgsfield/fake";
 import { getDb, getPool, schema } from "@/db/client";
@@ -27,8 +27,13 @@ import {
   listAgents,
   MAX_LEASE_AGE_MS,
   MAX_LINK_RETRIES,
+  MAX_RATE_LIMIT_RETRIES,
+  isRateLimited,
+  rateLimitDelayMs,
+  LINK_STAGGER_MS,
   MAX_QUEUE_AGE_MS,
   MAX_TASK_ATTEMPTS,
+  recoverLostLinks,
   QUEUE_WAIT_MS,
   requestLinkDownload,
   requireAgent,
@@ -46,7 +51,7 @@ import "@/server/videos/clip";
 import { quoteGeneration } from "@/server/videos/generations";
 import { processReference } from "@/server/videos/intake";
 import { videoSweep } from "@/server/videos/sweep";
-import { appendChunk, CHUNK_BYTES, finishUpload, startUpload, uploadPath, uploadProgress } from "@/server/videos/upload";
+import { appendChunk, CHUNK_BYTES, finishUpload, LINK_LOST, startUpload, UPLOAD_GONE, uploadPath, uploadProgress } from "@/server/videos/upload";
 import { createVideo, getVideoFor, videoView, type Video } from "@/server/videos/videos";
 import { enlacesPendientesMuse, entregarReferenciaMuse, MUSE_LINK_WAIT_MS } from "@/server/videos/referencia-muse";
 import { POST as heartbeatRoute } from "@/app/api/agente/latido/route";
@@ -413,15 +418,19 @@ describe("conectado", () => {
 });
 
 describe("pegar un enlace", () => {
-  it("sin Mac conectado, pegar un enlace lo dice y no crea tarea", async () => {
+  it("sin ningún Mac dado de alta, pegar un enlace lo dice y no crea tarea; con uno apagado, el enlace le espera", async () => {
     await expect(requestLinkDownload(ana, deAna.id, REEL)).rejects.toMatchObject({ status: 409, message: MAC_OFFLINE });
     await expect(requestLinkDownload(dueno, v.id, REEL, T0)).rejects.toMatchObject({ status: 409, message: MAC_OFFLINE });
-    // Con un latido de hace más de 90 segundos, tampoco.
-    await mac(dueno, T0);
-    await expect(requestLinkDownload(dueno, v.id, REEL, later(91_000))).rejects.toMatchObject({ status: 409, message: MAC_OFFLINE });
     expect(await tasks()).toEqual([]);
     expect(await getVideoFor(dueno, v.id)).toMatchObject({ referenceStatus: "none", linkTaskId: null });
     expect(await linkOfVideo(v)).toBeNull();
+    // Un Mac dado de alta que ahora no da señales no impide enviar: el enlace le espera en cola (15/12/2026).
+    const { agentId } = await mac(dueno, T0);
+    const { taskId } = await requestLinkDownload(dueno, v.id, REEL, later(91_000));
+    await expireLeases(later(3 * 60 * MINUTE));
+    expect(await taskOf(taskId)).toMatchObject({ status: "queued", availableAt: null });
+    await agentHeartbeat(agentId, { version: "1.15.0", ytDlp: null }, later(3 * 60 * MINUTE));
+    expect(await claimTask(agentId, later(3 * 60 * MINUTE))).toMatchObject({ taskId });
   });
 
   it.each([
@@ -641,9 +650,9 @@ describe("una referencia que ya funciona no se pierde por un enlace", () => {
     const otro = await createVideo(dueno, v.productId);
     await makeReady(otro);
     const { agentId } = await mac();
-    // El Mac se apaga: a los 10 minutos el primero se da por perdido.
-    await requestLinkDownload(dueno, v.id, REEL, T0);
-    await expireLeases(later(QUEUE_WAIT_MS + 1000));
+    // El Mac se apaga y no vuelve: a las 6 horas el primero se da por perdido.
+    await requestLinkDownload(dueno, v.id, REEL, later(60 * MINUTE - MAX_QUEUE_AGE_MS - 2000));
+    await expireLeases(later(60 * MINUTE - 1000));
     expect(await referenceOf(v)).toEqual(READY);
     expect(await linkOfVideo(v)).toEqual({ url: REEL, status: "failed", error: LINK_FAILED });
     await clipStillAllowed(v);
@@ -946,12 +955,12 @@ describe("reserva y latido", () => {
     expect((await getVideoFor(dueno, v.id)).referenceStatus).toBe("processing");
   });
 
-  it("si el Mac se apaga con la tarea en cola, a los 10 minutos falla y el vídeo lo dice", async () => {
+  it("si el Mac se apaga con la tarea en cola, el enlace le espera; a las 6 horas falla y el vídeo lo dice", async () => {
     await mac();
     const { taskId } = await requestLinkDownload(dueno, v.id, REEL, T0);
-    await expireLeases(later(QUEUE_WAIT_MS - 1000));
+    await expireLeases(later(MAX_QUEUE_AGE_MS - 1000));
     expect(await taskOf(taskId)).toMatchObject({ status: "queued" });
-    await expireLeases(later(QUEUE_WAIT_MS + 1000));
+    await expireLeases(later(MAX_QUEUE_AGE_MS + 1000));
     expect(await taskOf(taskId)).toMatchObject({ status: "failed", attempts: 0 });
     expect(await getVideoFor(dueno, v.id)).toMatchObject({ referenceStatus: "failed", referenceError: LINK_FAILED });
     expect(await linkOfVideo(v)).toEqual({ url: REEL, status: "failed", error: LINK_FAILED });
@@ -971,7 +980,7 @@ describe("reserva y latido", () => {
     }
     expect(await taskOf(second.taskId)).toMatchObject({ status: "queued", attempts: 0 });
     expect((await getVideoFor(dueno, otro.id)).referenceStatus).toBe("uploading");
-    // El Mac de otra persona no cuenta: si el suyo calla, la tarea se da por perdida.
+    // Si el suyo calla, el enlace le sigue esperando.
     const socio = await makeUser("dueno");
     await mac(socio, later(28 * MINUTE));
     await expireLeases(later(28 * MINUTE));
@@ -979,8 +988,7 @@ describe("reserva y latido", () => {
     await mac(socio, later(29 * MINUTE + 30_000));
     await getDb().update(schema.agents).set({ lastSeenAt: later(15 * MINUTE) }).where(eq(schema.agents.id, agentId));
     await expireLeases(later(29 * MINUTE + 30_000));
-    expect(await taskOf(second.taskId)).toMatchObject({ status: "failed", error: "El Mac se desconectó antes de recoger la tarea." });
-    expect(await getVideoFor(dueno, otro.id)).toMatchObject({ referenceStatus: "failed", referenceError: LINK_FAILED });
+    expect(await taskOf(second.taskId)).toMatchObject({ status: "queued" });
   });
 
   it("una reserva no dura más de 30 minutos aunque el Mac siga latiendo, y la cola sigue adelante", async () => {
@@ -1123,6 +1131,49 @@ describe("entrega del archivo", () => {
     expect((await getVideoFor(dueno, v.id)).referenceStatus).toBe("processing");
   });
 
+  it("si la app se reinicia y pierde el archivo de un enlace ya entregado, el enlace se vuelve a pedir solo (hasta 3 descargas)", async () => {
+    const now = new Date();
+    const { agentId } = await mac(dueno, now);
+    const deliverAndLose = async () => {
+      const task = await claim(agentId, now);
+      await send(agentId, task, 0, mp4(300), now);
+      await succeed(agentId, task, 300, now);
+      fs.rmSync(uploadPath(task.uploadId));
+      await expect(processReference(v.id, task.uploadId, { higgsfield: createFakeHiggsfield().port })).rejects.toThrow(LINK_LOST);
+      expect(await getVideoFor(dueno, v.id)).toMatchObject({ referenceStatus: "failed", referenceError: LINK_LOST });
+    };
+    await requestLinkDownload(dueno, v.id, REEL, now);
+    for (let round = 1; round < 3; round++) {
+      await deliverAndLose();
+      expect(await recoverLostLinks(now)).toBe(1);
+      expect(await getVideoFor(dueno, v.id)).toMatchObject({ referenceStatus: "uploading", referenceError: null });
+      expect((await tasks()).at(-1)).toMatchObject({ status: "queued", url: REEL, videoId: v.id });
+      // Ya pedido, la siguiente pasada no lo repite.
+      expect(await recoverLostLinks(now)).toBe(0);
+      // Si había espera entre enlaces, aquí no cuenta.
+      await getDb().update(schema.agentTasks).set({ availableAt: null }).where(eq(schema.agentTasks.status, "queued"));
+    }
+    await deliverAndLose();
+    expect(await recoverLostLinks(now)).toBe(0);
+  });
+
+  it("un archivo subido a mano que se pierde no trae de vuelta un enlace anterior", async () => {
+    const now = new Date();
+    const { agentId } = await mac(dueno, now);
+    await requestLinkDownload(dueno, v.id, REEL, now);
+    const task = await claim(agentId, now);
+    await send(agentId, task, 0, mp4(300), now);
+    await succeed(agentId, task, 300, now);
+    await getDb().update(schema.videos).set({ referenceStatus: "failed", referenceError: "x" }).where(eq(schema.videos.id, v.id));
+    const { uploadId } = await startUpload(dueno, v.id, { filename: "a.mp4", totalBytes: 300 });
+    await appendChunk(uploadId, 0, mp4(300), { userId: dueno.id });
+    await finishUpload(uploadId, { userId: dueno.id });
+    fs.rmSync(uploadPath(uploadId));
+    await expect(processReference(v.id, uploadId, { higgsfield: createFakeHiggsfield().port })).rejects.toThrow(UPLOAD_GONE);
+    expect(await recoverLostLinks(now)).toBe(0);
+    expect((await getVideoFor(dueno, v.id)).referenceStatus).toBe("failed");
+  });
+
   it("un archivo ya entregado no se borra aunque la tarea se cierre con retraso", async () => {
     const fake = createFakeHiggsfield();
     const { agentId } = await mac();
@@ -1206,6 +1257,45 @@ describe("entrega del archivo", () => {
     await requestLinkDownload(dueno, v.id, REEL, T0);
     expect(await getVideoFor(dueno, v.id)).toMatchObject({ referenceStatus: "uploading", referenceError: null });
     expect((await tasks()).at(-1)).toMatchObject({ status: "queued", autoRetry: 0, availableAt: null });
+  });
+
+  // 13/12/2026: Instagram cortaba con 429 y todos los lotes salían «Enlace no disponible» en 6 minutos.
+  it("un 429 de Instagram no es un enlace roto: se reintenta más veces, esperando cada vez más, y las demás descargas esperan espaciadas", async () => {
+    const LIMIT = "yt-dlp no pudo descargar el enlace: ERROR: [Instagram] DeGldvJBLsE: Unable to download webpage: HTTP Error 429: Too Many Requests";
+    expect(isRateLimited(LIMIT)).toBe(true);
+    expect(isRateLimited("Requested content is not available")).toBe(false);
+    const { agentId } = await mac();
+    const otro = await createVideo(dueno, v.productId);
+    await requestLinkDownload(dueno, v.id, REEL, T0);
+    await requestLinkDownload(dueno, otro.id, TIKTOK, T0);
+    const first = await claim(agentId);
+    expect(first.url).toBe(REEL);
+    await fail(agentId, first, LIMIT, T0);
+    // El reintento sale a los 5 min; la otra descarga en cola, detrás y espaciada.
+    const retry = (await tasks()).at(-1)!;
+    expect(retry).toMatchObject({ videoId: v.id, autoRetry: 1, availableAt: new Date(T0.getTime() + rateLimitDelayMs(0)) });
+    const other = (await tasks()).find((t) => t.videoId === otro.id && t.status === "queued")!;
+    expect(other.availableAt!.getTime()).toBeGreaterThan(T0.getTime() + rateLimitDelayMs(0));
+    expect(await claimTask(agentId, new Date(T0.getTime() + 60_000))).toBeNull();
+    // Un enlace nuevo durante el bloqueo también espera, detrás de los demás.
+    const tercero = await createVideo(dueno, v.productId);
+    await requestLinkDownload(dueno, tercero.id, REEL, new Date(T0.getTime() + 1000));
+    const nuevo = (await tasks()).at(-1)!;
+    expect(nuevo.availableAt!.getTime()).toBe(other.availableAt!.getTime() + LINK_STAGGER_MS);
+    // Con 429 se pasa de los 3 reintentos normales y la espera crece; el vídeo sigue esperando.
+    await getDb().update(schema.agentTasks).set({ autoRetry: MAX_LINK_RETRIES }).where(eq(schema.agentTasks.id, retry.id));
+    const later4 = new Date(T0.getTime() + 3 * 60 * MINUTE);
+    await getDb().update(schema.agentTasks).set({ availableAt: new Date(later4.getTime() + 60 * MINUTE) }).where(and(eq(schema.agentTasks.status, "queued"), ne(schema.agentTasks.id, retry.id)));
+    const again = await claim(agentId, later4);
+    expect(again.taskId).toBe(retry.id);
+    await fail(agentId, again, LIMIT, later4);
+    expect((await tasks()).find((t) => t.videoId === v.id && t.status === "queued")).toMatchObject({
+      autoRetry: MAX_LINK_RETRIES + 1,
+      availableAt: new Date(later4.getTime() + rateLimitDelayMs(MAX_LINK_RETRIES)),
+    });
+    expect((await getVideoFor(dueno, v.id)).referenceStatus).toBe("uploading");
+    expect(rateLimitDelayMs(20)).toBe(60 * MINUTE);
+    expect(MAX_RATE_LIMIT_RETRIES).toBeGreaterThan(MAX_LINK_RETRIES);
   });
 
   it("un reintento automático no se hace si el vídeo ya no espera ese enlace", async () => {
@@ -1554,7 +1644,7 @@ describe("rutas", () => {
 
     await as(ana);
     expect((await tokenRoute(json("POST", { name: "Mac de Ana" }))).status).toBe(403);
-    expect(await (await statusRoute()).json()).toEqual({ online: false });
+    expect(await (await statusRoute()).json()).toEqual({ online: false, enlaces: false });
 
     await as(dueno);
     const created = await tokenRoute(json("POST", { name: "Mac de casa" }));
@@ -1570,13 +1660,13 @@ describe("rutas", () => {
 
     // La colaboradora ve disponibilidad, sin fichas ni detalles del Mac compartido.
     await as(ana);
-    expect(await (await statusRoute()).json()).toEqual({ online: true });
+    expect(await (await statusRoute()).json()).toEqual({ online: true, enlaces: true });
     expect((await revokeRoute(json("DELETE", { agentId }))).status).toBe(403);
 
     await as(dueno);
     expect((await revokeRoute(json("DELETE", { agentId: "1" }))).status).toBe(404);
     expect((await revokeRoute(json("DELETE", { agentId }))).status).toBe(200);
-    expect(await (await statusRoute()).json()).toEqual({ online: false, lastSeenAt: null, agents: [] });
+    expect(await (await statusRoute()).json()).toEqual({ online: false, enlaces: false, lastSeenAt: null, agents: [] });
     expect((await heartbeatRoute(agentRequest(token, { body: "{}" }))).status).toBe(401);
   });
 });
@@ -1585,9 +1675,19 @@ describe("Muse trae los enlaces de Instagram y Facebook (13/12/2026)", () => {
   const CLAVE = "c".repeat(32);
   beforeEach(() => {
     process.env.MUSE_CONECTOR_CLAVE = CLAVE;
+    process.env.MUSE_TRAE_ENLACES = "1";
   });
   afterAll(() => {
     delete process.env.MUSE_CONECTOR_CLAVE;
+    delete process.env.MUSE_TRAE_ENLACES;
+  });
+
+  it("apagado (lo normal desde el 15/12/2026): el Mac lo coge al momento y Muse no recibe ningún enlace", async () => {
+    delete process.env.MUSE_TRAE_ENLACES;
+    const { agentId } = await mac();
+    const { taskId } = await requestLinkDownload(dueno, v.id, REEL, T0);
+    expect((await enlacesPendientesMuse(dueno)).pendientes).toEqual([]);
+    expect(await claimTask(agentId, T0)).toMatchObject({ taskId });
   });
   const noPrivate = { isPrivate: async () => false };
 
@@ -1626,7 +1726,7 @@ describe("Muse trae los enlaces de Instagram y Facebook (13/12/2026)", () => {
   it("también recupera un vídeo en «Enlace no disponible» y descarga por mp4_url (https, sin red interna)", async () => {
     const { agentId } = await mac();
     await requestLinkDownload(dueno, v.id, REEL, T0);
-    await failForGood(agentId, await claim(agentId, later(MUSE_LINK_WAIT_MS + MINUTE)), "HTTP Error 429", later(MUSE_LINK_WAIT_MS + MINUTE));
+    await failForGood(agentId, await claim(agentId, later(MUSE_LINK_WAIT_MS + MINUTE)), "HTTP Error 404", later(MUSE_LINK_WAIT_MS + MINUTE));
     expect((await getVideoFor(dueno, v.id)).referenceStatus).toBe("failed");
     expect((await enlacesPendientesMuse(dueno)).pendientes).toMatchObject([{ video_id: v.id, estado: "fallido" }]);
     await expect(entregarReferenciaMuse(dueno, v.id, { mp4_url: "http://scontent.cdninstagram.com/v.mp4" }, noPrivate)).rejects.toMatchObject({ status: 400 });

@@ -19,7 +19,7 @@ import {
 } from "@/server/media/ffmpeg";
 import { autoRequestAnalysis } from "@/server/videos/analysis";
 import { MAX_REFERENCE_AUDIO_BYTES } from "@/db/schema";
-import { audioPath, clipPath, discardUpload, PREPARE_FAILED, REFERENCE_JOB, UPLOAD_GONE, uploadPath } from "@/server/videos/upload";
+import { audioPath, clipPath, discardUpload, LINK_LOST, PREPARE_FAILED, REFERENCE_JOB, UPLOAD_GONE, uploadPath } from "@/server/videos/upload";
 import { getVideoFor, segmentMsFor } from "@/server/videos/videos";
 
 /**
@@ -121,7 +121,7 @@ async function prepare(ctx: JobContext, videoId: number, uploadId: string, deps:
     .stat(file)
     .then(() => true)
     .catch(() => false);
-  if (!session || !present) throw new ReferenceProblem(UPLOAD_GONE);
+  if (!session || !present) throw new ReferenceProblem(session && session.agentTaskId !== null ? LINK_LOST : UPLOAD_GONE);
 
   const probe = await probeVideo(file);
   if (probe.durationMs < MIN_REFERENCE_MS) throw new ReferenceProblem(TOO_SHORT);

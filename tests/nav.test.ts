@@ -8,11 +8,11 @@ describe("menú lateral según el papel", () => {
     expect(labels("dueno")).toEqual(["Productos", "Lotes", "Conceptos virales", "Biblioteca", "Móviles", "Canciones", "Avatares", "Mejoras", "Comprobación", "Cerebro", "Gasto", "Reglas", "Personas", "Ajustes"]);
   });
 
-  it("el colaborador ve Productos, Lotes, Biblioteca (sus clips de Higgsfield), Móviles, Canciones y Avatares (comunes), Mejoras (sus reportes), Comprobación y Ajustes (su propia conexión)", () => {
-    expect(labels("colaborador")).toEqual(["Productos", "Lotes", "Conceptos virales", "Biblioteca", "Móviles", "Canciones", "Avatares", "Mejoras", "Comprobación", "Ajustes"]);
+  it("el colaborador ve Productos, Lotes, Biblioteca (sus clips de Higgsfield), Móviles, Canciones y Avatares (comunes), Mejoras (sus reportes), Comprobación, Cerebro, Reglas y Ajustes (su propia conexión)", () => {
+    expect(labels("colaborador")).toEqual(["Productos", "Lotes", "Conceptos virales", "Biblioteca", "Móviles", "Canciones", "Avatares", "Mejoras", "Comprobación", "Cerebro", "Reglas", "Ajustes"]);
   });
 
   it("mientras no se sabe quién es, solo se ofrece lo que es de todos", () => {
-    expect(labels(undefined)).toEqual(["Productos", "Lotes", "Conceptos virales", "Biblioteca", "Móviles", "Canciones", "Avatares", "Mejoras", "Comprobación", "Ajustes"]);
+    expect(labels(undefined)).toEqual(["Productos", "Lotes", "Conceptos virales", "Biblioteca", "Móviles", "Canciones", "Avatares", "Mejoras", "Comprobación", "Cerebro", "Reglas", "Ajustes"]);
   });
 });

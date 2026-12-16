@@ -414,7 +414,6 @@ export async function requestGeneration(
   const sceneCorrection = input.sceneCorrection && video.ownerRedo?.sceneIndex !== undefined && kind === (video.ownerRedo.sceneIndex === 0 ? "frame" : `frame:${video.ownerRedo.sceneIndex}`);
   if (input.sceneCorrection && !sceneCorrection) throw new HttpError(403, "No hay corrección de escena pendiente.");
   if (video.ownerRedo && !input.ownerOverride && !sceneCorrection) throw new HttpError(409, BUSY);
-  if (input.ownerOverride && user.role !== "dueno") throw new HttpError(403, "Solo el dueño puede rehacer a mano.");
   const reviewOverride = input.reviewRunId !== undefined;
   const validReview = (v: Video) => v.review?.status === "reparando" && v.review.checkedEditRunId === input.reviewRunId && v.review.action?.kind === "clip" && [(v.review.action.clipKind ?? "clip"), (v.review.action.clipKind ?? "clip").replace(/^clip/, "upscale")].includes(kind) && (v.review.clipAttempts ? (v.review.clipAttempts[v.review.action.clipKind ?? "clip"] ?? 0) : (v.review.attempts?.clip ?? 0)) <= 1 && !!v.approvedFrameResultId && !v.ownerRedo;
   if (reviewOverride && !validReview(video)) throw new HttpError(403, "No hay reparación de clip reservada por el revisor.");

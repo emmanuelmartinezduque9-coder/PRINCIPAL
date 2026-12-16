@@ -203,7 +203,7 @@ function LinkField({ videoId, offline, onRequested }: { videoId: number; offline
 /** El Mac está trayendo (o va a traer) el enlace pegado. `compact`: encima de una referencia que sigue lista. */
 function LinkPending({ link, compact }: { link: NonNullable<VideoViewJson["link"]>; compact?: boolean }) {
   const { host, code } = linkLabel(link.url);
-  const text = link.status === "queued" ? "En cola: el Mac lo traerá enseguida…" : "El Mac está descargando el vídeo…";
+  const text = link.status === "queued" ? "En cola: el Mac lo traerá en cuanto pueda…" : "El Mac está descargando el vídeo…";
   if (compact) {
     return (
       <div role="status" className="flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg bg-warning/10 px-3 py-2.5 text-sm">
@@ -508,7 +508,7 @@ export function StepReference({
   // Un Mac propio o compartido trae enlaces en los vídeos de quien los solicita.
   const mac = useMac();
   const refresh = () => void client.invalidateQueries({ queryKey: ["video", video.id] });
-  const linkField = canUpload && mac.available ? <LinkField videoId={video.id} offline={!mac.online} onRequested={refresh} /> : null;
+  const linkField = canUpload && mac.available ? <LinkField videoId={video.id} offline={!mac.links} onRequested={refresh} /> : null;
   async function retryLink(url: string) {
     try {
       await requestLink(video.id, url);

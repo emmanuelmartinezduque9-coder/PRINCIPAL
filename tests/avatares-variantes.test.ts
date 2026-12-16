@@ -116,7 +116,7 @@ async function addAvatar(image: string, meta: { name: string; group: string; age
 // ───────────────────────── Biblioteca ─────────────────────────
 
 describe("biblioteca de avatares", () => {
-  it("todos la ven y ven las imágenes; solo el dueño sube y cambia (403)", async () => {
+  it("todos la ven, ven las imágenes, suben y cambian", async () => {
     const avatar = await addAvatar("a", { name: "mujer 1", group: "mujer" });
     await as(ana);
     const list = await listAvatarsRoute();
@@ -127,10 +127,9 @@ describe("biblioteca de avatares", () => {
     expect(image.headers.get("Content-Type")).toBe("image/jpeg");
     expect(Buffer.from(await image.arrayBuffer()).equals(images.a)).toBe(true);
 
-    expect((await uploadAvatarRoute(avatarForm(images.b, { nombre: "mujer 2", grupo: "mujer" }))).status).toBe(403);
-    expect((await patchAvatarRoute(json("PATCH", { ageYears: 30 }), avatarParams(avatar.id))).status).toBe(403);
-    await expect(updateAvatar(ana, avatar.id, { ageYears: 30 })).rejects.toMatchObject({ status: 403 });
-    await expect(uploadAvatar(ana, images.b, { name: "x", group: "mujer" })).rejects.toMatchObject({ status: 403 });
+    expect((await uploadAvatarRoute(avatarForm(images.b, { nombre: "mujer 2", grupo: "mujer" }))).ok).toBe(true);
+    expect((await patchAvatarRoute(json("PATCH", { ageYears: 30 }), avatarParams(avatar.id))).status).toBe(200);
+    expect((await updateAvatar(ana, avatar.id, { ageYears: 31 })).ageYears).toBe(31);
 
     await as(null);
     process.env.PRINCIPAL_AUTH = "1";
@@ -229,7 +228,7 @@ describe("variantes del producto", () => {
     expect(await listVariants(ana, producto.id)).toEqual([]);
   });
 
-  it("importar por sha256 (solo el dueño): crea las que tienen todas sus fotos y dice qué salta y por qué", async () => {
+  it("importar por sha256: crea las que tienen todas sus fotos y dice qué salta y por qué", async () => {
     const rosa = (await addProductPhoto(ana, producto.id, images.a, "articulo")).id;
     const cajaRosa = (await addProductPhoto(ana, producto.id, images.b, "embalaje")).id;
     const azul = (await addProductPhoto(ana, producto.id, images.c, "articulo")).id;
@@ -243,10 +242,6 @@ describe("variantes del producto", () => {
     };
 
     await as(ana);
-    expect((await importVariantsRoute(json("POST", body), productParams(producto.id))).status).toBe(403);
-    await expect(importVariants(ana, producto.id, body)).rejects.toMatchObject({ status: 403 });
-
-    await as(dueno);
     const response = await importVariantsRoute(json("POST", body), productParams(producto.id));
     expect(response.status).toBe(200);
     const result = await response.json();

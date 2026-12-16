@@ -871,7 +871,7 @@ export async function batchView(user: AuthUser, batchId: number): Promise<BatchV
         bodies: bodiesOf.get(video.id)?.length ?? 0,
         needsAdaptation: (video.kind === "adaptacion_concepto" || video.kind === "desde_cero") && !video.adaptation,
         mine: video.createdBy === user.id,
-        ownerCanRedo: video.createdBy === user.id && user.role === "dueno",
+        ownerCanRedo: video.createdBy === user.id,
         redoPending: video.ownerRedo != null,
         redo: await (await import("@/server/videos/redo-progress")).redoProgressOf(video),
         createdAt: video.createdAt,
@@ -1163,8 +1163,11 @@ export async function batchEditFiles(user: AuthUser, batchId: number, productId:
   const batch = await getBatchFor(user, batchId);
   const products = new Map((await listProductsFor(user, "todos")).map((product) => [product.id, product.name]));
   const db = getDb();
-  const all = await db.select({ id: videos.id, productId: videos.productId }).from(videos).where(eq(videos.batchId, batch.id)).orderBy(asc(videos.id));
-  const numbered = all.map((video, i) => ({ ...video, number: i + 1 })).filter((video) => products.has(video.productId) && (productId === null || video.productId === productId));
+  const all = await db.select({ id: videos.id, productId: videos.productId, review: videos.review }).from(videos).where(eq(videos.batchId, batch.id)).orderBy(asc(videos.id));
+  // Solo se entrega lo que la revisión dio por bueno (o lo que no pasó por ella). Un «no cumple» se queda en su
+  // tarjeta con el fallo a la vista: lote 121/128 de TaschenKniff (14/12/2026), salieron para subir con rótulos dobles.
+  const numbered = all.map((video, i) => ({ ...video, number: i + 1 })).filter((video) => products.has(video.productId) && (productId === null || video.productId === productId) &&
+    (!video.review || video.review.status === "ok"));
   if (numbered.length === 0) return [];
   const latest = await db
     .selectDistinctOn([schema.edits.videoId], {

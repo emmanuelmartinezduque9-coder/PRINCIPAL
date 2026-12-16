@@ -50,6 +50,8 @@ const MISSING_CHUNKS = "Faltan trozos anteriores.";
 const NOT_FOUND = "Subida no encontrada.";
 const INCOMPLETE = "El vídeo no ha llegado entero. Inténtalo de nuevo.";
 export const UPLOAD_GONE = "La subida se ha interrumpido. Vuelve a elegir el vídeo.";
+/** Lo mismo con un archivo que trajo el Mac de un enlace: el seguimiento lo vuelve a pedir solo (`recoverLostLinks`). */
+export const LINK_LOST = "El vídeo del enlace se perdió a medias. Vuelve a pegar el enlace.";
 export const PREPARE_FAILED = "No se pudo preparar el vídeo. Vuelve a subirlo.";
 /** Nombre de archivo de las subidas del Mac (no tienen uno propio). */
 const LINK_FILENAME = "enlace";

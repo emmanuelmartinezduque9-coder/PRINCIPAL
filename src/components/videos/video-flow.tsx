@@ -150,7 +150,7 @@ export function VideoFlow({ productId, videoId, initialStep }: { productId: numb
       upload={upload}
       back={back}
       initialStep={initialStep}
-      isOwner={me.data?.user?.role === "dueno"}
+      isOwner={me.data?.user != null}
     />
   );
 }

@@ -24,6 +24,18 @@ function sourceOf(v: Video): Source {
   return v.referenceUrl ? { type: "link", url: v.referenceUrl } : { type: "missing", name: v.title, size: 0 };
 }
 
+/**
+ * Solo pasa a la copia el rótulo escrito a mano. Uno que rellenó la app (desglose, edición de referencia) se vuelve a
+ * sacar en la copia con su nota nueva: lote 128 (copia de TaschenKniff, 14/12/2026), la nota decía «Gucci-Tasche»
+ * pero la copia arrastró «LV-Tasche» del original como si fuera manual. Los vídeos anteriores a `auto_edit_texts`
+ * (null) no dicen el origen: no se arrastra nada y la nota manda.
+ */
+function manualText(v: Video, field: "main" | "cta"): string | null {
+  const text = field === "main" ? v.editMainText : v.editCtaText;
+  if (!text || !v.autoEditTexts) return null;
+  return v.autoEditTexts[field] === text ? null : text;
+}
+
 export function buildBatchDraft(batch: Pick<Batch, "name" | "frameCount" | "autoAnalyze" | "dubDialogue">, settings: Settings[], entries: Entry[]): Draft {
   const groups = new Map<number, Group>();
   for (const { video: v, refs, song } of entries) {
@@ -48,7 +60,7 @@ export function buildBatchDraft(batch: Pick<Batch, "name" | "frameCount" | "auto
       hookSeconds: v.hookSeconds ?? group.hookSeconds, bodies: v.bodyClipIds, bodyClipTrims: v.bodyClipTrims,
       note: v.note ?? "", editReference: v.editReferenceUrl === group.editReference ? "" : v.editReferenceUrl ?? "",
       song, refs, dubDialogue: v.dubDialogue === true, environmentPhotoId: v.environmentPhotoId,
-      frameCount: v.frameCount, clipResolution: v.clipResolution, editMainText: v.autoEditTexts?.main === v.editMainText ? null : v.editMainText, editCtaText: v.autoEditTexts?.cta === v.editCtaText ? null : v.editCtaText,
+      frameCount: v.frameCount, clipResolution: v.clipResolution, editMainText: manualText(v, "main"), editCtaText: manualText(v, "cta"),
       clipModel: isClipModelChoice(v.clipModel) ? v.clipModel : group.clipModel,
       clipModelExplicit: isClipModelChoice(v.clipModel), open: false, error: null,
     });

@@ -2,7 +2,7 @@
 // productos. La nube no puede: Instagram no deja leer perfiles sin sesión y bloquea a los servidores.
 //
 // - Instagram: abre el perfil en un Brave SIN VENTANA, con una carpeta de perfil temporal (nunca la
-//   de la persona) y las cookies de Instagram del archivo de sesión (`~/.principal-agente-instagram.txt`).
+//   de la persona) y siempre sin sesión.
 //   Lee la cabecera (nombre, biografía, enlace de la tienda) y la cuadrícula de reels (enlace, vistas,
 //   texto de la miniatura). Si Instagram enseña un aviso o pide iniciar sesión, lo dice con un código.
 // - TikTok: yt-dlp con la lista del perfil (`--flat-playlist`, como mucho 15), que trae vistas y textos.
@@ -153,23 +153,11 @@ export async function cdp(wsUrl) {
 
 /**
  * Lee un perfil de Instagram con Brave sin ventana. `deps.sleep` para esperar.
- *
- * Nunca depende de la sesión (orden de Emmanuel, 03/12/2026: «que no dependa de ninguna sesión para la
- * creación de cuentas»): con sesión válida se usa; si no hay, caducó o Instagram no enseña los reels
- * con ella, se vuelve a leer SIN sesión (Instagram enseña la cuadrícula de reels de una cuenta pública).
+ * Siempre SIN sesión (orden de Emmanuel, 15/12/2026: nunca una cuenta suya): Instagram enseña la cuadrícula de
+ * reels de una cuenta pública a un visitante.
  */
 export async function readInstagramProfile(usuario, options) {
-  const { cookiesFile } = options;
-  let cookies = [];
-  try {
-    cookies = instagramCookies(await fs.readFile(cookiesFile, "utf8"));
-  } catch {
-    cookies = [];
-  }
-  const logged = cookies.some((c) => c.name === "sessionid") ? await readInstagramProfileOnce(usuario, { ...options, cookies }) : null;
-  if (logged?.ok || (logged && !["sin_sesion", "sin_reels", "aviso"].includes(logged.codigo))) return logged;
-  const anonymous = await readInstagramProfileOnce(usuario, { ...options, cookies: [], cookiesFile: null });
-  return anonymous.ok || !logged ? anonymous : logged;
+  return readInstagramProfileOnce(usuario, { ...options, cookies: [], cookiesFile: null });
 }
 
 async function readInstagramProfileOnce(usuario, { cookiesFile, cookies, brave = headlessBrowser(), sleep, ytDlp = "yt-dlp", readReel = reelMetadata, enrich = true }) {

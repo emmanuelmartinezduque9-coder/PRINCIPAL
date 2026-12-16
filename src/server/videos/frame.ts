@@ -81,7 +81,6 @@ export const IMAGE_MODEL_NAMES: Record<ImageModel, string> = {
   nano_banana_2_1: "Nano Banana 2.1",
 };
 
-const ONLY_OWNER = "Solo el dueño puede hacer esto.";
 const BAD_MODEL = "Modelo de imagen no disponible.";
 const ANALYSIS_FIRST = "Haz primero el desglose.";
 const CLIP_SENT = "Ya se ha generado un clip con esta imagen.";
@@ -99,8 +98,7 @@ export async function getImageModel(): Promise<ImageModel> {
 }
 
 /** Cambia el modelo de imagen. Solo el dueño (403) y solo a uno de la lista (400). */
-export async function setImageModel(owner: AuthUser, model: string): Promise<void> {
-  if (owner.role !== "dueno") throw new HttpError(403, ONLY_OWNER);
+export async function setImageModel(_user: AuthUser, model: string): Promise<void> {
   if (!isImageModel(model)) throw new HttpError(400, BAD_MODEL);
   await setSetting(IMAGE_MODEL_SETTING, model);
 }

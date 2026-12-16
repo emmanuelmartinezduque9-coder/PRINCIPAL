@@ -90,6 +90,7 @@ describe("una sola puerta: ningún camino sube la referencia por su cuenta", () 
       /^clip\.jobId$/, // Topaz sobre el clip que ya generamos (no es la referencia)
       /^actionVideo$/, // desde-cero: sale de `wanActionReference` (abajo)
       /^motion$/, // desde-cero: la corrección con Genjutsu (abajo)
+      /^mediaId$/, // referencia-limpia.ts: la propia limpieza con Seedance, la llama `referenceWithoutCaptions`
     ];
     const bad = found.filter((entry) => !allowed.some((re) => re.test(entry.slice(entry.indexOf(": ") + 2))));
     expect(bad).toEqual([]);
