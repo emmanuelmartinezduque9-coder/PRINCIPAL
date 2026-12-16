@@ -1879,7 +1879,8 @@ export async function autoView(user: AuthUser, batch: Batch): Promise<AutoView> 
       imagenes: countIf((row) => ["done", "approved"].includes(frameStage(row, batch))),
       revision: countIf((row) => row.video.approvedFrameResultId !== null),
       clips: countIf((row) => clipStage(row, batch) === "done"),
-      montaje: countIf((row) => row.video.editStatus === "hecho" && (!row.video.review || row.video.review.status === "ok")),
+      // «No cumple» es una nota de la revisión, no un vídeo sin terminar (lote 154: «Listos 0/4» con los 4 montados).
+      montaje: countIf((row) => row.video.editStatus === "hecho" && !["pendiente", "reparando"].includes(row.video.review?.status ?? "")),
     },
     questions: ["preguntas", "imagenes", "revision_imagenes", "clips", "pausado"].includes(batch.status)
       ? asked.reduce((n, a) => n + (a.state === "questions" ? a.questions.filter((q) => shownQuestion(batch.status, q)).length : 0), 0)

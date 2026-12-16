@@ -9,6 +9,7 @@ import { setObjectStoreForTests } from "@/lib/object-store";
 import { login, resetLoginAttempts, type AuthUser } from "@/server/auth";
 import { zipStream } from "@/server/media/zip";
 import { batchEditFiles, batchEditsZip, createBatch } from "@/server/videos/batches";
+import { autoView } from "@/server/videos/lote";
 import { editFileName, editVideoResponse } from "@/server/videos/edits";
 import { createVideo } from "@/server/videos/videos";
 import { GET as editadosRoute } from "@/app/api/lotes/[id]/editados/route";
@@ -98,6 +99,19 @@ describe("los vídeos terminados de un lote", () => {
     // La descarga suelta lleva el mismo nombre.
     const single = await editVideoResponse(dueno, v1.id, null, { download: true });
     expect(single.headers.get("content-disposition")).toContain(encodeURIComponent("EisWerk - 01 - 2026-11-23.mp4"));
+  });
+
+  it("la revisión automática nunca impide descargar: salen todos los montados (lotes 145 y 154)", async () => {
+    const batch = await createBatch(dueno, "Lote revisado");
+    const eis = await makeProduct(dueno, { name: "EisWerk" });
+    for (const status of ["ok", "no_cumple", "pendiente", "reparando"] as const) {
+      const video = await edited(dueno, batch.id, eis.id, status);
+      await getDb().update(schema.videos).set({ review: { status, checkedEditRunId: 1, issues: [], repairs: 0, at: BERLIN_EVENING.toISOString() } }).where(eq(schema.videos.id, video.id));
+    }
+    expect((await batchEditFiles(dueno, batch.id)).map((f) => f.number)).toEqual([1, 2, 3, 4]);
+    expect(inspectZip(await readAll((await batchEditsZip(dueno, batch.id, null)).stream)).names).toHaveLength(4);
+    const auto = await autoView(dueno, (await getDb().select().from(schema.batches).where(eq(schema.batches.id, batch.id)))[0]);
+    expect(auto.steps.montaje).toBe(2);
   });
 
   it("cada persona solo ve los de los productos que ve; sin montados, 404", async () => {
