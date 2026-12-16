@@ -1,4 +1,5 @@
 import { DESDE_CERO_ANALYSIS_STOP } from "./desde-cero-analysis-policy";
+import { waitedForCredits } from "@/server/videos/credit-rejection";
 import { releaseStopPatch, stopPatch, readStop, classifyRecovery, stopQuestion, batchStopPatch, repairAnalysis, BLOCK_REWRITE } from "./paradas";
 import { referenceReady } from "./reference-state";
 import { autoPackaging, packagingOf, retryAutoPackaging, videoMissingPackaging } from "@/server/packaging";
@@ -300,7 +301,8 @@ function partUpscaleStage(row: Row, batch: Batch): UpscaleStage {
   if (!last) return "need";
   if (BUSY_GENERATION.includes(last.status)) return "busy";
   if (last.status === "done") return "done";
-  const failed = upscales.filter((g) => g.status === "failed" || g.status === "not_sent").length;
+  // Un envío rechazado por saldo no es un fallo de Topaz: con la otra cuenta se pide de nuevo.
+  const failed = upscales.filter((g) => (g.status === "failed" || g.status === "not_sent") && !waitedForCredits(g)).length;
   return failed >= MAX_UPSCALE_ATTEMPTS ? "given_up" : "need";
 }
 const upscaleSettled = (row: Row, batch: Batch) => ["done", "given_up"].includes(upscaleStage(row, batch));

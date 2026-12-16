@@ -1,3 +1,5 @@
+import { ACCOUNT_SWITCHED, isCreditRejection, LOOKING_FOR_CREDITS } from "@/server/videos/credit-rejection";
+export { isCreditRejection };
 import { ClipPeopleCapacityError } from "./manifest";
 import { accountKey, higgsfieldAccountFor } from "@/connectors/higgsfield/account";
 import { stopPatch, batchStopPatch } from "./paradas";
@@ -191,8 +193,7 @@ export const JOB_NOT_FOUND = "Higgsfield no encuentra este trabajo. Lo seguiremo
 export const TIMED_OUT = "Higgsfield no ha terminado este trabajo en cuatro horas; se sigue mirando por si llega.";
 
 export const NO_CREDITS = "No tienes créditos suficientes en Higgsfield. ¿Puedes recargar y pulsar «Seguir»?";
-export const isCreditRejection = (reason: string) => /insufficient (credits|balance)|not enough credits|out of credits|no tienes créditos suficientes|saldo insuficiente|sin (saldo|créditos)|request failed \(402\)/i.test(reason);
-const rejectedBy = (reason: string) => isCreditRejection(reason) ? NO_CREDITS : `Higgsfield no ha aceptado la petición: ${reason}`;
+const rejectedBy = (reason: string) => isCreditRejection(reason) ? LOOKING_FOR_CREDITS : `Higgsfield no ha aceptado la petición: ${reason}`;
 
 // ───────────────────────── Constructores de peticiones ─────────────────────────
 
@@ -591,6 +592,7 @@ async function stopForCredits(row: Generation): Promise<void> {
 /**
  * Sin saldo: primero se pasa sola a otra cuenta del dueño con créditos (orden de Emmanuel, 08/12/2026) y el lote
  * vuelve a pedir el envío con ella. Solo si ninguna cuenta tiene saldo se para con la pregunta de saldo.
+ * El envío rechazado solo lleva el texto de la pregunta (`NO_CREDITS`) en ese último caso.
  */
 async function onCreditRejection(row: Generation): Promise<void> {
   const { switchAccountForCredits } = await import("@/server/videos/higgsfield-failover");
@@ -598,6 +600,10 @@ async function onCreditRejection(row: Generation): Promise<void> {
     console.error(`[generaciones] No se pudo cambiar de cuenta tras quedarse sin saldo (envío ${row.id}):`, error);
     return { outcome: "none" as const };
   });
+  // Con `busy` (otro trabajo suyo sigue en la cuenta anterior) se queda el texto neutro: se repite solo al terminar.
+  if (result.outcome === "busy") return;
+  await retryWrite(() => getDb().update(generations).set({ error: result.outcome === "switched" ? ACCOUNT_SWITCHED : NO_CREDITS })
+    .where(and(eq(generations.id, row.id), eq(generations.status, "not_sent"), eq(generations.error, LOOKING_FOR_CREDITS))));
   if (result.outcome === "none") await stopForCredits(row);
 }
 

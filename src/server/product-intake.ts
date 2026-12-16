@@ -1,3 +1,5 @@
+import { isCreditRejection } from "@/server/videos/credit-rejection";
+import { switchAccountForCredits } from "@/server/videos/higgsfield-failover";
 import { downloadJsonFromMac, UrlDownloadPending } from "@/server/url-download";
 import dns from "node:dns/promises";
 import fs from "node:fs/promises";
@@ -989,6 +991,9 @@ async function stepMockup(row: Intake, owner: AuthUser, deps: IntakeDeps): Promi
     // Se apunta antes de enviar: si el proceso cae a mitad, no se vuelve a enviar a ciegas.
     await save(row.id, { mockupStatus: "enviado", mockupCredits: quote.credits, mockupNote: "Enviando a Higgsfield…" }, now);
     const sent = await hf.submitImages(owner.id, request, 1);
+    if (!sent.jobIds[0] && isCreditRejection(sent.rejected.join(" · ")) && (await switchAccountForCredits(owner.id)).outcome === "switched") {
+      return stepMockup({ ...row, mockupStatus: "pendiente", mockupJobId: null }, owner, deps);
+    }
     if (!sent.jobIds[0]) return finish({ mockupStatus: "fallido", mockupNote: `Higgsfield no aceptó el mockup${sent.rejected[0] ? `: ${sent.rejected[0]}` : ""}.` });
     return save(row.id, { status: "mockup", mockupJobId: sent.jobIds[0], mockupNote: `Generando en Higgsfield (${quote.credits} créditos)…`, message: "Generando el mockup sobre fondo gris…" }, now);
   } catch (error) {

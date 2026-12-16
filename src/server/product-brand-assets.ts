@@ -1,3 +1,5 @@
+import { LOOKING_FOR_CREDITS } from "@/server/videos/credit-rejection";
+import { switchAccountForCredits } from "@/server/videos/higgsfield-failover";
 import { and, asc, eq, inArray, sql } from "drizzle-orm";
 import { getHiggsfield } from "@/connectors/higgsfield";
 import { HiggsfieldNotConnectedError, HiggsfieldUnknownOutcomeError, type HfImageRequest, type HiggsfieldPort } from "@/connectors/higgsfield/port";
@@ -200,6 +202,8 @@ async function submit(row: Row, owner: AuthUser, product: Product, brief: BrandB
     const quote = await hf.quoteImages(owner.id, request, 1);
     if (quote.credits > BRAND_NORMAL_CREDITS) return void (await save(row.id, { status: "fallido", credits: quote.credits, error: `Costaría ${quote.credits} créditos, más de lo normal: no se envía solo.` }));
     const balance = await hf.balance(owner.id);
+    // Logos y cajas también siguen con otra cuenta que tenga créditos (16/12/2026); solo si ninguna tiene, se dice.
+    if (balance.credits < quote.credits && (await switchAccountForCredits(owner.id)).outcome !== "none") return void (await save(row.id, { status: "pendiente", error: LOOKING_FOR_CREDITS }));
     if (balance.credits < quote.credits) return void (await save(row.id, { status: "fallido", error: "No hay saldo suficiente en Higgsfield." }));
     const [claimed] = await getDb().update(assets).set({ status: "enviado", credits: quote.credits, attempts: row.attempts + 1, updatedAt: new Date() })
       .where(and(eq(assets.id, row.id), eq(assets.status, "pendiente"), eq(assets.attempts, row.attempts))).returning({ id: assets.id });

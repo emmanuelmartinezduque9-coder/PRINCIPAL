@@ -18,8 +18,8 @@ import type { Video } from "@/server/videos/videos";
 const hf = vi.hoisted(() => ({ uploads: [] as Array<{ filename: string; bytes: Buffer }>, changed: false }));
 vi.mock("@/server/higgsfield", () => ({
   ensureMedia: async (_user: number, file: { filename: string; bytes: Buffer }) => { hf.uploads.push(file); return `subida-${hf.uploads.length}`; },
-  accountChangedSince: async () => hf.changed,
 }));
+vi.mock("@/server/videos/referencia-cuenta", () => ({ referenceInAnotherAccount: async () => hf.changed }));
 
 import { bandsFromAnswer, referenceCaptionBands, referenceFrameWithoutCaptions, referenceWithoutCaptions, takeBands } from "@/server/videos/referencia-sin-rotulos";
 
