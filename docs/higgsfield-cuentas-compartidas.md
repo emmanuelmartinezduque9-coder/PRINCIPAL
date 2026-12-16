@@ -1,4 +1,19 @@
-# Dos cuentas de Higgsfield del dueño
+# Cuentas de Higgsfield del dueño
+
+## Sin tope de cuentas (Emmanuel, 16/12/2026)
+
+Orden: «que se puedan agregar más cuentas de Higgsfield manualmente». Ya no hay dos huecos fijos: donde este documento
+diga «hueco 1 o 2», ahora es cualquier número desde 1.
+
+- Ajustes → «Cuentas de Higgsfield» → «Agregar cuenta» (`POST /api/higgsfield/conectar?cuenta=nueva`, solo el dueño).
+- `sharedSlotsOf` da las que existen (conectadas o con personas asignadas); `nextSharedSlot` da un número nunca usado,
+  contando trabajos ya enviados y conexiones a medias. Migración `0091_higgsfield_mas_cuentas`.
+- Personas, la sonda y el cambio solo por saldo recorren todas.
+- Higgsfield entra solo con la sesión abierta en el navegador. Si vuelve una cuenta ya agregada, no se guarda dos veces
+  y se avisa (`higgsfield=repetida`). No se revoca, para no cortar la que ya estaba.
+- Regla fija (16/12/2026): toda cuenta nueva trabaja con los mismos assets de producto, embalajes incluidos. No hay que
+  copiarlos a mano: viven en la app y se suben a la cuenta en uso al preparar cada imagen o clip. Subir no gasta créditos.
+- Al desconectar una cuenta sin personas asignadas, desaparece de la lista.
 
 ## Acceso y conexión
 

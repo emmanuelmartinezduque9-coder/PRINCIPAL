@@ -10,6 +10,9 @@ import { createFakeHiggsfield, type FakeHiggsfield } from "@/connectors/higgsfie
 import { getPool, setSetting } from "@/db/client";
 import { stopWorker } from "@/jobs/boss";
 import { login, resetLoginAttempts, type AuthUser } from "@/server/auth";
+import { sharedAccount } from "@/connectors/higgsfield/account";
+import { saveCredential } from "@/server/credentials";
+import { assignHiggsfield } from "@/server/higgsfield-assignments";
 import { addProductPhoto } from "@/server/photos";
 import type { Product } from "@/server/products";
 import {
@@ -125,6 +128,26 @@ async function analysed(videoId: number, prompt: string | null, analysisReferenc
     [videoId, analysisReference, ana.id],
   );
 }
+
+describe("cuenta nueva de Higgsfield (Emmanuel, 16/12/2026)", () => {
+  it("la imagen lleva en la cuenta nueva los mismos assets del producto, con su embalaje", async () => {
+    const box = Buffer.concat([jpeg, Buffer.from("caja")]);
+    await addProductPhoto(ana, producto.id, box, "embalaje");
+    const sent = () => uploads().map((u) => u.bytes.toString("base64")).sort();
+    await buildFrameRequest(ana, v, deps);
+    const first = sent();
+    expect(first).toContain(box.toString("base64"));
+    expect(first).toContain(jpeg.toString("base64"));
+
+    // El dueño agrega otra cuenta y la persona pasa a ella: todo se vuelve a subir, nada se queda en la anterior.
+    const account = sharedAccount(dueno.id, 3);
+    await saveCredential(dueno.id, account.kind, { accessToken: "x", refreshToken: "x", clientId: "x" }, { email: "nueva@gmail.test", needsReconnect: false });
+    await assignHiggsfield(dueno, ana.id, 3);
+    fake.calls.length = 0;
+    await buildFrameRequest(ana, v, deps);
+    expect(sent()).toEqual(first);
+  });
+});
 
 const uploads = () => fake.calls.filter((c) => c.method === "uploadMedia").map((c) => c.args as { filename: string; contentType: string; type: string; bytes: Buffer });
 
