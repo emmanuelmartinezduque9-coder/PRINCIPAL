@@ -301,13 +301,13 @@ export const RISK_LABELS: Record<BatchRowJson["risks"][number]["kind"], string> 
 
 /** Un vídeo pendiente siempre cuenta, incluso fuera del envío o con un montaje anterior. */
 export function unfinished(row: BatchRowJson): boolean {
-  return row.skipped || row.redoPending || (row.edit.review ? row.edit.review.status !== "ok" : row.edit.status !== "hecho") ||
+  return row.skipped || row.redoPending || row.edit.status !== "hecho" || ["pendiente", "reparando"].includes(row.edit.review?.status ?? "") ||
     Boolean(row.frame.current?.rejectReason || row.clip.current?.rejectReason);
 }
 
 /** Acción pendiente del vídeo; los trabajos en curso llevan a su detalle. */
 export function pendingAction(row: BatchRowJson): string | null {
-  if (!unfinished(row)) return null;
+  if (!unfinished(row)) return row.edit.review?.status === "no_cumple" ? "Ver vídeo" : null;
   if (row.edit.review && ["pendiente", "reparando", "no_cumple"].includes(row.edit.review.status)) return "Ver vídeo";
   if (row.skipped) return "Volver a incluir";
   if (row.redoPending) return "Ver avance";
