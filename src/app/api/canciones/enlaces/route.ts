@@ -4,7 +4,7 @@ import { listSongLinks } from "@/server/song-downloads";
 
 /** Los enlaces de canción del dueño: en cola, descargándose, y los terminados en las últimas 24 h. */
 export async function GET() {
-  return handle(async (user) => Response.json({ links: await listSongLinks(user!) }), { role: "dueno" });
+  return handle(async (user) => Response.json({ links: await listSongLinks(user!) }));
 }
 
 /**
@@ -18,7 +18,5 @@ export async function POST(request: Request) {
       const body = (await request.json().catch(() => null)) as { url?: unknown } | null;
       const { taskId, created } = await requestSongDownload(user!, body?.url);
       return Response.json({ taskId }, { status: created ? 201 : 200 });
-    },
-    { role: "dueno" },
-  );
+    });
 }

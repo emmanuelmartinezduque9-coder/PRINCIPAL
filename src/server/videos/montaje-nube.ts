@@ -33,6 +33,7 @@ import { storedOriginalKey } from "@/server/videos/archive";
 import { openClipStream } from "@/server/videos/clip";
 import { checkFinalDialogue, dubbedAudio, referencePhrasesFor, requireRedub, restoreOriginal } from "@/server/videos/doblaje";
 import { describeOwnAudio, ownAudioPlan, ownAudioWindows, seedanceJobIds, type OwnAudioResult } from "@/server/videos/audio-propio";
+import { keepOriginalVoice, keepsReferenceVoice } from "@/server/videos/voz-original";
 import { selectedSongOverlay, describeOverSong, placeOnEdit, type AppliedPlan, type OverSongResult } from "@/server/videos/voz-sobre-cancion";
 import { referenceEdit, targetPlace, withLocalPlaces, type ReferenceEdit } from "@/server/videos/edicion-referencia";
 import { applyEditChange, changeSummary, ctaInLastTwo, recordChangeCheck, saveEditChange, type EditChangeResult } from "@/server/videos/cambio-montaje";
@@ -1324,6 +1325,24 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
             await recordChangeCheck(spec.videoId, verdict).catch(() => undefined);
           }
         }
+      }
+    }
+
+    // 3e. Sin «Traducción»: lo que se dice en la referencia, si ya está en el idioma del anuncio, suena sobre la canción
+    // elegida (EisWerk, vídeo 130: se perdía el «Eins, zwei, drei»). Ver `voz-original.ts`.
+    if (song && keepsReferenceVoice({ kind: spec.kind, hasSong: true, dub: spec.dubDialogue === true, nativeAudio: spec.nativeAudio === true, personalized, hasConcept: !!spec.conceptVersion, dialogueRequired: dialogue.length > 0, changes: (override?.cambios ?? []).map((c) => c.texto) })) {
+      const refAudio = path.join(dir, "referencia-voz-original.m4a");
+      const saved = await readReferenceAudio(spec.videoId);
+      let haveAudio = saved !== null;
+      if (saved) await fs.writeFile(refAudio, saved.data);
+      else if (referenceFile) haveAudio = await extractAudio(referenceFile, refAudio).catch((error: unknown) => { if (error instanceof MediaError) return false; throw error; });
+      if (haveAudio) {
+        const applied = await fs.readFile(path.join(work, "revision", "salida - plan-aplicado.json"), "utf8").then((t) => JSON.parse(t) as AppliedPlan, () => ({}) as AppliedPlan);
+        await keepOriginalVoice({
+          audio: refAudio, video: output, dir, language: spec.product.language, songTitle: song.title, applied, notes, doblar,
+          phrases: () => referencePhrasesFor(spec.videoId, refAudio, dir, doblar, { userId: run.requestedBy, gateway: deps.gateway, learned, fresh: true }),
+          publish: (file) => fs.rename(file, output),
+        });
       }
     }
 

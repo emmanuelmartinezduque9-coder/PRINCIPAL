@@ -154,12 +154,12 @@ describe("detalles técnicos", () => {
     expect(typeof details[0].intentAt).toBe("string");
   });
 
-  it("solo el dueño: quien creó el vídeo recibe 403 y un vídeo que el dueño no puede ver (o un id raro), 404", async () => {
-    await expect(generationDetails(ana, v.id)).rejects.toMatchObject({ status: 403 });
+  it("quien creó el vídeo también los ve; un id raro, 404", async () => {
+    expect(await generationDetails(ana, v.id)).toEqual([]);
     await expect(generationDetails(dueno, 999_999)).rejects.toMatchObject({ status: 404 });
   });
 
-  it("GET /api/videos/[id]/detalles: 200 al dueño, 403 a los demás", async () => {
+  it("GET /api/videos/[id]/detalles: 200 a quien puede ver el vídeo, 404 a los demás", async () => {
     await insertGeneration(v, { kind: "frame", round: 1, status: "done", raw: { ok: true } });
     await as(dueno);
     const response = await detailsRoute(new Request("http://localhost/x"), params(String(v.id)));
@@ -168,8 +168,8 @@ describe("detalles técnicos", () => {
     expect((await response.json()).generations).toHaveLength(1);
     expect((await detailsRoute(new Request("http://localhost/x"), params("abc"))).status).toBe(404);
     await as(ana);
-    expect((await detailsRoute(new Request("http://localhost/x"), params(String(v.id)))).status).toBe(403);
+    expect((await detailsRoute(new Request("http://localhost/x"), params(String(v.id)))).status).toBe(200);
     await as(luis);
-    expect((await detailsRoute(new Request("http://localhost/x"), params(String(v.id)))).status).toBe(403);
+    expect((await detailsRoute(new Request("http://localhost/x"), params(String(v.id)))).status).toBe(404);
   });
 });

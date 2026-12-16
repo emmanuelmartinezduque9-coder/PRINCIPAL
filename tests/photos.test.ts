@@ -205,13 +205,12 @@ describe("fotos de producto", () => {
     expect((await coverPhotoIds(ana, [otro.id])).get(otro.id)).toBe(primera.id);
   });
 
-  it("la importación en bloque es solo del dueño, con papel validado y con las mismas reglas de foto", async () => {
+  it("la importación en bloque va con papel validado y con las mismas reglas de foto", async () => {
     const saved = await importProductPhotos(dueno, producto.id, [
       { bytes: JPEG, role: "articulo" },
       { bytes: PNG, role: "avatar" },
     ]);
     expect(saved.map((p) => p.role)).toEqual(["articulo", "avatar"]);
-    await expect(importProductPhotos(ana, producto.id, [{ bytes: JPEG, role: "otro" }])).rejects.toMatchObject({ status: 403 });
     await expect(importProductPhotos(dueno, producto.id, [{ bytes: HEIC, role: "otro" }])).rejects.toMatchObject({ status: 400 });
     await expect(importProductPhotos(dueno, producto.id, [{ bytes: JPEG, role: "x" as never }])).rejects.toMatchObject({ status: 400 });
     expect(await listProductPhotos(dueno, producto.id)).toHaveLength(2);

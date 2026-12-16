@@ -436,7 +436,6 @@ export async function createVideoFromLink(user: AuthUser, productId: number, url
  * devuelve la que ya hay (`created: false`). La canción se crea al llegar el archivo, sin drop.
  */
 export async function requestSongDownload(user: AuthUser, url: unknown, now: Date = new Date()): Promise<{ taskId: number; created: boolean }> {
-  requireOwner(user);
   const link = songLinkOf(url);
   if (!link) throw new HttpError(400, BAD_SONG_LINK);
   if (!(await agentStatus(user, now)).online) throw new HttpError(409, SONG_MAC_OFFLINE);

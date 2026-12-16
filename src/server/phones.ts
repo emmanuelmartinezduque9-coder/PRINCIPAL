@@ -13,7 +13,6 @@ export async function savePhone(user: AuthUser, id: number | null, raw: unknown)
   const parsed = phoneInput.safeParse(raw);
   if (!parsed.success) throw new HttpError(400, "Datos del móvil no válidos.");
   const input = parsed.data;
-  if (user.role !== "dueno" && (id === null || input.name !== undefined || input.wdaUrl !== undefined)) throw new HttpError(403, "Solo el dueño puede configurar móviles.");
   if (input.wdaUrl && !["http:", "https:"].includes(new URL(input.wdaUrl).protocol)) throw new HttpError(400, "Dirección WDA no válida.");
   if (id === null) return getDb().insert(schema.phones).values({ ...input, name: input.name ?? "iPhone" }).returning({ id: schema.phones.id });
   const rows = await getDb().update(schema.phones).set(input).where(eq(schema.phones.id, id)).returning({ id: schema.phones.id });

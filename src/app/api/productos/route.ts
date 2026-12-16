@@ -1,4 +1,4 @@
-import { handle, HttpError } from "@/server/http";
+import { handle } from "@/server/http";
 import { coverPhotoIds } from "@/server/photos";
 import { countArchivedProducts, createProduct, listProductsFor } from "@/server/products";
 
@@ -9,8 +9,6 @@ import { countArchivedProducts, createProduct, listProductsFor } from "@/server/
 export async function GET(request: Request) {
   return handle(async (user) => {
     const archived = new URL(request.url).searchParams.get("archivados") === "1";
-    const isOwner = user!.role === "dueno";
-    if (archived && !isOwner) throw new HttpError(403, "Solo el dueño puede hacer esto.");
     const products = await listProductsFor(user!, archived ? "solo" : "no");
     const covers = await coverPhotoIds(
       user!,
@@ -18,7 +16,7 @@ export async function GET(request: Request) {
     );
     return Response.json({
       products: products.map((p) => ({ ...p, coverPhotoId: covers.get(p.id) ?? null })),
-      archivedCount: isOwner ? (archived ? products.length : await countArchivedProducts(user!)) : 0,
+      archivedCount: archived ? products.length : await countArchivedProducts(user!),
     });
   });
 }

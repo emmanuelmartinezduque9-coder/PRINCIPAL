@@ -35,7 +35,7 @@ function PhoneState({ phone }: { phone: Phone }) {
   return <Badge className={cn("gap-1.5 font-medium", tone)}>{label}</Badge>;
 }
 
-/** «Ajustes del móvil» (solo el dueño): nombre y dirección de WDA, plegados para no estorbar. */
+/** «Ajustes del móvil»: nombre y dirección de WDA, plegados para no estorbar. */
 function PhoneSettings({ phone, busy, save }: { phone: Phone; busy: boolean; save: (body: object) => Promise<void> }) {
   return (
     <details className="group text-sm">

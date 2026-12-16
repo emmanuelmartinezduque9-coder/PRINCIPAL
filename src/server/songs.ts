@@ -21,7 +21,6 @@ export const MAX_SECTION_LENGTH = 60;
 export const MAX_RANGE_CHUNK = 2 * 1024 * 1024;
 
 const NOT_FOUND = "Canción no encontrada.";
-const OWNER_ONLY = "Solo el dueño puede cambiar las canciones.";
 
 export interface SongInfo {
   id: number;
@@ -69,10 +68,6 @@ const SUMMARY = {
   startMs: schema.songs.startMs,
   durationMs: schema.songs.durationMs,
 };
-
-function requireOwner(user: AuthUser): void {
-  if (user.role !== "dueno") throw new HttpError(403, OWNER_ONLY);
-}
 
 const validId = (id: number) => Number.isSafeInteger(id) && id > 0;
 
@@ -160,7 +155,6 @@ function checkMeta(input: SongMetaInput, durationMs: number): SongMeta {
  * canción y si es nueva.
  */
 export async function uploadSong(user: AuthUser, bytes: Buffer, input: SongMetaInput = {}): Promise<{ song: SongInfo; created: boolean }> {
-  requireOwner(user);
   if (bytes.length === 0) throw new HttpError(400, "La canción está vacía.");
   if (bytes.length > MAX_SONG_BYTES) throw new HttpError(413, "La canción pesa demasiado (máximo 25 MB).");
   const sha256 = createHash("sha256").update(bytes).digest("hex");
@@ -224,7 +218,6 @@ export async function saveSongFromLink(
   title: unknown,
   executor: Executor = getDb(),
 ): Promise<{ song: SongInfo; created: boolean }> {
-  requireOwner(user);
   if (bytes.length === 0) throw new HttpError(400, "La canción está vacía.");
   if (bytes.length > MAX_SONG_BYTES) throw new HttpError(413, "La canción pesa demasiado (máximo 25 MB).");
   const sha256 = createHash("sha256").update(bytes).digest("hex");
@@ -244,7 +237,6 @@ export async function saveSongFromLink(
 
 /** Cambia título, número, secciones, drop o inicio (solo el dueño). */
 export async function updateSong(user: AuthUser, songId: number, input: SongMetaInput): Promise<SongInfo> {
-  requireOwner(user);
   if (!validId(songId)) throw new HttpError(404, NOT_FOUND);
   const db = getDb();
   const [current] = await db.select({ durationMs: schema.songs.durationMs }).from(schema.songs).where(eq(schema.songs.id, songId));
@@ -261,7 +253,6 @@ export async function updateSong(user: AuthUser, songId: number, input: SongMeta
 
 /** Borra una canción (solo el dueño). Los vídeos que la llevaban vuelven a «Audio original». */
 export async function deleteSong(user: AuthUser, songId: number): Promise<{ released: number }> {
-  requireOwner(user);
   if (!validId(songId)) throw new HttpError(404, NOT_FOUND);
   return getDb().transaction(async (tx) => {
     // Bloqueada: nadie puede elegirla mientras se suelta de los vídeos y se borra.

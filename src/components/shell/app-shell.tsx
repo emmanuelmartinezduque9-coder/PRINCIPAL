@@ -32,9 +32,9 @@ const NAV: NavItem[] = [
   { href: "/avatares", label: "Avatares", icon: UserRound },
   { href: "/mejoras", label: "Mejoras", icon: TrendingUp },
   { href: "/comprobacion", label: "Comprobación", icon: ClipboardCheck },
-  { href: "/cerebro", label: "Cerebro", icon: Brain, ownerOnly: true },
+  { href: "/cerebro", label: "Cerebro", icon: Brain },
   { href: "/gasto", label: "Gasto", icon: Wallet, ownerOnly: true },
-  { href: "/reglas", label: "Reglas", icon: BookOpen, ownerOnly: true },
+  { href: "/reglas", label: "Reglas", icon: BookOpen },
   { href: "/personas", label: "Personas", icon: Users, ownerOnly: true },
   { href: "/ajustes", label: "Ajustes", icon: Settings },
 ];

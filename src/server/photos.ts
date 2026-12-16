@@ -122,7 +122,6 @@ export async function importProductPhotos(
   productId: number,
   photos: { bytes: Buffer; role: PhotoRole }[],
 ): Promise<PhotoInfo[]> {
-  if (owner.role !== "dueno") throw new HttpError(403, "Solo el dueño puede importar fotos.");
   photos.forEach((photo) => checkRole(photo.role));
   const saved: PhotoInfo[] = [];
   for (const photo of photos) saved.push(await addProductPhoto(owner, productId, photo.bytes, photo.role));
