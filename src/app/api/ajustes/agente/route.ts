@@ -1,3 +1,4 @@
+import { scrapeCreatorsReady } from "@/connectors/scrapecreators/client";
 import { agentStatus, createAgentToken, listAgents, revokeAgent } from "@/server/agent";
 import { handle } from "@/server/http";
 
@@ -9,7 +10,8 @@ import { handle } from "@/server/http";
 export async function GET() {
   return handle(async (user) => {
     const status = await agentStatus(user!);
-    const body = user!.role === "dueno" ? { ...status, enlaces: status.lastSeenAt !== null, agents: await listAgents(user!) } : { online: status.online, enlaces: status.lastSeenAt !== null };
+    const enlaces = status.lastSeenAt !== null || scrapeCreatorsReady();
+    const body = user!.role === "dueno" ? { ...status, enlaces, agents: await listAgents(user!) } : { online: status.online, enlaces };
     return Response.json(body, { headers: { "Cache-Control": "no-store" } });
   });
 }

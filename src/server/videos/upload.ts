@@ -417,8 +417,8 @@ export async function uploadProgress(
  * Una referencia lista que se está sustituyendo pasa aquí a «preparándose». Una subida sin tamaño
  * anunciado (la del Mac) lo dice al terminar, en `totalBytes`: tiene que ser justo lo que llegó.
  */
-export async function finishUpload(uploadId: string, actor: UploadActor, videoId?: number, totalBytes?: number): Promise<void> {
-  const job = await getDb().transaction(async (tx) => {
+export async function finishUpload(uploadId: string, actor: UploadActor, videoId?: number, totalBytes?: number, transaccion?: Tx): Promise<void> {
+  const job = await (transaccion ?? getDb()).transaction(async (tx) => {
     // Cerrojos en el mismo orden que `startUpload` (vídeo y luego sesión): así no se bloquean
     // entre sí. Primero se lee la sesión sin bloquear, solo para saber de qué vídeo es.
     const found = await findSession(tx, uploadId, actor, videoId, false);
@@ -444,8 +444,9 @@ export async function finishUpload(uploadId: string, actor: UploadActor, videoId
   });
   if (!job) return;
   try {
-    await enqueueJob(REFERENCE_JOB, { userId: job.userId, productId: job.productId }, { videoId: job.videoId, uploadId });
+    await enqueueJob(REFERENCE_JOB, { userId: job.userId, productId: job.productId }, { videoId: job.videoId, uploadId }, transaccion);
   } catch (error) {
+    if (transaccion) throw error;
     await getDb()
       .update(schema.videos)
       .set({ referenceStatus: "failed", referenceError: PREPARE_FAILED, updatedAt: new Date() })

@@ -1,5 +1,8 @@
+import { perfilDe, reelsDe, redDe, scrapeCreatorsReady } from "@/connectors/scrapecreators/client";
+import { apuntarError } from "@/server/saldo-descargas";
+import { definitivo, frenarInstagram, turnoInstagram } from "@/server/espera-instagram";
 import { executionMacOwner } from "@/server/mac-access";
-import { and, eq, inArray, type SQL } from "drizzle-orm";
+import { and, eq, inArray, sql, type SQL } from "drizzle-orm";
 import fs from "node:fs/promises";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { getDb, schema } from "@/db/client";
@@ -113,21 +116,63 @@ export async function profileTaskStatus(row: Row): Promise<string | null> {
   return task?.status ?? null;
 }
 
+/** El alta necesita también los enlaces de la tienda. El barrido solo necesita los reels. */
+export async function requestProfile(row: Row, now = new Date(), requesterId?: number,
+  opciones: { alta?: boolean; fetch?: typeof fetch } = {}): Promise<boolean> {
+  if (definitivo(row.error)) return false;
+  const red = redDe(row.url);
+  if (!scrapeCreatorsReady() || (red !== "instagram" && red !== "tiktok")) return requestProfileFromMac(row, now, requesterId);
+  const usuario = new URL(row.url).pathname.split("/")[1].replace(/^@/, "");
+  const resultado = await getDb().transaction(async tx => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"perfil:" + row.url}))`);
+    const [actual] = await tx.select().from(profiles).where(eq(profiles.id, row.id));
+    if (!actual || actual.updatedAt.getTime() !== row.updatedAt.getTime() || actual.status !== row.status) return actual?.status === "ready";
+    try {
+      const reels = await reelsDe(red, usuario, opciones.fetch);
+      const cabecera = opciones.alta && red === "instagram"
+        ? await perfilDe(usuario, opciones.fetch).catch(async error => { await apuntarError(error, tx); return null; })
+        : null;
+      const anterior = profileDataOf(actual.data);
+      const data = profileDataOf({ ...anterior, ...cabecera, red, usuario, reels })!;
+      await guardarPerfil(tx, row.url, data, now, null);
+      return true;
+    } catch (error) {
+      await apuntarError(error, tx);
+      await markFailed(row.url, "No se pudo leer la cuenta.", now, tx);
+      return false;
+    }
+  });
+  if (resultado) await ingerir(row.url);
+  else if (opciones.alta) return requestProfileFromMac(row, now, requesterId);
+  return resultado;
+}
+
+async function guardarPerfil(db: Pick<Tx, "update">, url: string, data: ProfileData, now: Date, agentTaskId: number | null) {
+  await db.update(profiles).set({ status: "ready", data, failures: 0, agentTaskId, error: null, updatedAt: now }).where(eq(profiles.url, url));
+}
+
+async function ingerir(url: string) {
+  try { await (await import("@/server/videos/cerebro/ingesta")).ingestReadyProfile(url); }
+  catch { console.error("[cerebro] No se pudo incorporar el perfil."); }
+}
+
 /**
  * Pide el perfil al Mac del dueño (una tarea viva por perfil). `false` si no hay Mac del dueño.
  * Un perfil fallido vuelve a `pending` para pedirse otra vez (hasta `MAX_PROFILE_FAILURES`).
  */
-export async function requestProfileFromMac(row: Row, now: Date = new Date(), requesterId?: number, options: { quick?: boolean } = {}): Promise<boolean> {
+export async function requestProfileFromMac(row: Row, now: Date = new Date(), requesterId?: number): Promise<boolean> {
+  if (definitivo(row.error)) return false;
   const ownerId = requesterId === undefined ? await macOwnerId() : await executionMacOwner(requesterId);
   if (ownerId === null) return false;
   await getDb().transaction(async (tx) => {
+    await tx.select({ id: profiles.id }).from(profiles).where(eq(profiles.id, row.id)).for("update");
     const [active] = await tx
       .select({ id: agentTasks.id })
       .from(agentTasks)
       .where(and(eq(agentTasks.kind, PROFILE_TASK), eq(agentTasks.url, row.url), inArray(agentTasks.status, ["queued", "leased"])));
     const taskId =
       active?.id ??
-      (await tx.insert(agentTasks).values({ kind: PROFILE_TASK, url: row.url, createdBy: requesterId ?? ownerId, payload: options.quick ? { quick: true } : null, createdAt: now, updatedAt: now }).returning({ id: agentTasks.id }))[0].id;
+      (await tx.insert(agentTasks).values({ kind: PROFILE_TASK, url: row.url, availableAt: await turnoInstagram(tx, row.url, now), createdBy: requesterId ?? ownerId, payload: { quick: true }, createdAt: now, updatedAt: now }).returning({ id: agentTasks.id }))[0].id;
     await tx.update(profiles).set({ agentTaskId: taskId, status: "pending", updatedAt: now }).where(eq(profiles.id, row.id));
   });
   return true;
@@ -145,7 +190,7 @@ const PROFILE_RULES: TaskFileRules = {
 export interface ClaimedProfileFetch {
   taskId: number;
   kind: "perfil";
-  /** Solo cabecera y cuadrícula; las métricas detalladas se completan en segundo plano. */
+  /** Solo cabecera y cuadrícula, sin abrir cada reel. */
   quick?: boolean;
   url: string;
   uploadId: string;
@@ -164,7 +209,7 @@ export async function claimProfileTask(taskId: number, queued: SQL | undefined, 
     if (!task) return null;
     const { uploadId, previous } = await openSongUpload(tx, task.id);
     await tx.update(agentTasks).set(lease).where(eq(agentTasks.id, task.id));
-    const result: ClaimedProfileFetch = { taskId: task.id, kind: "perfil", ...((task.payload as { quick?: boolean } | null)?.quick ? { quick: true } : {}), url: task.url, uploadId, chunkBytes: CHUNK_BYTES, maxBytes: MAX_PROFILE_BYTES };
+    const result: ClaimedProfileFetch = { taskId: task.id, kind: "perfil", quick: true, url: task.url, uploadId, chunkBytes: CHUNK_BYTES, maxBytes: MAX_PROFILE_BYTES };
     return { task: result, previous };
   });
   if (!claimed) return null;
@@ -184,14 +229,20 @@ export async function finishProfileTask(agentId: number, taskId: number, result:
   if (!task || task.agentId !== agentId) throw new HttpError(409, TASK_LOST);
   if (task.status === "done" && result.ok) return;
   if (task.status !== "leased" || task.uploadId !== result.uploadId) throw new HttpError(409, TASK_LOST);
-  const close = (changes: Partial<typeof agentTasks.$inferInsert>) =>
-    getDb()
-      .update(agentTasks)
-      .set({ ...changes, leaseExpiresAt: null, uploadId: null, updatedAt: now })
-      .where(and(eq(agentTasks.id, task.id), eq(agentTasks.status, "leased"), eq(agentTasks.uploadId, result.uploadId)));
+  const close = (changes: Partial<typeof agentTasks.$inferInsert>, data?: ProfileData) =>
+    getDb().transaction(async tx => {
+      const cerradas = await tx.update(agentTasks)
+        .set({ ...changes, leaseExpiresAt: null, uploadId: null, updatedAt: now })
+        .where(and(eq(agentTasks.id, task.id), eq(agentTasks.status, "leased"), eq(agentTasks.uploadId, result.uploadId))).returning({ id: agentTasks.id });
+      if (!cerradas.length) throw new HttpError(409, TASK_LOST);
+      if (changes.error) {
+        await frenarInstagram(tx, task.url, changes.error, now);
+        await markFailed(task.url, changes.error, now, tx);
+      }
+      if (data) await guardarPerfil(tx, task.url, data, now, task.id);
+    });
   const fail = async (detail: string) => {
     await close({ status: "failed", error: detail });
-    await markFailed(task.url, detail, now);
   };
   try {
     if (!result.ok) {
@@ -207,23 +258,17 @@ export async function finishProfileTask(agentId: number, taskId: number, result:
       data = null;
     }
     if (!data) return await fail("Lo que mandó el Mac no es un perfil.");
-    await close({ status: "done", error: null });
-    await getDb().update(profiles).set({ status: "ready", data, error: null, updatedAt: now }).where(eq(profiles.url, task.url));
-    // La ingesta no debe convertir una lectura correcta en una tarea fallida.
-    try { await (await import("@/server/videos/cerebro/ingesta")).ingestReadyProfile(task.url); }
-    catch (error) { console.error("[cerebro] ingesta:", error instanceof Error ? error.message : "fallo"); }
+    await close({ status: "done", error: null }, data);
+    await ingerir(task.url);
   } finally {
     await removeSongFile(task.uploadId);
   }
 }
 
-async function markFailed(url: string, detail: string, now: Date): Promise<void> {
-  const [row] = await getDb().select().from(profiles).where(eq(profiles.url, url));
-  if (!row) return;
-  await getDb()
-    .update(profiles)
-    .set({ status: "failed", error: detail.slice(0, MAX_ERROR), failures: row.failures + 1, updatedAt: now })
-    .where(eq(profiles.id, row.id));
+async function markFailed(url: string, detail: string, now: Date, db: Pick<Tx, "update"> = getDb()): Promise<void> {
+  await db.update(profiles)
+    .set({ status: "failed", error: detail.slice(0, MAX_ERROR), failures: sql`${profiles.failures} + 1`, updatedAt: now })
+    .where(eq(profiles.url, url));
 }
 
 /** Cierra como fallida una tarea de perfil (reserva caducada, sin Mac…). */
