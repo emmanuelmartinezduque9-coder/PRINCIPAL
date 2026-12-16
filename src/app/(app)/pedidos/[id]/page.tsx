@@ -13,7 +13,7 @@ import { api } from "@/lib/api";
 import { isClipModel, CLIP_MODEL_LABEL } from "@/lib/clip-models";
 import type { ChatFile } from "@/db/schema";
 
-function Media({ file }: { file: NonNullable<Pedido["referenceFile"]> }) {
+function Media({ file, direct }: { file: NonNullable<Pedido["referenceFile"]>; direct?: string }) {
   // Al renovar los enlaces, conserva el vídeo que se está viendo hasta que termine.
   const [playing, setPlaying] = useState<string | null>(null);
   return (
@@ -44,8 +44,8 @@ function Media({ file }: { file: NonNullable<Pedido["referenceFile"]> }) {
             Descargar
           </a>
         </Button>
-        {file.mime === "video/mp4" && (
-          <SaveToPhotos videos={[{ url: file.url, fileName: file.name, signed: true }]} />
+        {direct && file.mime === "video/mp4" && (
+          <SaveToPhotos videos={[{ url: direct, fileName: file.name }]} />
         )}
       </div>
     </div>
@@ -143,7 +143,7 @@ export default function Page() {
             </p>
             <p className="whitespace-pre-wrap">{m.text}</p>
             {m.files.map((file, i) => (
-              <Media key={i} file={file} />
+              <Media key={i} file={file} direct={`${url}/archivo/${m.id}/${i}`} />
             ))}
           </li>
         ))}

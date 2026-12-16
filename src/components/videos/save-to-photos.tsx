@@ -15,8 +15,6 @@ export interface PhoneVideo {
   /** La ruta de descarga del vídeo montado (`/api/videos/…/montaje/video?…&descargar=1`). */
   url: string;
   fileName: string;
-  /** Los enlaces firmados se usan tal como llegan. */
-  signed?: boolean;
 }
 
 /** De cuántos en cuántos se pasan a la hoja de compartir (más vídeos a la vez agotan la memoria del iPhone). */
@@ -43,7 +41,7 @@ const noSubscribe = () => () => {};
 const direct = (url: string) => `${url}${url.includes("?") ? "&" : "?"}directo=1`;
 
 async function fetchVideo(video: PhoneVideo): Promise<File> {
-  const response = await fetch(video.signed ? video.url : direct(video.url), { credentials: "same-origin" });
+  const response = await fetch(direct(video.url), { credentials: "same-origin" });
   if (!response.ok) throw new Error(`No se pudo bajar «${video.fileName}».`);
   const blob = await response.blob();
   return new File([blob], video.fileName.endsWith(".mp4") ? video.fileName : `${video.fileName}.mp4`, { type: "video/mp4" });

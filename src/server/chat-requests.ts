@@ -57,6 +57,8 @@ export async function requireChat(request: Request) {
     .innerJoin(users, eq(users.id, agents.createdBy))
     .where(eq(agents.id, agentId));
   if (agent?.role !== "dueno") throw new HttpError(403, "Solo puede entrar el Mac del dueño.");
+  // Cualquier llamada del chat cuenta como señal, también mientras trabaja en un vídeo.
+  await setSetting(signal, new Date().toISOString());
 }
 
 export async function createRequest(user: AuthUser, input: unknown) {
@@ -176,8 +178,21 @@ export async function getRequest(id: number, user?: AuthUser) {
   return result;
 }
 
+/** Un archivo de la conversación, solo para quien puede verla. */
+export async function requestFile(user: AuthUser, id: number, messageId: number, index: number) {
+  const where = byId(id, user);
+  if (!idSchema.safeParse(messageId).success || !Number.isInteger(index) || index < 0) throw missing();
+  const [row] = await getDb()
+    .select({ files: messages.files })
+    .from(messages)
+    .innerJoin(requests, eq(requests.id, messages.requestId))
+    .where(and(where, eq(messages.id, messageId)));
+  const found = row?.files[index];
+  if (!found) throw missing();
+  return signedFile(found);
+}
+
 export async function pendingRequests() {
-  await setSetting(signal, new Date().toISOString());
   const rows = await getDb()
     .select({ id: requests.id })
     .from(requests)
