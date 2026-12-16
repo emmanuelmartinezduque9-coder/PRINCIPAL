@@ -10,12 +10,15 @@ import crypto from "node:crypto";
 import dns from "node:dns/promises";
 import fs from "node:fs/promises";
 import net from "node:net";
+import os from "node:os";
 import path from "node:path";
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { closeLinkTaskByMuse, isMuseLink, linkTaskForMuse } from "@/server/agent-tasks";
 import type { AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
+import type { ObjectStore } from "@/lib/object-store";
+import { downloadLinkMedia, storedLinkMedia } from "@/server/link-media";
 import { expectLinkReference, finishUpload, lockVideoReference, removeUploadFiles, totalChunksOf, uploadPath } from "./upload";
 import { getVideoFor, MAX_REFERENCE_BYTES } from "./videos";
 
@@ -163,6 +166,15 @@ export async function entregarReferenciaMuse(
   }
   if (!looksLikeMp4(bytes)) throw new HttpError(400, NOT_MP4);
 
+  await entregarArchivoDeEnlace(video.id, taskId, bytes);
+  return { video_id: video.id, estado: "Recibido: la app lo está preparando y el vídeo sigue solo." };
+}
+
+/**
+ * El MP4 de un enlace que el vídeo espera entra en la preparación de siempre: se cierra la tarea `taskId` (el Mac ya
+ * no la coge) y se conserva el enlace original. Lo usan Muse y el vídeo que la app ya tenía guardado.
+ */
+async function entregarArchivoDeEnlace(videoId: number, taskId: number, bytes: Buffer): Promise<void> {
   const uploadId = crypto.randomBytes(24).toString("base64url");
   const file = uploadPath(uploadId);
   await fs.mkdir(path.dirname(file), { recursive: true });
@@ -170,12 +182,12 @@ export async function entregarReferenciaMuse(
   let discarded: string[] = [];
   try {
     discarded = await getDb().transaction(async (tx) => {
-      const locked = await lockVideoReference(tx, video.id);
+      const locked = await lockVideoReference(tx, videoId);
       if (!locked || locked.linkTaskId !== taskId) throw new HttpError(409, "El vídeo ya no espera ese enlace.");
       if (!(await closeLinkTaskByMuse(tx, taskId))) throw new HttpError(409, "El Mac lo está trayendo ahora mismo; vuelve a mirarlo en unos minutos.");
-      const old = await expectLinkReference(tx, video.id, taskId);
+      const old = await expectLinkReference(tx, videoId, taskId);
       await tx.insert(schema.uploadSessions).values({
-        id: uploadId, videoId: video.id, userId: locked.createdBy, agentTaskId: taskId, filename: "enlace", totalBytes: bytes.length,
+        id: uploadId, videoId, userId: locked.createdBy, agentTaskId: taskId, filename: "enlace", totalBytes: bytes.length,
         received: totalChunksOf(bytes.length), mime: "video/mp4",
       });
       return old;
@@ -185,6 +197,42 @@ export async function entregarReferenciaMuse(
     throw error;
   }
   await removeUploadFiles(discarded);
-  await finishUpload(uploadId, { agentTaskId: taskId }, video.id, bytes.length);
-  return { video_id: video.id, estado: "Recibido: la app lo está preparando y el vídeo sigue solo." };
+  await finishUpload(uploadId, { agentTaskId: taskId }, videoId, bytes.length);
+}
+
+/**
+ * Los vídeos que esperan un enlace que la app YA tiene guardado (lo bajó para la miniatura) lo usan en vez de volver a
+ * pedírselo a Instagram. Lotes 157 y 158 (16/12/2026): Instagram rechazaba al Mac con 429 y los dos se quedaron casi
+ * una hora «subiendo» con el MP4 ya en el almacén. Lo llama el seguimiento cada minuto. Devuelve cuántos puso.
+ */
+export async function entregarEnlacesGuardados(deps: { store?: ObjectStore | null } = {}): Promise<number> {
+  const v = schema.videos;
+  const t = schema.agentTasks;
+  const rows = await getDb()
+    .select({ id: v.id, taskId: t.id, url: t.url })
+    .from(v)
+    .innerJoin(t, eq(t.id, v.linkTaskId))
+    .where(and(inArray(v.referenceStatus, ["uploading", "failed"]), eq(t.kind, "link_download"), inArray(t.status, ["queued", "failed"])))
+    .orderBy(desc(t.createdAt))
+    .limit(50);
+  let entregados = 0;
+  for (const row of rows) {
+    const guardado = row.url ? await storedLinkMedia(row.url) : null;
+    if (!guardado?.objectKey || guardado.mime !== "video/mp4" || (guardado.size ?? 0) > MAX_REFERENCE_BYTES) continue;
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "enlace-guardado-"));
+    try {
+      const file = path.join(dir, "video.mp4");
+      if (!(await downloadLinkMedia(guardado, file, deps))) continue;
+      const bytes = await fs.readFile(file);
+      if (!looksLikeMp4(bytes) || bytes.length > MAX_REFERENCE_BYTES) continue;
+      await entregarArchivoDeEnlace(row.id, row.taskId, bytes);
+      entregados += 1;
+    } catch (error) {
+      // El Mac lo cogió entretanto, o el almacén falló: se reintenta en la siguiente pasada.
+      console.error(`[videos] No se pudo usar el enlace guardado del vídeo ${row.id}:`, error);
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  }
+  return entregados;
 }

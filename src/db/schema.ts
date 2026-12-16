@@ -2229,3 +2229,43 @@ export const viralConcepts = pgTable("viral_concepts", {
   createdAt: instant("created_at").notNull().defaultNow(),
   updatedAt: instant("updated_at").notNull().defaultNow(),
 }, table => [index("viral_concepts_owner_order_idx").on(table.ownerUserId, table.position, table.id)]);
+
+export type ChatFile = { key: string; name: string; mime: string; size: number };
+
+export const chatRequests = pgTable("chat_requests", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  createdBy: bigint("created_by", { mode: "number" }).notNull().references(() => users.id),
+  productId: bigint("product_id", { mode: "number" }).notNull().references(() => products.id),
+  variantId: bigint("variant_id", { mode: "number" }).references(() => productVariants.id, { onDelete: "set null" }),
+  referenceUrl: text("reference_url"),
+  referenceFile: jsonb("reference_file").$type<ChatFile>(),
+  instructions: text("instructions").notNull(),
+  kind: text("kind").notNull(),
+  model: text("model").notNull(),
+  audioMode: text("audio_mode").notNull(),
+  songId: bigint("song_id", { mode: "number" }).references(() => songs.id, { onDelete: "set null" }),
+  status: text("status").notNull().default("enviado"),
+  createdAt: instant("created_at").notNull().defaultNow(),
+  updatedAt: instant("updated_at").notNull().defaultNow(),
+  chatReadMessageId: bigint("chat_read_message_id", { mode: "number" }),
+  userReadMessageId: bigint("user_read_message_id", { mode: "number" }),
+}, (t) => [
+  check("chat_kind", sql`${t.kind} in ('desde_cero','replicar','adaptar')`),
+  check("chat_audio", sql`${t.audioMode} in ('cancion','original','decide_chat')`),
+  check("chat_status", sql`${t.status} in ('enviado','en_proceso','espera_respuesta','entregado','cancelado')`),
+  index("chat_status_id").on(t.status, t.id),
+  index("chat_creator_id").on(t.createdBy, t.id),
+]);
+
+export const chatRequestMessages = pgTable("chat_request_messages", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  requestId: bigint("request_id", { mode: "number" }).notNull().references(() => chatRequests.id, { onDelete: "cascade" }),
+  author: text("author").notNull(),
+  userId: bigint("user_id", { mode: "number" }).references(() => users.id),
+  text: text("text").notNull(),
+  files: jsonb("files").$type<ChatFile[]>().notNull().default([]),
+  createdAt: instant("created_at").notNull().defaultNow(),
+}, (t) => [
+  check("chat_author", sql`${t.author} in ('usuario','chat')`),
+  index("chat_request_id").on(t.requestId, t.id),
+]);

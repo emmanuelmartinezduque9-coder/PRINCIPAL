@@ -13,6 +13,10 @@ diga «hueco 1 o 2», ahora es cualquier número desde 1.
   y se avisa (`higgsfield=repetida`). No se revoca, para no cortar la que ya estaba.
 - Regla fija (16/12/2026): toda cuenta nueva trabaja con los mismos assets de producto, embalajes incluidos. No hay que
   copiarlos a mano: viven en la app y se suben a la cuenta en uso al preparar cada imagen o clip. Subir no gasta créditos.
+- Materiales que recibe sola toda cuenta nueva: lista en `CLAUDE.md` («mismos assets en toda cuenta de Higgsfield»). Incluye
+  el vídeo de referencia (también en copias), la imagen aprobada, los clips y la referencia de Wan ya limpia de rótulos.
+- Un envío rechazado por saldo no para el lote si otra cuenta tiene créditos: el envío queda con un texto neutro, se cambia
+  de cuenta y se repite solo. El aviso de saldo sale solo cuando ninguna cuenta tiene créditos.
 - Al desconectar una cuenta sin personas asignadas, desaparece de la lista.
 
 ## Acceso y conexión

@@ -26,6 +26,7 @@ import {
   claimMediaFetchTask,
   failMediaFetchTask,
   finishMediaFetchTask,
+  linkStoredOrComing,
   MEDIA_FETCH_TASK,
   type ClaimedMediaFetch,
   type MediaFetchResult,
@@ -338,6 +339,17 @@ export async function startLinkDownload(user: AuthUser, video: Video, link: stri
   return { taskId };
 }
 
+/** Lo que espera el Mac cuando la app ya tiene el vídeo: el seguimiento lo pone solo antes (`entregarEnlacesGuardados`). */
+const STORED_LINK_WAIT_MS = 3 * 60_000;
+
+/** Cuándo puede el Mac coger un enlace nuevo. */
+async function linkStart(tx: Tx, link: string, now: Date): Promise<Date | null> {
+  const normal = museLinkWait(link, now) ?? (await linkCooldownSlot(tx, now));
+  if (!(await linkStoredOrComing(tx, link, now))) return normal;
+  const stored = new Date(now.getTime() + STORED_LINK_WAIT_MS);
+  return normal && normal > stored ? normal : stored;
+}
+
 /** El cuerpo de `startLinkDownload`, dentro de la transacción de quien llama. */
 async function queueLink(tx: Tx, user: AuthUser, video: Video, link: string, now: Date): Promise<{ taskId: number; discarded: string[] }> {
   requireVideoOwner(user, video);
@@ -347,7 +359,7 @@ async function queueLink(tx: Tx, user: AuthUser, video: Video, link: string, now
   await cancelLinkTasks(tx, video.id, SUPERSEDED, now);
   const [task] = await tx
     .insert(agentTasks)
-    .values({ kind: "link_download", videoId: video.id, url: link, createdBy: user.id, availableAt: museLinkWait(link, now) ?? (await linkCooldownSlot(tx, now)), createdAt: now, updatedAt: now })
+    .values({ kind: "link_download", videoId: video.id, url: link, createdBy: user.id, availableAt: await linkStart(tx, link, now), createdAt: now, updatedAt: now })
     .returning({ id: agentTasks.id });
   return { taskId: task.id, discarded: await expectLinkReference(tx, video.id, task.id) };
 }

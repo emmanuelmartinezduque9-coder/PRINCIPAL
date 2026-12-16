@@ -2,7 +2,8 @@ import { replica329Analysis } from "./helpers/replica-329";
 import { describe, expect, it } from "vitest";
 import { decideRepair, expectedReplicaDuration, repairableReplicaIssues, replicaRepairClipKind, type Finding } from "@/server/videos/revisor";
 import { videoReadyStep, type VideoViewJson } from "@/components/videos/labels";
-import { reviewLabel } from "@/lib/video-review";
+import { currentReviewLabel, remountLabel, reviewLabel } from "@/lib/video-review";
+import { editState } from "@/components/batches/labels";
 
 const issue: Finding = { tipo: "instruccion_no_cumplida", detalle: "El gancho no cumple la orden Seedance", segundo: 1, repararEn: "clip", correccion: "Mantener al niño en brazos en Lidl" };
 
@@ -38,6 +39,20 @@ describe("caso 329: revisión y estado de la ficha", () => {
     expect(step.done).toBe(false);
     expect(step.label).not.toBe("Vídeo listo");
     expect(step.label).toBe(reviewLabel(review));
+  });
+  it("mientras se monta otro se avisa, aunque el anterior no cumpliera (vídeo 517)", () => {
+    const review = { status: "no_cumple" as const, checkedEditRunId: 1055, issues: [issue], repairs: 1, at: new Date().toISOString() };
+    const latest = { version: 2, durationMs: 10042, size: 4, createdAt: new Date().toISOString(), selfCheck: null };
+    const edit = (status: string) => ({ status, error: status === "fallido" ? "No se pudo montar" : null, latest, review, canStart: false }) as unknown as VideoViewJson["edit"];
+    for (const status of ["en_cola", "montando"]) {
+      expect(currentReviewLabel(edit(status))).toBeNull();
+      expect(remountLabel(edit(status))).toBe("Montando un vídeo nuevo…");
+      expect(editState(edit(status)).tone).toBe("busy");
+      expect(videoReadyStep(edit(status))).toEqual({ label: "Montando un vídeo nuevo…", done: false });
+    }
+    expect(editState(edit("fallido"))).toMatchObject({ label: "Error", detail: "No se pudo montar" });
+    // El motivo entero no va en el chip: se salía de su columna.
+    expect(editState(edit("hecho"))).toMatchObject({ label: "No cumple", detail: reviewLabel(review), quiet: true });
   });
   it("explica no conformidad y reparación en el propio estado", () => {
     const base = { checkedEditRunId: 329, issues: [issue], repairs: 1, at: new Date().toISOString() };

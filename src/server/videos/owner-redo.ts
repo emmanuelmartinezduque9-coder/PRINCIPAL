@@ -1,4 +1,5 @@
 import { releaseStopPatch, stopPatch, readStop, classifyRecovery, completedRedoPatch, failedRedoPatch, repairAnalysis, BLOCK_REWRITE } from "./paradas";
+import { waitedForCredits } from "@/server/videos/credit-rejection";
 import { batchPaused } from "@/server/videos/batch-pause";
 import { and, asc, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
@@ -142,7 +143,7 @@ export async function advanceOwnerRedo(videoId: number, deps: GenDeps = {}) {
     const clip = rows.filter(g => g.id > pending.afterId && g.kind === clipKind).at(-1);
     if (clip?.status !== "done") return true;
     const upscales = rows.filter(g => g.id > clip.id && g.kind === (index ? `upscale:${index}` : "upscale"));
-    return upscales.at(-1)?.status !== "done" && upscales.filter(g => ["failed", "not_sent"].includes(g.status)).length < MAX_UPSCALE_ATTEMPTS;
+    return upscales.at(-1)?.status !== "done" && upscales.filter(g => ["failed", "not_sent"].includes(g.status) && !waitedForCredits(g)).length < MAX_UPSCALE_ATTEMPTS;
   });
   const selectedIndex = incompleteIndex ?? pending.clipIndices?.at(-1);
   const pendingKind = (selectedIndex !== undefined ? selectedIndex ? `clip:${selectedIndex}` : "clip" : pending.sceneIndex ? `frame:${pending.sceneIndex}` : pending.kind) as GenerationKind;

@@ -40,17 +40,34 @@ export function downloadInBackground(url: string): void {
 const wait = (ms: number) => new Promise((resolve) => window.setTimeout(resolve, ms));
 const mb = (bytes: number) => `${Math.max(1, Math.round(bytes / 1024 / 1024))} MB`;
 
+function useFinishedFiles(batchId: number, editedCount: number) {
+  return useQuery({
+    queryKey: ["batch-edits", batchId, editedCount],
+    queryFn: () => api<{ files: EditFileJson[] }>(`/api/lotes/${batchId}/editados`),
+    enabled: editedCount > 0,
+  });
+}
+
+/** El botón de la barra de abajo: en el iPhone, a Fotos (un ZIP allí no sirve); en el ordenador, el ZIP. */
+export function FinishedBarButton({ batchId, editedCount }: { batchId: number; editedCount: number }) {
+  const phone = useSavesToPhotos();
+  const files = useFinishedFiles(batchId, editedCount).data?.files ?? [];
+  if (phone) return <SaveToPhotos className="h-11 px-5" videos={files} label={files.length === 1 ? "Guardar en Fotos" : `Guardar los ${files.length} en Fotos`} />;
+  return (
+    <a href={batchZipUrl(batchId)} download className={cn(buttonVariants(), "h-10 gap-2 px-5")}>
+      <FolderDown data-icon="inline-start" />
+      Descargar terminados ({editedCount})
+    </a>
+  );
+}
+
 /**
  * «Vídeos terminados» del lote: dónde se ven y se descargan los vídeos montados, para pasarlos al
  * iPhone por AirDrop. Todos en un ZIP (una carpeta por cuenta), los de una cuenta, o sueltos
  * uno a uno (mejor para AirDrop directo). Destacado cuando el lote ha terminado.
  */
 export function FinishedDownloads({ batchId, editedCount, total, finished }: { batchId: number; editedCount: number; total: number; finished: boolean }) {
-  const query = useQuery({
-    queryKey: ["batch-edits", batchId, editedCount],
-    queryFn: () => api<{ files: EditFileJson[] }>(`/api/lotes/${batchId}/editados`),
-    enabled: editedCount > 0,
-  });
+  const query = useFinishedFiles(batchId, editedCount);
   const [loose, setLoose] = useState<{ key: string; done: number; total: number } | null>(null);
   const phone = useSavesToPhotos();
   if (editedCount === 0) return null;

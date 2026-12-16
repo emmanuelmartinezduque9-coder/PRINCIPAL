@@ -108,6 +108,17 @@ class RotulosDelDueno(unittest.TestCase):
                          [('main', True, None), ('extra', True, -4), ('cta', True, -3)])
         self.assertEqual(plan['texts'][1]['text'], 'War nur ein Scherz – wir verkaufen sie selbst! 😂')
 
+    def test_un_rotulo_guardado_dos_veces_seguidas_se_pinta_una_sola_vez(self):
+        # EisWerk vídeo 134: «Vs...» salía doble de 3,75 a 10,96 s.
+        fijos = [dict(desde_s=0, texto='Eis im Jahr 1996 🤮', cta=False, plano=1), dict(desde_s=3.75, texto='Vs...', cta=False, plano=2),
+                 dict(desde_s=3.75, texto='Vs… ', cta=False, plano=2), dict(desde_s=10.96, texto='Eis im Jahr 2026 🤩', cta=False, plano=7),
+                 dict(desde_s=12.63, texto='Kommentiere', cta=True, plano=-1)]
+        self.assertEqual([r['text'] for r in ma.rotulos_fijos(dict(SPEC, rotulosFijos=fijos))],
+                         ['Eis im Jahr 1996 🤮', 'Vs...', 'Eis im Jahr 2026 🤩', 'Kommentiere'])
+        # El mismo texto como rótulo y como llamada a la acción sí son dos (HaarZauber vídeo 85).
+        dos = [dict(desde_s=0, texto='busy mom', cta=False), dict(desde_s=10, texto='busy mom', cta=True)]
+        self.assertEqual(len(ma.rotulos_fijos(dict(SPEC, rotulosFijos=dos))), 2)
+
     def test_cada_rotulo_en_su_plano_real_y_el_cta_no_va_al_ultimo_corte(self):
         texts = [dict(role='main', text='a', fijo=True, start=0, plano=None), dict(role='extra', text='b', fijo=True, start=4, plano=-4),
                  dict(role='cta', text='c', fijo=True, start=7.5, plano=-3)]

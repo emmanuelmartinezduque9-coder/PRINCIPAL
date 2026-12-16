@@ -25,7 +25,7 @@ import { languageCode, otherLanguage, spokenText, type RequiredDialogue } from "
 /** Lo que tarda como mucho Whisper sobre una referencia (≤ 45 s de audio). */
 const TRANSCRIBE_TIMEOUT_MS = 10 * 60_000;
 
-export interface HeardPhrase { desde: number; hasta: number; texto: string; idioma?: string | null }
+export interface HeardPhrase { desde: number; hasta: number; texto: string; idioma?: string | null; prob?: number; no_habla?: number; confianza?: number }
 
 /**
  * ¿Hay que escuchar la referencia? Solo cuando el clip genera su propio audio (Wan, Happy Wan, Seedance) y nada más
@@ -41,7 +41,7 @@ const translationSchema = z.object({ texts: z.array(z.string()) });
 
 export interface ReferenceDialogueDeps {
   transcribe?: (file: string) => Promise<HeardPhrase[] | null>;
-  classify?: (phrases: HeardPhrase[]) => Promise<Array<{ kind: "habla" | "canto" }> | null>;
+  classify?: (phrases: HeardPhrase[]) => Promise<Array<{ kind: "habla" | "canto"; conversational?: boolean; clear?: boolean }> | null>;
   audio?: { data: Buffer; mime: string } | null;
 }
 
@@ -62,7 +62,7 @@ export async function referenceDialogue(
     .where(eq(schema.videoReferenceAudio.videoId, input.videoId)))[0] ?? null;
   if (!audio) return [];
   const hash = crypto.createHash("sha256").update(audio.data).update(input.language).update(input.cardText).digest("hex").slice(0, 16);
-  const key = `video.habla-referencia:v1:${input.videoId}:${hash}`;
+  const key = `video.habla-referencia:v2:${input.videoId}:${hash}`;
   return runStep(ctx, key, async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "habla-ref-"));
     try {
@@ -70,11 +70,7 @@ export async function referenceDialogue(
       await fs.writeFile(file, audio.data);
       const heard = await (deps.transcribe ?? ((f) => transcribe(f, dir)))(file);
       if (!heard) throw new Error("No se pudo transcribir la referencia para saber qué se dice en ella.");
-      const phrases = heard.map((f) => ({ ...f, texto: spokenText(f.texto) })).filter((f) => f.texto);
-      if (!phrases.length) return [];
-      const kinds = await (deps.classify ?? ((list) => classify(input.videoId, ctx.userId, list, gateway)))(phrases);
-      if (!kinds || kinds.length !== phrases.length) throw new Error("No se pudo distinguir el diálogo del canto en la referencia.");
-      const speech = phrases.filter((_, i) => kinds[i].kind === "habla");
+      const speech = await clearSpeech(heard, input.videoId, ctx.userId, gateway, deps);
       if (!speech.length) return [];
       const target = languageCode(input.language) || input.language;
       const texts = await inAdLanguage(speech, target, input, ctx, gateway ?? getGateway());
@@ -107,16 +103,45 @@ async function transcribe(file: string, dir: string): Promise<HeardPhrase[] | nu
   try {
     const result = JSON.parse(await fs.readFile(out, "utf8")) as { ok?: boolean; idioma?: string; frases?: HeardPhrase[] };
     if (!result.ok) return null;
-    return (result.frases ?? []).map((f) => ({ desde: f.desde, hasta: f.hasta, texto: f.texto, idioma: f.idioma ?? result.idioma ?? null }));
+    return (result.frases ?? []).map((f) => ({ ...f, idioma: f.idioma ?? result.idioma ?? null }));
   } catch {
     return null;
   }
 }
 
-async function classify(videoId: number, userId: number, phrases: HeardPhrase[], gateway?: LlmGateway) {
+async function classify(videoId: number, userId: number, phrases: HeardPhrase[], heard: HeardPhrase[], gateway?: LlmGateway) {
   const { classifySpeechDetailed } = await import("@/server/videos/doblaje");
-  const list = phrases.map((f) => ({ desde: f.desde, hasta: f.hasta, texto: f.texto, idioma: f.idioma ?? null, prob: 0, no_habla: 0, confianza: 0, pista: "voz" }));
-  return classifySpeechDetailed({ videoId, gateway }, userId, null, list as never, []);
+  const contexto = "Mezcla con posible canción. Marca como canto restos de una nota sostenida (is you, you, oh) y exclamaciones de la canción (It's time! de Mariah Carey). Una cuenta atrás dirigida al público sí es conversación.";
+  const datos = (f: HeardPhrase) => ({ ...f, idioma: f.idioma ?? null, prob: f.prob ?? 0, no_habla: f.no_habla ?? 0, confianza: f.confianza ?? 0 });
+  // El clasificador incluye el nombre de la pista en el texto que lee y en la clave de caché.
+  const list = phrases.map((f, i) => ({
+    ...datos(f),
+    pista: `${i ? "mezcla" : contexto} Whisper: probabilidad del idioma ${f.prob ?? "?"}, no habla ${f.no_habla ?? "?"}, confianza ${f.confianza ?? "?"}`,
+  }));
+  return classifySpeechDetailed({ videoId, gateway }, userId, null, list, heard.map(datos));
+}
+
+async function clearSpeech(heard: HeardPhrase[], videoId: number, userId: number, gateway: LlmGateway | undefined, deps: ReferenceDialogueDeps, context = heard) {
+  const phrases = heard.map(f => ({ ...f, texto: spokenText(f.texto) })).filter(f => {
+    if (!f.texto || (f.no_habla ?? 0) > .6) return false;
+    const words = f.texto.toLowerCase().replace(/[’']/g, "").match(/\p{L}+/gu)?.join(" ");
+    return f.hasta - f.desde > 2 || !/^(?:is you|you|oh+|its time)$/.test(words ?? "");
+  });
+  if (!phrases.length) return [];
+  const kinds = await (deps.classify ? deps.classify(phrases) : classify(videoId, userId, phrases, context, gateway));
+  if (!kinds || kinds.length !== phrases.length) throw new Error("No se pudo distinguir el diálogo del canto en la referencia.");
+  return phrases.filter((_, i) => kinds[i].kind === "habla" && kinds[i].conversational && kinds[i].clear);
+}
+
+/** Se oye la fuente, no la traducción antigua. Se mantienen las palabras ya adaptadas sin volver a traducir. */
+export async function recheckDialogue(videoId: number, userId: number, file: string, dir: string, lines: RequiredDialogue[], gateway?: LlmGateway, deps: ReferenceDialogueDeps = {}) {
+  const heard = await (deps.transcribe ? deps.transcribe(file) : transcribe(file, dir));
+  if (!heard) throw new Error("No se pudo comprobar el diálogo de la referencia.");
+  const overlaps = (line: RequiredDialogue, f: HeardPhrase) =>
+    Math.min(f.hasta, line.endS) - Math.max(f.desde, line.startS) > .5 * Math.min(f.hasta - f.desde, line.endS - line.startS);
+  const candidates = heard.filter(f => lines.some(line => overlaps(line, f)));
+  const speech = await clearSpeech(candidates, videoId, userId, gateway, deps, heard);
+  return lines.filter(line => speech.some(f => overlaps(line, f)));
 }
 
 /**

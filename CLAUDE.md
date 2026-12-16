@@ -174,3 +174,16 @@ debe de tener los embalajes y todos para que las imágenes salgan bien.»
 Las fotos del producto (artículo, variantes, embalaje, marca…) se guardan en la app, nunca en una cuenta. La cuenta que se
 use, también una recién agregada, recibe las mismas antes de generar (`ensureMedia`), y al cambiar de cuenta se olvida lo
 subido a la anterior (`forgetUploads`). Pruebas: `tests/video-frame.test.ts` y `tests/higgsfield-compartidas.test.ts`.
+
+«que quede como una regla fija para las cuentas nuevas de […] los materiales […] que necesita cada vez que comienza una
+nueva cuenta.» Materiales que toda cuenta recibe sola, sin copiar nada a mano y sin perder lo ya generado:
+
+1. Foto del artículo y de la variante elegida.
+2. Embalaje de esa variante (o la caja del producto) y la marca.
+3. Avatar, entorno, fotos de Pinterest y fotogramas de la referencia.
+4. Vídeo de referencia, desde el original guardado en la app, también en las copias.
+5. Imagen aprobada y clips ya hechos en otra cuenta (`portableRequest`).
+6. Referencia de Wan ya limpia de rótulos: se trae la pagada, no se vuelve a pagar (`cleanAccountFor`).
+
+Un identificador de Higgsfield guardado de otra cuenta nunca se cita tal cual. Al quedarse sin saldo, el lote sigue solo con
+la cuenta que tenga créditos; solo se para si ninguna tiene. Pruebas: `tests/materiales-cuenta-nueva.test.ts`.

@@ -810,6 +810,32 @@ describe("plan de la tarjeta en el montaje (lote 17, vídeos 143–145)", () => 
     getDb().insert(schema.videoAnalyses).values({ videoId: video.id, version: 1, status: "done", kind: video.kind, note: video.note, referenceMediaId: video.referenceMediaId, clipModel: video.clipModel, createdBy: dueno.id, result }).returning({ id: schema.videoAnalyses.id });
   const analyses = (videoId: number) => getDb().select().from(schema.videoAnalyses).where(eq(schema.videoAnalyses.videoId, videoId));
 
+  it.each([444, 446, 523])("audio original de la réplica %i conserva la referencia", async id => {
+    const video = await videoWithClip(dueno, { kind: "replicar", clipModel: "happy_wan_prime", audioMode: "original", segmentDurationMs: 10604 });
+    const referenceDialogue = id === 523 ? [] : [{ speaker: "principal", language: "de", text: "Eins, zwei, drei – mal sehen, wie es geworden ist", startS: 0, endS: 4.66 }];
+    await analysis(video, { cardPlan: { ...plan, referenceDialogue } });
+    await getDb().insert(schema.videoReferenceAudio).values({ videoId: video.id, mime: "audio/mpeg", data: mp3, size: mp3.length, durationMs: 10604 });
+    expect(await specOf((await startEdit(dueno, video.id)).runId)).toMatchObject({
+      referenceAudio: { source: "web" }, nativeAudio: id !== 523, dialogueRequired: referenceDialogue, dubDialogue: false,
+    });
+  });
+
+  it.each([true, false])("1071 conserva el montaje solo tras un fallo automático (%s)", async automaticReview => {
+    const video = await videoWithClip(dueno);
+    const first = await startEdit(dueno, video.id);
+    expect(await runEdit((await claimRun(new Date()))!, deps())).toBe("done");
+    const pendiente = { texto: "Ajustar duración", automaticReview, por: dueno.id, reportId: null, at: new Date().toISOString() };
+    await getDb().update(schema.videos).set({ editOverride: { rotulos: null, cambios: [], pendiente } }).where(eq(schema.videos.id, video.id));
+    const next = await startEdit(dueno, video.id);
+    const run = (await claimRun(new Date()))!;
+    const gateway = { call: async () => { throw new Error("El Mac no ha podido hacer esta llamada a Claude."); } } as unknown as LlmGateway;
+    expect(await runEdit(run, deps({ gateway }))).toBe("failed");
+    expect(await getVideoFor(dueno, video.id)).toMatchObject(automaticReview
+      ? { editStatus: "hecho", editError: null, editRunId: first.runId, editOverride: { pendiente: null } }
+      : { editStatus: "fallido", editOverride: { pendiente } });
+    if (automaticReview) expect((await runRow(next.runId)).notes?.join(" ")).toContain("automátic");
+  });
+
   it("un plan que no cambió (la ficha vuelve de jsonb con otro orden de claves) monta sin rehacer el desglose ni preguntar", async () => {
     const video = await videoWithClip(dueno);
     await analysis(video, { cardPlan: plan });

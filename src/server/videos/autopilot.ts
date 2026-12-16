@@ -1,4 +1,5 @@
 import { DESDE_CERO_ANALYSIS_STOP } from "./desde-cero-analysis-policy";
+import { waitedForCredits } from "@/server/videos/credit-rejection";
 import { releaseStopPatch, stopPatch, readStop, classifyRecovery, repairAnalysis, BLOCK_REWRITE } from "./paradas";
 import { referenceReady } from "./reference-state";
 import { and, asc, desc, eq, gte, isNotNull, isNull, or, sql } from "drizzle-orm";
@@ -265,14 +266,14 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
       if (video.kind === "desde_cero") continue;
       return;
     }
-    const failedUpscales = place.upscales.filter((g) => g.status === "failed" || g.status === "not_sent").length;
+    const failedUpscales = place.upscales.filter((g) => (g.status === "failed" || g.status === "not_sent") && !waitedForCredits(g)).length;
     if (lastUpscale?.status !== "done" && failedUpscales < 3) {
       if (video.kind !== "desde_cero") return busy ? undefined : requestAuto(user, video, kindAt("upscale", place.index), deps);
       await requestAuto(user, video, kindAt("upscale", place.index), deps);
     }
   }
 
-  if (video.kind === "desde_cero" && places.some(p => p.upscales.at(-1)?.status !== "done" && p.upscales.filter(g => ["failed", "not_sent"].includes(g.status)).length < 3)) return;
+  if (video.kind === "desde_cero" && places.some(p => p.upscales.at(-1)?.status !== "done" && p.upscales.filter(g => ["failed", "not_sent"].includes(g.status) && !waitedForCredits(g)).length < 3)) return;
 
   // 6. Montaje, en cuanto el clip está subido (una vez: «Volver a montar» es cosa de la persona).
   const { startEdit, ALREADY_RUNNING } = await import("@/server/videos/edits");

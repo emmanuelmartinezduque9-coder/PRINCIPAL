@@ -74,7 +74,8 @@ async function conceptosDe(batchId: number): Promise<Map<number, { numero: numbe
  * publicar: la del concepto de Muse o, si no hay, la de la cola de publicación de la app.
  */
 export async function videosListos(user: AuthUser, batchId: number, base: string, clave: string, now: Date = new Date()) {
-  const files = await batchEditFiles(user, batchId);
+  // Muse publica sin nadie delante: solo recibe lo que la revisión dio por bueno.
+  const files = (await batchEditFiles(user, batchId)).filter((file) => file.reviewOk);
   const conceptos = await conceptosDe(batchId);
   const ids = files.map((f) => f.edit.id);
   const publicadas = ids.length

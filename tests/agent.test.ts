@@ -53,7 +53,8 @@ import { processReference } from "@/server/videos/intake";
 import { videoSweep } from "@/server/videos/sweep";
 import { appendChunk, CHUNK_BYTES, finishUpload, LINK_LOST, startUpload, UPLOAD_GONE, uploadPath, uploadProgress } from "@/server/videos/upload";
 import { createVideo, getVideoFor, videoView, type Video } from "@/server/videos/videos";
-import { enlacesPendientesMuse, entregarReferenciaMuse, MUSE_LINK_WAIT_MS } from "@/server/videos/referencia-muse";
+import type { ObjectStore } from "@/lib/object-store";
+import { enlacesPendientesMuse, entregarEnlacesGuardados, entregarReferenciaMuse, MUSE_LINK_WAIT_MS } from "@/server/videos/referencia-muse";
 import { POST as heartbeatRoute } from "@/app/api/agente/latido/route";
 import { POST as claimRoute } from "@/app/api/agente/tareas/reclamar/route";
 import { POST as leaseRoute } from "@/app/api/agente/tareas/[taskId]/latido/route";
@@ -1668,6 +1669,35 @@ describe("rutas", () => {
     expect((await revokeRoute(json("DELETE", { agentId }))).status).toBe(200);
     expect(await (await statusRoute()).json()).toEqual({ online: false, enlaces: false, lastSeenAt: null, agents: [] });
     expect((await heartbeatRoute(agentRequest(token, { body: "{}" }))).status).toBe(401);
+  });
+});
+
+describe("un enlace que la app ya tiene guardado no se vuelve a descargar (lotes 157 y 158, 16/12/2026)", () => {
+  const store = { download: async (_key: string, file: string) => fs.writeFileSync(file, samples.tres) } as unknown as ObjectStore;
+  const guardado = () =>
+    getDb().insert(schema.linkMedia).values({ url: `${REEL.split("?")[0]}?igsh=otra`, status: "ready", objectKey: "enlaces/1.mp4", mime: "video/mp4", size: samples.tres.length, durationMs: 3000 });
+
+  it("el Mac espera, la app pone su copia y el vídeo sigue con el enlace original", async () => {
+    const { agentId } = await mac();
+    await guardado();
+    const { taskId } = await requestLinkDownload(dueno, v.id, REEL, T0);
+    expect(await claimTask(agentId, later(MINUTE))).toBeNull();
+    expect(await entregarEnlacesGuardados({ store })).toBe(1);
+    expect(await taskOf(taskId)).toMatchObject({ status: "done", error: null });
+    await processReference(v.id, (await sessionRows())[0].id, { higgsfield: createFakeHiggsfield().port });
+    expect(await getVideoFor(dueno, v.id)).toMatchObject({ referenceStatus: "ready", referenceSource: "link", referenceUrl: REEL });
+    expect(await entregarEnlacesGuardados({ store })).toBe(0);
+  });
+
+  it("también rescata el que espera tras un 429 de Instagram", async () => {
+    const { agentId } = await mac();
+    await requestLinkDownload(dueno, v.id, REEL, T0);
+    const claimed = await claim(agentId, T0);
+    await finishTask(agentId, claimed.taskId, { ok: false, uploadId: claimed.uploadId, error: "HTTP Error 429: Too Many Requests" }, T0);
+    expect(await entregarEnlacesGuardados({ store })).toBe(0);
+    await guardado();
+    expect(await entregarEnlacesGuardados({ store })).toBe(1);
+    expect((await getVideoFor(dueno, v.id)).referenceStatus).toBe("processing");
   });
 });
 

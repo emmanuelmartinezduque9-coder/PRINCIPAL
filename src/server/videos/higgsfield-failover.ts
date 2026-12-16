@@ -10,6 +10,7 @@ import {
 } from "@/connectors/higgsfield/account";
 import { createHiggsfieldPort } from "@/connectors/higgsfield/adapter";
 import { credentialStatus } from "@/server/credentials";
+import { ACCOUNT_SWITCHED } from "@/server/videos/credit-rejection";
 import { forgetUploads } from "@/server/higgsfield";
 
 /**
@@ -28,7 +29,7 @@ import { forgetUploads } from "@/server/higgsfield";
  * cuenta con la que se enviaron): se reintenta en el siguiente envío, sin parar el lote.
  */
 export const MIN_CREDITS_TO_SWITCH = 50;
-export const ACCOUNT_SWITCHED = "Se pasó a otra cuenta de Higgsfield con saldo; se vuelve a pedir con ella.";
+export { ACCOUNT_SWITCHED };
 
 export type FailoverResult =
   | { outcome: "switched"; from: HiggsfieldAccount; to: HiggsfieldAccount; credits: number }

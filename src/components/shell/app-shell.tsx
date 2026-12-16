@@ -1,7 +1,8 @@
 "use client";
 
 import { useQuery } from "@tanstack/react-query";
-import { Brain, ClipboardCheck, Smartphone, BookOpen, Film, Layers, LogOut, Menu, Music, Package, Settings, TrendingUp, UserRound, Users, Wallet, X, type LucideIcon } from "lucide-react";
+import { usePedidos } from "@/components/pedidos/use-pedidos";
+import { MessageSquare, Brain, ClipboardCheck, Smartphone, BookOpen, Film, Layers, LogOut, Menu, Music, Package, Settings, TrendingUp, UserRound, Users, Wallet, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -26,6 +27,7 @@ interface NavItem {
 const NAV: NavItem[] = [
   { href: "/productos", label: "Productos", icon: Package },
   { href: "/lotes", label: "Lotes", icon: Layers },
+  { href: "/pedidos", label: "Pedir un vídeo", icon: MessageSquare },
   { href: "/conceptos-virales", label: "Conceptos virales", icon: BookOpen },
   { href: "/biblioteca", label: "Biblioteca", icon: Film },
   { href: "/moviles", label: "Móviles", icon: Smartphone },
@@ -335,8 +337,12 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { data } = useMe();
   const items = navFor(data?.user?.role);
   const { hasDraft } = useNewBatchDraft();
-  /** Punto en «Lotes» mientras hay un borrador de lote sin enviar. */
+  const pedidos = usePedidos();
+  const attention = pedidos.data?.pedidos.some(
+    (p) => p.requester.id === data?.user?.id && (p.status === "espera_respuesta" || (p.status === "entregado" && p.unread)),
+  );
   const dot = (href: string) =>
+    href === "/pedidos" && attention ? <span className="size-2 shrink-0 rounded-full bg-warning" role="img" aria-label="Peticiones por revisar" /> :
     href === "/lotes" && hasDraft ? <span className="size-1.5 shrink-0 rounded-full bg-warning" role="img" aria-label="Borrador sin enviar" /> : null;
   /**
    * «Lotes» lleva siempre a la lista de lotes (terminados, en marcha y el borrador como «Continuar lote»), nunca
