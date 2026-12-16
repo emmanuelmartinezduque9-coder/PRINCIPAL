@@ -550,12 +550,18 @@ def textos_gancho(edicion, spec):
     return main, cta
 
 
+def sin_repetidos(filas):
+    """Un rótulo repetido justo detrás de sí mismo es el mismo: se queda el primero (EisWerk vídeo 134: «Vs...» doble)."""
+    clave = lambda r: (bool(r.get('cta')), ' '.join(str(r['texto']).replace('…', '...').split()).lower())
+    return [r for i, r in enumerate(filas) if i == 0 or clave(r) != clave(filas[i - 1])]
+
+
 def rotulos_fijos(spec):
     """Los rótulos que fijó el dueño en «¿Qué quieres cambiar?» con el mapa del montaje (vídeo 172): todos, en su orden,
     cada uno en su plano (`plano`: 1 = el primero, −1 = el último) o en su segundo del vídeo montado. Mandan sobre el
     patrón (el CTA ya no va siempre al último corte) y no se pierde ninguno (antes, con gancho + cuerpo, solo quedaban
     el primero y el CTA)."""
-    filas = [r for r in spec.get('rotulosFijos') or [] if str(r.get('texto') or '').strip()]
+    filas = sin_repetidos([r for r in spec.get('rotulosFijos') or [] if str(r.get('texto') or '').strip()])
     out = []
     for i, r in enumerate(filas):
         plano = r.get('plano')
