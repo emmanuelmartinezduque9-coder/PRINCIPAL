@@ -5,7 +5,6 @@ import {
   agents,
   chatRequests as requests,
   chatRequestMessages as messages,
-  products,
   productVariants,
   songs,
   users,
@@ -15,7 +14,7 @@ import { requireAgent } from "./agent";
 import type { AuthUser } from "./auth";
 import { checkedFile, signedFile } from "./chat-files";
 import { HttpError } from "./http";
-import { getProductFor } from "./products";
+import { getProductFor, productLabelsByIds } from "./products";
 
 const signal = "chat.pedidos.visto";
 const idSchema = z.int().positive();
@@ -114,23 +113,32 @@ const summary = {
   status: requests.status,
   kind: requests.kind,
   createdAt: requests.createdAt,
-  product: { id: products.id, name: products.name, language: products.language, countries: products.countries },
+  productId: requests.productId,
   requester: { id: users.id, name: users.name },
 };
+/** Cada pedido con su producto (la tabla de productos solo se lee en su capa). */
+async function withProduct<T extends { productId: number }>(rows: T[]) {
+  const labels = await productLabelsByIds(rows.map((row) => row.productId));
+  return rows.flatMap(({ productId, ...row }) => {
+    const product = labels.get(productId);
+    return product ? [{ ...row, product }] : [];
+  });
+}
+
 export async function listRequests(user: AuthUser) {
-  const pedidos = await getDb()
+  const rows = await getDb()
     .select({ ...summary, unread: sql<boolean>`${unread("chat")}` })
     .from(requests)
-    .innerJoin(products, eq(products.id, requests.productId))
     .innerJoin(users, eq(users.id, requests.createdBy))
     .where(scope(user))
     .orderBy(desc(requests.updatedAt));
+  const pedidos = await withProduct(rows);
   return { pedidos, chatVisto: await getSetting<string>(signal), owner: user.role === "dueno" };
 }
 
 export async function getRequest(id: number, user?: AuthUser) {
   const db = getDb();
-  const [row] = await db
+  const found = await db
     .select({
       ...summary,
       model: requests.model,
@@ -143,11 +151,11 @@ export async function getRequest(id: number, user?: AuthUser) {
       chatReadMessageId: requests.chatReadMessageId,
     })
     .from(requests)
-    .innerJoin(products, eq(products.id, requests.productId))
     .innerJoin(users, eq(users.id, requests.createdBy))
     .leftJoin(productVariants, eq(productVariants.id, requests.variantId))
     .leftJoin(songs, eq(songs.id, requests.songId))
     .where(byId(id, user));
+  const [row] = await withProduct(found);
   if (!row) throw missing();
   const thread = await db
     .select({
