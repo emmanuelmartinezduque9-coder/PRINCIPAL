@@ -553,14 +553,16 @@ class TranscribirCancion(unittest.TestCase):
         from unittest.mock import Mock, patch
         from types import SimpleNamespace as NS
         model = Mock()
-        model.transcribe.return_value = ([NS(start=0.2, end=1.8, text=' Oma Hildegard', words=[
-            NS(word=' Oma', start=0.2, end=0.7), NS(word=' Hildegard', start=0.7, end=1.8)])], NS(language='de'))
+        model.transcribe.return_value = ([NS(start=0.2, end=1.8, text=' Oma Hildegard', no_speech_prob=.14, avg_logprob=-.3, words=[
+            NS(word=' Oma', start=0.2, end=0.7), NS(word=' Hildegard', start=0.7, end=1.8)])], NS(language='de', language_probability=.91))
         with patch.object(doblar, 'whisper', return_value=model), patch.object(doblar, 'tiene_audio', return_value=True), \
              patch.object(doblar, 'duracion', return_value=20):
             result = doblar.transcribir(Path('/referencia.mp4'))
         model.transcribe.assert_called_once_with('/referencia.mp4', vad_filter=False, beam_size=1, word_timestamps=True)
         self.assertEqual(result['idioma'], 'de')
         self.assertEqual(result['texto'], 'Oma Hildegard')
+        self.assertEqual(result['frases'][0], dict(desde=.2, hasta=1.8, texto='Oma Hildegard',
+                                                  prob=.91, no_habla=.14, confianza=-.3))
         self.assertEqual(result['segundos'], 20)
         self.assertEqual(result['words'][0], dict(word='Oma', startMs=200, endMs=700))
 

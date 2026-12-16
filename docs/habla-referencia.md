@@ -23,3 +23,11 @@ montaje y el revisor daban «no hay diálogo requerido».
 
 Si Whisper o el clasificador fallan, el desglose se para con el motivo (no se adivina si había diálogo).
 Pruebas: `tests/habla-referencia.test.ts`.
+
+## Audio original en réplicas con voz nativa (16/12/2026)
+
+En el lote 154, Whisper tomó partes de la canción por diálogo (520 y 522). El paso v2 conserva las medidas de Whisper y solo acepta habla clara y conversacional. Al volver a montar se escucha la fuente para revisar las frases antiguas sin regenerar clips ni traducir otra vez. Si solo había letra, suena la referencia completa, como en el 523.
+
+Con diálogo, BandIt mide la música. Si la hay, en cada frase se mezclan música y efectos con la voz del clip mediante `voz_arriba`. Fuera de las frases queda la pista original. Sin música se mantiene el clip. Si falla la separación, se conserva la referencia y se anota el motivo.
+
+El plan aplicado sitúa los cortes y las frases. Se compara el MP4 con muestras de la referencia fuera del diálogo y se repone la pista si falta. El revisor repite la comparación y usa `replicaExacta.duracionS` (10,604 s), aunque el último corte sea a los 8,7 s. Si falla una corrección automática, se conserva el último montaje disponible y se limpia el cambio pendiente.

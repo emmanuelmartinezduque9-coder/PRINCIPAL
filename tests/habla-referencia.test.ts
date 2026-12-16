@@ -25,7 +25,7 @@ describe("lo que se dice en la referencia (vídeos 444 y 446 de EisGrinch, 14/12
     const lines = await referenceDialogue(ctx, { videoId: 446, language: "de", cardText: "cambia todo lo que diga Eiswerk por EisGrinch", productName: "EisGrinch" }, gateway, {
       audio,
       transcribe: async () => [{ desde: 0, hasta: 4.66, texto: " Eins, zwei, drei, mal sehen wie es geworden ist.", idioma: "de" }],
-      classify: async () => [{ kind: "habla" }],
+      classify: async () => [{ kind: "habla", clear: true, conversational: true }],
     });
     expect(lines).toEqual([{ speaker: "principal", language: "de", text: "Eins, zwei, drei – mal sehen, wie es geworden ist!", startS: 0, endS: 4.66 }]);
     // Con tarjeta se pasa por el redactor para aplicar sus cambios de lo dicho (Eiswerk → EisGrinch).
@@ -48,7 +48,7 @@ describe("lo que se dice en la referencia (vídeos 444 y 446 de EisGrinch, 14/12
     const lines = await referenceDialogue(ctx, { videoId: 9, language: "de", cardText: "", productName: "EisGrinch" }, gateway, {
       audio,
       transcribe: async () => [{ desde: 0.2, hasta: 3.5, texto: "One, two, three, let's see how it turned out", idioma: "en" }],
-      classify: async () => [{ kind: "habla" }],
+      classify: async () => [{ kind: "habla", clear: true, conversational: true }],
     });
     expect(lines[0]).toMatchObject({ language: "de", text: "Eins, zwei, drei – mal sehen, wie es geworden ist!", startS: 0.2, endS: 3.5 });
   });
@@ -92,4 +92,21 @@ describe("lo que se dice en la referencia (vídeos 444 y 446 de EisGrinch, 14/12
     expect(requiredDialogue(plan, "de")).toEqual([{ speaker: "principal", language: "de", text: line.text, startS: 0, endS: 4.66 }]);
     expect(requiredDialogue({ version: 1, orders: [], bodySource: "reference" }, "de")).toEqual([]);
   });
+});
+
+it("520 y 522 descartan restos cantados incluso con un voto de habla y revisan las traducciones antiguas", async () => {
+  const phrases = ["It's time!", "Is you", "You", "Oh", "Quizá", "Poco claro", "Ruido"].map((texto, i) => ({
+    texto, desde: [0, 3.36, 4.76, 6, 7, 8, 9][i], hasta: [.74, 4.76, 5.9, 6.5, 8, 9, 10][i], no_habla: i === 6 ? .89 : .02,
+  }));
+  const deps = { audio, transcribe: async () => phrases, classify: async (list: { texto: string }[]) => list.map(({ texto }) => ({
+    kind: "habla" as const, conversational: texto !== "Quizá", clear: texto !== "Poco claro",
+  })) };
+  const { gateway, call } = gatewayReturning([]);
+  expect(await referenceDialogue(ctx, { videoId: 520, language: "de", cardText: "", productName: "TaschenKniff" }, gateway, deps)).toEqual([]);
+  expect([...saved.keys()][0]).toContain(":v2:");
+  const { recheckDialogue } = await import("@/server/videos/habla-referencia");
+  expect(await recheckDialogue(522, 1, "ref", ".", phrases.slice(0, 3).map((p, i) => ({
+    text: i ? "Du bist es" : "Es ist so weit!", startS: p.desde, endS: p.hasta, speaker: "principal", language: "de",
+  })), gateway, { ...deps, classify: async () => { throw new Error("Estas notas no requieren otra llamada"); } })).toEqual([]);
+  expect(call).not.toHaveBeenCalled();
 });

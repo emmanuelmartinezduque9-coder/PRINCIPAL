@@ -22,6 +22,7 @@ import argparse
 import json
 import re
 import unicodedata
+import base64
 import subprocess
 import sys
 from pathlib import Path
@@ -66,6 +67,139 @@ def habla_en_otro_idioma(w, x, destino):
     return otras
 
 
+def fundido(n):
+    f = max(1, min(int(FUNDIDO_S * RATE), n // 2))
+    rampa = np.ones(n, np.float32)
+    rampa[:f] = np.linspace(0, 1, f)
+    rampa[-f:] = np.linspace(1, 0, f)
+    return rampa[:, None]
+
+
+def voz_arriba(base, propio):
+    """La voz conserva su nivel y la canción queda 12 dB por debajo."""
+    g_db = min(0.0, db(propio) - 12.0 - db(base))
+    return base * (10 ** (g_db / 20)) + propio * fundido(len(base)), g_db
+
+
+def alinear(x, plan, n, frases):
+    """Los segundos de la réplica y de la referencia coinciden antes de aplicar los cortes."""
+    fps = round(plan['frames'] / plan['duration_s']) if plan.get('duration_s') and plan.get('frames') else 30
+    salida = np.zeros((n, 2), np.float32)
+    salida[:min(n, len(x))] = x[:n]
+    ventanas = []
+    planos = plan.get('planos') or [dict(start_s=0, end_s=n/RATE, in_frame=0)]
+    for p in planos:
+        a = max(0, round((p['out_first']/fps if 'out_first' in p else p['start_s']) * RATE))
+        b = min(n, round((p['out_end']/fps if 'out_end' in p else p['end_s']) * RATE))
+        origen = p['in_frame'] / fps
+        velocidad = p.get('speed') or 1
+        inicio = round(origen * RATE)
+        if b <= a or inicio >= len(x):
+            continue
+        if velocidad == 1:
+            trozo = x[inicio:inicio+b-a]
+        else:
+            raw = doblar.ffmpeg('-f', 'f32le', '-ar', RATE, '-ac', 2, '-i', 'pipe:0',
+                                '-af', f'atempo={velocidad}', '-f', 'f32le', '-',
+                                entrada=x[inicio:inicio+round((b-a)*velocidad)].astype('<f4').tobytes())
+            trozo = np.frombuffer(raw, '<f4').reshape(-1, 2)[:b-a]
+        salida[a:a+len(trozo)] = trozo
+        for frase in frases:
+            desde, hasta = [a + round((frase[k]-origen)*RATE/velocidad) for k in ('startS', 'endS')]
+            if min(b, hasta) > max(a, desde):
+                ventanas.append(dict(frase, startS=max(a, desde)/RATE, endS=min(b, hasta)/RATE))
+    return salida, ventanas
+
+
+def puntos(n):
+    bloques = np.arange(n // 48)
+    return bloques * 48 + (bloques * 17) % 48
+
+
+def huella_original(x, zona):
+    # Se varía el punto de cada milisegundo para no muestrear siempre la misma fase.
+    indices = puntos(len(x))
+    muestras = x[indices].mean(axis=1)
+    mascara = zona[indices] == 0
+    if db(muestras[mascara]) < UMBRAL_SILENCIO_DB:
+        return ''
+    pico = np.max(np.abs(muestras[mascara]))
+    valores = np.where(mascara, np.clip(np.rint(muestras * (127 / pico)), -127, 127), -128)
+    return base64.b64encode(valores.astype('i1').tobytes()).decode()
+
+
+def coincide_original(x, huella):
+    ref = np.frombuffer(base64.b64decode(huella), 'i1').astype(float)
+    final = x[puntos(len(x))].mean(axis=1).astype(float)
+    if len(final) + 50 < len(ref):
+        return False
+    mascara = ref != -128
+    a, b = ref[mascara], np.pad(final[:len(ref)], (0, max(0, len(ref)-len(final))))[mascara]
+    if db(b) < UMBRAL_SILENCIO_DB:
+        return False
+    # Por segundos útiles. Un inicio correcto no compensa que falte el resto de la canción.
+    for inicio in range(0, len(a), 1000):
+        ref_s, final_s = a[inicio:inicio+1000], b[inicio:inicio+1000]
+        if len(ref_s) < 100 and inicio:
+            break
+        if np.std(ref_s) < .5:
+            continue
+        score = doblar.correlacion_normalizada(np.array([(ref_s * final_s).sum()]), ref_s.sum(), final_s.sum(),
+                                               (ref_s**2).sum(), (final_s**2).sum(), len(ref_s))
+        if score[0] < .5:
+            return False
+    return True
+
+
+def original(video, plan, salida, referencia, frases):
+    # El montaje nativo ya lleva el audio del clip recortado igual que la imagen.
+    clip = doblar.leer(video) if doblar.tiene_audio(video) else np.zeros((round(doblar.duracion(video)*RATE), 2), np.float32)
+    n = round(plan.get('duration_s', 0) * RATE)
+    if len(clip) < n:
+        clip = np.pad(clip, ((0, n-len(clip)), (0, 0)))
+    fuente = doblar.leer(referencia)
+    base, ventanas = alinear(fuente, plan, len(clip), frases)
+    zona = np.zeros(len(clip), np.float32)
+    mezcla = base.copy()
+    nota = ''
+    if ventanas:
+        try:
+            _, musica, efectos = doblar.pistas_bandit(fuente)
+            if db(musica) < UMBRAL_SILENCIO_DB:
+                return dict(ok=True, cambiado=False, musica=False, dialogo=ventanas, nota='Sin música en la referencia, queda el audio del clip.')
+            fondo, _ = alinear(musica + efectos, plan, len(clip), [])
+        except Exception as error:
+            nota = f'No se pudo separar la voz ({str(error)[:150]}). Se conserva la referencia entera.'
+        else:
+            tramos = [(round(f['startS']*RATE), round(f['endS']*RATE), round(f['startS']*RATE)) for f in ventanas]
+            for a, b, _ in doblar.unir(tramos):
+                zona[a:b] = 1
+                if db(clip[a:b]) > SIN_SONIDO_DB:
+                    mezcla[a:b], _ = voz_arriba(fondo[a:b], clip[a:b])
+                else:
+                    mezcla[a:b] = fondo[a:b]
+            mezcla = doblar.limitar(mezcla, zona)
+
+    def guardar(datos):
+        doblar.ffmpeg('-i', video, '-f', 'f32le', '-ar', RATE, '-ac', 2, '-i', 'pipe:0',
+                      '-map', '0:v:0', '-map', '1:a:0', '-c:v', 'copy', '-c:a', 'aac', '-b:a', '256k',
+                      '-movflags', '+faststart', salida, entrada=datos.astype('<f4').tobytes())
+        return doblar.leer(salida)
+
+    huella = huella_original(base, zona)
+    final = guardar(mezcla) if zona.any() else clip
+    repuesto = bool(nota or (huella and not coincide_original(final, huella)))
+    if repuesto:
+        final = guardar(base)
+        if huella and not coincide_original(final, huella):
+            raise doblar.Fallo('No se oye la música de la referencia tras reponerla')
+        nota = nota or 'Faltaba la música en el MP4. Se repuso el audio de la referencia.'
+    if not huella and not nota:
+        nota = 'No hay un tramo audible sin diálogo para comparar la referencia.'
+    return dict(ok=True, cambiado=bool(zona.any() or repuesto), musica=True, huella=huella, dialogo=ventanas,
+                repuesto=repuesto, nota=nota or 'Audio original comprobado en el MP4.')
+
+
 def poner(video, plan, salida, clips, modo, destino):
     plan = json.loads(Path(plan).read_text())
     fps = plan['frames'] / plan['duration_s'] if plan.get('frames') and plan.get('duration_s') else 30.0
@@ -96,24 +230,19 @@ def poner(video, plan, salida, clips, modo, destino):
         if otras:
             t['motivo'] = 'en el clip se habla en otro idioma: ' + ' · '.join(f"«{o['texto']}» ({o['idioma']})" for o in otras)
             continue
-        f = max(1, min(int(FUNDIDO_S * RATE), (b - a) // 2))
-        rampa = np.ones(b - a, np.float32)
-        rampa[:f] = np.linspace(0, 1, f)
-        rampa[-f:] = np.linspace(1, 0, f)
         if modo == 'voz_arriba':
-            # La voz conserva su nivel; la canción queda 12 dB por debajo de ella.
             cancion_db = db(base[a:b])
-            g_db = min(0.0, t['clip_db'] - 12.0 - cancion_db)
-            nuevo[a:b] = base[a:b] * (10 ** (g_db / 20)) + propio * rampa[:, None]
+            nuevo[a:b], g_db = voz_arriba(base[a:b], propio)
             t.update(cancion_db=round(cancion_db, 1), ganancia_db=0.0, cancion_ganancia_db=round(g_db, 1))
         elif modo == 'sustituir':
-            nuevo[a:b] = base[a:b] * (1 - rampa[:, None]) + propio * rampa[:, None]
+            rampa = fundido(b-a)
+            nuevo[a:b] = base[a:b] * (1 - rampa) + propio * rampa
             t['ganancia_db'] = 0.0
         else:
             cancion_db = db(base[a:b])
             g_db = (cancion_db - GANANCIA_DEBAJO_DB) - t['clip_db']
             g_db = float(np.clip(g_db, -30, 12))
-            nuevo[a:b] = base[a:b] + propio * (10 ** (g_db / 20)) * rampa[:, None]
+            nuevo[a:b] = base[a:b] + propio * (10 ** (g_db / 20)) * fundido(b-a)
             t.update(cancion_db=round(cancion_db, 1), ganancia_db=round(g_db, 1))
         zona[a:b] = 1
         t['puesto'] = True
@@ -190,16 +319,30 @@ def verificar_dialogo(video, requisitos):
 def main(argv=None):
     p = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     p.add_argument('video', type=Path)
-    p.add_argument('plan', type=Path)
-    p.add_argument('salida', type=Path)
-    p.add_argument('--clips', nargs='+', required=True)
-    p.add_argument('--modo', choices=('sustituir', 'debajo', 'voz_arriba'), required=True)
-    p.add_argument('--destino', required=True)
+    p.add_argument('plan', type=Path, nargs='?')
+    p.add_argument('salida', type=Path, nargs='?')
+    p.add_argument('--clips', nargs='+')
+    p.add_argument('--modo', choices=('sustituir', 'debajo', 'voz_arriba'))
+    p.add_argument('--destino')
     p.add_argument('--resultado', type=Path)
     p.add_argument('--verificar-dialogo', type=Path, help='contrato de voz para comprobar el MP4 final sin mezclar')
+    p.add_argument('--original', type=Path)
+    p.add_argument('--ventanas', type=Path)
+    p.add_argument('--huella', type=Path)
     a = p.parse_args(argv)
+    if not a.huella and not (a.plan and a.salida):
+        p.error('Faltan el plan y la salida')
+    if a.original and not a.ventanas:
+        p.error('Faltan las ventanas de diálogo')
+    if not (a.huella or a.original) and not (a.clips and a.modo and a.destino):
+        p.error('Faltan los clips, el modo o el idioma')
     try:
-        r = verificar_dialogo(a.video, json.loads(a.verificar_dialogo.read_text())) if a.verificar_dialogo else poner(a.video, a.plan, a.salida, a.clips, a.modo, a.destino)
+        if a.huella:
+            r = dict(ok=True, coincide=coincide_original(doblar.leer(a.video), a.huella.read_text()))
+        elif a.original:
+            r = original(a.video, json.loads(a.plan.read_text()), a.salida, a.original, json.loads(a.ventanas.read_text()))
+        else:
+            r = verificar_dialogo(a.video, json.loads(a.verificar_dialogo.read_text())) if a.verificar_dialogo else poner(a.video, a.plan, a.salida, a.clips, a.modo, a.destino)
     except (doblar.Fallo, subprocess.SubprocessError, OSError, KeyError, ValueError) as error:
         r = dict(ok=False, error=str(error))
     print(json.dumps(r, ensure_ascii=False))
