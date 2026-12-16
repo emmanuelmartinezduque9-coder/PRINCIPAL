@@ -11,6 +11,7 @@ import { settleEditedBatches } from "@/server/videos/edits";
 import { sweepGenerations, type GenDeps } from "@/server/videos/generations";
 import { advanceRunningBatches } from "@/server/videos/lote";
 import { advanceSoloVideos } from "@/server/videos/autopilot";
+import { entregarEnlacesGuardados } from "@/server/videos/referencia-muse";
 import { sweepPinterest } from "@/server/videos/pinterest";
 import { cleanStaleUploads, PREPARE_FAILED } from "@/server/videos/upload";
 
@@ -71,6 +72,12 @@ export async function videoSweep(now: Date = new Date(), deps: GenDeps = {}): Pr
     await expireLeases(now);
   } catch (error) {
     console.error("[videos] No se pudieron revisar las tareas del Mac:", error);
+  }
+  try {
+    const saved = await entregarEnlacesGuardados();
+    if (saved > 0) console.warn(`[videos] ${saved} enlace(s) ya estaban guardados: se usan sin volver a descargarlos.`);
+  } catch (error) {
+    console.error("[videos] No se pudieron usar los enlaces guardados:", error);
   }
   try {
     const recovered = await recoverLostLinks(now);

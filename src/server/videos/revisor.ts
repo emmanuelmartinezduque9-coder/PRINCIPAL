@@ -12,7 +12,7 @@ import { runStep, type JobContext } from "@/jobs/steps";
 import { getGateway, type LlmGateway } from "@/llm/gateway";
 import { imagePart, textPart } from "@/llm/content";
 import { getActiveUser } from "@/server/auth";
-import { detectCuts, probeVideo, makeThumbnail } from "@/server/media/ffmpeg";
+import { detectCuts, probeVideo, makeThumbnail, MAX_SEGMENT_MS } from "@/server/media/ffmpeg";
 import { runProgramOutput } from "@/server/media/programs";
 import { briefOf } from "./brief";
 import { cardPlanOf } from "./card-plan";
@@ -46,7 +46,7 @@ export interface VideoReview {
   notes?: string[];
 }
 export interface Phrase { desde: number; hasta: number; texto: string; idioma?: string | null; no_habla: number; prob?: number }
-export interface Measurements { durationS: number; cuts: number[]; audio: boolean; silencio: boolean; frases: Phrase[] }
+export interface Measurements { referenceMusic?: boolean; durationS: number; cuts: number[]; audio: boolean; silencio: boolean; frases: Phrase[] }
 export interface Expectations { durationS: number; shots?: number; language: string; speechRequired: boolean; speechWindows?: Array<{ startS: number; endS: number }>; songLyrics?: string }
 // Nunca se regenera un clip a espaldas del dueño (10/12/2026: todos los vídeos salían dos veces en Higgsfield).
 // El revisor anota el fallo del clip y se lo enseña; rechazar es corregir y solo él corrige.
@@ -79,6 +79,7 @@ export function checkMeasurements(m: Measurements, e: Expectations): Finding[] {
   else if (Math.abs(m.durationS - e.durationS) > Math.max(.6, .06 * e.durationS)) add("duracion", `Dura ${m.durationS.toFixed(1)} s; se pidieron ${e.durationS.toFixed(1)} s`, "Montar todas las tomas completas en su orden y duración prevista, sin acortar al ritmo de la canción");
   if (e.shots && m.cuts.length + 1 < e.shots - 1) add("tomas", `Se detectan ${m.cuts.length + 1} tomas de ${e.shots} previstas`, "Incluir todas las tomas del plan, en orden");
   if (!m.audio || m.silencio) add("audio", !m.audio ? "Falta la pista de audio" : "La pista de audio está en silencio", "Restaurar la mezcla audible de canción y voces pedidas");
+  else if (m.referenceMusic === false) add("audio", "Falta la música de la referencia", "Reponer el audio original en los cortes del montaje");
   const isLyric = (p: Phrase) => isSongLyric(p.texto, e.songLyrics);
   const audibleSpeech = m.frases.filter(p => p.no_habla <= .4 && p.texto.trim() && !isLyric(p));
   const spoken = audibleSpeech.filter(p => p.no_habla <= .4 && p.texto.trim() && (!e.speechWindows?.length || e.speechWindows.some(w => p.desde < w.endS && p.hasta > w.startS)));
@@ -184,10 +185,13 @@ function replicaEndSecond(segmentDurationMs: number | null, result: Record<strin
 }
 
 /** Gancho, rango replicado y cierre se suman una sola vez. */
-export function expectedReplicaDuration(segmentDurationMs: number | null, result: Record<string, unknown>, fullMotionMs?: number): number {
+export function expectedReplicaDuration(segmentDurationMs: number | null, result: Record<string, unknown>, fullMotionMs?: number, exactSeconds?: number, referenceMs?: number | null): number {
+  if (exactSeconds) return exactSeconds;
   if (fullMotionMs) return fullMotionMs / 1000;
-  const prefix = replicaEndSecond(segmentDurationMs, result);
-  return prefix + (bodyScenesOf(result)?.totalS ?? 0);
+  const body = bodyScenesOf(result);
+  // En una réplica completa el último corte puede preceder al final medido (521).
+  if (referenceMs && !body) return Math.min(referenceMs, MAX_SEGMENT_MS) / 1000;
+  return replicaEndSecond(segmentDurationMs, result) + (body?.totalS ?? 0);
 }
 
 export async function enqueueReview(videoId: number, editRunId: number): Promise<void> {
@@ -257,7 +261,7 @@ export async function reviewVideo(videoId: number, editRunId: number, ctx: JobCo
       if (!decideRepair(eligible, video.kind === "replicar" ? { ...video.review.attempts, clip: 0 } : video.review.attempts ?? {})) return;
     }
     const segments = spec.cardPlan?.segments?.length ? spec.cardPlan.segments : result.places ?? [];
-    const dialogue = spec.dialogueRequired?.length ? spec.dialogueRequired : requiredDialogue(spec.cardPlan);
+    const dialogue = spec.dialogueRequired ?? requiredDialogue(spec.cardPlan);
     const dubs = await getDb().select({ raw: schema.dubs.raw }).from(schema.dubs).where(eq(schema.dubs.videoId, videoId)).orderBy(desc(schema.dubs.id));
     const reference = dubs.map(d => (d.raw as { frases?: Array<{ tipo?: string; desde: number; hasta: number }> } | null)?.frases).find(f => f?.length);
     const referenceSpoken = reference?.filter(f => f.tipo === "habla");
@@ -265,7 +269,8 @@ export async function reviewVideo(videoId: number, editRunId: number, ctx: JobCo
     const referenceSilent = run.notes?.some(n => n.includes("la referencia no tiene diálogo hablado")) === true;
     const speechRequired = dialogue.length > 0 || segments.some(s => "speech" in s && !!s.speech) || (translation && !referenceSilent && (!reference || reference.some(f => !f.tipo) || !!referenceSpoken?.length));
     const expected: Expectations = {
-      durationS: ["desde_cero", "adaptacion_concepto"].includes(video.kind) && segments.length ? segments.reduce((n, s) => n + s.endS - s.startS, 0) : expectedReplicaDuration(video.segmentDurationMs, result, spec.fullMotionMs),
+      durationS: ["desde_cero", "adaptacion_concepto"].includes(video.kind) && segments.length ? segments.reduce((n, s) => n + s.endS - s.startS, 0) : expectedReplicaDuration(video.segmentDurationMs, result, spec.fullMotionMs, spec.replicaExacta?.duracionS,
+        video.kind === "replicar" && !video.conceptSnapshot && !spec.editReferenceUrl ? video.referenceDurationMs : null),
       shots: video.kind === "desde_cero" ? segments.length : undefined,
       language: spec.product.language, speechRequired, songLyrics: spec.lyrics?.words.map(w => w.word).join(" "),
       speechWindows: dialogue.length ? dialogue : translation && referenceSpoken?.length ? referenceSpoken.map(f => ({ startS: f.desde, endS: f.hasta })) : undefined,
@@ -281,6 +286,12 @@ export async function reviewVideo(videoId: number, editRunId: number, ctx: JobCo
       await pipeline(Readable.fromWeb(await openEditStream(edit) as never), createWriteStream(file));
       const verdict = await runStep(ctx, `video.revisar:${editRunId}:veredicto:v1`, async () => {
         const measures = await (deps.measure ?? inspectFinal)(file, work);
+        if (measures.audio && !measures.silencio && spec.referenceFingerprint && !spec.song && !translation) {
+          const fingerprint = path.join(work, "huella.txt");
+          await fs.writeFile(fingerprint, spec.referenceFingerprint);
+          const check = await program(process.env.MONTADOR_PYTHON ?? "python3", ["-B", path.resolve("montador/audio_propio.py"), file, "--huella", fingerprint]);
+          measures.referenceMusic = z.object({ coincide: z.boolean() }).parse(JSON.parse(check.stdout)).coincide;
+        }
         // Canción de la biblioteca: su letra no viene en la ficha; se oye la canción sola (vídeo 301: «Jingle Bell Swing»).
         if (!expected.songLyrics && spec.song) {
           expected.songLyrics = await (deps.songLyrics ?? heardSongLyrics)(spec.song.id, work).catch((error: unknown) => {

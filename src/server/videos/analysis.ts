@@ -8,7 +8,8 @@ import { analysisPhysicalFactsSchema, installationShotSchema, productPhysicsProm
 import { modelForPart } from "@/server/videos/segment-plan";
 import { adaptationMechanicsSchema, type AdaptationMechanics } from "@/server/videos/adaptation-rules";
 import { examplesFor } from "@/server/videos/aprendizaje/ejemplos";
-import { ensureCardPlan, phaseOrders, type CardPlan } from "@/server/videos/card-plan";
+import { corregirRotulo, traductorRotulo } from "./rotulo-replica";
+import { cardText, ensureCardPlan, phaseOrders, type CardPlan } from "@/server/videos/card-plan";
 import type { ReferencePerson, AutoPersonAvatar } from "@/lib/video-people";
 import { assignPeople, MissingPersonAvatarError, type AssignmentContext } from "@/server/videos/avatar-assignment";
 import { analysisBlockedByPause } from "@/server/videos/batch-pause";
@@ -57,6 +58,7 @@ import {
   REFERENCE_OUTDATED,
   referenceOutdated,
   requireVideoOwner,
+  effectiveEditReferenceUrl,
   withProductNotes,
   type HookTiming,
   type Video,
@@ -121,6 +123,7 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
     return { ...answer, data: withCardPlan(answer.data, cardPlan) };
   }
   const content = await buildContent(user, video, brief, product, refs, variants);
+  const replicaConRotulo = brief.kind === "replicar" && !video.conceptSnapshot && !await effectiveEditReferenceUrl(video);
   const examples = await examplesFor(video.id);
   const answer = await (deps.gateway ?? getGateway()).call({
     tier: "medium",
@@ -128,7 +131,7 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
     userId: ctx.userId,
     productId: ctx.productId,
     rules: await loadRules(analysisRuleSlugs(brief.kind, brief.clipModel)),
-    instructions: (brief.kind === "adaptacion_concepto" && (!video.clipModel || video.clipModel === "auto") ? "MODELO EFECTIVO: Seedance en TODO el vídeo. generatedBody=null y replicarHastaS=null: TODAS las escenas narrativas de la tarjeta van en videoPrompt del único clip, con tiempos consecutivos. " : "") + analysisInstructions(brief, hookTiming(video), variants.map((variant) => variant.name), marketOf(product)) + "\nOrden expresa de Emmanuel, 25/11/2026: si hay imagen de entorno elegida o subida a mano, su habitación ES el fondo. En imagePrompt enumera en inglés todos los objetos que ves, uno a uno y con su posición; conserva mobiliario, decoración y objetos reconocibles sin quitar, cambiar ni ordenar nada. Coloca dentro acción, manos y producto de image 1 y reencuadra solo lo necesario. Conserva pantallas con contenido neutro sin personajes ni marcas." + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text + (video.conceptSnapshot ? "\n\n" + conceptAnalysisInstructions(video.conceptSnapshot, product.language, conceptNotes) : ""),
+    instructions: (brief.kind === "adaptacion_concepto" && (!video.clipModel || video.clipModel === "auto") ? "MODELO EFECTIVO: Seedance en TODO el vídeo. generatedBody=null y replicarHastaS=null: TODAS las escenas narrativas de la tarjeta van en videoPrompt del único clip, con tiempos consecutivos. " : "") + analysisInstructions(brief, hookTiming(video), variants.map((variant) => variant.name), marketOf(product), replicaConRotulo) + "\nOrden expresa de Emmanuel, 25/11/2026: si hay imagen de entorno elegida o subida a mano, su habitación ES el fondo. En imagePrompt enumera en inglés todos los objetos que ves, uno a uno y con su posición; conserva mobiliario, decoración y objetos reconocibles sin quitar, cambiar ni ordenar nada. Coloca dentro acción, manos y producto de image 1 y reencuadra solo lo necesario. Conserva pantallas con contenido neutro sin personajes ni marcas." + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text + (video.conceptSnapshot ? "\n\n" + conceptAnalysisInstructions(video.conceptSnapshot, product.language, conceptNotes) : ""),
     content: Array.isArray(extra) && extra.length > 0 ? [...(content as Exclude<LlmContent, string>), ...(extra as Exclude<LlmContent, string>)] : content,
     maxTokens: MAX_TOKENS,
     schema: video.adaptedFrom || video.conceptSnapshot ? analysisSchema.refine((r) => r.mecanica !== undefined, "La adaptación necesita mecanica y mapa por toma") : analysisSchema,
@@ -148,6 +151,13 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
     const normalized = normalizeReplicaLimit(answer.data, video, brief);
     if (brief.kind === "adaptacion_concepto" && modelForPart(cardPlan.segments ?? [], "opening", brief.clipModel) === SEEDANCE && !video.bodyClipIds.length) delete normalized.replicarHastaS;
     answer.data = withCardPlan(normalized, cardPlan);
+    if (replicaConRotulo && answer.data.editTexts) {
+      answer.data.editTexts.main = await corregirRotulo({
+        kind: brief.kind, main: answer.data.editTexts.main, automatico: true,
+        product, tarjeta: cardText(brief), pideTexto: cardPlan.orders.some(o => o.phases.includes("textos")),
+        shots: answer.data.shots, localization: answer.data.localization,
+      }, traductorRotulo(product, user.id, video.productId, callKey + ":rotulo", deps.gateway));
+    }
     if (video.conceptSnapshot) {
       const duration = Math.max(...answer.data.shots.map(shot => shot.endS));
       if (!Number.isFinite(duration) || duration <= 0 || duration > 15 || (video.kind === "solo_gancho" && duration > video.hookSeconds)) throw new StepFailedError("El desglose de biblioteca excede la duración permitida para esta solicitud.");
@@ -709,7 +719,7 @@ const ANSWERED = `Las respuestas del dueño van en <respuestas_del_dueno>: aplí
  * Con «Solo gancho», `hook` son sus tiempos reales (`hookTiming` del vídeo); si no se dan, los de
  * la duración pedida.
  */
-export function analysisInstructions(brief: Brief, hook: HookTiming | null = null, variantNames: string[] = [], market: Market = MARKETS.DE): string {
+export function analysisInstructions(brief: Brief, hook: HookTiming | null = null, variantNames: string[] = [], market: Market = MARKETS.DE, replicaConRotulo = brief.kind === "replicar"): string {
   const identity = IDENTITY[brief.avatarMode];
   const model = brief.clipModel ?? SEEDANCE;
   const seedance = model === SEEDANCE;
@@ -739,7 +749,7 @@ ${seedance ? `7. videoPrompt: el prompt del clip según la plantilla de la regla
 
 localization: la localización al país del producto (ver «Localización» abajo): cada cosa de la referencia que sea de otro país (lugar, tienda o cadena, moneda o precio, bandera, calle, matrícula, rótulo o cartel, marca local que no sea la del encargo) con su equivalente aquí, como {kind, original, target}; lista vacía si no hay ninguna. Aplícala tú en los dos prompts (la escena de la imagen y del clip ya pasa en ${market.countryEs}: tiendas, carteles, matrículas y banderas de aquí) y en editTexts.
 
-editTexts: los dos rótulos del montaje, en el idioma del anuncio: main, el rótulo principal que se ve desde el primer fotograma (corto, como mucho unos 45 caracteres, con uno o dos emojis, con el gancho del concepto; p. ej. «STARBUCKS × EISWERK 😳🍦» o «Jede vielbeschäftigte Mama braucht genau DAS! 🎁😍»), con las marcas, tiendas o personajes de terceros que lleve la referencia (marketing orgánico: se permiten); y cta, el CTA de siempre del dueño con el nombre del producto: «Kommentiere „{Produkt}“, wenn du auch eine willst!» más un emoji (en italiano, su equivalente).
+editTexts: los dos rótulos del montaje, en el idioma del anuncio: ${replicaConRotulo ? "main es el rótulo principal sobrepuesto de la referencia. Copia en shots[].onScreenText solo los rótulos sobrepuestos literales. Describe carteles físicos y ropa en seen. El CTA final no es el principal. Traduce el principal con naturalidad, conservando sentido, tono y emojis. Conserva las marcas de terceros y localiza las tiendas y el país como siempre. Sustituye el producto de la referencia por el del dueño. Aplica lo mismo a cada target de localization de tipo rotulo. No sustituyas el texto por otro gancho ni añadas marcas ausentes del rótulo y de la tarjeta aunque aparezcan en la ficha del producto. Solo si falta el rótulo principal, propón un gancho corto del concepto con uno o dos emojis (unos 45 caracteres). La tarjeta manda siempre" : "main, el rótulo principal que se ve desde el primer fotograma (corto, como mucho unos 45 caracteres, con uno o dos emojis, con el gancho del concepto; p. ej. «STARBUCKS × EISWERK 😳🍦» o «Jede vielbeschäftigte Mama braucht genau DAS! 🎁😍»), con las marcas, tiendas o personajes de terceros que lleve la referencia (marketing orgánico: se permiten)"}; y cta, el CTA de siempre del dueño con el nombre del producto: «Kommentiere „{Produkt}“, wenn du auch eine willst!» más un emoji (en italiano, su equivalente).
 
 Ninguno de los dos prompts lleva direcciones, identificadores de archivos ni estas palabras vetadas: ${PROMPT_BLACKLIST.join(", ")}.
 

@@ -58,6 +58,73 @@ class AudioPropio(unittest.TestCase):
             {'role': 'hook', 'path': str(self.d / 'otro.mp4'), 'in_frame': 0, 'out_frame': 90, 'speed': 1, 'start_s': 0, 'end_s': 3},
             {'role': 'body', 'path': str(self.d / 'seedance.mp4'), 'in_frame': 30, 'out_frame': 90, 'speed': 1, 'start_s': 3, 'end_s': 5}]}))
 
+    def test_referencia_con_voz_solo_en_su_ventana(self):
+        from unittest.mock import patch
+        cancion = doblar.leer(self.d / 'cancion.wav')
+        clip = self.d / 'seedance.mp4'
+        voz = doblar.leer(clip)
+        original = cancion.copy()
+        original[RATE:2*RATE] += .15 * np.sin(2*np.pi*500*np.arange(RATE)/RATE)[:, None]
+        ref = self.d / 'ref.wav'
+        doblar.escribir_wav(ref, original)
+        plan = dict(frames=120, duration_s=4, planos=[
+            dict(start_s=0, end_s=2, in_frame=60, out_frame=120),
+            dict(start_s=2, end_s=4, in_frame=0, out_frame=60)])
+        salida = self.d / 'final.mp4'
+        args = (clip, plan, salida, ref, [dict(startS=1, endS=2)])
+        with patch.object(doblar, 'pistas_bandit', return_value=(original-cancion, cancion, cancion*0)):
+            r = audio_propio.original(*args)
+        self.assertTrue(r['musica'])
+        self.assertEqual(r['dialogo'], [dict(startS=3, endS=4)])
+        x = doblar.leer(salida)[:, 0]
+        self.assertGreater(banda(x[:RATE], 220), 1000)
+        self.assertLess(banda(x[:RATE], 900), 10)
+        dentro = x[int(3.1*RATE):int(3.9*RATE)]
+        self.assertGreater(banda(dentro, 900), 1000)
+        self.assertGreater(banda(dentro, 220), 200)
+        self.assertLess(banda(dentro, 500), 10)
+        self.assertFalse(audio_propio.coincide_original(voz, r['huella']))
+        self.assertTrue(audio_propio.coincide_original(doblar.leer(salida), r['huella']))
+        with patch.object(doblar, 'pistas_bandit', side_effect=doblar.Fallo('BandIt')):
+            r = audio_propio.original(*args)
+        self.assertIn('BandIt', r['nota'])
+        self.assertGreater(banda(doblar.leer(salida)[3*RATE:4*RATE, 0], 500), 1000)
+        with patch.object(doblar, 'pistas_bandit', return_value=(original, cancion*0, cancion*0)):
+            self.assertFalse(audio_propio.original(*args)['cambiado'])
+
+    def test_523_repone_la_referencia_si_solo_suena_wan(self):
+        final = self.d / 'final.mp4'
+        r = audio_propio.original(self.d / 'seedance.mp4', {}, final, self.d / 'cancion.wav', [])
+        self.assertTrue(r['repuesto'])
+        self.assertTrue(audio_propio.coincide_original(doblar.leer(final), r['huella']))
+
+    def test_el_drop_no_puede_faltar_aunque_coincida_el_principio(self):
+        x = doblar.leer(self.d / 'cancion.wav')
+        huella = audio_propio.huella_original(x, np.zeros(len(x)))
+        x[4*RATE:] = 0
+        self.assertFalse(audio_propio.coincide_original(x, huella))
+
+    def test_lote_154_del_montaje_al_revisor(self):
+        t = np.arange(round(10.604 * RATE)) / RATE
+        wav(self.d / 'referencia.wav', np.where(t < 6.5, .1, .35) * np.sin(2*np.pi*440*t))
+        wav(self.d / 'wan.wav', .15 * np.sin(2*np.pi*880*t))
+        mp4(self.d / 'wan.mp4', self.d / 'wan.wav', 10.604)
+        final = self.d / 'salida.mp4'
+        self.plan.write_text(json.dumps(dict(duration_s=10.604, frames=318, planos=[
+            dict(in_frame=0, start_s=0, end_s=8.7), dict(in_frame=261, start_s=8.7, end_s=10.604)])))
+        ventanas = self.d / 'ventanas.json'
+        ventanas.write_text('[]')
+        cmd = [sys.executable, '-B', str(HERE / 'audio_propio.py')]
+        r = json.loads(subprocess.check_output(cmd + [self.d / 'wan.mp4', self.plan, final,
+                       '--original', self.d / 'referencia.wav', '--ventanas', ventanas]))
+        huella = self.d / 'huella.txt'
+        huella.write_text(r['huella'])
+        for archivo, esperado in [(final, True), (self.d / 'wan.mp4', False)]:
+            revision = json.loads(subprocess.check_output(cmd + [archivo, '--huella', huella]))
+            self.assertEqual(revision['coincide'], esperado)
+        x = doblar.leer(final)
+        self.assertGreater(audio_propio.db(x[7*RATE:]), audio_propio.db(x[:6*RATE]) + 8)
+
     def tearDown(self):
         doblar.whisper = self._whisper
         shutil.rmtree(self.d, ignore_errors=True)

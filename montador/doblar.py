@@ -181,7 +181,9 @@ def transcribir(fuente):
     trozos, info = w.transcribe(str(fuente), vad_filter=False, beam_size=1, word_timestamps=True)
     lista, words = [], []
     for t in trozos:
-        lista.append(dict(desde=round(t.start, 3), hasta=round(t.end, 3), texto=t.text.strip()))
+        lista.append(dict(desde=round(t.start, 3), hasta=round(t.end, 3), texto=t.text.strip(),
+                          no_habla=getattr(t, 'no_speech_prob', None), confianza=getattr(t, 'avg_logprob', None),
+                          prob=getattr(info, 'language_probability', None)))
         for word in t.words or []:
             words.append(dict(word=word.word.strip(), startMs=round(word.start * 1000), endMs=round(word.end * 1000)))
     texto = ' '.join(f['texto'] for f in lista).strip()
@@ -310,6 +312,12 @@ def video_dialogo(carpeta, video, salida, desde=None, hasta=None):
                'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p', '-c:a', 'aac', '-b:a', '256k', *fin, salida)
 
 
+def pistas_bandit(x):
+    effects, sesion = modelo()
+    # Como en Codex: canal a canal (el modelo es mono).
+    return np.stack([effects.separate(np.ascontiguousarray(x[:, c]), sesion) for c in range(2)], axis=-1)  # 3, n, 2
+
+
 def separar(fuente, carpeta, video=None, destino=None):
     """Voz, música y efectos de `fuente` en `carpeta` (WAV estéreo de 48 kHz en coma flotante) y `dialogue-only.mp4`.
     Las frases en otro idioma que el anuncio que haya en la música y los efectos salen como `candidatas` (BandIt mete a
@@ -322,9 +330,7 @@ def separar(fuente, carpeta, video=None, destino=None):
     x = leer(fuente)
     if len(x) < RATE // 2:
         raise Fallo('El audio de la referencia dura menos de medio segundo')
-    effects, sesion = modelo()
-    # Como en Codex: canal a canal (el modelo es mono).
-    pistas = np.stack([effects.separate(np.ascontiguousarray(x[:, c]), sesion) for c in range(2)], axis=-1)  # 3, n, 2
+    pistas = pistas_bandit(x)
     escribir_wav(carpeta / 'mix.wav', x)
     for i, nombre in enumerate(STEMS):
         escribir_wav(carpeta / f'{nombre}.wav', pistas[i])
@@ -838,6 +844,11 @@ def voz_original(fuente, salida, ventanas):
     return dict(ok=True, salida=str(salida), ventanas=informe)
 
 
+def correlacion_normalizada(cross, sx, sy, sx2, sy2, safe):
+    denom = np.sqrt(np.maximum(0, sy2 - sy * sy / safe) * np.maximum(0, sx2 - sx * sx / safe))
+    return np.divide(cross - sx * sy / safe, denom, out=np.zeros_like(cross), where=denom > 1e-10)
+
+
 def correlacion_cancion(cancion, referencia, excluir=(), rate=8000):
     """Desfase: segundo de canción = segundo de referencia + desfase. Sin modelos ni red.
 
@@ -862,8 +873,7 @@ def correlacion_cancion(cancion, referencia, excluir=(), rate=8000):
     sx, sx2 = corr(ones, ref * mask), corr(ones, ref * ref * mask)
     cross = corr(song, ref * mask)
     safe = np.maximum(count, 1)
-    denom = np.sqrt(np.maximum(0, sy2 - sy * sy / safe) * np.maximum(0, sx2 - sx * sx / safe))
-    score = np.divide(cross - sx * sy / safe, denom, out=np.zeros_like(cross), where=denom > 1e-10)
+    score = correlacion_normalizada(cross, sx, sy, sx2, sy2, safe)
     score[count < max(3 * rate, mask.sum() * .5)] = 0
     best = int(np.argmax(score))
     offset = (best - len(ref) + 1) / rate
