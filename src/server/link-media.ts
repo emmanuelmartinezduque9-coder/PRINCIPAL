@@ -2,7 +2,7 @@ import { executionMacOwner } from "@/server/mac-access";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { and, eq, inArray, type SQL } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, or, sql, type SQL } from "drizzle-orm";
 import type { PgUpdateSetSource } from "drizzle-orm/pg-core";
 import { getDb, schema } from "@/db/client";
 import { linkOf } from "@/lib/links";
@@ -72,6 +72,33 @@ export async function ensureLinkMedia(url: string): Promise<Row | null> {
 export async function linkMediaById(id: number): Promise<Row | null> {
   const [row] = await getDb().select().from(media).where(eq(media.id, id));
   return row ?? null;
+}
+
+/**
+ * El mismo vídeo aunque el enlace traiga otra cola de seguimiento (`?igsh=…`). En YouTube y Facebook el vídeo puede ir en
+ * la propia consulta, así que ahí solo vale el enlace idéntico.
+ */
+function sameVideo(link: string): SQL {
+  const { hostname, origin, pathname } = new URL(link);
+  const byPath = /(^|\.)(instagram|tiktok)\.com$/i.test(hostname) && pathname.length > 1;
+  return byPath ? sql`split_part(${media.url}, '?', 1) = ${origin + pathname}` : eq(media.url, link);
+}
+
+/** El archivo ya guardado de ese vídeo, o `null`. */
+export async function storedLinkMedia(url: string): Promise<Row | null> {
+  const link = linkOf(url);
+  if (!link) return null;
+  const [row] = await getDb().select().from(media).where(and(sameVideo(link), eq(media.status, "ready"))).orderBy(desc(media.updatedAt)).limit(1);
+  return row ?? null;
+}
+
+/** La app ya tiene ese vídeo, o lo está trayendo ahora (la miniatura del enlace recién pegado): no hace falta pedirlo otra vez. */
+export async function linkStoredOrComing(executor: Pick<Tx, "select">, url: string, now: Date): Promise<boolean> {
+  const link = linkOf(url);
+  if (!link) return false;
+  const recent = and(inArray(media.status, ["pending"]), gte(media.createdAt, new Date(now.getTime() - 5 * 60_000)));
+  const [row] = await executor.select({ id: media.id }).from(media).where(and(sameVideo(link), or(eq(media.status, "ready"), recent))).limit(1);
+  return row !== undefined;
 }
 
 export interface FetchDeps {
