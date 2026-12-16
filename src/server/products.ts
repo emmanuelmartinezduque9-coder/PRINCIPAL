@@ -359,6 +359,16 @@ export async function productMarketsByIds(ids: number[]): Promise<Map<number, { 
   return new Map(rows.map((r) => [r.id, { language: r.language, countries: r.countries }]));
 }
 
+export interface ProductLabel { id: number; name: string; language: string; countries: string[] }
+
+/** Nombre y mercado de los productos de los pedidos al chat (quien llama ya filtró qué pedidos se ven). */
+export async function productLabelsByIds(ids: number[]): Promise<Map<number, ProductLabel>> {
+  if (!ids.length) return new Map();
+  const { id, name, language, countries } = schema.products;
+  const rows = await getDb().select({ id, name, language, countries }).from(schema.products).where(inArray(id, [...new Set(ids)]));
+  return new Map(rows.map((row) => [row.id, row]));
+}
+
 /** Lectura interna del worker para descubrir referencias y atribuir gasto, sin sesión HTTP. */
 export async function listCerebroProducts(): Promise<Product[]> {
   return getDb().select().from(schema.products);

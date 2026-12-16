@@ -9,6 +9,8 @@ import { resolveVideoClipModel } from "@/lib/clip-models";
 import type { ObjectStore } from "@/lib/object-store";
 import type { TextBand } from "@/server/media/ffmpeg";
 import { HttpError } from "@/server/http";
+import { isCreditRejection } from "./credit-rejection";
+import type { CleanAccount } from "./medios-cuenta";
 import type { Video } from "./videos";
 
 /**
@@ -44,6 +46,8 @@ export interface CleanDeps {
   bands?: () => Promise<TextBand[]>;
   /** Sin la referencia guardada (copias de lote): el texto en pantalla del desglose. */
   onScreenText?: () => Promise<string[]>;
+  /** La cuenta de Higgsfield en uso: al cambiar de cuenta, la limpieza ya pagada se lleva a la nueva. */
+  account?: () => Promise<CleanAccount>;
 }
 
 /** Texto en pantalla que el desglose anotó en las tomas de la referencia. */
@@ -58,7 +62,7 @@ export async function analysisOnScreenText(videoId: number): Promise<string[]> {
 /** Mientras Seedance limpia: el lote y el piloto automático lo tratan como espera y lo repiten en la siguiente pasada. */
 export const CLEANING_WAIT = "Estamos comprobando la referencia sin rótulos";
 
-type Saved = { state: "pendiente" | "hecho"; jobId: string; creditos?: number | null } | { state: "sin_rotulos" | "fallo"; motivo?: string };
+type Saved = { state: "pendiente" | "hecho"; jobId: string; creditos?: number | null; cuenta?: string; url?: string } | { state: "sin_rotulos" | "fallo"; motivo?: string };
 
 /**
  * El trabajo de Higgsfield con la referencia entera limpia, para `video_references` de Wan; `null` si no toca (otro
@@ -84,14 +88,31 @@ export async function cleanReferenceForWan(video: Clean, deps: CleanDeps): Promi
       await store.download(key, file);
       saved = JSON.parse(await fs.readFile(file, "utf8")) as Saved;
     }
-    if (saved?.state === "hecho") return saved.jobId;
     if (saved?.state === "sin_rotulos" || saved?.state === "fallo") return null;
+    const account = await deps.account?.();
+    const cuenta = account?.key;
+    // La limpieza se hizo en otra cuenta de Higgsfield: su `job_id` no vale en esta. Se trae el vídeo ya pagado; solo si
+    // no hay forma de traerlo se limpia otra vez.
+    if (saved && (saved.state === "hecho" || saved.state === "pendiente") && account && (saved.cuenta ? saved.cuenta !== account.key : account.changed)) {
+      let url = saved.url;
+      if (!url) {
+        const job = await account.job(saved.jobId, saved.cuenta);
+        if (job?.status === "pending") throw new HttpError(409, `${CLEANING_WAIT}: Seedance está borrando los rótulos del vídeo de referencia.`);
+        url = job?.status === "done" ? job.urls[0] : undefined;
+        if (url) await remember({ ...saved, state: "hecho", url });
+      }
+      const moved = url ? await account.bring(saved.jobId, url) : null;
+      if (moved) return moved;
+      console.warn(`[referencia-limpia] Vídeo ${video.id}: no se pudo traer la limpieza ${saved.jobId} de la otra cuenta; se limpia otra vez.`);
+      saved = null;
+    }
+    if (saved?.state === "hecho") return saved.jobId;
     const port = deps.higgsfield ?? getHiggsfield();
     if (saved?.state === "pendiente") {
       const [job] = await port.jobs(video.createdBy, [saved.jobId], 0);
       if (job?.status === "done") {
         console.log(`[referencia-limpia] Vídeo ${video.id}: referencia sin rótulos ${saved.jobId} (${job.creditsSpent ?? saved.creditos ?? "?"} créditos).`);
-        await remember({ state: "hecho", jobId: saved.jobId, creditos: job.creditsSpent ?? saved.creditos ?? null });
+        await remember({ state: "hecho", jobId: saved.jobId, creditos: job.creditsSpent ?? saved.creditos ?? null, cuenta: saved.cuenta ?? cuenta, url: job.urls[0] });
         return saved.jobId;
       }
       if (job?.status === "failed") {
@@ -108,14 +129,16 @@ export async function cleanReferenceForWan(video: Clean, deps: CleanDeps): Promi
       await remember({ state: "sin_rotulos" });
       return null;
     }
-    const sent = await port.submitVideo(video.createdBy, cleanRequest(video.referenceMediaId));
+    const sent = await port.submitVideo(video.createdBy, cleanRequest(account?.changed ? await account.reference() : video.referenceMediaId));
     const jobId = sent.jobIds[0];
+    // Sin saldo no es un fallo de la limpieza: no se apunta, y el clip (que se rechazará igual) cambia de cuenta.
+    if (!jobId && isCreditRejection(sent.rejected.join(" · "))) return null;
     if (!jobId) {
       console.warn(`[referencia-limpia] Vídeo ${video.id}: Higgsfield no aceptó la limpieza (${sent.rejected.join("; ")}); va la referencia tal cual.`);
       await remember({ state: "fallo", motivo: sent.rejected.join("; ").slice(0, 300) });
       return null;
     }
-    await remember({ state: "pendiente", jobId, creditos: sent.creditsSpent ?? null });
+    await remember({ state: "pendiente", jobId, creditos: sent.creditsSpent ?? null, cuenta });
     throw new HttpError(409, `${CLEANING_WAIT}: Seedance está borrando los rótulos del vídeo de referencia.`);
   } finally {
     await fs.rm(dir, { recursive: true, force: true });

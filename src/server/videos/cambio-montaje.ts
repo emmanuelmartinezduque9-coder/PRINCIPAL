@@ -231,6 +231,11 @@ export interface EditChangeInput {
   map?: EditMap | null;
   /** Si los tiempos de `cues` ya son del vídeo montado (rótulos fijados antes con el mapa) o de la referencia. */
   cuesInOutput?: boolean;
+  /**
+   * El cambio lo pide el revisor automático, no él: nunca cambia la canción ni el audio que eligió, ni cuenta como que él
+   * pidió dónde va el CTA (vídeo 517: tomó la letra del audio original por habla y puso «Can Can»).
+   */
+  automatic?: boolean;
   gateway?: LlmGateway;
 }
 
@@ -299,6 +304,9 @@ async function applyEditChangeInner(input: EditChangeInput): Promise<EditChangeR
         ? [textPart(`Cambios que ya pidió antes en este vídeo, en orden, y que YA están aplicados en la ficha (consérvalos todos; si el nuevo contradice uno, manda el nuevo):\n${input.previous.map((c, i) => `${i + 1}. ${c}`).join("\n")}`)]
         : []),
       textPart(`El cambio que se pide:\n${input.instruction}`),
+      ...(input.automatic
+        ? [textPart("Este cambio lo pide la revisión automática, no el dueño. La música es la que eligió él y NO se cambia: cambia_cancion false siempre, aunque el cambio proponga otra canción, quitarla o sustituir el audio (si lo propone, dilo en no_aplicable). El CTA va en el penúltimo plano aunque el cambio diga otro: cta_posicion_pedida false.")]
+        : []),
       ...(input.clipDone
         ? [textPart(`La parte de este cambio que toca el vídeo generado («${input.clipDone}») YA se hizo: el clip se volvió a generar con esa corrección. No la pongas en no_aplicable ni en el resumen; aplica aquí solo lo que sea del montaje (si no queda nada, deja la ficha igual).`)]
         : []),
@@ -314,9 +322,10 @@ async function applyEditChangeInner(input: EditChangeInput): Promise<EditChangeR
   let songId = !data.cambia_cancion ? undefined : picked !== null && known.has(picked) ? picked : picked === null ? null : undefined;
   // Lo que pide con número o título lo traduce el código, no Claude (vídeo 299: «navideña 5» acabó en la ref 5 = nº 6).
   if (asked.kind === "song" && data.cambia_cancion) songId = asked.id;
-  const ctaRequested = data.cta_posicion_pedida === true || input.cues.some((c) => c.cta && "posicionPedida" in c && c.posicionPedida === true);
+  if (input.automatic) songId = undefined;
+  const ctaRequested = (data.cta_posicion_pedida === true && !input.automatic) || input.cues.some((c) => c.cta && "posicionPedida" in c && c.posicionPedida === true);
   const withPlanes = !!input.map || !!input.cuesInOutput;
-  const rows = [...data.rotulos].sort((a, b) => a.desde_s - b.desde_s).map((row) => ({ startS: row.desde_s, source: "", text: row.texto.trim(), es: "", cta: row.cta, phase: row.fase ?? input.cues.find((c) => c.startS === row.desde_s)?.phase, reason: row.motivo ?? input.cues.find((c) => c.startS === row.desde_s)?.reason, plano: withPlanes && row.plano ? row.plano : null, ...(row.cta && ctaRequested ? { posicionPedida: true } : {}) }));
+  const rows = withoutRepeatedCues([...data.rotulos].sort((a, b) => a.desde_s - b.desde_s), (row) => row.texto).map((row) => ({ startS: row.desde_s, source: "", text: row.texto.trim(), es: "", cta: row.cta, phase: row.fase ?? input.cues.find((c) => c.startS === row.desde_s)?.phase, reason: row.motivo ?? input.cues.find((c) => c.startS === row.desde_s)?.reason, plano: withPlanes && row.plano ? row.plano : null, ...(row.cta && ctaRequested ? { posicionPedida: true } : {}) }));
   const cues = withPlanes ? ctaInLastTwo(rows).map((c) => (c.cta && c.plano === -2 && input.map && input.map.planos.length >= 2 ? { ...c, startS: input.map.planos[input.map.planos.length - 2].desdeS } : c)).sort((a, b) => a.startS - b.startS) : rows;
   const result: EditChangeResult = {
     cues,
@@ -376,6 +385,15 @@ export function ctaInLastTwo<T extends { cta: boolean; plano?: number | null; po
   if (i < 0 || cues[i].posicionPedida || cues[i].plano !== -1) return cues;
   if (cues.some((c, k) => k !== i && (c.plano === -1 || c.plano === -2))) return cues;
   return cues.map((c, k) => (k === i ? { ...c, plano: -2 } : c));
+}
+
+/**
+ * Un rótulo repetido justo detrás de sí mismo es el mismo rótulo: se queda el primero, que sigue en pantalla hasta el
+ * siguiente. EisWerk vídeo 134: «Vs...» guardado dos veces en el mismo segundo salía pintado doble.
+ */
+export function withoutRepeatedCues<T extends { cta: boolean }>(cues: T[], textOf: (cue: T) => string): T[] {
+  const key = (c: T) => `${c.cta}|${textOf(c).replace(/…/g, "...").replace(/\s+/g, " ").trim().toLowerCase()}`;
+  return cues.filter((c, i) => i === 0 || key(c) !== key(cues[i - 1]));
 }
 
 /** ¿La ficha queda exactamente igual que antes del cambio? */

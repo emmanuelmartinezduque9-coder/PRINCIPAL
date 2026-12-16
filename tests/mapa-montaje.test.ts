@@ -5,10 +5,12 @@ import path from "node:path";
 import { beforeEach, describe, expect, it } from "vitest";
 import type { LlmCall, LlmGateway, LlmResult } from "@/llm/gateway";
 import type { AuthUser } from "@/server/auth";
+import { uploadSong } from "@/server/songs";
 import { applyEditChange, EDIT_CHANGE_INSTRUCTIONS, recordChangeCheck, saveEditChange } from "@/server/videos/cambio-montaje";
 import { checkOwnerCues, expectedStart, mapFromCuts, sceneMap, type AppliedRender } from "@/server/videos/mapa-montaje";
 import { createVideo, getVideoFor } from "@/server/videos/videos";
 import { makeProduct, makeUser } from "./helpers/fixtures";
+import { makeSampleAudio } from "./helpers/sample-audio";
 import { truncateAll } from "./helpers/global-setup";
 
 /** Lo que pidió Emmanuel en el vídeo 172 (lote 22), tal cual. */
@@ -123,5 +125,34 @@ describe("el editor de cambios con el mapa del montaje (vídeo 172)", () => {
     expect(saved.rotulos?.map((r) => r.plano ?? null)).toEqual([null, -4, -3]);
     await recordChangeCheck(video.id, "Comprobado en el vídeo montado: …");
     expect((await getVideoFor(dueno, video.id)).editOverride?.cambios.at(-1)?.comprobacion).toBe("Comprobado en el vídeo montado: …");
+  });
+
+  it("el revisor automático nunca cambia la canción ni el audio que eligió, ni deja el CTA solo en el último plano (vídeo 517)", async () => {
+    const product = await makeProduct(dueno, { name: "EisWerk" });
+    const video = await createVideo(dueno, product.id);
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "cancion-"));
+    const { song: cancion } = await uploadSong(dueno, fs.readFileSync(await makeSampleAudio(dir, "mp3", { seconds: 8 })), { title: "Can Can", dropMs: 2000 });
+    fs.rmSync(dir, { recursive: true, force: true });
+    answer = {
+      rotulos: [
+        { desde_s: 0, texto: "Ich teste die virale Mini-Eismaschine 🍦😳", cta: false, plano: 1 },
+        { desde_s: 8.5, texto: "Kommentiere „EisWerk“, wenn du auch eine willst! 🍦", cta: true, plano: -1 },
+      ],
+      texto_principal: "Ich teste die virale Mini-Eismaschine 🍦😳", cta: "Kommentiere „EisWerk“, wenn du auch eine willst! 🍦",
+      cambia_cancion: true, cancion_id: cancion.id, cta_posicion_pedida: true, doblar: "igual", voz: null, no_aplicable: null, resumen: "Cambio el audio original por «Can Can».",
+    };
+    const input = {
+      videoId: video.id, runId: 1, userId: dueno.id, productId: product.id, product: { name: "EisWerk", language: "de" },
+      instruction: "Quitar el fragmento en inglés o sustituir la pista por música sin letra", cues: [], texts: { main: "Ich teste", cta: "Kommentiere" },
+      song: null, dub: false, map: mapFromCuts([2.13, 6.04, 8.5], 10.04), gateway,
+    };
+    const auto = await applyEditChange({ ...input, automatic: true });
+    expect(auto.songId).toBeUndefined();
+    expect(auto.cues.map((c) => [c.cta, c.plano, c.startS])).toEqual([[false, 1, 0], [true, -2, 6.04]]);
+    expect((calls[0].content as Array<{ text?: string }>).map((c) => c.text ?? "").join("\n")).toContain("La música es la que eligió él y NO se cambia");
+    // El mismo cambio pedido por él sí cambia la canción y respeta dónde quiere el CTA.
+    const his = await applyEditChange(input);
+    expect(his.songId).toBe(cancion.id);
+    expect(his.cues.at(-1)?.plano).toBe(-1);
   });
 });

@@ -354,6 +354,11 @@ describe("vídeos pendientes y su acción", () => {
     expect([completed, rejected, excluded, failed].map(pendingAction)).toEqual([null, "Escribir corrección", "Volver a incluir", "Responder"]);
     expect(needsReview(rejected)).toBe(true);
   });
+  it("un vídeo montado con nota «No cumple» está terminado; en revisión todavía no", () => {
+    const con = (status: string) => row({ edit: { ...row().edit, status: "hecho", review: { status, checkedEditRunId: 1, issues: [], repairs: 0, at: "2026-12-16T04:00:00Z" } as never } });
+    expect(["ok", "no_cumple", "pendiente", "reparando"].map((s) => unfinished(con(s)))).toEqual([false, false, true, true]);
+    expect(pendingAction(con("no_cumple"))).toBe("Ver vídeo");
+  });
   it("una petición ya enviada muestra el avance, no otra corrección", () => {
     expect(pendingAction(row({ redoPending: true, frame: gen({ rejectReason: "Cambiar luz" }) }))).toBe("Ver avance");
   });

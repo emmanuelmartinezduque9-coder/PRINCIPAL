@@ -1,4 +1,5 @@
 import { DESDE_CERO_ANALYSIS_STOP } from "./desde-cero-analysis-policy";
+import { waitedForCredits } from "@/server/videos/credit-rejection";
 import { releaseStopPatch, stopPatch, readStop, classifyRecovery, stopQuestion, batchStopPatch, repairAnalysis, BLOCK_REWRITE } from "./paradas";
 import { referenceReady } from "./reference-state";
 import { autoPackaging, packagingOf, retryAutoPackaging, videoMissingPackaging } from "@/server/packaging";
@@ -300,7 +301,8 @@ function partUpscaleStage(row: Row, batch: Batch): UpscaleStage {
   if (!last) return "need";
   if (BUSY_GENERATION.includes(last.status)) return "busy";
   if (last.status === "done") return "done";
-  const failed = upscales.filter((g) => g.status === "failed" || g.status === "not_sent").length;
+  // Un envío rechazado por saldo no es un fallo de Topaz: con la otra cuenta se pide de nuevo.
+  const failed = upscales.filter((g) => (g.status === "failed" || g.status === "not_sent") && !waitedForCredits(g)).length;
   return failed >= MAX_UPSCALE_ATTEMPTS ? "given_up" : "need";
 }
 const upscaleSettled = (row: Row, batch: Batch) => ["done", "given_up"].includes(upscaleStage(row, batch));
@@ -1877,7 +1879,8 @@ export async function autoView(user: AuthUser, batch: Batch): Promise<AutoView> 
       imagenes: countIf((row) => ["done", "approved"].includes(frameStage(row, batch))),
       revision: countIf((row) => row.video.approvedFrameResultId !== null),
       clips: countIf((row) => clipStage(row, batch) === "done"),
-      montaje: countIf((row) => row.video.editStatus === "hecho" && (!row.video.review || row.video.review.status === "ok")),
+      // «No cumple» es una nota de la revisión, no un vídeo sin terminar (lote 154: «Listos 0/4» con los 4 montados).
+      montaje: countIf((row) => row.video.editStatus === "hecho" && !["pendiente", "reparando"].includes(row.video.review?.status ?? "")),
     },
     questions: ["preguntas", "imagenes", "revision_imagenes", "clips", "pausado"].includes(batch.status)
       ? asked.reduce((n, a) => n + (a.state === "questions" ? a.questions.filter((q) => shownQuestion(batch.status, q)).length : 0), 0)

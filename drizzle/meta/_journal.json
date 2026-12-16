@@ -649,8 +649,15 @@
     {
       "idx": 92,
       "version": "7",
-      "when": 1796310000030,
-      "tag": "0092_memoria_producto",
+      "when": 1797408000000,
+      "tag": "0093_pedidos",
+      "breakpoints": true
+    },
+    {
+      "idx": 93,
+      "version": "7",
+      "when": 1797408001000,
+      "tag": "0094_memoria_producto",
       "breakpoints": true
     }
   ]

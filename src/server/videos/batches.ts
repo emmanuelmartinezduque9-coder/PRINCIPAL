@@ -1028,6 +1028,8 @@ async function copyBatchVideo(
           referenceWidth: video.referenceWidth,
           referenceHeight: video.referenceHeight,
           referenceMediaId: video.referenceMediaId,
+          // Sin el original, la copia no podía llevar su referencia a otra cuenta de Higgsfield (16/12/2026).
+          referenceStorageKey: video.referenceStorageKey,
           segmentDurationMs: video.segmentDurationMs,
           cutsMs: video.cutsMs,
           skipAutoAnalysis: sameVariant && valid === null,
@@ -1145,6 +1147,8 @@ export interface BatchEditFile {
   fileName: string;
   version: number;
   size: number;
+  /** La revisión automática lo dio por bueno (o no pasó por ella). Una persona puede bajarlo igual. */
+  reviewOk: boolean;
   /** Para leerlo (no sale de la web). */
   edit: { id: number; size: number; storageKey: string | null; createdAt: Date };
 }
@@ -1158,10 +1162,9 @@ export async function batchEditFiles(user: AuthUser, batchId: number, productId:
   const products = new Map((await listProductsFor(user, "todos")).map((product) => [product.id, product.name]));
   const db = getDb();
   const all = await db.select({ id: videos.id, productId: videos.productId, review: videos.review }).from(videos).where(eq(videos.batchId, batch.id)).orderBy(asc(videos.id));
-  // Solo se entrega lo que la revisión dio por bueno (o lo que no pasó por ella). Un «no cumple» se queda en su
-  // tarjeta con el fallo a la vista: lote 121/128 de TaschenKniff (14/12/2026), salieron para subir con rótulos dobles.
-  const numbered = all.map((video, i) => ({ ...video, number: i + 1 })).filter((video) => products.has(video.productId) && (productId === null || video.productId === productId) &&
-    (!video.review || video.review.status === "ok"));
+  // Todo vídeo montado se puede descargar, diga lo que diga la revisión automática: su nota se ve en la tarjeta y
+  // decide la persona. Lotes 145 y 154 (16/12/2026): «4 de 4 terminados» y ningún botón para bajarlos.
+  const numbered = all.map((video, i) => ({ ...video, number: i + 1 })).filter((video) => products.has(video.productId) && (productId === null || video.productId === productId));
   if (numbered.length === 0) return [];
   const latest = await db
     .selectDistinctOn([schema.edits.videoId], {
@@ -1189,6 +1192,7 @@ export async function batchEditFiles(user: AuthUser, batchId: number, productId:
         fileName: editFileName(account, video.number, edit.createdAt),
         version: edit.version,
         size: edit.size,
+        reviewOk: !video.review || video.review.status === "ok",
         edit: { id: edit.id, size: edit.size, storageKey: edit.storageKey, createdAt: edit.createdAt },
       },
     ];

@@ -1,7 +1,8 @@
 import { withoutReference } from "./reference-state";
 import { dialogueFromShots, requiredDialogue, type RequiredDialogue } from "@/server/videos/dialogue-contract";
 import { generatesAudio, MOTION_TRANSFER, isWan, replicaLimitMs, resolveVideoClipModel } from "@/lib/clip-models";
-import { allowsLibraryBody, type CardPlan } from "@/server/videos/card-plan";
+import { corregirRotulo, traductorRotulo } from "./rotulo-replica";
+import { cardText, allowsLibraryBody, type CardPlan } from "@/server/videos/card-plan";
 import { requireBatchRunning, ownerRedoPending } from "@/server/videos/batch-pause";
 import { and, desc, eq, inArray, max, sql } from "drizzle-orm";
 import { getDb, getSetting, schema, setSetting } from "@/db/client";
@@ -23,7 +24,7 @@ import { Readable } from "node:stream";
 import os from "node:os";
 import path from "node:path";
 import { downloadableClip, servableClipUrl } from "@/server/videos/clip";
-import { canChooseSong, effectiveEditReferenceUrl, getVideoFor, hookTiming, latestDoneAnalysis, type Video } from "@/server/videos/videos";
+import { canChooseSong, effectiveEditReferenceUrl, withProductNotes, getVideoFor, hookTiming, latestDoneAnalysis, type Video } from "@/server/videos/videos";
 
 /**
  * Montaje automático (el paso que sigue a los clips), en la nube: el proceso en segundo plano de
@@ -109,6 +110,11 @@ export interface EditSpec {
   preserveClipAudio?: boolean;
   /** Todos los clips tienen pista generada. No sustituirla ni sintetizar voces. */
   nativeAudio?: boolean;
+  /** El clip aporta la voz y la referencia aporta la música. */
+  originalReplica?: boolean;
+  automaticReview?: boolean;
+  /** Muestras de la referencia alineada fuera de las frases para revisar el MP4 guardado. */
+  referenceFingerprint?: string;
   /** Transferencia íntegra, con la duración de la fuente en lugar de la edición. */
   fullMotionMs?: number;
   /** Biblioteca sin vídeo fuente: el sonido procede del clip generado, nunca de una referencia inexistente. */
@@ -208,6 +214,22 @@ export function editTextsFor(
   };
 }
 
+export function textosManuales(
+  video: Pick<Video, "autoEditTexts" | "editMainText" | "editCtaText" | "note" | "editOverride">,
+  product: Pick<Product, "name" | "language" | "countries">,
+  replicaAnalysis: Pick<Analysis, "editTexts" | "localization"> | null,
+) {
+  // Antes de 0090 solo podemos reconocer los valores que coinciden con la propuesta automática.
+  const automatic = video.autoEditTexts ?? (!video.editOverride?.cambios.length
+    ? editTextsFor({ ...video, editMainText: null, editCtaText: null }, product, replicaAnalysis) : {});
+  const legacy = video.autoEditTexts === null && !video.editOverride?.cambios.length;
+  const manualMain = !!video.editMainText && video.editMainText !== automatic.main &&
+    !(legacy && video.editMainText === replicaAnalysis?.editTexts?.main);
+  const manualCta = !!video.editCtaText && video.editCtaText !== automatic.cta &&
+    !(legacy && video.editCtaText === replicaAnalysis?.editTexts?.cta);
+  return { manualMain, manualCta };
+}
+
 /** El resultado del último desglose hecho del vídeo, o `null`. */
 async function latestAnalysisResult(videoId: number): Promise<Analysis | null> {
   const [row] = await getDb()
@@ -284,8 +306,16 @@ export function clipPolicy(models: readonly string[], kind: string, segmentMs: n
   return { nativeAudio, ...(nativeAudio ? { preserveClipAudio: true } : {}), fullMotionMs, dubDialogue: !nativeAudio && dub };
 }
 
+export function usesOriginalReplica(input: {
+  nativeAudio: boolean; songId: number | null; audioMode: string; kind: string;
+  personalized: boolean; hasConcept: boolean; hasPlan: boolean;
+}) {
+  return input.nativeAudio && input.songId === null && input.audioMode === "original" &&
+    input.kind === "replicar" && !input.personalized && !input.hasConcept && input.hasPlan;
+}
+
 /** Ficha de montaje calculada antes de abrir la transacción. */
-async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
+async function buildSpec(video: Video, product: Product, alMontar = false): Promise<EditSpec> {
   const currentAnalysis = await latestDoneAnalysis(video);
   if (currentAnalysis?.staleReason) throw new HttpError(409, "Las indicaciones cambiaron: hay que repetir el desglose antes de montar.");
   const replicaAnalysis = await latestAnalysisResult(video.id);
@@ -417,30 +447,34 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
   });
   const dub = !personalized && video.kind !== "desde_cero" && await dubDialogueOf(video);
   let policy = clipPolicy(models, video.kind, video.segmentDurationMs, limitMs, dub);
-  // «Audio original» sin diálogo pedido: suena la música del reel de referencia, no el sonido que inventa Wan (lote 131
-  // de TaschenKniff, 14/12/2026: todos los vídeos salieron sin su música tras pasar Wan a audio nativo).
-  const planDialogue = cardPlan ? (shotDialogue ?? requiredDialogue(cardPlan, product.language)) : null;
-  const keepReference = policy.nativeAudio && video.songId === null && video.audioMode !== "cancion" && video.kind === "replicar"
-    && !personalized && planDialogue !== null && planDialogue.length === 0 && (await referenceAudioSource(video)) !== null;
-  if (keepReference) policy = clipPolicy([], video.kind, video.segmentDurationMs, limitMs, dub);
-  const original = policy.nativeAudio || personalized || video.kind === "desde_cero" ? null : await referenceAudioSource(video);
+  const planDialogue = shotDialogue ?? requiredDialogue(cardPlan, product.language);
+  const originalReplica = usesOriginalReplica({
+    nativeAudio: policy.nativeAudio, kind: video.kind, audioMode: video.audioMode, songId: video.songId,
+    personalized, hasConcept: !!video.conceptSnapshot, hasPlan: !!cardPlan,
+  });
+  const original = (policy.nativeAudio && !originalReplica) || personalized || video.kind === "desde_cero" ? null : await referenceAudioSource(video);
+  // Con diálogo, la pista nativa sirve de voz para la mezcla posterior.
+  if (originalReplica && original && !planDialogue.length) policy = clipPolicy([], video.kind, video.segmentDurationMs, limitMs, false);
   const editReference = withoutReference(video) ? null : await effectiveEditReferenceUrl(video);
   const variant = video.variantId ? await variantName(video.variantId) : null;
-  // Antes de 0090 solo podemos reconocer los valores que coinciden con la propuesta automática.
-  const automatic = video.autoEditTexts ?? (!video.editOverride?.cambios.length
-    ? editTextsFor({ ...video, editMainText: null, editCtaText: null }, product, replicaAnalysis) : {});
-  const legacy = video.autoEditTexts === null && !video.editOverride?.cambios.length;
-  const manualMain = !!video.editMainText && video.editMainText !== automatic.main &&
-    !(legacy && video.editMainText === replicaAnalysis?.editTexts?.main);
-  const manualCta = !!video.editCtaText && video.editCtaText !== automatic.cta &&
-    !(legacy && video.editCtaText === replicaAnalysis?.editTexts?.cta);
+  const { manualMain, manualCta } = textosManuales(video, product, replicaAnalysis);
   const texts = editTextsFor(editReference ? { ...video, editMainText: manualMain ? video.editMainText : null,
     editCtaText: manualCta ? video.editCtaText : null } : video, product, replicaAnalysis);
+  if (alMontar && video.kind === "replicar" && !video.conceptSnapshot && !editReference && !manualMain &&
+      replicaAnalysis && !video.editOverride?.rotulos && !video.editOverride?.pendiente) {
+    texts.main = await corregirRotulo({
+      kind: video.kind, concepto: !!video.conceptSnapshot, editReferenceUrl: editReference,
+      main: texts.main, automatico: !manualMain, product,
+      tarjeta: cardPlan?.sourceText ?? cardText(await withProductNotes(video)),
+      pideTexto: cardPlan?.orders.some(o => o.phases.includes("textos")),
+      shots: replicaAnalysis.shots ?? [], localization: replicaAnalysis.localization,
+    }, traductorRotulo(product, video.createdBy, video.productId, `video.montaje:${video.id}:rotulo`));
+  }
   await requireAdaptedEditTexts(video.id, [texts.main, texts.cta]);
   return {
     version: 2,
     ...(video.conceptSnapshot ? { conceptVersion: video.conceptSnapshot.template.version, preserveClipAudio: true } : {}),
-    ...(cardPlan ? { cardPlan, dialogueRequired: shotDialogue ?? requiredDialogue(cardPlan, product.language), preserveClipAudio: !!video.conceptSnapshot || (shotDialogue ?? requiredDialogue(cardPlan, product.language)).length > 0 } : {}),
+    ...(cardPlan ? { cardPlan, dialogueRequired: planDialogue, preserveClipAudio: !!video.conceptSnapshot || planDialogue.length > 0 } : {}),
     videoId: video.id,
     title: video.title,
     kind: video.kind,
@@ -461,6 +495,8 @@ async function buildSpec(video: Video, product: Product): Promise<EditSpec> {
       : (replicaLimit != null ? Math.round(replicaLimit * 1000) : hookTiming(video)?.hookMs ?? null),
     song: song ? { id: song.id, title: song.title, dropMs: personalized ? 0 : song.dropMs, startMs: personalized ? 0 : song.startMs, durationMs: song.durationMs } : null,
     ...(lyrics ? { lyrics } : {}),
+    ...(originalReplica ? { originalReplica: true } : {}),
+    ...(video.editOverride?.pendiente?.automaticReview ? { automaticReview: true } : {}),
     referenceAudio: original === "web" ? { source: "web" } : original ? { source: "enlace", url: original.link } : null,
     texts,
     textOrigins: { main: manualMain ? "manual" : "automatico", cta: manualCta ? "manual" : "automatico" },
@@ -575,7 +611,7 @@ export async function queueEdit(video: Video, product: Product, requestedBy: num
   if (options.ownerOverride) {
     if (requestedBy !== video.createdBy || !await ownerRedoPending(video.id, "clip")) throw new HttpError(403, "No hay un clip pedido por el dueño.");
   } else await requireBatchRunning(video.id);
-  const spec = await buildSpec(video, product);
+  const spec = await buildSpec(video, product, true);
   return getDb().transaction(async (tx) => {
     const locked = await lockVideo(tx, video.id);
     if (!locked) throw new HttpError(404, "Vídeo no encontrado.");
@@ -591,6 +627,10 @@ export async function queueEdit(video: Video, product: Product, requestedBy: num
       .from(schema.editRuns)
       .where(and(eq(schema.editRuns.videoId, video.id), inArray(schema.editRuns.status, ["queued", "running"])));
     if (active) throw new HttpError(409, ALREADY_RUNNING);
+    const corregido = video.kind === "replicar" && !video.conceptSnapshot && !spec.editReferenceUrl &&
+      spec.textOrigins?.main === "automatico" && video.editMainText && cleanText(video.editMainText) !== spec.texts.main;
+    if (corregido && locked.editMainText !== video.editMainText) throw new HttpError(409, "El rótulo cambió mientras se preparaba el montaje.");
+    const main = corregido ? spec.texts.main : locked.editMainText ?? spec.texts.main;
     const [run] = await tx
       .insert(schema.editRuns)
       .values({ videoId: video.id, spec, requestedBy, createdAt: now, availableAt: now })
@@ -602,10 +642,10 @@ export async function queueEdit(video: Video, product: Product, requestedBy: num
         editError: null,
         editRunId: run.id,
         autoEditTexts: {
-          ...(spec.textOrigins?.main === "automatico" ? { main: locked.editMainText ?? spec.texts.main } : {}),
+          ...(spec.textOrigins?.main === "automatico" ? { main } : {}),
           ...(spec.textOrigins?.cta === "automatico" ? { cta: locked.editCtaText ?? spec.texts.cta } : {}),
         },
-        editMainText: locked.editMainText ?? spec.texts.main,
+        editMainText: main,
         editCtaText: locked.editCtaText ?? spec.texts.cta,
       })
       .where(eq(videos.id, video.id));
@@ -1034,8 +1074,22 @@ export async function requireAdaptedEditTexts(videoId: number, texts: string[]):
 }
 
 /** El montaje `runId` no se pudo hacer: el vídeo lo dice con `reason` (si ese montaje sigue siendo el suyo). */
-export async function failEdit(tx: Tx, videoId: number, runId: number, reason: string): Promise<void> {
-  await lockVideo(tx, videoId);
+export async function failEdit(tx: Tx, videoId: number, runId: number, reason: string, automaticReview = false): Promise<void> {
+  const video = await lockVideo(tx, videoId);
+  if (video?.editRunId === runId && video.editOverride && (video.editOverride.pendiente?.automaticReview === true ||
+      (automaticReview && !video.editOverride.pendiente))) {
+    const [last] = await tx.select({ id: edits.taskId }).from(edits).where(eq(edits.videoId, videoId)).orderBy(desc(edits.version)).limit(1);
+    if (last) {
+      const note = "Falló la corrección automática. Se conserva el último montaje.";
+      await tx.update(videos).set({
+        editStatus: "hecho", editError: null, editRunId: last.id,
+        editOverride: { ...video.editOverride, pendiente: null },
+        review: video.review ? { ...video.review, status: "no_cumple", action: undefined, notes: [...(video.review.notes ?? []), note] } : null,
+      }).where(eq(videos.id, videoId));
+      await tx.update(schema.editRuns).set({ notes: sql`coalesce(${schema.editRuns.notes}, '[]'::jsonb) || ${JSON.stringify([note])}::jsonb` }).where(eq(schema.editRuns.id, runId));
+      return;
+    }
+  }
   await markFailed(tx, videoId, reason, runId);
 }
 

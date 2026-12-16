@@ -57,6 +57,12 @@ vi.mock("next/headers", () => ({
  * va en «Flujo automático del lote», al final.
  */
 
+const failover = vi.hoisted(() => ({ next: null as null | { outcome: string } }));
+vi.mock("@/server/videos/higgsfield-failover", async (original) => {
+  const real = await original<typeof import("@/server/videos/higgsfield-failover")>();
+  return { ...real, switchAccountForCredits: async (userId: number) => failover.next ?? real.switchAccountForCredits(userId) };
+});
+
 const FRAME = 4;
 const CLIP = 18;
 /** La previsión de Topaz a 1080p de un clip de 6 s (`upscaleEstimate`): va en la previsión del clip. */
@@ -106,6 +112,7 @@ afterAll(async () => {
 });
 
 beforeEach(async () => {
+  failover.next = null;
   await truncateAll();
   // Regla fija: la imagen lleva siempre Pinterest; aquí se resuelve al momento con una foto.
   instantPinterest(() => jpeg);
@@ -545,6 +552,30 @@ describe("presupuesto y dinero", () => {
     expect((await generations()).filter((g) => g.videoId === videos[1].id && g.kind === "clip")).toHaveLength(1);
     expect((await generations()).filter((g) => g.videoId === videos[0].id && g.kind === "frame").map((g) => g.round)).toEqual([1]);
     expect((await getVideoFor(ana, videos[0].id)).autoSkipped).toBe(false);
+  });
+
+  // Lote 149 (16/12/2026): pasó a la cuenta nueva con 3318 créditos y aun así se paró con el aviso de saldo.
+  it("sin créditos en una cuenta pero sí en otra: cambia y sigue solo, sin aviso ni «Continuar»", async () => {
+    const { batchId } = await sentAndConfirmed(1);
+    failover.next = { outcome: "busy" };
+    fake.state.credits = 0;
+    await advanceBatch(batchId, deps);
+    for (const g of await active()) await submitGeneration(g.id, deps);
+    // Otro trabajo suyo sigue en la cuenta anterior: espera, sin preguntar.
+    expect(await getBatchFor(ana, batchId)).toMatchObject({ status: "imagenes", pause: null });
+    failover.next = { outcome: "switched" };
+    const later = async () => {
+      await getPool().query("update generations set finished_at = now() - interval '10 minutes' where status = 'not_sent'");
+      await advanceBatch(batchId, deps);
+      for (const g of await active()) await submitGeneration(g.id, deps);
+    };
+    await later();
+    expect(await getBatchFor(ana, batchId)).toMatchObject({ status: "imagenes", pause: null });
+    fake.state.credits = 3318;
+    await later();
+    expect((await generations()).map((g) => g.status)).toEqual(["not_sent", "not_sent", "submitted"]);
+    expect((await getPool().query("select 1 from generations where error = $1", [NO_CREDITS])).rowCount).toBe(0);
+    expect(await getBatchFor(ana, batchId)).toMatchObject({ status: "imagenes", pause: null });
   });
 
   it("sin créditos al enviar: una pregunta, ningún reintento; recargar permite continuar", async () => {

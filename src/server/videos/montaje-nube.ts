@@ -36,7 +36,7 @@ import { describeOwnAudio, ownAudioPlan, ownAudioWindows, seedanceJobIds, type O
 import { keepOriginalVoice, keepsReferenceVoice } from "@/server/videos/voz-original";
 import { selectedSongOverlay, describeOverSong, placeOnEdit, type AppliedPlan, type OverSongResult } from "@/server/videos/voz-sobre-cancion";
 import { referenceEdit, targetPlace, withLocalPlaces, type ReferenceEdit } from "@/server/videos/edicion-referencia";
-import { applyEditChange, changeSummary, ctaInLastTwo, recordChangeCheck, saveEditChange, type EditChangeResult } from "@/server/videos/cambio-montaje";
+import { applyEditChange, changeSummary, ctaInLastTwo, recordChangeCheck, saveEditChange, withoutRepeatedCues, type EditChangeResult } from "@/server/videos/cambio-montaje";
 import { checkOwnerCues, latestEditMap, mapFromCuts, type AppliedRender, type OwnerCue } from "@/server/videos/mapa-montaje";
 import { localizeText, marketOf, shopOfLocalization, type LocalizationItem } from "@/server/videos/localization";
 import { batchOfVideo, cleanSelfCheck, requireSuccessfulEditCheck, requireAdaptedEditTexts, currentSpec, failEdit, MAX_EDIT_BYTES, queueEdit, readReferenceAudio, saveEdit, settleBatch, type EditSpec } from "@/server/videos/edits";
@@ -163,7 +163,7 @@ async function finishFailed(run: Run, shown: string, detail: string, now: Date, 
       .set({ status: "failed", error: detail.slice(0, 500), finishedAt: now, notes })
       .where(and(eq(runs.id, run.id), eq(runs.status, "running")))
       .returning({ id: runs.id });
-    if (row) await failEdit(tx, run.videoId, run.id, shown);
+    if (row) await failEdit(tx, run.videoId, run.id, shown, (run.spec as EditSpec)?.automaticReview);
   });
   await settleBatch(await batchOfVideo(run.videoId));
 }
@@ -534,7 +534,7 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
   const spec = run.spec as EditSpec;
   if (spec.nativeAudio) {
     spec.dubDialogue = spec.dubForced = false;
-    spec.referenceAudio = null;
+    if (!spec.originalReplica) spec.referenceAudio = null;
   }
   try {
     const cardRefresh = await refreshCardPlan(run, spec, nowOf(deps), deps.gateway);
@@ -677,6 +677,22 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
         throw new Error(`No se pudo bajar la referencia de la réplica: ${messageOf(error)}`);
       }
     }
+    // Se compara el plan guardado antes de filtrar las frases. El desglose no se modifica.
+    const storedPlan = spec.cardPlan;
+    if (spec.originalReplica && storedPlan?.referenceDialogue?.length && (referenceAudio || referenceFile)) {
+      const { recheckDialogue } = await import("./habla-referencia");
+      const referenceDialogue = await recheckDialogue(spec.videoId, run.requestedBy, referenceAudio?.path ?? referenceFile!, dir,
+        storedPlan.referenceDialogue, deps.gateway).catch(error => {
+          notes.push(`No se pudo revisar el diálogo de la referencia (${messageOf(error).slice(0, 120)}). Se conserva el plan.`);
+          return storedPlan.referenceDialogue;
+        });
+      spec.cardPlan = { ...storedPlan, referenceDialogue };
+      spec.dialogueRequired = requiredDialogue(spec.cardPlan, spec.product.language);
+      if (!spec.dialogueRequired.length) {
+        spec.nativeAudio = spec.preserveClipAudio = false;
+        notes.push("Solo se oye la canción. Se usa la referencia sin la voz del clip.");
+      }
+    }
     const [owner] = await getDb()
       .select({
         productId: schema.videos.productId,
@@ -801,9 +817,9 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     // Rótulos fijados con el mapa del montaje (vídeo 172): en segundos del vídeo montado o por plano; el montador los
     // pone tal cual en cualquier tipo de montaje y después se comprueba en el render que están donde se pidió.
     // El CTA en los 2 últimos planos aunque se fijara antes en el último sin pedirlo (vídeos 283, 302 y 303; `ctaInLastTwo`).
-    let fixedCues: OwnerCue[] | null = override?.rotulosEnSalida && override.rotulos?.length ? ctaInLastTwo(override.rotulos) : null;
+    let fixedCues: OwnerCue[] | null = override?.rotulosEnSalida && override.rotulos?.length ? ctaInLastTwo(withoutRepeatedCues(override.rotulos, (r) => r.texto)) : null;
     if (override?.rotulos && edicion && !fixedCues) {
-      edicion = { ...edicion, cues: override.rotulos.map((r) => ({ startS: r.desde_s, source: "", text: r.texto, es: "", cta: r.cta, phase: r.fase, reason: r.motivo })) };
+      edicion = { ...edicion, cues: withoutRepeatedCues(override.rotulos, (r) => r.texto).map((r) => ({ startS: r.desde_s, source: "", text: r.texto, es: "", cta: r.cta, phase: r.fase, reason: r.motivo })) };
     }
     const doblar = async (args: string[]) => {
       const montadorDir = deps.montadorDir ?? path.join(process.cwd(), "montador");
@@ -846,6 +862,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           clipDone: override.pendiente.clip ?? null,
           dialogue,
           onlyPhrases: override.dobladoSolo?.frases ?? null,
+          automatic: override.pendiente.automaticReview === true,
           gateway: deps.gateway,
         });
       } catch (error) {
@@ -864,7 +881,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         notes.push(`No se pudo aplicar parte del cambio pedido: ${changed.notApplied}`);
         console.warn(`[montaje] Vídeo ${spec.videoId}: parte del cambio no aplicable, se monta con el resto: ${changed.notApplied}`);
       }
-      // Una reparación automática puede cambiar el audio o los cortes, nunca reescribir los rótulos aprobados.
+      // Una reparación automática puede arreglar el doblaje, nunca reescribir los rótulos aprobados ni cambiar la canción.
       const protect = !!spec.editReferenceUrl && override.pendiente.automaticReview;
       if (protect) {
         changed.texts = spec.texts;
@@ -894,7 +911,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
 
     // Ningún montaje sale mudo (orden del 24/11/2026): sin canción ni audio de la referencia guardado, el audio del
     // vídeo de referencia (el de la réplica o el de edición); si tampoco, una canción de la biblioteca. Y se avisa.
-    if (!spec.nativeAudio && !personalized && !spec.song && !referenceAudio && !spec.conceptVersion) {
+    if ((!spec.nativeAudio || spec.originalReplica) && !personalized && !spec.song && !referenceAudio && !spec.conceptVersion) {
       let audioSource = referenceFile;
       if (spec.fullMotionMs && spec.editReferenceUrl) {
         // La edición puede terminar antes. Recuperar la fuente, nunca su pista recortada.
@@ -918,7 +935,8 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       if (!referenceAudio && (spec.fullMotionMs || !(spec.editReferenceUrl && !referenceFile)) && (spec.replicaReference || spec.editReferenceUrl || spec.kind === "adaptacion_concepto")) {
         throw new Error("No se pudo recuperar el audio de la referencia. Elige una canción; no se selecciona otra automáticamente.");
       }
-      if (!referenceAudio) {
+      if (!referenceAudio && spec.originalReplica && spec.referenceAudio) throw new Error("No se pudo recuperar el audio original de la réplica.");
+      if (!referenceAudio && !spec.nativeAudio) {
         const fallback = await fallbackSong(dir);
         if (fallback) {
           song = fallback;
@@ -1006,7 +1024,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       spec.approvedCues = cues;
       spec.texts.main = cues.find(c => !c.cta)?.text ?? spec.texts.main;
       spec.texts.cta = cues.find(c => c.cta)?.text ?? spec.texts.cta;
-      await getDb().update(runs).set({ spec }).where(eq(runs.id, run.id));
+      await getDb().update(runs).set({ spec: { ...spec, cardPlan: storedPlan } }).where(eq(runs.id, run.id));
     }
     const specPath = path.join(dir, "ficha.json");
     await fs.writeFile(
@@ -1088,8 +1106,8 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     // 3a. El sonido de los clips de Seedance en sus tramos (orden de Emmanuel, 30/11/2026: «necesitan el puto audio»):
     // sin canción lo sustituye; con canción va debajo (`audio-propio.ts`). Después se comprueba que esos tramos suenan.
     let ownAudio: OwnAudioResult | null = null;
-    const dialogue = spec.dialogueRequired ?? requiredDialogue(spec.cardPlan);
-    const ownPlan = spec.nativeAudio ? null : ownAudioPlan(
+    let dialogue = spec.dialogueRequired ?? requiredDialogue(spec.cardPlan);
+    const ownPlan = spec.nativeAudio || spec.originalReplica ? null : ownAudioPlan(
       spec.clips.map((c, i) => ({ role: c.role, jobId: c.jobId, path: clips[i]?.path ?? "" })),
       await seedanceJobIds(spec.videoId, spec.clips.map((c) => c.jobId ?? "")),
       { song: song !== null, referenceAudio: referenceAudio !== null, kind: spec.kind, dialogueRequired: dialogue.length > 0 },
@@ -1346,6 +1364,38 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       }
     }
 
+    if (spec.originalReplica && referenceAudio && !song && !spec.dubDialogue) {
+      const windows = path.join(work, "ventanas.json");
+      const result = path.join(work, "original.json");
+      const mixed = path.join(work, "original.mp4");
+      const source = referenceAudio.path;
+      const mix = async (lines: typeof dialogue) => {
+        await fs.writeFile(windows, JSON.stringify(lines));
+        await fs.rm(result, { force: true });
+        const ran = await runProgram(...pinned(python, ["-B", path.join(montadorDir, "audio_propio.py"), output,
+          path.join(work, "revision", "salida - plan-aplicado.json"), mixed, "--original", source,
+          "--ventanas", windows, "--resultado", result]), {
+          cwd: montadorDir, timeoutMs: DOBLAR_TIMEOUT_MS, env: safeEnv(numbaCacheOf(dir)),
+        });
+        const audio = JSON.parse(await fs.readFile(result, "utf8").catch(() => "{}")) as {
+          ok?: boolean; error?: string; cambiado: boolean; huella?: string; dialogo: typeof dialogue; nota: string;
+        };
+        if (!audio.ok) throw new Error(audio.error ?? lastLine(ran.stderr) ?? "No se pudo comprobar la música original.");
+        return audio;
+      };
+      const audio = await mix(dialogue).catch(async error => {
+        if (!dialogue.length) throw error;
+        // Si el proceso de BandIt se cerró sin responder, repetir sin cargar el modelo.
+        notes.push(`Falló la mezcla (${messageOf(error).slice(0, 120)}). Se recupera la referencia entera.`);
+        return { ...await mix([]), dialogo: dialogue };
+      });
+      if (audio.cambiado) await fs.rename(mixed, output);
+      spec.referenceFingerprint = audio.huella;
+      dialogue = audio.dialogo;
+      spec.dialogueRequired = dialogue;
+      notes.push(audio.nota);
+    }
+
     // Se escucha el MP4 FINAL, también cuando lleva canción: una pista con música no prueba diálogo.
     if (dialogue.length) {
       const contract = path.join(work, "dialogue-required.json");
@@ -1376,7 +1426,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
 
     if (await refreshSelectedSong(run, spec, nowOf(deps))) return "deferred";
 
-    const finalCardRefresh = await refreshCardPlan(run, spec, nowOf(deps), deps.gateway);
+    const finalCardRefresh = await refreshCardPlan(run, { ...spec, cardPlan: storedPlan }, nowOf(deps), deps.gateway);
     if (finalCardRefresh !== "same") return finalCardRefresh;
 
     // Cada orden se comprueba sobre el MP4 final, después de voces y mezclas, antes de publicarlo.
@@ -1402,7 +1452,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       // Lo incumplido queda en las notas del montaje para que el dueño lo vea y decida.
     }
 
-    const checkedCardRefresh = await refreshCardPlan(run, spec, nowOf(deps), deps.gateway);
+    const checkedCardRefresh = await refreshCardPlan(run, { ...spec, cardPlan: storedPlan }, nowOf(deps), deps.gateway);
     if (checkedCardRefresh !== "same") return checkedCardRefresh;
 
     // 4. Guardar.
@@ -1428,7 +1478,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     const finished = await getDb().transaction(async (tx) => {
       const [row] = await tx
         .update(runs)
-        .set({ status: "done", finishedAt: nowOf(deps), error: null, notes: [...new Set([...notes, ...avisos])], learnedCorrections: [...new Set(learned)] })
+        .set({ ...(spec.originalReplica ? { spec } : {}), status: "done", finishedAt: nowOf(deps), error: null, notes: [...new Set([...notes, ...avisos])], learnedCorrections: [...new Set(learned)] })
         .where(and(eq(runs.id, run.id), eq(runs.status, "running")))
         .returning({ id: runs.id });
       if (!row) return false;

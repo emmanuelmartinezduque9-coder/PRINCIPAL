@@ -28,6 +28,7 @@ import { CardInstructions } from "@/components/batches/card-instructions";
 import { AVATAR_MODE_LABELS, KIND_LABELS } from "@/components/videos/brief-labels";
 import { creditsLabel } from "@/components/videos/labels";
 import { SaveToPhotos, useSavesToPhotos } from "@/components/videos/save-to-photos";
+import { remountLabel } from "@/lib/video-review";
 import { EditChange, EditDownload, editDownloadUrl, EditNotice, EditPlayer, SelfCheck, StartEditButton, useStartEdit } from "@/components/videos/edit-parts";
 import { useReferenceUploads } from "@/components/videos/upload-provider";
 import { requestLink, useMac } from "@/components/videos/use-mac";
@@ -60,7 +61,7 @@ import {
   type StepState,
   type Tone,
 } from "./labels";
-import { batchZipUrl, downloadInBackground, FinishedDownloads } from "./finished-downloads";
+import { downloadInBackground, FinishedBarButton, FinishedDownloads } from "./finished-downloads";
 import { CardCorrection, RegenerateFrame } from "./owner-redo";
 import { RowThumb } from "./row-thumb";
 import { ClipModelSelect, clipModelHint } from "@/components/videos/clip-model-picker";
@@ -851,6 +852,7 @@ export function BatchBoard({ batchId }: { batchId: number }) {
                     video: (
                       <div className="flex min-w-0 flex-col items-start gap-2">
                         <EditCell row={row} state={states[1]} onDone={refresh} />
+                        {!row.redo && remountLabel(row.edit) ? <span role="status" className="text-xs whitespace-normal text-warning-ink">{remountLabel(row.edit)}</span> : null}
                         {!row.skipped && pending !== "Escribir corrección" && pending ? <Link href={pending === "Revisar imagen" ? `/lotes/${batchId}/revisar` : videoHref(row)} className="text-sm text-brand-ink underline max-md:inline-flex max-md:min-h-11 max-md:items-center">{pending}</Link> : null}
                         {pending === "Escribir corrección" && row.clip.current?.rejectReason ? <Button variant="outline" className="h-auto whitespace-normal" onClick={() => document.getElementById(`correction-${row.id}`)?.querySelector<HTMLTextAreaElement>("[data-correction]")?.focus()}>Escribir corrección</Button> : null}
                       </div>
@@ -986,7 +988,7 @@ export function BatchBoard({ batchId }: { batchId: number }) {
               <div className="flex flex-wrap items-center gap-x-3">
                 <FrameCountPicker batchId={batchId} value={data.batch.frameCount} editable={data.batch.mine} />
               </div>
-            ) : (
+            ) : phone && canDownloadEdited ? null : (
               <div className="flex flex-wrap items-center gap-x-3">
                 <span className="px-1 text-sm text-muted-foreground tabular-nums">
                   {done}/{rows.length} clips
@@ -1000,17 +1002,15 @@ export function BatchBoard({ batchId }: { batchId: number }) {
           ) : (
             <AutoAction batchId={batchId} auto={auto} toReview={forReview.length} />
           )}
-          {canDownloadAll ? (
+          {/* En el móvil los clips sueltos siguen en «Acciones»: aquí tapaban la pantalla. */}
+          {canDownloadAll && !(phone && canDownloadEdited) ? (
             <Button variant={canDownloadEdited ? "outline" : "default"} className="h-10 gap-2 px-5" disabled={running !== null} onClick={() => void downloadAll()}>
               {running === "download" ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Download data-icon="inline-start" />}
               {running === "download" ? `Descargando ${Math.min(downloaded + 1, forDownload.length)}/${forDownload.length}` : "Descargar clips"}
             </Button>
           ) : null}
           {canDownloadEdited ? (
-            <a href={batchZipUrl(batchId)} download className={cn(buttonVariants(), "h-10 gap-2 px-5")}>
-              <Scissors data-icon="inline-start" />
-              Descargar terminados ({forEdited.length})
-            </a>
+            <FinishedBarButton batchId={batchId} editedCount={forEdited.length} />
           ) : null}
         </ActionBar>
       ) : null}
