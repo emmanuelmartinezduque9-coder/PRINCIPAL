@@ -2,12 +2,15 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { and, asc, eq, isNotNull } from "drizzle-orm";
 import { z } from "zod";
+import { getDb, schema } from "@/db/client";
 import { imagePart, textPart } from "@/llm/content";
 import { getGateway, type LlmGateway } from "@/llm/gateway";
 import { getObjectStore, type ObjectStore } from "@/lib/object-store";
 import { extractFrames, normalizeClip, probeVideo, spliceVideoRanges, type TextBand } from "@/server/media/ffmpeg";
-import { accountChangedSince, ensureMedia } from "@/server/higgsfield";
+import { ensureMedia } from "@/server/higgsfield";
+import { referenceInAnotherAccount } from "./referencia-cuenta";
 import { HttpError } from "@/server/http";
 import type { GenDeps } from "./generations";
 import type { ReferenceTake } from "./tomas";
@@ -139,6 +142,29 @@ export interface CleanReferenceOptions {
   captions?: CaptionDeps;
 }
 
+/** La referencia entera en la cuenta en uso: la subida de la tarjeta o, si se hizo en otra cuenta, una nueva del original. */
+async function wholeReference(video: Video, store: ObjectStore | null, deps: GenDeps): Promise<string> {
+  if (video.referenceMediaId && !(await referenceInAnotherAccount(video))) return video.referenceMediaId;
+  if (!store || !video.referenceStorageKey) throw new HttpError(409, "Falta el original para llevar la referencia a la cuenta de Higgsfield en uso. Vuelve a subir la referencia.");
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "referencia-cuenta-"));
+  try {
+    const source = path.join(dir, "source.mp4"), target = path.join(dir, "entera.mp4");
+    await store.download(video.referenceStorageKey, source);
+    await normalizeClip(source, target, video.segmentDurationMs!);
+    return await ensureMedia(video.createdBy, { bytes: await fs.readFile(target), filename: `referencia-${video.id}-hasta-${video.segmentDurationMs}.mp4`, contentType: "video/mp4", type: "video" }, deps);
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+}
+
+/** El original guardado de otro vídeo con la misma referencia. */
+async function originalOf(mediaId: string): Promise<string | null> {
+  const v = schema.videos;
+  const [row] = await getDb().select({ key: v.referenceStorageKey }).from(v)
+    .where(and(eq(v.referenceMediaId, mediaId), isNotNull(v.referenceStorageKey))).orderBy(asc(v.id)).limit(1);
+  return row?.key ?? null;
+}
+
 /**
  * El `media_id` en Higgsfield de la referencia (entera o un tramo) con sus rótulos difuminados. La referencia entera
  * sin rótulos ni cambio de cuenta se queda con la que se subió al crear la tarjeta (no se vuelve a subir).
@@ -146,12 +172,15 @@ export interface CleanReferenceOptions {
 export async function referenceWithoutCaptions(video: Video, deps: GenDeps, options: CleanReferenceOptions = {}): Promise<string> {
   const store = options.captions?.store === undefined ? getObjectStore() : options.captions.store;
   const whole = !options.range && !options.prefix;
+  // Una copia antigua puede no llevar el original: se usa el del vídeo del que salió (mismo medio, mismo archivo).
+  if (!video.referenceStorageKey && video.referenceMediaId) video = { ...video, referenceStorageKey: await originalOf(video.referenceMediaId) };
   // Wan con la referencia entera: sus rótulos quemados se borran antes (`referencia-limpia.ts`), sin franjas.
   if (whole && !options.silent) {
     const { cleanReferenceForWan } = await import("./referencia-limpia");
     const clean = await cleanReferenceForWan(video, {
       store, higgsfield: deps.higgsfield,
       bands: () => referenceCaptionBands(video, null, { store, gateway: options.captions?.gateway }),
+      account: async () => (await import("./medios-cuenta")).cleanAccountFor(video, { higgsfield: deps.higgsfield, reference: () => wholeReference(video, store, deps) }),
     }).catch((error: unknown) => {
       if (error instanceof HttpError && error.status === 409) throw error;
       console.warn(`[referencia-limpia] Vídeo ${video.id}: ${error instanceof Error ? error.message : error}; va la referencia tal cual.`);
@@ -171,7 +200,7 @@ export async function referenceWithoutCaptions(video: Video, deps: GenDeps, opti
     // Orden de Emmanuel (10/12/2026): la referencia va a Higgsfield limpia, sin franjas difuminadas sobre sus rótulos
     // («quita esa banda que estás haciendo para tapar los textos»). Solo se recorta el tramo; no se mira ni se tapa nada.
     const bands: TextBand[] = [];
-    if (whole && !bands.length && video.referenceMediaId && !(await accountChangedSince(video.createdBy, video.createdAt))) return video.referenceMediaId;
+    if (whole) return await wholeReference(video, store, deps);
     await download();
     const target = path.join(dir, "prefix.mp4");
     if (options.range) await spliceVideoRanges(source, target, [options.range], { padToMs: options.padToMs, ...(bands.length ? { blurBands: bands } : {}), ...(options.silent ? { silent: true } : {}) });

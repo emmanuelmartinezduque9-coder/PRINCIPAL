@@ -1028,6 +1028,8 @@ async function copyBatchVideo(
           referenceWidth: video.referenceWidth,
           referenceHeight: video.referenceHeight,
           referenceMediaId: video.referenceMediaId,
+          // Sin el original, la copia no podía llevar su referencia a otra cuenta de Higgsfield (16/12/2026).
+          referenceStorageKey: video.referenceStorageKey,
           segmentDurationMs: video.segmentDurationMs,
           cutsMs: video.cutsMs,
           skipAutoAnalysis: sameVariant && valid === null,
