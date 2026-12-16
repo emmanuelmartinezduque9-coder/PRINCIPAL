@@ -45,6 +45,14 @@ describe("el revisor mide la duración, no la deduce de la hoja (vídeos 123 y 2
     expect(out.cumple).toBe(false);
     expect(out.fallos.map((f) => f.tipo)).toEqual(["duracion"]);
   });
+  it("con el audio original tal cual, la letra de la canción no es un fallo; el silencio medido sí (vídeo 517)", () => {
+    const lyric: Finding = { tipo: "audio", detalle: "Frase en inglés: «Walking around»", segundo: 6.77, repararEn: "montaje", correccion: "Sustituir la pista" };
+    expect(mergeVerdict([], { cumple: false, fallos: [lyric] }, { originalAudio: true })).toEqual({ cumple: true, fallos: [] });
+    expect(mergeVerdict([], { cumple: false, fallos: [lyric] }).cumple).toBe(false);
+    const silence: Finding = { tipo: "audio", detalle: "Falta la pista de audio", segundo: null, repararEn: "montaje", correccion: "Restaurar" };
+    expect(mergeVerdict([silence], { cumple: true, fallos: [] }, { originalAudio: true }).fallos).toEqual([silence]);
+    expect(REVIEW_INSTRUCTIONS).toContain("nunca propongas cambiarla");
+  });
   it("los demás fallos de la visión siguen contando", () => {
     const text: Finding = { tipo: "texto_en_pantalla", detalle: "Letras dobles bajo nuestro rótulo", segundo: 1, repararEn: "clip", correccion: "Quitar el rótulo de la referencia" };
     expect(mergeVerdict([], { cumple: false, fallos: [text] })).toEqual({ cumple: false, fallos: [text] });

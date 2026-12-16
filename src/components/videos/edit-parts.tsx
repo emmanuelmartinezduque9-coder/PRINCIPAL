@@ -1,6 +1,6 @@
 "use client";
 
-import { reviewLabel } from "@/lib/video-review";
+import { currentReviewLabel, remountLabel } from "@/lib/video-review";
 import { SaveToPhotos, useSavesToPhotos } from "./save-to-photos";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, Download, Loader2, RotateCcw, Scissors, Sparkles, VideoOff } from "lucide-react";
@@ -167,13 +167,13 @@ export function EditDownload({ videoId, edit, className }: { videoId: number; ed
 
 /** Lo que dijo el último montaje: en marcha, o por qué falló. */
 export function EditNotice({ edit }: { edit: EditJson }) {
-  const label = reviewLabel(edit.review);
+  const label = currentReviewLabel(edit);
   if (label) return <p role="status" className="text-xs text-muted-foreground">{label}</p>;
   if (editRunning(edit)) {
     return (
       <p role="status" className="flex items-center gap-2 rounded-lg bg-warning/10 px-3 py-2.5 text-sm ring-1 ring-warning/20">
         <Loader2 className="size-4 shrink-0 animate-spin text-warning-ink" aria-hidden />
-        {edit.status === "montando" ? "Montando en la nube" : "En cola para montar"}
+        {remountLabel(edit)}
       </p>
     );
   }

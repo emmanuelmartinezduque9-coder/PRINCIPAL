@@ -61,3 +61,12 @@ gancho no consume la ronda del cierre ni mezcla sus instrucciones.
 El stepper de la ficha usa el veredicto para su etiqueta y marca de completado: `no_cumple`
 muestra el motivo, `reparando` muestra «Revisando y corrigiendo» y ninguno lleva el indicador
 verde de «Vídeo listo». No añade avisos ni confirmaciones al flujo.
+
+## La música que eligió el dueño no la toca el revisor (16/12/2026, vídeo 517)
+
+- Caso: el revisor tomó la letra del audio original por habla en inglés y la reparación automática puso «Can Can».
+- Una corrección automática (`automaticReview`) nunca cambia la canción ni el audio elegido (`applyEditChange`, `automatic`),
+  ni cuenta como que el dueño pidió dónde va el CTA.
+- Con el audio original tal cual (sin canción, traducción ni diálogo pedido), los fallos de audio o idioma que ve la visión se
+  descartan (`mergeVerdict`, `originalAudio`); el silencio lo sigue comprobando la medida.
+- Con otro montaje en marcha se enseña «Montando un vídeo nuevo…», no el «No cumple» del anterior (`src/lib/video-review.ts`).
