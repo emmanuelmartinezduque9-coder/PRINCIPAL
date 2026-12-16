@@ -6,7 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb, getPool, schema } from "@/db/client";
 import { eq } from "drizzle-orm";
 import { accessTokenFor, completeAuth, disconnect, refreshNow, resetOAuthCache, startAuth } from "@/connectors/higgsfield/oauth";
-import { higgsfieldAccountFor, personalAccount, requireHiggsfieldAccount, sharedAccount, sharedSlotsOf, SHARED_DISCONNECTED } from "@/connectors/higgsfield/account";
+import { accountKey, higgsfieldAccountFor, personalAccount, requireHiggsfieldAccount, sharedAccount, sharedSlotsOf, SHARED_DISCONNECTED } from "@/connectors/higgsfield/account";
 import { createFakeHiggsfield } from "@/connectors/higgsfield/fake";
 import { createHiggsfieldPort } from "@/connectors/higgsfield/adapter";
 import { assignHiggsfield } from "@/server/higgsfield-assignments";
@@ -80,6 +80,14 @@ describe("agregar más cuentas (Emmanuel, 16/12/2026)", () => {
     await connect(1); await connect(2); await assignHiggsfield(owner, ana.id, 2);
     await disconnect(sharedAccount(owner.id, 1), deps()); await disconnect(sharedAccount(owner.id, 2), deps());
     expect(await sharedHiggsfieldStatuses(owner)).toMatchObject([{ slot: 2, connected: false }]);
+  });
+
+  it("no reutiliza el número de una cuenta borrada que ya generó", async () => {
+    const product = await makeProduct(owner);
+    const [video] = await getDb().insert(schema.videos).values({ productId: product.id, createdBy: owner.id, title: "Vídeo de prueba" }).returning();
+    await getDb().insert(schema.generations).values({ videoId: video.id, userId: owner.id, kind: "clip", round: 1, status: "done", request: {}, count: 1, quotedCredits: 0, hfAccount: accountKey(sharedAccount(owner.id, 3)) });
+    expect(await add("otra@hf.test")).toBe("higgsfield=conectado");
+    expect(await slots()).toEqual([4]);
   });
 
   it("solo el dueño agrega y el número se valida", async () => {

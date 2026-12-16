@@ -26,6 +26,7 @@ import { oauthOrigin } from "@/lib/cloud-env";
 import { getActiveUser, type AuthUser } from "@/server/auth";
 import { credentialStatus, deleteCredential, saveCredential, type CredentialExecutor } from "@/server/credentials";
 import { HttpError } from "@/server/http";
+import { accountKindsWithGenerations } from "@/server/videos/pending-generations";
 
 /**
  * Conexión de Higgsfield de la persona de la sesión: estado y saldo para la pantalla, conectar,
@@ -115,7 +116,7 @@ export async function higgsfieldStatus(user: AuthUser, deps: { higgsfield?: Higg
  */
 export async function startConnection(user: AuthUser, origin: string, target?: SharedSlot | "nueva"): Promise<{ authorizeUrl: string }> {
   if (target === "nueva") requireOwner(user);
-  const slot = target === "nueva" ? await nextSharedSlot(user.id, await pendingAuthKinds(user.id)) : target;
+  const slot = target === "nueva" ? await nextSharedSlot(user.id, [...await pendingAuthKinds(user.id), ...await accountKindsWithGenerations(user.id)]) : target;
   const account = await connectionAccount(user, slot);
   if (higgsfieldFakeMode()) {
     await saveCredential(

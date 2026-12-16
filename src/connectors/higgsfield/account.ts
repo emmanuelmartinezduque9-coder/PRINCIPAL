@@ -32,19 +32,9 @@ export async function sharedSlotsOf(ownerId: number): Promise<SharedSlot[]> {
   return [...slots].sort((x, y) => x - y);
 }
 
-/**
- * Número para una cuenta nueva: siempre uno que no se haya usado, tampoco en trabajos ya enviados (guardan con qué
- * cuenta salieron) ni en otra conexión a medias.
- */
-export async function nextSharedSlot(ownerId: number, pendingKinds: string[] = []): Promise<SharedSlot> {
-  const g = schema.generations;
-  const prefix = `${ownerId}:`;
-  const used = await getDb().selectDistinct({ account: g.hfAccount }).from(g).where(like(g.hfAccount, `${prefix}${SHARED_PREFIX}%`));
-  const slots = [
-    ...await sharedSlotsOf(ownerId),
-    ...[...pendingKinds, ...used.map((row) => (row.account ?? "").slice(prefix.length))].map(slotOfKind).filter(isSharedSlot),
-  ];
-  return Math.max(0, ...slots) + 1;
+/** Número para una cuenta nueva: el siguiente al mayor de las que existen y de los tipos ya usados que se indiquen. */
+export async function nextSharedSlot(ownerId: number, usedKinds: string[] = []): Promise<SharedSlot> {
+  return Math.max(0, ...await sharedSlotsOf(ownerId), ...usedKinds.map(slotOfKind).filter(isSharedSlot)) + 1;
 }
 
 /** La asignación se conserva aunque el dueño desconecte el hueco. */
