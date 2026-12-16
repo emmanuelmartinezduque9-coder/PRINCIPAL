@@ -165,3 +165,12 @@ de Higgsfield (198 créditos por 21 s) porque la comprobación final reintentaba
 Aplicación: `src/server/videos/analysis.ts`, `desde-cero.ts`, `tomas.ts`, `src/server/media/ffmpeg.ts`.
 Prompts: `reglas/video-seedance.md`. Flujo y contrato: `docs/desde-cero.md`. Pruebas: `tests/desde-cero.test.ts`.
 Verificación visual previa obligatoria, duraciones deterministas y cortes guardados; sin referencia no cambia el flujo.
+
+## Regla fija del dueño: mismos assets en toda cuenta de Higgsfield (Emmanuel, 16/12/2026)
+
+«cualquier nueva cuenta que se agregue […] debe tener los mismos assets de producto. Cuando se vaya a generar un producto,
+debe de tener los embalajes y todos para que las imágenes salgan bien.»
+
+Las fotos del producto (artículo, variantes, embalaje, marca…) se guardan en la app, nunca en una cuenta. La cuenta que se
+use, también una recién agregada, recibe las mismas antes de generar (`ensureMedia`), y al cambiar de cuenta se olvida lo
+subido a la anterior (`forgetUploads`). Pruebas: `tests/video-frame.test.ts` y `tests/higgsfield-compartidas.test.ts`.

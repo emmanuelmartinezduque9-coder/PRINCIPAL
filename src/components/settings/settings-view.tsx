@@ -6,12 +6,14 @@ import { toast } from "sonner";
 import { PageHeader } from "@/components/shell/page-header";
 import { api } from "@/lib/api";
 import type { AuthUser } from "@/server/auth";
-import { DiagnosticsPanel, HiggsfieldCard } from "./higgsfield-card";
+import { DiagnosticsPanel, HiggsfieldCard, SharedAccounts } from "./higgsfield-card";
 import { ImageModelCard } from "./image-model-card";
 import { MacCard } from "./mac-card";
 
 const RESULT_TOASTS: Record<string, (reason: string | null) => void> = {
   conectado: () => toast.success("Higgsfield conectado."),
+  repetida: () =>
+    toast.error("Esa cuenta ya estaba agregada. Sal de ella en higgsfield.ai, entra con la otra y vuelve a pulsar «Agregar cuenta».", { duration: 15_000 }),
   cancelado: () => toast("Conexión cancelada."),
   error: (reason) => toast.error(`No se pudo conectar Higgsfield${reason ? ` (${reason})` : ""}.`),
 };
@@ -40,11 +42,7 @@ export function SettingsView({ result, reason }: { result: string | null; reason
         <HiggsfieldCard />
         {me.data?.user?.role === "dueno" ? (
           <div className="flex min-w-0 flex-col gap-6">
-            <section className="flex flex-col gap-4" aria-label="Cuentas de Higgsfield compartidas">
-              <h2 className="text-base font-semibold">Cuentas de Higgsfield compartidas</h2>
-              <HiggsfieldCard slot={1} />
-              <HiggsfieldCard slot={2} />
-            </section>
+            <SharedAccounts />
             <MacCard />
             <DiagnosticsPanel />
           </div>

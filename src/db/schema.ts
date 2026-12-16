@@ -2173,13 +2173,13 @@ export const conceptTemplates = pgTable("concept_templates", {
   check("concept_templates_owner_check", sql`${t.sourceAccount} is not null or ${t.ownerId} is null`),
 ]);
 
-/** Hueco de Higgsfield elegido por el dueño para cada colaborador. */
+/** Cuenta compartida de Higgsfield (1, 2, 3…) elegida por el dueño para cada colaborador. */
 export const higgsfieldAssignments = pgTable("higgsfield_assignments", {
   userId: bigint("user_id", { mode: "number" }).primaryKey().references(() => users.id, { onDelete: "cascade" }),
   ownerId: bigint("owner_id", { mode: "number" }).notNull().references(() => users.id, { onDelete: "cascade" }),
   slot: integer("slot").notNull(),
   updatedAt: instant("updated_at").notNull().defaultNow(),
-}, (t) => [check("higgsfield_assignments_slot", sql`${t.slot} in (1, 2)`)]);
+}, (t) => [check("higgsfield_assignments_slot", sql`${t.slot} >= 1`)]);
 
 /**
  * Cerebro de productos en la base (07/12/2026, conector de Muse): los documentos de `cerebro-productos/`
