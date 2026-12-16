@@ -795,6 +795,49 @@ def preparar_dialogo(fuente, carpeta, ventanas):
     return dict(ok=True)
 
 
+VOZ_ORIGINAL_DB = -16.0   # volumen de la voz mientras habla: se entiende con la canción a su volumen de siempre
+MAX_SUBIDA_DB = 12.0
+
+
+def voz_original(fuente, salida, ventanas):
+    """La voz de `fuente` sola (WAV, mismo tiempo que la referencia) en `ventanas`, para ponerla sobre la canción elegida
+    (EisWerk, vídeo 130). En cada ventana, la separación en la que Whisper entiende más de lo que se dice: la pista de
+    voz de BandIt (sin música ni canto) o, si dejó la voz en la música, las voces de MDX. Devuelve texto e idioma."""
+    x = leer(fuente)
+    w = whisper()
+    if w is None:
+        raise Fallo('Falta Whisper para comprobar la voz de la referencia')
+    effects, sesion = modelo()
+    banda = np.stack([effects.separate(np.ascontiguousarray(x[:, c]), sesion)[0] for c in range(2)], axis=-1)
+    mdx = None
+    out, informe = np.zeros_like(x), []
+    for desde, hasta in ventanas:
+        a, b = max(0, int(desde * RATE)), min(len(x), int(hasta * RATE))
+        if b <= a:
+            informe.append(dict(desde=desde, hasta=hasta, idioma=None, texto=''))
+            continue
+        oir = lambda y: frases(w, y[a:b], vad=False)
+        idioma_de = lambda fs: max(fs, key=lambda f: f['hasta'] - f['desde'])['idioma'] if fs else None
+        texto_de = lambda fs: ' '.join(f['texto'] for f in fs).strip()
+        mezcla, pista, elegida = oir(x), oir(banda), banda
+        idioma = idioma_de(pista) or idioma_de(mezcla)
+        if not pista or cobertura(texto_de(mezcla), texto_de(pista), idioma)[0] < MIN_COBERTURA:
+            if mdx is None:
+                mdx = voces_mdx(x)[0]
+            otra = oir(mdx)
+            if cobertura(texto_de(mezcla), texto_de(otra), idioma)[0] > (cobertura(texto_de(mezcla), texto_de(pista), idioma)[0] if pista else 0):
+                pista, elegida = otra, mdx
+                idioma = idioma_de(otra) or idioma
+        out[a:b] = elegida[a:b]
+        informe.append(dict(desde=desde, hasta=hasta, idioma=idioma, texto=texto_de(pista)[:200], pista='mdx' if elegida is mdx else 'voz'))
+    activo = _rms_activo(out)
+    if activo <= 0:
+        raise Fallo('No queda voz al separarla de la música de la referencia')
+    out *= min(10 ** (VOZ_ORIGINAL_DB / 20) / activo, 10 ** (MAX_SUBIDA_DB / 20))
+    escribir_wav(salida, out)
+    return dict(ok=True, salida=str(salida), ventanas=informe)
+
+
 def correlacion_cancion(cancion, referencia, excluir=(), rate=8000):
     """Desfase: segundo de canción = segundo de referencia + desfase. Sin modelos ni red.
 
@@ -1092,6 +1135,10 @@ def main(argv=None):
     direct.add_argument('fuente', type=Path)
     direct.add_argument('carpeta', type=Path)
     direct.add_argument('--ventanas', nargs='+', required=True)
+    vo = cmds.add_parser('voz-original')
+    vo.add_argument('fuente', type=Path)
+    vo.add_argument('salida', type=Path)
+    vo.add_argument('--ventanas', nargs='+', required=True)
     sync = cmds.add_parser('sincronizar-cancion')
     for name in ('video', 'cancion', 'referencia', 'plan', 'salida'):
         sync.add_argument(name, type=Path)
@@ -1134,6 +1181,8 @@ def main(argv=None):
             r = colocar(a.base, a.salida, clips, a.segundos)
         elif a.orden == 'preparar-dialogo':
             r = preparar_dialogo(a.fuente, a.carpeta, [tuple(map(float, x.split(':'))) for x in a.ventanas])
+        elif a.orden == 'voz-original':
+            r = voz_original(a.fuente, a.salida, [tuple(map(float, x.split(':'))) for x in a.ventanas])
         elif a.orden == 'sincronizar-cancion':
             r = sincronizar_cancion(a.video, a.cancion, a.referencia, a.plan, a.salida, [tuple(map(float, x.split(':'))) for x in a.excluir])
         elif a.orden == 'encima':

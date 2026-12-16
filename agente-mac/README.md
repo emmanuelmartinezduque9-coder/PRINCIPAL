@@ -121,12 +121,7 @@ bash agente-mac/instalar.sh
 ## 1.5.0: leer perfiles de Instagram y TikTok (23/11/2026)
 
 Para dar de alta un producto pegando solo la cuenta. Instagram se lee con un Chrome (o Brave) sin ventana
-(una carpeta temporal, nunca tus perfiles de navegador) y tu sesión de Instagram guardada en
-`~/.principal-agente-instagram.txt` (aparte del archivo de cookies de yt-dlp). Si Instagram cierra la sesión, vuelve a guardarla:
-
-    bash agente-mac/exportar-sesion.sh
-
-(copia la sesión de Chrome, del perfil que tenga Instagram iniciado; si no hay, de Brave). TikTok se lee con yt-dlp.
+(una carpeta temporal, nunca tus perfiles de navegador) siempre sin sesión: nunca se usa una cuenta tuya. TikTok se lee con yt-dlp.
 
 ## 1.6.0: buscar referencias en Pinterest (23/11/2026)
 
@@ -207,3 +202,9 @@ cuenta requiere ampliar el publicador en otra tarea.
 Un fallo, una reserva caducada o una entrega perdida no vuelven a ejecutar la publicación.
 Comprueba la cuenta antes de volver a pedir un envío: podría haberse publicado aunque no llegara
 el resultado. No se ha realizado ninguna publicación real durante el desarrollo.
+
+## 1.15.0: sin ninguna cuenta (15/12/2026)
+
+Orden de Emmanuel: Instagram le bloqueaba las cuentas. Los enlaces, los perfiles y las canciones se leen siempre como un
+visitante sin cuenta: ni archivos de cookies, ni Brave, ni Chrome. Un reel con límite de edad o privado no se puede traer
+así: se suelta el archivo del vídeo en la tarjeta.

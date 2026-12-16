@@ -6,37 +6,14 @@ import { publishPhone } from "./telefonos.mjs";
 
 import os from "node:os";
 import path from "node:path";
-import { existsSync } from "node:fs";
 import { profileOf, readInstagramProfile, tiktokProfileArgs, tiktokProfileFrom, youtubeProfileArgs, youtubeProfileFrom } from "./perfil.mjs";
 import { collectMarketData, youtubeFrom, youtubeSearchArgs } from "./datos.mjs";
 
 /**
- * Archivo de cookies exportado de Brave (formato Netscape, modo 600). El programa corre con launchd y
- * macOS no le deja leer la base de cookies de Brave sin «Acceso total al disco»; si existe este
- * archivo, se usa en su lugar.
+ * Este Mac NUNCA usa una sesión de Instagram, Facebook, TikTok ni YouTube (orden de Emmanuel, 15/12/2026: le bloqueaban
+ * las cuentas). Ni archivos de cookies, ni las de Brave o Chrome: todo se lee como un visitante sin cuenta.
  */
-export const COOKIES_FILE = path.join(os.homedir(), ".principal-agente-cookies.txt");
-
-/**
- * Sesión de Instagram (copiada de Brave con `exportar-sesion.sh`) solo para leer perfiles. Va aparte
- * del archivo de yt-dlp: los reels sueltos se bajan bien sin sesión, y con una sesión que Instagram
- * tiene bajo aviso fallaban.
- */
-export const INSTAGRAM_SESSION_FILE = path.join(os.homedir(), ".principal-agente-instagram.txt");
-
-/**
- * La sesión de Instagram de Brave del dueño (cuenta adulta), copiada con
- * `yt-dlp --cookies-from-browser brave --cookies ~/.principal-agente-brave.txt`: el agente (launchd) no puede leer
- * Brave directamente y los reels solo para mayores de 25 la necesitan.
- */
-export const BRAVE_SESSION_FILE = path.join(os.homedir(), ".principal-agente-brave.txt");
-
-/** Cómo le pasa la sesión de Instagram a yt-dlp: el archivo si existe; si no, Brave directamente. */
-export function cookieArgs(file = COOKIES_FILE, exists = existsSync) {
-  return exists(file) ? ["--cookies", file] : ["--cookies-from-browser", "brave"];
-}
-
-export const VERSION = "1.13.0";
+export const VERSION = "1.15.0";
 
 /** Sitios de los que se descarga, con sus subdominios. La misma lista que el servidor. */
 export const LINK_HOSTS = ["instagram.com", "tiktok.com", "youtube.com", "youtu.be", "facebook.com", "fb.watch"];
@@ -128,12 +105,12 @@ export function allowedSongUrl(url) {
  * Argumentos de yt-dlp para descargar `url` en `outPath`. Siempre como lista (nunca por una
  * consola) y con `--` delante del enlace: nada de lo que venga en el enlace se lee como opción.
  * Sin archivos de configuración (`--ignore-config`), solo con los extractores de
- * `YT_DLP_EXTRACTORS` y un único vídeo. Usa la sesión de Brave de este Mac.
+ * `YT_DLP_EXTRACTORS` y un único vídeo. Sin ninguna sesión.
  */
-export function ytDlpArgs(url, outPath, cookies = cookieArgs()) {
+export function ytDlpArgs(url, outPath) {
   return [
     "--ignore-config", "--use-extractors", YT_DLP_EXTRACTORS,
-    ...cookies, "--no-playlist", "--playlist-items", "1", "--max-filesize", "100M",
+    "--no-playlist", "--playlist-items", "1", "--max-filesize", "100M",
     "-f", "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/b", "--merge-output-format", "mp4",
     "-o", outPath, "--", url,
   ];
@@ -145,10 +122,10 @@ export function ytDlpArgs(url, outPath, cookies = cookieArgs()) {
  * garantías que `ytDlpArgs`: lista de argumentos, `--` delante del enlace, sin configuración, solo
  * los extractores de `YT_DLP_SONG_EXTRACTORS` y una sola pista, como mucho 25 MB.
  */
-export function ytDlpAudioArgs(url, dir, cookies = cookieArgs()) {
+export function ytDlpAudioArgs(url, dir) {
   return [
     "--ignore-config", "--use-extractors", YT_DLP_SONG_EXTRACTORS,
-    ...cookies, "--no-playlist", "--playlist-items", "1", "--max-filesize", "25M",
+    "--no-playlist", "--playlist-items", "1", "--max-filesize", "25M",
     "-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "0",
     "--print-to-file", "after_move:%(title)s", path.join(dir, TITLE_FILE),
     "-o", path.join(dir, "cancion.%(ext)s"), "--", url,
@@ -434,11 +411,11 @@ async function readProfile(config, deps, task, file) {
         .catch(() => {});
     }, LEASE_BEAT_MS);
     try {
-      result = await read(who.usuario, { cookiesFile: config.instagramSession ?? INSTAGRAM_SESSION_FILE, sleep: deps.sleep, ytDlp: config.ytDlp ?? "yt-dlp", enrich: task.quick !== true });
+      result = await read(who.usuario, { sleep: deps.sleep, ytDlp: config.ytDlp ?? "yt-dlp", enrich: task.quick !== true });
     } finally { clearInterval(beat); }
     if (lost) return { lost: true };
   } else {
-    const ran = await runTool(config, deps, task, config.ytDlp ?? "yt-dlp", (who.red === "youtube" ? youtubeProfileArgs : tiktokProfileArgs)(task.url, cookieArgs()), {
+    const ran = await runTool(config, deps, task, config.ytDlp ?? "yt-dlp", (who.red === "youtube" ? youtubeProfileArgs : tiktokProfileArgs)(task.url, []), {
       timeoutMs: YT_DLP_TIMEOUT_MS,
       capture: true,
       messages: { failed: (d) => `yt-dlp no pudo leer el perfil de ${who.red === "youtube" ? "YouTube" : "TikTok"}${d ? `: ${d}` : ""}`, timedOut: "yt-dlp tardó demasiado con el perfil" },
@@ -480,7 +457,7 @@ async function marketData(config, deps, task, file) {
   }, LEASE_BEAT_MS);
   try {
     const collect = deps.collectMarketData ?? collectMarketData;
-    const data = await collect({ country: spec.pais, queries: spec.consultas }, { sessionFile: config.instagramSession ?? INSTAGRAM_SESSION_FILE, sleep: deps.sleep, youtube });
+    const data = await collect({ country: spec.pais, queries: spec.consultas }, { sleep: deps.sleep, youtube });
     if (lost) return { lost: true };
     await deps.fs.writeFile(file, JSON.stringify(data));
     return { ok: true };
@@ -652,7 +629,7 @@ export async function runOnce(config, deps) {
       ? await searchPinterest(deps, task, file)
       : profile
         ? await readProfile(config, deps, task, file)
-        : await downloadWithSession(config, deps, task, (cookies) => (song ? ytDlpAudioArgs(url, dir, cookies) : ytDlpArgs(url, file, cookies)));
+        : await download(config, deps, task, song ? ytDlpAudioArgs(url, dir) : ytDlpArgs(url, file));
     if (downloaded.lost) return lost();
     if (downloaded.local) {
       // Cosa de este Mac, no del enlace: no se da por fallido.
@@ -682,7 +659,7 @@ export async function runOnce(config, deps) {
 }
 
 /**
- * Enlaces cortos de compartir de Facebook (`facebook.com/share/r/…`, `/share/v/…`, `fb.watch/…`): yt-dlp no los abre
+ * Enlaces cortos de compartir de Facebook (`facebook.com/share/r/…`, `/share/v/…`, `fb.watch/…`) e Instagram (`instagram.com/share/…`): yt-dlp no los abre
  * (vídeo 59 del lote 41, 04/12/2026). Se pide UNA sola redirección, sin seguirla, y solo se acepta si lleva al vídeo
  * directo dentro de facebook.com (`/reel/…`, `/watch…`, `/videos/…`): nunca a otro sitio ni a la red de casa.
  */
@@ -690,7 +667,10 @@ export async function resolveShareLink(raw, fetchFn = fetch) {
   let url;
   try { url = new URL(raw); } catch { return raw; }
   const host = url.hostname.replace(/^(www|m|web)\./, "");
-  const isShare = (host === "facebook.com" && /^\/share\/(r|v)\//.test(url.pathname)) || host === "fb.watch";
+  // Instagram también da enlaces de compartir (`instagram.com/share/…`, `/share/reel/…`) que yt-dlp no abre
+  // («No suitable extractor»): 80 fallos del mismo enlace entre el 12 y el 13/12/2026.
+  const instagram = host === "instagram.com" && /^\/share\//.test(url.pathname);
+  const isShare = (host === "facebook.com" && /^\/share\/(r|v)\//.test(url.pathname)) || host === "fb.watch" || instagram;
   if (!isShare || url.protocol !== "https:") return raw;
   try {
     const response = await fetchFn(url.href, { redirect: "manual", headers: { "User-Agent": "facebookexternalhit/1.1", Accept: "text/html" }, signal: AbortSignal.timeout(20_000) });
@@ -698,6 +678,10 @@ export async function resolveShareLink(raw, fetchFn = fetch) {
     if (!location) return raw;
     const target = new URL(location, url.href);
     const targetHost = target.hostname.replace(/^(www|m|web)\./, "");
+    if (instagram) {
+      const post = target.protocol === "https:" && targetHost === "instagram.com" ? /^\/(reel|reels|p|tv)\/([A-Za-z0-9_-]+)/.exec(target.pathname) : null;
+      return post ? `https://www.instagram.com/${post[1] === "reels" ? "reel" : post[1]}/${post[2]}/` : raw;
+    }
     if (target.protocol !== "https:" || targetHost !== "facebook.com" || !/^\/(reel\/\d+|watch\/?|videos\/|[^/]+\/videos\/)/.test(target.pathname)) return raw;
     const clean = new URL(`https://www.facebook.com${target.pathname}`);
     const v = target.searchParams.get("v");
@@ -706,34 +690,6 @@ export async function resolveShareLink(raw, fetchFn = fetch) {
   } catch {
     return raw;
   }
-}
-
-/** Instagram no entrega el vídeo sin una cuenta (adulta) con sesión: reels con límite de edad, cuentas restringidas. */
-export function needsSession(error) {
-  // «isn't available to everyone… certain audiences»: reel con límite de edad (TargetAlarm, lote 83, 10/12/2026).
-  return /empty media response|HTTP Error 401|login required|log ?in|age[- ]restricted|restricted|not available|isn't available|can't be seen|certain audiences/i.test(String(error ?? ""));
-}
-
-/** Otras sesiones que probar, en orden, después de la de siempre: Brave con la sesión del dueño, la de perfiles y sin sesión. */
-export function sessionFallbacks(first = cookieArgs(), exists = existsSync) {
-  const options = [...(exists(BRAVE_SESSION_FILE) ? [["--cookies", BRAVE_SESSION_FILE]] : []), ["--cookies-from-browser", "brave"], ...(exists(INSTAGRAM_SESSION_FILE) ? [["--cookies", INSTAGRAM_SESSION_FILE]] : []), []];
-  return options.filter((o) => o.join(" ") !== first.join(" "));
-}
-
-/**
- * Descarga con la sesión de siempre y, si Instagram pide una cuenta (reel solo para mayores de 25, vídeos 31 y
- * 32 de EisWerk del 29/11/2026), lo vuelve a intentar solo con las otras sesiones de este Mac antes de rendirse.
- */
-async function downloadWithSession(config, deps, task, argsFor) {
-  let result = await download(config, deps, task, argsFor(cookieArgs()));
-  if (result.ok || result.lost || result.local || !needsSession(result.error)) return result;
-  for (const cookies of sessionFallbacks()) {
-    deps.log(scrub(config, `Instagram pide una sesión: se reintenta con ${cookies.length ? cookies.join(" ").replace(os.homedir(), "~") : "ninguna"}.`));
-    const retry = await download(config, deps, task, argsFor(cookies));
-    if (retry.ok || retry.lost || retry.local) return retry;
-    result = retry;
-  }
-  return result;
 }
 
 /**

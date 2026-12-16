@@ -1453,9 +1453,15 @@ describe("rehacer a mano desde la tarjeta del dueño", () => {
     expect(frameRegenerable(JSON.parse(JSON.stringify(await rowOfView())))).toBe(false);
   });
 
-  it("un colaborador no puede activar el override, ni desde el núcleo", async () => {
-    await expect(requestGeneration(ana, v.id, "frame", { expectedCredits: 4, ownerOverride: true }, deps)).rejects.toMatchObject({ status: 403 });
-    await expect(redoFromCard(ana, 1, v.id, "frame", "Otra luz", deps)).rejects.toMatchObject({ status: 403 });
+  it.each(["frame", "clip"] as const)("un colaborador corrige su %s igual que el dueño (orden de Emmanuel, 16/12/2026)", async (kind) => {
+    const batchId = await cardVideo(kind, true);
+    await getPool().query("update batches set created_by = $1 where id = $2", [ana.id, batchId]);
+    await getPool().query("update videos set created_by = $1 where id = $2", [ana.id, v.id]);
+    await redoFromCard(ana, batchId, v.id, kind, "Otra luz", deps);
+    const { rows } = await getPool().query("select id, owner_override from generations where video_id = $1 and kind = $2 order by id desc limit 1", [v.id, kind]);
+    expect(rows[0].owner_override).toBe(true);
+    await submitGeneration(Number(rows[0].id), deps);
+    expect(await statusOf(Number(rows[0].id))).toBe("submitted");
   });
   it("el dueño no usa el override sobre el vídeo de otra persona", async () => {
     await expect(requestGeneration(dueno, v.id, "frame", { expectedCredits: 4, ownerOverride: true }, deps)).rejects.toMatchObject({ status: 403 });

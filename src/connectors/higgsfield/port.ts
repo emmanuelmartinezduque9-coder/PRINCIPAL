@@ -95,7 +95,21 @@ export interface HfUpscaleRequest {
   medias: HfMediaRef[];
 }
 
-export type HfVideoRequest = HfSeedanceRequest | HfGenjutsuRequest | HfWanRequest | HfUpscaleRequest;
+/**
+ * Seedance 2.5 en modo `video_edit`: borra los rótulos de edición quemados en la referencia antes de que Wan la copie
+ * (lotes 121 y 128 de TaschenKniff, 14/12/2026: Wan copiaba el rótulo y el nuestro salía encima, doble). Los mismos
+ * parámetros con los que se limpiaron a mano esos vídeos: 1080p, sin audio, el vídeo como `video_references`.
+ */
+export interface HfSeedanceEditRequest {
+  model: "seedance_2_5";
+  mode: "video_edit";
+  prompt: string;
+  resolution: "1080p";
+  generateAudio: false;
+  medias: HfMediaRef[];
+}
+
+export type HfVideoRequest = HfSeedanceRequest | HfSeedanceEditRequest | HfGenjutsuRequest | HfWanRequest | HfUpscaleRequest;
 
 /**
  * Doblaje del diálogo (modelo `dubbing` de Higgsfield, el que usó Codex el 19/11/2026): un vídeo

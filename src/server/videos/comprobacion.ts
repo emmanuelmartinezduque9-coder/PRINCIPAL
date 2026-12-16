@@ -432,7 +432,7 @@ export async function rejectionUses(viewer: AuthUser): Promise<RejectionUse[]> {
     return {
       signalId: s.id, videoId: s.videoId, productId: s.productId, stage: s.stage, reason: text, at: s.occurredAt, conversion,
       preference: pref ? { id: pref.id, directive: pref.directive, directiveEn: pref.directiveEn, stages: pref.stages, status: pref.status, retiredBy: pref.retiredBy, weight: pref.weight, supports: pref.supports } : null,
-      sameVideo, appliedIn, canEdit: viewer.role === "dueno",
+      sameVideo, appliedIn, canEdit: true,
     };
   });
 }
@@ -442,7 +442,6 @@ export async function rejectionUses(viewer: AuthUser): Promise<RejectionUse[]> {
  * para todo el producto.
  */
 export async function setPreferenceActive(viewer: AuthUser, preferenceId: number, active: unknown): Promise<{ id: number; status: string }> {
-  if (viewer.role !== "dueno") throw new HttpError(403, "Solo el dueño puede activar o desactivar lo aprendido.");
   if (typeof active !== "boolean") throw new HttpError(400, "Falta «activa» (sí o no).");
   const [row] = await getDb().update(schema.learnedPreferences)
     .set(active ? { status: "activa", retiredBy: null, updatedAt: new Date() } : { status: "retirada", retiredBy: "dueno", updatedAt: new Date() })

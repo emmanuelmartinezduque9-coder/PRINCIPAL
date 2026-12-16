@@ -181,7 +181,6 @@ const SHA256 = /^[0-9a-f]{64}$/;
  * repetir: las que ya están se saltan.
  */
 export async function importVariants(owner: AuthUser, productId: number, body: unknown): Promise<VariantImport> {
-  if (owner.role !== "dueno") throw new HttpError(403, "Solo el dueño puede importar variantes.");
   const product = await getProductFor(owner, productId);
   const list = (body as { variants?: unknown } | null)?.variants;
   if (!Array.isArray(list) || list.length > 100) throw new HttpError(400, "Formato no válido: { variants: [...] }.");

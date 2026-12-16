@@ -45,7 +45,5 @@ export async function POST(request: Request) {
       }
       const { avatar, created } = await uploadAvatar(user!, Buffer.from(await file.arrayBuffer()), meta);
       return Response.json({ avatar, created }, { status: created ? 201 : 200 });
-    },
-    { role: "dueno" },
-  );
+    });
 }

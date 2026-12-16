@@ -172,6 +172,17 @@ function imageParams(request: HfImageRequest, count: number): Record<string, unk
 /** Parámetros de `estimate_video_cost` / `generate_video_batch` (sin `count`: lo añade el envío). */
 export function videoParams(request: HfVideoRequest): Record<string, unknown> {
   const medias = request.medias.map(({ role, value }) => ({ role, value }));
+  if (request.model === "seedance_2_5" && request.mode === "video_edit") {
+    return {
+      model: request.model,
+      mode: request.mode,
+      prompt: compactPrompt(request.prompt),
+      resolution: request.resolution,
+      generate_audio: request.generateAudio,
+      use_unlim: false,
+      medias,
+    };
+  }
   if (request.model === "seedance_2_5") {
     return {
       model: request.model,

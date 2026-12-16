@@ -354,6 +354,18 @@ function stillValid(meta: Record<string, unknown>, now: Date): boolean {
 
 // ───────────────────────── flujo ─────────────────────────
 
+/** Tipos de cuenta con una conexión empezada y sin terminar de esta persona. */
+export async function pendingAuthKinds(userId: number): Promise<string[]> {
+  const rows = await getDb().select().from(schema.oauthPending).where(eq(schema.oauthPending.userId, userId));
+  return rows.flatMap((row) => {
+    try {
+      return [decryptSecret<{ kind?: string }>(row.verifierEnc, pendingContext(userId, row.stateHash)).kind ?? HIGGSFIELD_KIND];
+    } catch {
+      return [];
+    }
+  });
+}
+
 /** Empieza la conexión: devuelve la dirección de Higgsfield a la que llevar a la persona. */
 export async function startAuth(input: number | HiggsfieldAccount, origin: string, deps?: OAuthDeps): Promise<{ authorizeUrl: string }> {
   const account = typeof input === "number" ? personalAccount(input) : input;

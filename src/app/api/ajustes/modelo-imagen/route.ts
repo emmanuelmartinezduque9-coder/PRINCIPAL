@@ -11,7 +11,7 @@ export async function GET() {
   );
 }
 
-/** Cambia el modelo de la imagen inicial (`model`). Solo el dueño. */
+/** Cambia el modelo de la imagen inicial (`model`). */
 export async function PUT(request: Request) {
   return handle(async (owner) => {
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;

@@ -20,7 +20,8 @@ export function correctionClipIndices(text: string, shots: ShotPlace[], duration
 }
 
 /**
- * Solo la tarjeta del dueño (o su revisión de imágenes) inicia esta excepción; el avance automático no la solicita.
+ * La inicia quien creó el vídeo, dueño o colaborador (mismos permisos, orden de Emmanuel del 16/12/2026), desde la
+ * tarjeta o la revisión de imágenes; el avance automático no la solicita.
  * Sin límite de rondas. Sin motivo nuevo («Volver a generar» tras rechazar él la imagen, orden de Emmanuel del
  * 29/11/2026), el intento nuevo lleva el motivo con el que la rechazó.
  */
@@ -47,7 +48,6 @@ export async function redoFromCard(user: AuthUser, batchId: number | null, video
     await advanceOwnerRedo(videoId, deps);
     return;
   }
-  if (user.role !== "dueno") throw new HttpError(403, "Solo el dueño puede rehacer a mano.");
   const video = await getVideoFor(user, videoId);
   requireVideoOwner(user, video);
   if (video.batchId !== batchId) throw new HttpError(404, "Vídeo fuera del lote.");
@@ -133,7 +133,7 @@ export async function advanceOwnerRedo(videoId: number, deps: GenDeps = {}) {
   const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
   if (!video?.ownerRedo || readStop(video.autoStop) || await batchPaused(video.id, true)) return;
   const user = await getActiveUser(video.createdBy);
-  if (!user || (user.role !== "dueno" && video.ownerRedo.sceneIndex === undefined)) return;
+  if (!user) return;
   const pending = video.ownerRedo;
   const rows = await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, videoId)).orderBy(asc(schema.generations.id));
   // Solo las tomas seleccionadas: cada una conserva su Topaz; se monta una vez al completar todas.
@@ -150,19 +150,19 @@ export async function advanceOwnerRedo(videoId: number, deps: GenDeps = {}) {
   const generation = rows.filter((g) => g.id > pending.afterId && g.kind === pendingKind).at(-1);
   try {
     if (!generation) {
-      await requestGeneration(user, videoId, pendingKind, { ownerOverride: user.role === "dueno", sceneCorrection: pending.kind === "frame" && pending.sceneIndex !== undefined }, deps);
+      await requestGeneration(user, videoId, pendingKind, { ownerOverride: true, sceneCorrection: pending.kind === "frame" && pending.sceneIndex !== undefined }, deps);
       return;
     }
     if (["failed", "not_sent"].includes(generation.status)) {
       if (generation.recheckUntil && generation.recheckUntil > new Date()) return;
       if (generation.error === NO_CREDITS) return;
       if (generation.error === BLOCKED) {
-        if (!await repairAnalysis(user, videoId, BLOCK_REWRITE, `sys:bloqueo-${generation.id}`)) await requestGeneration(user, videoId, pendingKind, { ownerOverride: user.role === "dueno", sceneCorrection: pending.kind === "frame" && pending.sceneIndex !== undefined }, deps);
+        if (!await repairAnalysis(user, videoId, BLOCK_REWRITE, `sys:bloqueo-${generation.id}`)) await requestGeneration(user, videoId, pendingKind, { ownerOverride: true, sceneCorrection: pending.kind === "frame" && pending.sceneIndex !== undefined }, deps);
         return;
       }
       if (generation.status === "not_sent") {
         if (Date.now() - (generation.finishedAt ?? generation.intentAt).getTime() < 30_000) return;
-        await requestGeneration(user, videoId, pendingKind, { ownerOverride: user.role === "dueno", sceneCorrection: pending.kind === "frame" && pending.sceneIndex !== undefined }, deps);
+        await requestGeneration(user, videoId, pendingKind, { ownerOverride: true, sceneCorrection: pending.kind === "frame" && pending.sceneIndex !== undefined }, deps);
         return;
       }
       await getDb().update(schema.videos).set({ ...completedRedoPatch(pending, generation), ...stopPatch("fallo_con_coste", `${generation.error ?? "La generación falló."} ¿Quieres repetirla? El nuevo intento cuesta créditos.`) }).where(and(eq(schema.videos.id, videoId), eq(schema.videos.ownerRedo, pending)));
@@ -236,7 +236,7 @@ export async function sweepOwnerRedos(deps: GenDeps = {}) {
  * solo clip; «desde cero» tiene sus propias tomas.
  */
 export async function continueClipAfterOwnerApproval(user: AuthUser, videoId: number, deps: GenDeps = {}): Promise<boolean> {
-  if (user.role !== "dueno" || !await batchPaused(videoId)) return false;
+  if (!await batchPaused(videoId)) return false;
   const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
   if (!video || video.kind === "desde_cero" || video.ownerRedo || !video.approvedFrameResultId || video.approvedClipResultId) return false;
   const [last] = await getDb().select({ id: schema.generations.id }).from(schema.generations)

@@ -2,15 +2,15 @@ import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { HiggsfieldCard } from "@/components/settings/higgsfield-card";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { getDb, getPool, schema } from "@/db/client";
 import { eq } from "drizzle-orm";
 import { accessTokenFor, completeAuth, disconnect, refreshNow, resetOAuthCache, startAuth } from "@/connectors/higgsfield/oauth";
-import { higgsfieldAccountFor, personalAccount, requireHiggsfieldAccount, sharedAccount, SHARED_DISCONNECTED } from "@/connectors/higgsfield/account";
+import { accountKey, higgsfieldAccountFor, personalAccount, requireHiggsfieldAccount, sharedAccount, sharedSlotsOf, SHARED_DISCONNECTED } from "@/connectors/higgsfield/account";
 import { createFakeHiggsfield } from "@/connectors/higgsfield/fake";
 import { createHiggsfieldPort } from "@/connectors/higgsfield/adapter";
 import { assignHiggsfield } from "@/server/higgsfield-assignments";
-import { disconnectHiggsfield, ensureMedia, higgsfieldStatus, probeConnections, startConnection } from "@/server/higgsfield";
+import { finishConnection, sharedHiggsfieldStatuses, sharedSlotFrom, disconnectHiggsfield, ensureMedia, higgsfieldStatus, probeConnections, startConnection } from "@/server/higgsfield";
 import { credentialStatus, readCredential } from "@/server/credentials";
 import { login, type AuthUser } from "@/server/auth";
 import { setPersonDisabled } from "@/server/people";
@@ -27,7 +27,7 @@ const ORIGIN = "https://x.up.railway.app";
 let owner: AuthUser, ana: AuthUser, luis: AuthUser;
 let auth: ReturnType<typeof createFakeHiggsfieldAuth>;
 const deps = () => ({ fetch: auth.fetch });
-async function connect(slot?: 1 | 2) {
+async function connect(slot?: number) {
   const account = slot ? sharedAccount(owner.id, slot) : personalAccount(owner.id);
   const { authorizeUrl } = await startAuth(account, ORIGIN, deps());
   await completeAuth(account, ORIGIN, auth.approve(authorizeUrl, `cuenta${slot ?? 0}@hf.test`), deps());
@@ -39,6 +39,63 @@ beforeEach(async () => {
   cookieToken = undefined;
   owner = await makeUser("dueno"); ana = await makeUser("colaborador"); luis = await makeUser("colaborador");
   auth = createFakeHiggsfieldAuth();
+});
+
+describe("agregar más cuentas (Emmanuel, 16/12/2026)", () => {
+  /** Conecta por el camino real de la pantalla: botón «Agregar cuenta» y vuelta de Higgsfield. */
+  async function add(email: string) {
+    const { authorizeUrl } = await startConnection(owner, ORIGIN, "nueva");
+    const back = auth.approve(authorizeUrl, email);
+    return finishConnection(owner, ORIGIN, new URLSearchParams(back));
+  }
+  beforeEach(() => { vi.stubGlobal("fetch", auth.fetch); });
+  afterEach(() => { vi.unstubAllGlobals(); });
+  const slots = async () => (await sharedSlotsOf(owner.id));
+
+  it("agrega una tercera y una cuarta, y se pueden asignar", async () => {
+    for (const n of [1, 2, 3, 4]) expect(await add(`c${n}@hf.test`)).toBe("higgsfield=conectado");
+    expect(await slots()).toEqual([1, 2, 3, 4]);
+    expect((await credentialStatus(owner.id, sharedAccount(owner.id, 4).kind)).meta.email).toBe("c4@hf.test");
+    await assignHiggsfield(owner, ana.id, 4);
+    expect(await higgsfieldAccountFor(ana.id)).toEqual(sharedAccount(owner.id, 4));
+  });
+
+  it("si Higgsfield vuelve con una ya agregada, avisa y no toca la que había", async () => {
+    await add("c1@hf.test"); await add("c2@hf.test");
+    const before = await readCredential(owner.id, sharedAccount(owner.id, 1).kind);
+    expect(await add("C1@hf.test")).toBe("higgsfield=repetida");
+    expect(await slots()).toEqual([1, 2]);
+    expect(await readCredential(owner.id, sharedAccount(owner.id, 1).kind)).toEqual(before);
+    expect(auth.requests.some(r => r.url.endsWith("/revoke"))).toBe(false);
+  });
+
+  it("dos conexiones empezadas a la vez no se pisan", async () => {
+    const one = await startConnection(owner, ORIGIN, "nueva"), two = await startConnection(owner, ORIGIN, "nueva");
+    for (const [i, { authorizeUrl }] of [one, two].entries())
+      expect(await finishConnection(owner, ORIGIN, new URLSearchParams(auth.approve(authorizeUrl, `p${i}@hf.test`)))).toBe("higgsfield=conectado");
+    expect(await slots()).toEqual([1, 2]);
+  });
+
+  it("al desconectar una sin personas desaparece de la lista; con personas se queda para reconectar", async () => {
+    await connect(1); await connect(2); await assignHiggsfield(owner, ana.id, 2);
+    await disconnect(sharedAccount(owner.id, 1), deps()); await disconnect(sharedAccount(owner.id, 2), deps());
+    expect(await sharedHiggsfieldStatuses(owner)).toMatchObject([{ slot: 2, connected: false }]);
+  });
+
+  it("no reutiliza el número de una cuenta borrada que ya generó", async () => {
+    const product = await makeProduct(owner);
+    const [video] = await getDb().insert(schema.videos).values({ productId: product.id, createdBy: owner.id, title: "Vídeo de prueba" }).returning();
+    await getDb().insert(schema.generations).values({ videoId: video.id, userId: owner.id, kind: "clip", round: 1, status: "done", request: {}, count: 1, quotedCredits: 0, hfAccount: accountKey(sharedAccount(owner.id, 3)) });
+    expect(await add("otra@hf.test")).toBe("higgsfield=conectado");
+    expect(await slots()).toEqual([4]);
+  });
+
+  it("solo el dueño agrega y el número se valida", async () => {
+    await expect(startConnection(ana, ORIGIN, "nueva")).rejects.toMatchObject({ status: 403 });
+    const from = (v: string) => sharedSlotFrom(new Request(`${ORIGIN}/x?cuenta=${v}`));
+    expect(from("3")).toBe(3);
+    for (const bad of ["0", "-1", "1.5", "x", ""]) expect(() => from(bad)).toThrow("Elige una cuenta válida.");
+  });
 });
 
 describe("cuentas compartidas", () => {

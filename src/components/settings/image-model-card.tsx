@@ -16,7 +16,7 @@ interface ImageModels {
   models: Array<{ id: string; name: string }>;
 }
 
-/** Solo el dueño: con qué modelo se hace la imagen inicial de los vídeos (los que acepta el servidor). Se guarda al elegir. */
+/** Con qué modelo se hace la imagen inicial de los vídeos (los que acepta el servidor). Se guarda al elegir. */
 export function ImageModelCard() {
   const client = useQueryClient();
   const query = useQuery({ queryKey: KEY, queryFn: () => api<ImageModels>("/api/ajustes/modelo-imagen") });

@@ -12,7 +12,7 @@ import { listSongs, type SongInfo } from "@/server/songs";
 import type { ReferenceCue } from "@/server/videos/edicion-referencia";
 import { queueEdit } from "@/server/videos/edits";
 import { createReport } from "@/server/videos/mejoras/reports";
-import { audioColumns, getVideoFor } from "@/server/videos/videos";
+import { audioColumns, getVideoFor, requireVideoOwner } from "@/server/videos/videos";
 import type { GenDeps } from "@/server/videos/generations";
 import { MAX_REPORT_CHARS } from "@/lib/mejoras";
 import type { EditMap } from "@/server/videos/mapa-montaje";
@@ -102,7 +102,7 @@ export interface EditChangeRequest {
  * Pide el cambio. Si toca lo que se ve dentro del clip (o lo fuerza «Volver a generar el vídeo con esta corrección»),
  * se vuelve a generar el clip con esa corrección (`redoFromCard`, un intento, sus correcciones acumuladas) y el montaje
  * sale solo después, conservando rótulos, voz y cambios; si no, se vuelve a montar. Cualquiera que vea el vídeo puede
- * pedir un cambio de montaje; volver a generar es del dueño (como «Rehacer vídeo»). 409 si ya se está montando.
+ * pedir un cambio de montaje; volver a generar es de quien creó el vídeo (como «Rehacer vídeo»). 409 si ya se está montando.
  */
 export async function requestEditChange(user: AuthUser, videoId: number, instruction: unknown, now: Date = new Date(), options: EditChangeOptions = {}): Promise<EditChangeRequest> {
   const text = typeof instruction === "string" ? instruction.trim() : "";
@@ -114,12 +114,13 @@ export async function requestEditChange(user: AuthUser, videoId: number, instruc
   if (asked.kind === "question") throw new HttpError(409, asked.question);
   const video = await getVideoFor(user, videoId);
   if (video.editStatus === "en_marcha") throw new HttpError(409, "Ya se está montando este vídeo: espera a que termine.");
-  const owner = user.role === "dueno";
-  if (options.regenerate && !owner) throw new HttpError(403, "Solo el dueño puede volver a generar el vídeo.");
+  // Volver a generar el clip es de quien creó el vídeo (se paga con su Higgsfield), dueño o colaborador.
+  const owner = user.id === video.createdBy;
+  if (options.regenerate) requireVideoOwner(user, video);
   const product = await getProductFor(user, video.productId);
   // El reporte primero: queda ligado a la versión que se vio (la última montada).
   const report = await createReport(user, { stage: "montaje", body: `Cambio pedido en el montaje: ${text}`.slice(0, MAX_REPORT_CHARS), videoId, page: `/videos/${videoId}` });
-  // Volver a generar sale del dueño: lo pide él a mano o el cambio toca lo que se ve dentro del clip.
+  // Volver a generar: lo pide a mano quien creó el vídeo o el cambio toca lo que se ve dentro del clip.
   // Pedir otro modo o modelo para todo el vídeo va tal cual a la corrección (allí se cambia como en la tarjeta).
   const { requestedModeChange, wholeVideoChange } = await import("@/server/videos/cambio-modo");
   const modeChange = owner && wholeVideoChange(video, requestedModeChange(text), text) !== null;

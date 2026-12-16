@@ -19,7 +19,6 @@ export const MAX_AVATAR_DESCRIPTION = 500;
 export const MAX_AVATAR_TAGS = 20;
 
 const NOT_FOUND = "Avatar no encontrado.";
-const OWNER_ONLY = "Solo el dueño puede cambiar los avatares.";
 
 export interface AvatarInfo {
   id: number;
@@ -69,10 +68,6 @@ const SUMMARY = {
 
 /** El grupo guardado lo garantiza la base de datos; aquí solo se estrecha el tipo. */
 const typed = <T extends { group: string }>(row: T) => ({ ...row, group: row.group as AvatarGroup });
-
-function requireOwner(user: AuthUser): void {
-  if (user.role !== "dueno") throw new HttpError(403, OWNER_ONLY);
-}
 
 const validId = (id: number) => Number.isSafeInteger(id) && id > 0;
 
@@ -213,7 +208,6 @@ const NAME_TAKEN = (name: string) => `Ya hay un avatar «${name}».`;
  * nombre y grupo. Otro avatar con el mismo nombre: 409. Devuelve el avatar y si es nuevo.
  */
 export async function uploadAvatar(user: AuthUser, bytes: Buffer, input: AvatarMetaInput): Promise<{ avatar: AvatarInfo; created: boolean }> {
-  requireOwner(user);
   return storeRealAvatar(user.id, bytes, input);
 }
 
@@ -261,7 +255,6 @@ export async function storeRealAvatar(userId: number, bytes: Buffer, input: Avat
 
 /** Cambia los datos de un avatar (solo el dueño): nombre, grupo, número, edad, rasgos, descripción o retirado. */
 export async function updateAvatar(user: AuthUser, avatarId: number, input: AvatarMetaInput): Promise<AvatarInfo> {
-  requireOwner(user);
   if (!validId(avatarId)) throw new HttpError(404, NOT_FOUND);
   const meta = checkAvatarMeta(input);
   const db = getDb();

@@ -10,6 +10,9 @@ import { createFakeHiggsfield, type FakeHiggsfield } from "@/connectors/higgsfie
 import { getPool, setSetting } from "@/db/client";
 import { stopWorker } from "@/jobs/boss";
 import { login, resetLoginAttempts, type AuthUser } from "@/server/auth";
+import { sharedAccount } from "@/connectors/higgsfield/account";
+import { saveCredential } from "@/server/credentials";
+import { assignHiggsfield } from "@/server/higgsfield-assignments";
 import { addProductPhoto } from "@/server/photos";
 import type { Product } from "@/server/products";
 import {
@@ -126,6 +129,26 @@ async function analysed(videoId: number, prompt: string | null, analysisReferenc
   );
 }
 
+describe("cuenta nueva de Higgsfield (Emmanuel, 16/12/2026)", () => {
+  it("la imagen lleva en la cuenta nueva los mismos assets del producto, con su embalaje", async () => {
+    const box = Buffer.concat([jpeg, Buffer.from("caja")]);
+    await addProductPhoto(ana, producto.id, box, "embalaje");
+    const sent = () => uploads().map((u) => u.bytes.toString("base64")).sort();
+    await buildFrameRequest(ana, v, deps);
+    const first = sent();
+    expect(first).toContain(box.toString("base64"));
+    expect(first).toContain(jpeg.toString("base64"));
+
+    // El dueño agrega otra cuenta y la persona pasa a ella: todo se vuelve a subir, nada se queda en la anterior.
+    const account = sharedAccount(dueno.id, 3);
+    await saveCredential(dueno.id, account.kind, { accessToken: "x", refreshToken: "x", clientId: "x" }, { email: "nueva@gmail.test", needsReconnect: false });
+    await assignHiggsfield(dueno, ana.id, 3);
+    fake.calls.length = 0;
+    await buildFrameRequest(ana, v, deps);
+    expect(sent()).toEqual(first);
+  });
+});
+
 const uploads = () => fake.calls.filter((c) => c.method === "uploadMedia").map((c) => c.args as { filename: string; contentType: string; type: string; bytes: Buffer });
 
 async function as(user: AuthUser): Promise<void> {
@@ -224,7 +247,7 @@ describe("petición de la imagen inicial", () => {
   });
 
   it("con el ajuste en Nano Banana Pro cambia el modelo y sigue pidiendo 2K", async () => {
-    await setImageModel(dueno, "nano_banana_pro");
+    await setImageModel(ana, "nano_banana_pro");
     const { request } = await buildFrameRequest(ana, v, deps);
     expect(request).toMatchObject({ model: "nano_banana_pro", resolution: "2k", aspectRatio: "9:16" });
   });
@@ -492,9 +515,8 @@ describe("aprobar y rechazar la imagen", () => {
 // ───────────────────────── Modelo de imagen ─────────────────────────
 
 describe("modelo de imagen", () => {
-  it("solo el dueño cambia el modelo de imagen, y solo a uno de la lista", async () => {
+  it("cualquiera cambia el modelo de imagen, y solo a uno de la lista", async () => {
     expect(await getImageModel()).toBe("nano_banana_2_1");
-    await expect(setImageModel(ana, "nano_banana_pro")).rejects.toMatchObject({ status: 403 });
     await expect(setImageModel(dueno, "otro")).rejects.toMatchObject({ status: 400, message: "Modelo de imagen no disponible." });
     expect(await getImageModel()).toBe("nano_banana_2_1");
     await setImageModel(dueno, "nano_banana_pro");
@@ -506,7 +528,7 @@ describe("modelo de imagen", () => {
     expect(await getImageModel()).toBe("nano_banana_2_1");
   });
 
-  it("GET lo ve cualquiera con sesión; PUT solo el dueño", async () => {
+  it("GET y PUT, cualquiera con sesión", async () => {
     await as(ana);
     const seen = await (await getModelRoute()).json();
     expect(seen).toEqual({
@@ -517,8 +539,6 @@ describe("modelo de imagen", () => {
       ],
     });
     const put = (model: unknown) => new Request("http://localhost/x", { method: "PUT", body: JSON.stringify({ model }) });
-    expect((await putModelRoute(put("nano_banana_pro"))).status).toBe(403);
-    await as(dueno);
     expect(await (await putModelRoute(put(7))).json()).toEqual({ error: "Modelo de imagen no disponible." });
     const changed = await putModelRoute(put("nano_banana_pro"));
     expect(changed.status).toBe(200);

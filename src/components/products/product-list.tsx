@@ -70,7 +70,7 @@ export function ProductList() {
     queryKey: archived ? ["products", "archivados"] : ["products"],
     queryFn: () => api<{ products: ProductView[]; archivedCount?: number }>(archived ? "/api/productos?archivados=1" : "/api/productos"),
   });
-  // Solo el dueño recibe cuántos archivados hay; el botón sale si hay alguno (o si ya los está viendo).
+  // Cada persona recibe cuántos archivados suyos hay; el botón sale si hay alguno (o si ya los está viendo).
   const archivedCount = query.data?.archivedCount ?? 0;
   const products = useMemo(() => query.data?.products ?? [], [query.data]);
   const [search, setSearch] = useState("");

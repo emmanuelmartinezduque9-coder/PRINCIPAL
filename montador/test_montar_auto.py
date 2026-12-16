@@ -293,6 +293,17 @@ class EdicionDeLaReferencia(unittest.TestCase):
         plan, _ = ma.construir_plan(dict(spec, song=None), [('clip', '/w/0.mp4')], '/w', '/f.ttf')
         self.assertEqual(plan['audio']['mode'], 'nativo')
 
+    def test_cancion_sin_dialogo_pedido_no_mete_la_voz_de_wan(self):
+        # Vídeos 22 y 8 de TaschenKniff (14/12/2026): Wan se inventó voces en un vídeo con canción.
+        spec = dict(SPEC, kind='replicar', nativeAudio=True, preserveClipAudio=True, dialogueRequired=[])
+        plan, _ = ma.construir_plan(spec, [('clip', '/w/0.mp4')], '/w', '/f.ttf')
+        self.assertEqual(plan['audio']['mode'], 'cancion')
+        self.assertNotIn('mezcla_clips', plan['audio'])
+        self.assertFalse(plan['clips'][0].get('voz'))
+        con_dialogo = dict(spec, dialogueRequired=[dict(text='Drei, zwei, eins')])
+        plan, _ = ma.construir_plan(con_dialogo, [('clip', '/w/0.mp4')], '/w', '/f.ttf')
+        self.assertTrue(plan['clips'][0]['voz'])
+
     def test_rotulos_en_el_punto_proporcional_del_clip(self):
         rot = ma.rotulos_replica(EDICION, 240)
         # 6 s de 8 en la referencia → 180 de 240 fotogramas = 7,5 s en el clip.

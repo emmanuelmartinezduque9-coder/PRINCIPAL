@@ -144,3 +144,5 @@ Es limpia, sin confirmaciones.
 - **Lectura cada 6 h de las cuentas: bloqueada.** El agente del Mac (1.11.0, ya instalado) necesita la sesión de
   Instagram en `~/.principal-agente-instagram.txt`. Hoy falla con `sin_sesion`. Hay que exportarla con
   `agente-mac/exportar-sesion.sh`, con Instagram abierto en Brave. Eso es del dueño: el Mac no inicia sesión por él.
+
+> 15/12/2026, orden de Emmanuel: el Mac ya no usa ninguna sesión. `exportar-sesion.sh` se ha borrado; las cuentas se leen sin sesión.

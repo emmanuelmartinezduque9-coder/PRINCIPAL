@@ -94,10 +94,10 @@ describe("emoji del producto", () => {
 });
 
 describe("archivar productos", () => {
-  it("solo el dueño archiva o desarchiva; un colaborador recibe 403 y no cambia nada", async () => {
-    await expect(updateProduct(ana, viejo.id, { archived: true })).rejects.toMatchObject({ status: 403 });
+  it("el dueño y los colaboradores archivan y desarchivan", async () => {
     await as(ana);
-    expect((await patch(viejo.id, { archived: true })).status).toBe(403);
+    expect((await patch(viejo.id, { archived: true })).status).toBe(200);
+    expect((await patch(viejo.id, { archived: false })).status).toBe(200);
     expect((await getProductFor(dueno, viejo.id)).archivedAt).toBeNull();
 
     await as(dueno);
@@ -120,7 +120,7 @@ describe("archivar productos", () => {
     await as(ana);
     const forAna = await (await list()).json();
     expect(ids(forAna.products)).toEqual([helado.id]);
-    expect(forAna.archivedCount).toBe(0);
+    expect(forAna.archivedCount).toBe(1);
     expect((await getRoute(new Request("http://localhost"), { params: Promise.resolve({ id: String(viejo.id) }) })).status).toBe(200);
 
     await as(dueno);
@@ -131,7 +131,7 @@ describe("archivar productos", () => {
     expect((await direct.json()).product.id).toBe(viejo.id);
   });
 
-  it("?archivados=1 lista solo los archivados, y solo al dueño", async () => {
+  it("?archivados=1 lista solo los archivados que ve cada persona", async () => {
     await updateProduct(dueno, viejo.id, { archived: true });
     await as(dueno);
     const response = await list("?archivados=1");
@@ -140,7 +140,7 @@ describe("archivar productos", () => {
     expect(ids(body.products)).toEqual([viejo.id]);
     expect(body.archivedCount).toBe(1);
     await as(ana);
-    expect((await list("?archivados=1")).status).toBe(403);
+    expect(ids((await (await list("?archivados=1")).json()).products)).toEqual([viejo.id]);
   });
 
   it("los lotes con un producto archivado lo siguen enseñando", async () => {

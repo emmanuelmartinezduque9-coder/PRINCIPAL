@@ -1132,7 +1132,7 @@ export function NewBatch() {
                 big={group.rows.length === 0}
                 disabled={busy || group.productId === null}
                 links={mac.available}
-                offline={!mac.online}
+                offline={!mac.links}
                 onFiles={(files) => addFiles(group.key, files)}
                 onLinks={(links) => addLinks(group.key, links)}
                 extra={<><Button type="button" variant="outline" disabled={busy} onClick={() => updateGroup(group.key, (g) => ({ ...g, rows: [...g.rows, { ...newRow({ type: "scratch" }, g), kind: "desde_cero", open: true }] }))}><Plus className="size-4" />Crear desde cero</Button><ConceptPicker productId={group.productId} products={productList.filter((p) => !used.has(p.id))} disabled={busy} onPick={(choice) => addConcept(group.key, choice)} /><RegeneratePicker products={productList.filter((p) => !used.has(p.id))} productId={group.productId} disabled={busy} onPick={(choice) => addRegeneration(group.key, choice)} /><AdaptationPicker productId={group.productId} products={productList.filter((p) => !used.has(p.id))} disabled={busy} onPick={(choice) => addAdaptation(group.key, choice)} /></>}

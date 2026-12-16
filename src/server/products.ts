@@ -294,7 +294,6 @@ export async function updateProduct(user: AuthUser, productId: number, changes: 
   if (changes.videoMemory !== undefined) extra.videoMemory = memoryText(changes.videoMemory);
   if (changes.archived !== undefined) {
     if (typeof changes.archived !== "boolean") throw new HttpError(400, "Valor no válido.");
-    if (user.role !== "dueno") throw new HttpError(403, "Solo el dueño puede archivar productos.");
     // Archivar de nuevo conserva la fecha de la primera vez.
     extra.archivedAt = changes.archived ? (current.archivedAt ?? new Date()) : null;
   }

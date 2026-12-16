@@ -5,6 +5,7 @@ import {
   higgsfieldAccountFor,
   personalAccount,
   sharedAccount,
+  sharedSlotsOf,
   type HiggsfieldAccount,
 } from "@/connectors/higgsfield/account";
 import { createHiggsfieldPort } from "@/connectors/higgsfield/adapter";
@@ -16,7 +17,7 @@ import { forgetUploads } from "@/server/higgsfield";
  * «cuando se acaben los créditos de una cuenta automáticamente use los de la otra».
  *
  * Cuando Higgsfield rechaza un envío por saldo, se busca entre las cuentas conectadas del dueño
- * (su personal y los dos huecos compartidos) la que más créditos tenga y se pasa a ella a quien
+ * (su personal y todas las compartidas) la que más créditos tenga y se pasa a ella a quien
  * envió. El envío rechazado queda `not_sent` y el lote lo vuelve a pedir ya con la cuenta nueva.
  * Solo si ninguna tiene saldo se para con la pregunta de saldo.
  *
@@ -62,7 +63,7 @@ async function candidatesFor(userId: number, current: HiggsfieldAccount): Promis
   let accounts: HiggsfieldAccount[];
   if (user.role === "dueno") {
     ownerId = userId;
-    accounts = [personalAccount(userId), sharedAccount(userId, 1), sharedAccount(userId, 2)];
+    accounts = [personalAccount(userId), ...(await sharedSlotsOf(userId)).map((slot) => sharedAccount(userId, slot))];
   } else {
     // Un colaborador con su propia cuenta sin saldo también pasa solo a los huecos compartidos del dueño: la app no se
     // para por falta de créditos (orden de Emmanuel, 08/12/2026, lote 70 de Julian con 1 crédito en su cuenta).
@@ -75,7 +76,7 @@ async function candidatesFor(userId: number, current: HiggsfieldAccount): Promis
       if (!owner) return null;
       ownerId = owner.id;
     }
-    accounts = [sharedAccount(ownerId, 1), sharedAccount(ownerId, 2)];
+    accounts = (await sharedSlotsOf(ownerId)).map((slot) => sharedAccount(ownerId, slot));
   }
   const others = accounts.filter((a) => accountKey(a) !== accountKey(current));
   const connected: HiggsfieldAccount[] = [];

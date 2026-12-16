@@ -208,9 +208,8 @@ describe("Comprobación → Tus correcciones (lo puede comprobar él)", () => {
     expect(row.appliedIn).toHaveLength(1);
     expect(row.appliedIn[0]).toMatchObject({ videoId: b.id, how: "preferencia", where: "imagen · intento 1" });
     expect(row.appliedIn[0].snippet).toContain(p.directiveEn);
-    // Solo él la desactiva; desactivada, el siguiente vídeo ya no la lleva.
-    await expect(setPreferenceActive(helper, p.id, false)).rejects.toMatchObject({ status: 403 });
-    await setPreferenceActive(user, p.id, false);
+    // Cualquiera de los suyos la desactiva; desactivada, el siguiente vídeo ya no la lleva.
+    await setPreferenceActive(helper, p.id, false);
     expect((await preferencesFor("imagen", { videoId: b.id })).text).toBe("");
     expect((await rejectionUses(user))[0].preference).toMatchObject({ status: "retirada", retiredBy: "dueno" });
     await setPreferenceActive(user, p.id, true);

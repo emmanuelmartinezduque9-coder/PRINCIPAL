@@ -1,7 +1,7 @@
 "use client";
 
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Check, CircleAlert, Clapperboard, Copy, Loader2, Plug, RefreshCw, Stethoscope, Unplug } from "lucide-react";
+import { Check, CircleAlert, Clapperboard, Copy, Loader2, Plug, Plus, RefreshCw, Stethoscope, Unplug } from "lucide-react";
 import { useState } from "react";
 import { toast } from "sonner";
 import { Panel } from "@/components/shell/panel";
@@ -23,12 +23,15 @@ import { cn } from "@/lib/utils";
 import type { HiggsfieldStatus } from "@/server/higgsfield";
 
 const STATUS_KEY = ["higgsfield", "estado"];
+const SHARED_KEY = ["higgsfield", "compartidas"];
+type SharedStatus = HiggsfieldStatus & { slot: number };
+const fetchShared = () => api<SharedStatus[]>("/api/higgsfield/compartidas");
 
 /** `1.234` también con cuatro cifras (en español, por defecto, no se agrupan). */
 const formatCredits = (n: number) => new Intl.NumberFormat("es-ES", { useGrouping: "always" }).format(n);
 const planLabel = (plan: string) => plan.charAt(0).toUpperCase() + plan.slice(1);
 
-function useConnect(slot?: number) {
+function useConnect(slot?: number | "nueva") {
   const [busy, setBusy] = useState(false);
   async function connect() {
     setBusy(true);
@@ -115,11 +118,11 @@ function ConnectButton({ label, slot, variant = "default" }: { label: string; sl
 
 /** Tarjeta de la conexión de Higgsfield de la persona de la sesión: estado, saldo y acciones. */
 export function HiggsfieldCard({ slot }: { slot?: number }) {
-  const query = useQuery({
-    queryKey: slot ? ["higgsfield", "compartida", slot] : STATUS_KEY,
-    queryFn: async () => slot
-      ? (await api<Array<HiggsfieldStatus & { slot: number }>>("/api/higgsfield/compartidas")).find(row => row.slot === slot)!
-      : api<HiggsfieldStatus>("/api/higgsfield/estado"),
+  // Todas las compartidas salen de una sola lectura (misma clave): con muchas cuentas no se repite el saldo de cada una.
+  const query = useQuery<HiggsfieldStatus | SharedStatus[], Error, HiggsfieldStatus | undefined>({
+    queryKey: slot ? SHARED_KEY : STATUS_KEY,
+    queryFn: () => slot ? fetchShared() : api<HiggsfieldStatus>("/api/higgsfield/estado"),
+    select: (data) => Array.isArray(data) ? data.find((row) => row.slot === slot) : data,
   });
   const status = query.data;
   const tone = !status?.connected ? "off" : status.needsReconnect || status.error ? "warn" : "ok";
@@ -221,6 +224,61 @@ export function HiggsfieldCard({ slot }: { slot?: number }) {
           </>
         )}
       </div>
+    </section>
+  );
+}
+
+/** Botón «Agregar cuenta»: explica en una frase cómo entrar con otra cuenta y abre Higgsfield. */
+function AddAccountButton() {
+  const { busy, connect } = useConnect("nueva");
+  return (
+    <Dialog>
+      <DialogTrigger asChild>
+        <Button className="h-10 gap-2 px-4">
+          <Plus data-icon="inline-start" />
+          Agregar cuenta
+        </Button>
+      </DialogTrigger>
+      <DialogContent>
+        <DialogHeader>
+          <DialogTitle>Agregar cuenta de Higgsfield</DialogTitle>
+          <DialogDescription>
+            Higgsfield entra solo con la cuenta que tengas abierta en este navegador. Si es otra, sal de ella en{" "}
+            <a href="https://higgsfield.ai" target="_blank" rel="noreferrer" className="font-medium text-foreground underline underline-offset-4">
+              higgsfield.ai
+            </a>{" "}
+            y entra con la que quieres agregar.
+          </DialogDescription>
+        </DialogHeader>
+        <DialogFooter>
+          <DialogClose asChild>
+            <Button variant="outline" className="h-9">
+              Cancelar
+            </Button>
+          </DialogClose>
+          <Button className="h-9 gap-1.5" disabled={busy} onClick={connect}>
+            {busy ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Plug data-icon="inline-start" />}
+            Continuar en Higgsfield
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** Solo el dueño: todas sus cuentas compartidas, sin tope, y el botón para agregar otra. */
+export function SharedAccounts() {
+  const query = useQuery({ queryKey: SHARED_KEY, queryFn: fetchShared });
+  return (
+    <section className="flex flex-col gap-4" aria-labelledby="hf-shared-title">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h2 id="hf-shared-title" className="text-base font-semibold">Cuentas de Higgsfield</h2>
+        <AddAccountButton />
+      </div>
+      {query.isLoading ? <Skeleton className="h-40 w-full" /> : null}
+      {query.isError ? <p className="rounded-lg bg-destructive/10 px-3 py-2.5 text-sm">No se pudieron leer las cuentas. Recarga la página.</p> : null}
+      {query.data?.length === 0 ? <p className="text-sm text-muted-foreground">Todavía no hay ninguna cuenta agregada.</p> : null}
+      {query.data?.map(({ slot }) => <HiggsfieldCard key={slot} slot={slot} />)}
     </section>
   );
 }

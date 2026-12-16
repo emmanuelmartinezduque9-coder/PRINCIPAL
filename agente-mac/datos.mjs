@@ -3,7 +3,7 @@
 // La nube y la búsqueda web de Claude no ven las cifras que importan (Amazon bloquea a los
 // servidores; la Biblioteca de anuncios de Meta y TikTok se pintan con JavaScript). Este Mac las ve
 // como una persona: abre cada búsqueda en un Chrome (o Brave) SIN VENTANA, con una carpeta temporal
-// (nunca el perfil de nadie) y, para TikTok, las cookies del archivo de sesión si las hay.
+// (nunca el perfil de nadie), siempre sin sesión.
 //
 // Por cada consulta trae:
 // - Amazon del país: número de resultados y los 10 primeros (título, valoraciones, «X Mal im letzten
@@ -138,8 +138,8 @@ async function openBrowser({ browser = headlessBrowser(), sessionText = "", site
  * Datos de mercado de cada consulta. `deps.sleep`; `deps.youtube(query)` devuelve vídeos con vistas
  * (yt-dlp), y `deps.openBrowser` permite sustituir el navegador en las pruebas.
  */
-export async function collectMarketData({ country, queries }, { sessionFile, sleep, youtube, openBrowser: open = openBrowser }) {
-  const sessionText = await fs.readFile(sessionFile, "utf8").catch(() => "");
+export async function collectMarketData({ country, queries }, { sleep, youtube, openBrowser: open = openBrowser }) {
+  const sessionText = ""; // Nunca una sesión del dueño (15/12/2026).
   const hasTikTok = siteCookies(sessionText, ["tiktok.com"]).some((c) => c.name === "sessionid" || c.name === "sid_tt");
   const browser = await open({ sessionText, sites: hasTikTok ? ["tiktok.com"] : [], sleep });
   const results = [];

@@ -15,7 +15,7 @@ import { truncateAll } from "./helpers/global-setup";
 const ORIGIN = "https://x.up.railway.app";
 let owner: AuthUser, ana: AuthUser;
 let auth: ReturnType<typeof createFakeHiggsfieldAuth>;
-async function connect(slot?: 1 | 2) {
+async function connect(slot?: number) {
   const account = slot ? sharedAccount(owner.id, slot) : personalAccount(owner.id);
   const { authorizeUrl } = await startAuth(account, ORIGIN, { fetch: auth.fetch });
   await completeAuth(account, ORIGIN, auth.approve(authorizeUrl, `cuenta${slot ?? 0}@hf.test`), { fetch: auth.fetch });
@@ -40,6 +40,15 @@ describe("cambio solo de cuenta al quedarse sin saldo", () => {
     }));
     expect(r.outcome).toBe("switched");
     expect(await higgsfieldAccountFor(owner.id)).toEqual(sharedAccount(owner.id, 2));
+  });
+
+  it("también pasa a una tercera cuenta agregada (Emmanuel, 16/12/2026)", async () => {
+    await connect(3);
+    const third = balances({ [accountKey(sharedAccount(owner.id, 1))]: 60, [accountKey(sharedAccount(owner.id, 3))]: 9000 });
+    for (const user of [owner, ana]) {
+      expect((await switchAccountForCredits(user.id, third)).outcome).toBe("switched");
+      expect(await higgsfieldAccountFor(user.id)).toEqual(sharedAccount(owner.id, 3));
+    }
   });
 
   it("cuando se acaba la segunda, vuelve a la primera si se recargó", async () => {

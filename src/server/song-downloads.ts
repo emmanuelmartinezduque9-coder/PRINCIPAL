@@ -191,7 +191,7 @@ export async function finishSongTask(agentId: number, taskId: number, result: So
     const file = await completeTaskFile(result.uploadId, task.uploadReceived, result.totalBytes, MAX_SONG_BYTES);
     if (file === null) throw new HttpError(400, INCOMPLETE);
     const owner = await getActiveUser(task.createdBy);
-    if (owner?.role !== "dueno") throw taskLost();
+    if (!owner) throw taskLost();
     let song: SongInfo;
     try {
       ({ song } = await saveSongFromLink(owner, await fs.readFile(file), result.title, tx));
@@ -232,7 +232,6 @@ const STATUS: Record<string, SongLink["status"]> = { queued: "queued", leased: "
  * (bien o mal) en las últimas 24 horas, en el orden en que se pegaron. Para otra persona, ninguno.
  */
 export async function listSongLinks(user: AuthUser, now: Date = new Date()): Promise<SongLink[]> {
-  if (user.role !== "dueno") return [];
   const rows = await getDb()
     .select({
       id: agentTasks.id,
@@ -263,7 +262,6 @@ export async function listSongLinks(user: AuthUser, now: Date = new Date()): Pro
 
 /** Quita de la lista un enlace de canción que ya terminó (fallido o hecho). Solo el dueño; si no, 404. */
 export async function dismissSongLink(user: AuthUser, taskId: number): Promise<void> {
-  if (user.role !== "dueno") throw new HttpError(403, "Solo el dueño puede hacer esto.");
   const removed =
     Number.isSafeInteger(taskId) && taskId > 0
       ? await getDb()
