@@ -30,3 +30,36 @@ it("solo una transferencia completa fija la duración de revisión", () => {
   expect(duration([MOTION_TRANSFER, SEEDANCE])).toBeUndefined();
   expect(duration([OBJECT_SWAP])).toBeUndefined();
 });
+
+it("lote 154 usa la duración exacta y denuncia una canción ausente aunque suene Wan", async () => {
+  const { checkMeasurements } = await import("@/server/videos/revisor");
+  const durationS = expectedReplicaDuration(10604, { replicarHastaS: 8.7 }, undefined, 10.604);
+  expect(durationS).toBe(10.604);
+  expect(checkMeasurements({ durationS, audio: true, silencio: false, cuts: [], frases: [], referenceMusic: false },
+    { durationS, language: "de", speechRequired: false })).toMatchObject([{ tipo: "audio" }]);
+});
+
+it("la mezcla original solo se activa en réplicas nativas con plan y sin canción", async () => {
+  const { usesOriginalReplica } = await import("@/server/videos/edits");
+  const base = { nativeAudio: true, kind: "replicar", hasPlan: true, hasConcept: false, personalized: false, songId: null, audioMode: "original" };
+  expect(usesOriginalReplica(base)).toBe(true);
+  for (const change of [{ songId: 7 }, { audioMode: "cancion" }, { kind: "desde_cero" }, { kind: "adaptacion_concepto" },
+    { hasConcept: true }, { personalized: true }, { nativeAudio: false }]) {
+    expect(usesOriginalReplica({ ...base, ...change })).toBe(false);
+  }
+});
+
+it.each([true, false])("1071 recupera la versión buena si la corrección era automática (%s)", async automaticReview => {
+  const { failEdit } = await import("@/server/videos/edits");
+  const video = { editRunId: 1071, editOverride: { pendiente: { automaticReview } }, review: { status: "reparando", action: { kind: "montaje" } } };
+  const updates: unknown[] = [];
+  const tx = {
+    select: () => ({ from: () => ({ where: () => ({ for: () => [video], orderBy: () => ({ limit: () => [{ id: 1069 }] }) }) }) }),
+    update: () => ({ set: (data: unknown) => ({ where: () => updates.push(data) }) }),
+  };
+  await failEdit(tx as unknown as Parameters<typeof failEdit>[0], 520, 1071, "El Mac no ha podido hacer esta llamada a Claude.");
+  if (automaticReview) {
+    expect(updates[0]).toMatchObject({ editRunId: 1069, editStatus: "hecho", editError: null, editOverride: { pendiente: null }, review: { action: undefined } });
+    expect(updates[1]).toHaveProperty("notes");
+  } else expect(updates).toEqual([{ editStatus: "fallido", editError: "El Mac no ha podido hacer esta llamada a Claude." }]);
+});

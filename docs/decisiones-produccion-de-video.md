@@ -933,3 +933,7 @@ doblaje, que va en el montaje).
   (los del desglose y los de la edición de referencia) pasan además por `localizeText` (tiendas, lugares,
   $ → €); sin ciudad en la tarjeta, el lugar es la ciudad del país («in den USA» → «in Berlin»). El
   doblaje de Higgsfield (`dubbing`) no admite glosario: dice lo que se dice en la referencia, traducido.
+
+## 16/12/2026 · Rótulos de réplicas (lote 154)
+
+En 521–523 la ficha de TaschenKniff convirtió frases de la referencia en colaboraciones inventadas. En réplicas se traduce el rótulo sobrepuesto con su tono y emojis. Si aparece una marca o colaboración ajena, se pide una traducción una vez, también al volver a montar textos automáticos. Mandan la tarjeta, la edición propia y los textos manuales. En 521 el último corte era a los 11 s y la referencia terminaba a los 13,168 s.
