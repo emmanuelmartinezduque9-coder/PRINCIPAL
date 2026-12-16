@@ -846,6 +846,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
           clipDone: override.pendiente.clip ?? null,
           dialogue,
           onlyPhrases: override.dobladoSolo?.frases ?? null,
+          automatic: override.pendiente.automaticReview === true,
           gateway: deps.gateway,
         });
       } catch (error) {
@@ -864,7 +865,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         notes.push(`No se pudo aplicar parte del cambio pedido: ${changed.notApplied}`);
         console.warn(`[montaje] Vídeo ${spec.videoId}: parte del cambio no aplicable, se monta con el resto: ${changed.notApplied}`);
       }
-      // Una reparación automática puede cambiar el audio o los cortes, nunca reescribir los rótulos aprobados.
+      // Una reparación automática puede arreglar el doblaje, nunca reescribir los rótulos aprobados ni cambiar la canción.
       const protect = !!spec.editReferenceUrl && override.pendiente.automaticReview;
       if (protect) {
         changed.texts = spec.texts;

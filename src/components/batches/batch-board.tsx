@@ -28,6 +28,7 @@ import { CardInstructions } from "@/components/batches/card-instructions";
 import { AVATAR_MODE_LABELS, KIND_LABELS } from "@/components/videos/brief-labels";
 import { creditsLabel } from "@/components/videos/labels";
 import { SaveToPhotos, useSavesToPhotos } from "@/components/videos/save-to-photos";
+import { remountLabel } from "@/lib/video-review";
 import { EditChange, EditDownload, editDownloadUrl, EditNotice, EditPlayer, SelfCheck, StartEditButton, useStartEdit } from "@/components/videos/edit-parts";
 import { useReferenceUploads } from "@/components/videos/upload-provider";
 import { requestLink, useMac } from "@/components/videos/use-mac";
@@ -851,6 +852,7 @@ export function BatchBoard({ batchId }: { batchId: number }) {
                     video: (
                       <div className="flex min-w-0 flex-col items-start gap-2">
                         <EditCell row={row} state={states[1]} onDone={refresh} />
+                        {!row.redo && remountLabel(row.edit) ? <span role="status" className="text-xs whitespace-normal text-warning-ink">{remountLabel(row.edit)}</span> : null}
                         {!row.skipped && pending !== "Escribir corrección" && pending ? <Link href={pending === "Revisar imagen" ? `/lotes/${batchId}/revisar` : videoHref(row)} className="text-sm text-brand-ink underline max-md:inline-flex max-md:min-h-11 max-md:items-center">{pending}</Link> : null}
                         {pending === "Escribir corrección" && row.clip.current?.rejectReason ? <Button variant="outline" className="h-auto whitespace-normal" onClick={() => document.getElementById(`correction-${row.id}`)?.querySelector<HTMLTextAreaElement>("[data-correction]")?.focus()}>Escribir corrección</Button> : null}
                       </div>

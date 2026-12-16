@@ -1,4 +1,4 @@
-import { reviewLabel } from "@/lib/video-review";
+import { currentReviewLabel } from "@/lib/video-review";
 import { referenceReady } from "@/server/videos/reference-state";
 import type { Serialized } from "@/lib/api";
 import type { BatchSummary, BatchView } from "@/server/videos/batches";
@@ -208,8 +208,10 @@ export function generationState(generation: GenerationJson, kind: "frame" | "cli
 
 /** El montaje de una fila, como chip del tablero. */
 export function editState(edit: BatchRowJson["edit"]): StepState {
-  const label = reviewLabel(edit.review);
-  if (label) return { label, tone: edit.review?.status === "ok" ? "ok" : edit.review?.status === "no_cumple" ? "error" : "busy" };
+  const label = currentReviewLabel(edit);
+  // El motivo entero no cabe en el chip (se montaba encima de «Coste»): va en su título y en la línea de las acciones.
+  if (label && edit.review?.status === "no_cumple") return { label: "No cumple", tone: "error", detail: label, quiet: true };
+  if (label) return { label, tone: edit.review?.status === "ok" ? "ok" : "busy" };
   switch (edit.status) {
     case "en_cola":
       return { label: "En cola", tone: "busy" };
