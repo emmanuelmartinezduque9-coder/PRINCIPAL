@@ -1,3 +1,4 @@
+import { definitivo } from "@/server/espera-instagram";
 import { isCreditRejection } from "@/server/videos/credit-rejection";
 import { switchAccountForCredits } from "@/server/videos/higgsfield-failover";
 import { downloadJsonFromMac, UrlDownloadPending } from "@/server/url-download";
@@ -26,8 +27,8 @@ import { agentStatus } from "@/server/agent";
 import { getActiveUser, type AuthUser } from "@/server/auth";
 import { ensureMedia } from "@/server/higgsfield";
 import { HttpError } from "@/server/http";
-import { downloadLinkMedia, ensureLinkMedia, fetchInCloud, macTaskStatus, requestFromMac, type FetchDeps } from "@/server/link-media";
-import { ensureLinkProfile, linkProfileById, resetLinkProfile, MAX_PROFILE_FAILURES, profileDataOf, profileTaskStatus, requestProfileFromMac, topReels, type ProfileData } from "@/server/link-profiles";
+import { cubierto, esperaNube, downloadLinkMedia, ensureLinkMedia, fetchInCloud, macTaskStatus, requestFromMac, type FetchDeps } from "@/server/link-media";
+import { ensureLinkProfile, linkProfileById, resetLinkProfile, MAX_PROFILE_FAILURES, profileDataOf, profileTaskStatus, requestProfile, topReels, type ProfileData } from "@/server/link-profiles";
 import { extractFrames, imageMimeOf, makeThumbnail, probeVideo } from "@/server/media/ffmpeg";
 import { addProductPhoto, listProductPhotos, readProductPhoto } from "@/server/photos";
 import { advanceBrandAssets, brandAssetsOf, requestBrandAssets } from "@/server/product-brand-assets";
@@ -229,6 +230,8 @@ export interface IntakeDeps {
   gateway?: LlmGateway;
   higgsfield?: HiggsfieldPort;
   store?: ObjectStore | null;
+  fetch?: typeof fetch;
+  isPrivate?: FetchDeps["isPrivate"];
   runYtDlp?: FetchDeps["runYtDlp"];
   fetchPublic?: (url: string, maxBytes: number) => Promise<{ bytes: Buffer; type: string } | null>;
   macOnline?: () => Promise<boolean>;
@@ -437,7 +440,7 @@ export async function intakeSweep(deps: IntakeDeps = {}): Promise<void> {
 
 // 1. Traer el vídeo ────────────────────────────────────────────
 
-/** Lo que ve la persona mientras el Mac no responde (Instagram solo se lee con el Mac). */
+/** Lo que ve la persona mientras el Mac no responde. */
 export const WAITING_FOR_MAC = "Esperando al Mac para leer la cuenta…";
 /** Cada cuánto se vuelve a pedir al Mac un perfil que no pudo leer. */
 export const PROFILE_RETRY_MS = 30_000;
@@ -456,20 +459,21 @@ async function stepFetch(row: Intake, deps: IntakeDeps): Promise<Intake> {
     return user ? (await agentStatus(user, now)).online : false;
   }))();
 
-  // Una cuenta: primero su perfil, que lee el Mac.
+  // Una cuenta: primero su perfil.
   if (row.kind === "cuenta") {
     let profile = await ensureLinkProfile(row.url);
     if (row.linkProfileId !== profile.id) row = await save(row.id, { linkProfileId: profile.id }, now);
     if (profile.status === "failed") {
-      if (profile.failures >= MAX_PROFILE_FAILURES) return goOn("No se pudo leer la cuenta; se analiza con lo que hay en internet.");
+      if (definitivo(profile.error) || profile.failures >= MAX_PROFILE_FAILURES) return goOn("No se pudo leer la cuenta; se analiza con lo que hay en internet.");
       if (now.getTime() - profile.updatedAt.getTime() < PROFILE_RETRY_MS) return say(profileProblem(profile.error));
-      if (!(await requestProfileFromMac(profile, now, row.createdBy, { quick: true }))) return say(WAITING_FOR_MAC);
+      if (!(await requestProfile(profile, now, row.createdBy, { alta: true, fetch: deps.fetch }))) return say(WAITING_FOR_MAC);
       profile = (await linkProfileById(profile.id))!;
     }
     if (profile.status === "pending") {
       const task = await profileTaskStatus(profile);
-      if ((task === null || task === "done" || task === "failed") && !(await requestProfileFromMac(profile, now, row.createdBy, { quick: true }))) return say(WAITING_FOR_MAC);
-      return say((await online()) ? "El Mac está leyendo la cuenta…" : WAITING_FOR_MAC);
+      if ((task === null || task === "done" || task === "failed") && !(await requestProfile(profile, now, row.createdBy, { alta: true, fetch: deps.fetch }))) return say(WAITING_FOR_MAC);
+      profile = (await linkProfileById(profile.id))!;
+      if (profile.status !== "ready") return say((await online()) ? "El Mac está leyendo la cuenta…" : WAITING_FOR_MAC);
     }
     // El perfil, sus miniaturas y la tienda bastan para el alta. Los reels completos y el
     // análisis de competencia los atienden los trabajos existentes del cerebro y del estilo.
@@ -498,22 +502,23 @@ async function stepFetch(row: Intake, deps: IntakeDeps): Promise<Intake> {
   if (state === "ready") return goOn("Mirando el vídeo y buscando el producto en internet…");
   if (state === "failed") return goOn("No se pudo traer el vídeo; se analiza con lo que hay en internet.");
   if (state === "no_mac") return isInstagram(row.url) ? say(WAITING_FOR_MAC) : goOn("No se pudo traer el vídeo; se analiza con lo que hay en internet.");
-  // Instagram solo lo trae el Mac: sin Mac, se espera (y se reintenta) sin rendirse.
+  if (state === "nube") return say("Descargando el vídeo…");
   if (!(await online())) return isInstagram(row.url) ? say(WAITING_FOR_MAC) : say("Esperando al Mac para traer el vídeo…");
   if (now.getTime() - row.createdAt.getTime() >= MAC_WAIT_MS) return goOn("El Mac no trajo el vídeo a tiempo: se analiza con lo que hay en internet.");
   return say("El Mac está trayendo el vídeo…");
 }
 
 /** Trae un vídeo de enlace: la nube primero y, si no puede, el Mac. */
-async function fetchVideo(url: string, store: ObjectStore, deps: IntakeDeps, now: Date): Promise<"ready" | "failed" | "pending" | "no_mac"> {
+async function fetchVideo(url: string, store: ObjectStore, deps: IntakeDeps, now: Date): Promise<"ready" | "failed" | "pending" | "no_mac" | "nube"> {
   let media = await ensureLinkMedia(url);
   if (!media) return "failed";
-  // Instagram no deja entrar a la nube: directo al Mac (yt-dlp en la nube solo perdería minutos).
-  if (media.status === "pending" && !media.cloudTriedAt && !isInstagram(url)) {
-    await fetchInCloud(media, { store, runYtDlp: deps.runYtDlp, now: deps.now });
+  // Sin ScrapeCreators, Instagram pasa directo al Mac.
+  if (media.status === "pending" && !media.cloudTriedAt && (cubierto(url) || !isInstagram(url))) {
+    await fetchInCloud(media, { store, fetch: deps.fetch, isPrivate: deps.isPrivate, runYtDlp: deps.runYtDlp, now: deps.now });
     media = (await ensureLinkMedia(url))!;
   }
   if (media.status === "ready" || media.status === "failed") return media.status;
+  if (esperaNube(media)) return "nube";
   const task = await macTaskStatus(media);
   if ((task === null || task === "done" || task === "failed") && !(await requestFromMac(media, now, deps.ownerId))) return "no_mac";
   return "pending";

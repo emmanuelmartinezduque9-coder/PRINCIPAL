@@ -25,7 +25,7 @@ import type { HiggsfieldPort } from "@/connectors/higgsfield";
 import { getObjectStore, type ObjectStore } from "@/lib/object-store";
 import { LlmCapReachedError } from "@/llm/gateway";
 import { macOnline } from "@/server/agent-tasks";
-import { downloadLinkMedia, ensureLinkMedia, fetchInCloud, macTaskStatus, requestFromMac, saveBreakdown, type FetchDeps } from "@/server/link-media";
+import { esperaNube, downloadLinkMedia, ensureLinkMedia, fetchInCloud, macTaskStatus, requestFromMac, saveBreakdown, type FetchDeps } from "@/server/link-media";
 import { detectCuts, extractAudio, MediaError, probeVideo, spliceClips } from "@/server/media/ffmpeg";
 import { killPrograms, lastLine, runProgram } from "@/server/media/programs";
 import { latestSongWithDrop, readSongFile } from "@/server/songs";
@@ -106,6 +106,7 @@ export interface MontajeDeps {
   /** Carpeta del montador (por defecto `montador/` del proyecto). */
   montadorDir?: string;
   /** yt-dlp simulado (pruebas). */
+  isPrivate?: FetchDeps["isPrivate"];
   runYtDlp?: FetchDeps["runYtDlp"];
   /** Claude (pruebas: uno simulado) para leer la edición de la referencia. */
   gateway?: import("@/llm/gateway").LlmGateway;
@@ -385,10 +386,11 @@ async function resolveLink(
     return none;
   }
   if (row.status === "pending" && !row.cloudTriedAt) {
-    await fetchInCloud(row, { store, runYtDlp: deps.runYtDlp, now: deps.now });
+    await fetchInCloud(row, { store, fetch: deps.fetch, isPrivate: deps.isPrivate, runYtDlp: deps.runYtDlp, now: deps.now });
     row = (await ensureLinkMedia(url))!;
   }
   if (row.status === "pending") {
+    if (store && esperaNube(row)) return { ...none, defer: true };
     const task = await macTaskStatus(row);
     if (task === null || task === "done" || task === "failed") {
       if (!(await requestFromMac(row, nowOf(deps)))) {

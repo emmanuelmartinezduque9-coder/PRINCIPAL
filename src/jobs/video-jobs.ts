@@ -1,3 +1,4 @@
+import { descargarEnlaces } from "@/server/videos/descargas-enlaces";
 import { afterReviewAnalysisJob, advanceReviewGeneration } from "@/server/videos/revisor";
 import { queuePendingSongs } from "@/jobs/canciones";
 import { CANCION_JOB, ensurePersonalizedSong } from "@/server/videos/canciones";
@@ -121,6 +122,7 @@ defineJob<{ linkMediaId: number }>(
 );
 
 /** Cada minuto: las portadas cuyo vídeo trajo el Mac (o que se quedaron a medias). */
+defineSchedule("enlaces.descargas", "* * * * *", () => descargarEnlaces());
 defineSchedule("enlaces.portadas", "* * * * *", () => linkThumbSweep());
 
 /** Cada minuto: subidas abandonadas, referencias atascadas, desgloses que no terminan y generaciones en curso o en duda. */

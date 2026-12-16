@@ -6,7 +6,7 @@ import { getDb, schema } from "@/db/client";
 import { enqueueJob } from "@/jobs/boss";
 import { getObjectStore, type ObjectStore } from "@/lib/object-store";
 import { HttpError } from "@/server/http";
-import { downloadLinkMedia, ensureLinkMedia, fetchInCloud, linkMediaById, macTaskStatus, requestFromMac, type FetchDeps } from "@/server/link-media";
+import { cubierto, esperaNube, downloadLinkMedia, ensureLinkMedia, fetchInCloud, linkMediaById, macTaskStatus, requestFromMac, type FetchDeps } from "@/server/link-media";
 import { imageMimeOf, makeImageFile, makeThumbnail, MediaError } from "@/server/media/ffmpeg";
 
 /**
@@ -176,7 +176,7 @@ export async function makeLinkThumb(id: number, deps: ThumbDeps = {}): Promise<v
     const jpeg = await frameThumb(row, store);
     if (jpeg) return saveThumb(row, jpeg, store);
   }
-  const imageUrl = await previewImageUrl(row.url, fetchImpl);
+  const imageUrl = cubierto(row.url) ? null : await previewImageUrl(row.url, fetchImpl);
   const fromSite = imageUrl ? await imageThumb(imageUrl, fetchImpl) : null;
   if (fromSite) return saveThumb(row, fromSite, store);
 
@@ -188,6 +188,8 @@ export async function makeLinkThumb(id: number, deps: ThumbDeps = {}): Promise<v
     return jpeg ? saveThumb(ready, jpeg, store) : failThumb(ready, "No se pudo sacar un fotograma del vídeo.");
   }
   const fresh = (await linkMediaById(id))!;
+  if (fresh.status === "failed") return failThumb(fresh, fresh.error ?? "Enlace no disponible");
+  if (store && esperaNube(fresh)) return;
   if (fresh.agentTaskId === null && store) {
     if (!(await requestFromMac(fresh))) return failThumb(fresh, "Sin portada y sin Mac para traer el vídeo.");
   } else if (!store) {
@@ -214,7 +216,7 @@ export async function linkThumbSweep(now: Date = new Date(), deps: ThumbDeps = {
       }
       const task = await macTaskStatus(row);
       if (task === "failed") await failThumb(row, row.error ?? "El Mac no pudo traer el vídeo.");
-      else if (task === null && row.updatedAt < new Date(now.getTime() - RETRY_AFTER_MS)) await makeLinkThumb(row.id, deps);
+      else if (task === null && (esperaNube(row) || row.updatedAt < new Date(now.getTime() - RETRY_AFTER_MS))) await makeLinkThumb(row.id, deps);
     } catch (error) {
       console.error(`[portadas] No se pudo terminar la portada del enlace ${row.id}:`, error);
     }

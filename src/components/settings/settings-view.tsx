@@ -3,6 +3,7 @@
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { toast } from "sonner";
+import { Panel } from "@/components/shell/panel";
 import { PageHeader } from "@/components/shell/page-header";
 import { api } from "@/lib/api";
 import type { AuthUser } from "@/server/auth";
@@ -19,7 +20,7 @@ const RESULT_TOASTS: Record<string, (reason: string | null) => void> = {
 };
 
 /** Ajustes de cada persona: su propia conexión de Higgsfield (y, para el dueño, su Mac, el modelo de imagen y el diagnóstico). */
-export function SettingsView({ result, reason }: { result: string | null; reason: string | null }) {
+export function SettingsView({ result, reason, descargas }: { descargas?: string | null; result: string | null; reason: string | null }) {
   const me = useQuery({
     queryKey: ["me"],
     queryFn: () => api<{ user: AuthUser | null; authRequired: boolean }>("/api/auth/me"),
@@ -44,6 +45,7 @@ export function SettingsView({ result, reason }: { result: string | null; reason
           <div className="flex min-w-0 flex-col gap-6">
             <SharedAccounts />
             <MacCard />
+            {descargas && <Panel title="Descarga de vídeos"><p className="text-muted-foreground text-sm">{descargas}</p></Panel>}
             <DiagnosticsPanel />
           </div>
         ) : null}

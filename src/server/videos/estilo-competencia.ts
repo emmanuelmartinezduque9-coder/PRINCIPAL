@@ -10,8 +10,8 @@ import { getDb, schema } from "@/db/client";
 import { imagePart, textPart, type LlmContent } from "@/llm/content";
 import { getGateway, type LlmGateway } from "@/llm/gateway";
 import { runProgramOutput } from "@/server/media/programs";
-import { ensureLinkMedia, fetchInCloud, requestFromMac, downloadLinkMedia } from "@/server/link-media";
-import { ensureLinkProfile, profileDataOf, requestProfileFromMac, topReels } from "@/server/link-profiles";
+import { esperaNube, ensureLinkMedia, fetchInCloud, requestFromMac, downloadLinkMedia } from "@/server/link-media";
+import { ensureLinkProfile, profileDataOf, requestProfile, topReels } from "@/server/link-profiles";
 import { getObjectStore } from "@/lib/object-store";
 import { getProductFor, productCreators, productPhotosWithRoles } from "@/server/products";
 import { runStep, type JobContext } from "@/jobs/steps";
@@ -86,9 +86,12 @@ export async function competitorCandidates(productId: number): Promise<Candidate
     if (a.network !== "instagram" && a.network !== "tiktok" && a.network !== "youtube") continue;
     const handle = a.handle.replace(/^@/, "");
     const profile = await ensureLinkProfile(a.network === "instagram" ? `https://www.instagram.com/${handle}/` : a.network === "youtube" ? `https://www.youtube.com/${handle.includes("/") ? handle : "@" + handle}` : `https://www.tiktok.com/@${handle}`);
-    const data = profileDataOf(profile.data);
+    let data = profileDataOf(profile.data);
+    if (!data && profile.status !== "failed" && !profile.agentTaskId) {
+      await requestProfile(profile, new Date(), product?.createdBy ?? undefined);
+      data = profileDataOf((await ensureLinkProfile(profile.url)).data);
+    }
     if (data) candidates.push(...topReels(data,5).map(r=>({url:r.url,views:r.vistas})));
-    else await requestProfileFromMac(profile, new Date(), product?.createdBy ?? undefined);
   }
   return selectTopFive(candidates);
 }
@@ -150,7 +153,7 @@ export async function refreshCompetitorStyle(ctx:JobContext, fingerprint:string,
       let media = await ensureLinkMedia(c.url);
       if (!media) throw new Error("Enlace de competencia no válido");
       if (media.status !== "ready") { await fetchInCloud(media); media = (await ensureLinkMedia(c.url))!; }
-      if (media.status !== "ready") media = await waitForMedia(c.url);
+      if (media.status !== "ready") media = await waitForMedia(c.url, ctx.userId);
       if (!media || media.status !== "ready") throw new Error("Descarga de competencia pendiente del Mac");
       const dir = await fs.mkdtemp(path.join(os.tmpdir(),"estilo-"));
       try {
@@ -223,11 +226,12 @@ async function requestAllDownloads(urls: string[], requesterId: number) {
 }
 
 /** Espera (como mucho 15 min) a que el Mac entregue un vídeo pedido. */
-async function waitForMedia(url: string, maxMs = 15 * 60_000) {
+async function waitForMedia(url: string, requesterId: number, maxMs = 15 * 60_000) {
   const until = Date.now() + maxMs;
   let media = await ensureLinkMedia(url);
   while (media && media.status !== "ready" && media.status !== "failed" && Date.now() < until) {
     await new Promise((r) => setTimeout(r, 10_000));
+    if (esperaNube(media)) await requestAllDownloads([url], requesterId);
     media = await ensureLinkMedia(url);
   }
   return media;

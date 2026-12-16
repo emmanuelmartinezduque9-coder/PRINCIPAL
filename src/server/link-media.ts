@@ -1,3 +1,8 @@
+import { createHash } from "node:crypto";
+import { definitivo, frenarInstagram, turnoInstagram } from "@/server/espera-instagram";
+import { enlaceLimpio, ErrorScrapeCreators, redDe, scrapeCreatorsReady, videoDe } from "@/connectors/scrapecreators/client";
+import { downloadMp4 } from "@/server/descarga-mp4";
+import { apuntarError } from "@/server/saldo-descargas";
 import { executionMacOwner } from "@/server/mac-access";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -20,9 +25,8 @@ import { CHUNK_BYTES } from "@/server/videos/upload";
  * «Audio original», la referencia de un vídeo que no guardó su audio. Una fila por enlace,
  * compartida por todos los montajes.
  *
- * 1. **Primero la nube**: yt-dlp en el proceso en segundo plano (TikTok y YouTube suelen dejar).
- * 2. **Si la nube no puede** (Instagram no deja entrar a los servidores), el Mac del dueño, con la
- *    sesión de Brave: tarea `media_fetch` en `agent_tasks`, entregada por trozos como una canción.
+ * 1. **Primero la nube**: ScrapeCreators para las redes cubiertas y yt-dlp para el resto.
+ * 2. **Si la nube no puede** (Instagram no deja entrar a los servidores), el Mac del dueño, sin sesión: tarea `media_fetch` en `agent_tasks`, entregada por trozos como una canción.
  *    Solo la recogen Macs que dicen saber hacerla (`puede: ["enlace_medio"]`, programa 1.4.0).
  * 3. El archivo va al almacén (`enlaces/<id>.<ext>`). Sin almacén no se guarda nada (el montaje
  *    sigue sin la referencia y lo avisa).
@@ -81,7 +85,7 @@ export async function linkMediaById(id: number): Promise<Row | null> {
 function sameVideo(link: string): SQL {
   const { hostname, origin, pathname } = new URL(link);
   const byPath = /(^|\.)(instagram|tiktok)\.com$/i.test(hostname) && pathname.length > 1;
-  return byPath ? sql`split_part(${media.url}, '?', 1) = ${origin + pathname}` : eq(media.url, link);
+  return byPath ? sql`split_part(split_part(${media.url}, '?', 1), '#', 1) = ${origin + pathname}` : eq(media.url, link);
 }
 
 /** El archivo ya guardado de ese vídeo, o `null`. */
@@ -102,6 +106,8 @@ export async function linkStoredOrComing(executor: Pick<Tx, "select">, url: stri
 }
 
 export interface FetchDeps {
+  fetch?: typeof fetch;
+  isPrivate?: (host: string) => Promise<boolean>;
   store?: ObjectStore | null;
   /** Lanza yt-dlp (para las pruebas). Devuelve si dejó el archivo. */
   runYtDlp?: (args: string[], timeoutMs: number) => Promise<{ ok: boolean; error: string | null }>;
@@ -116,7 +122,7 @@ async function runYtDlp(args: string[], timeoutMs: number): Promise<{ ok: boolea
 }
 
 /** Comprueba el archivo, lo sube al almacén y deja el enlace listo. Devuelve el mensaje si no vale. */
-async function storeFile(row: Row, file: string, store: ObjectStore, now: Date): Promise<string | null> {
+async function storeFile(row: Row, file: string, store: ObjectStore, now: Date, db: Pick<Tx, "update"> = getDb()): Promise<string | null> {
   const handle = await fs.open(file, "r");
   const head = Buffer.alloc(16);
   try {
@@ -137,33 +143,118 @@ async function storeFile(row: Row, file: string, store: ObjectStore, now: Date):
   const key = `enlaces/${row.id}.${ext}`;
   const { size } = await fs.stat(file);
   await store.putFile(key, file, { contentType: mime });
-  await getDb()
+  await db
     .update(media)
     .set({ status: "ready", objectKey: key, mime, size, durationMs, error: null, updatedAt: now })
     .where(eq(media.id, row.id));
   return null;
 }
 
-/**
- * Intenta traer el enlace en la nube con yt-dlp (una sola vez por enlace). `true` si quedó listo.
- * Si no, queda apuntado que la nube lo intentó (para pedírselo al Mac).
- */
+export function cubierto(url: string) {
+  return scrapeCreatorsReady() && redDe(url) !== null;
+}
+
+export function esperaNube(row: Row) {
+  return cubierto(row.url) && row.status === "pending" && !row.cloudTriedAt;
+}
+
+/** El cerrojo dura hasta publicar la fila lista. Un proceso interrumpido lo suelta automáticamente. */
 export async function fetchInCloud(row: Row, deps: FetchDeps = {}): Promise<boolean> {
+  if (row.status === "ready") return true;
   const store = deps.store === undefined ? getObjectStore() : deps.store;
-  const now = deps.now?.() ?? new Date();
-  if (!store || row.status === "ready" || row.cloudTriedAt) return row.status === "ready";
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "enlace-"));
-  try {
-    const file = path.join(dir, "video.mp4");
-    const ran = await (deps.runYtDlp ?? runYtDlp)(cloudYtDlpArgs(row.url, file), CLOUD_FETCH_TIMEOUT_MS);
-    const exists = await fs.stat(file).then((s) => s.size > 0, () => false);
-    const problem = ran.ok && exists ? await storeFile(row, file, store, now) : (ran.error ?? "yt-dlp no dejó el archivo");
-    if (problem === null) return true;
-    await getDb().update(media).set({ cloudTriedAt: now, error: `nube: ${problem}`.slice(0, MAX_ERROR), updatedAt: now }).where(eq(media.id, row.id));
-    return false;
-  } finally {
-    await fs.rm(dir, { recursive: true, force: true });
-  }
+  const url = enlaceLimpio(row.url);
+  const resultado = await traerConCerrojo(row, url, store, deps);
+  if (resultado !== "descargar") return resultado;
+  return await traerConCerrojo(row, url, store, deps) === true;
+}
+
+/** Se confirma la dirección temporal antes de bajar el archivo. Un reinicio durante la transferencia
+ * reutiliza esa dirección. La segunda fase vuelve a comprobar el almacén bajo el mismo cerrojo. */
+async function traerConCerrojo(row: Row, url: string, store: ObjectStore | null, deps: FetchDeps) {
+  const usarApi = cubierto(row.url);
+  return getDb().transaction(async (tx): Promise<boolean | "descargar"> => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${"video:" + url}))`);
+    const [actual] = await tx.select().from(media).where(eq(media.id, row.id));
+    if (!actual) return false;
+    if (actual.status === "ready") return true;
+    const now = deps.now?.() ?? new Date();
+    const guardar = (datos: Partial<Row>) => tx.update(media).set({ ...datos, updatedAt: now }).where(eq(media.id, row.id));
+    const mismo = redDe(url) === "facebook"
+      ? sql`split_part(split_part(${media.url}, '?', 1), '#', 1) = ${url.split("?")[0]}` : sameVideo(row.url);
+    const filas = (await tx.select().from(media).where(mismo).orderBy(desc(media.updatedAt)))
+      .filter(f => enlaceLimpio(f.url) === url);
+    // Los objetos de enlaces son permanentes. Borrar un montaje no borra su referencia compartida.
+    const listo = filas.find(f => f.status === "ready" && f.objectKey);
+    if (listo) {
+      const { objectKey, mime, size, durationMs } = listo;
+      await guardar({ status: "ready", objectKey, mime, size, durationMs, error: null });
+      return true;
+    }
+    if (!store || actual.cloudTriedAt || actual.status === "failed") return false;
+    const previo = usarApi && filas.find(f => f.error === "Enlace no disponible" || f.error?.startsWith("ScrapeCreators:") ||
+      (f.cloudTriedAt && now.getTime() - f.cloudTriedAt.getTime() < 600_000 && f.error?.includes("ScrapeCreators")));
+    if (previo && previo.cloudTriedAt) {
+      await guardar({ status: previo.status, error: previo.error, cloudTriedAt: previo.cloudTriedAt });
+      return false;
+    }
+    // El momento del intento va junto al contador: las portadas también cambian updatedAt.
+    const datos = previo && previo.error?.match(/^ScrapeCreators: (\d+) (\d+)/);
+    if (datos && now.getTime() < Number(datos[2]) + 60_000) return false;
+    const intento = (datos ? Number(datos[1]) : 0) + 1;
+    const dir = await fs.mkdtemp(path.join(os.tmpdir(), "enlace-"));
+    try {
+      const file = path.join(dir, "video.mp4");
+      const descargar = async () => {
+        const ran = await (deps.runYtDlp ?? runYtDlp)(cloudYtDlpArgs(usarApi ? url : row.url, file), CLOUD_FETCH_TIMEOUT_MS);
+        const existe = await fs.stat(file).then(s => s.size > 0, () => false);
+        return ran.ok && existe ? storeFile(row, file, store, now, tx) : (ran.error ?? "yt-dlp no dejó el archivo");
+      };
+      if (!usarApi) {
+        const problema = await descargar();
+        if (!problema) return true;
+        await guardar({ ...(definitivo(problema) ? { status: "failed", error: "Enlace no disponible" } : { error: ("nube: " + problema).slice(0, MAX_ERROR) }), cloudTriedAt: now });
+        return false;
+      }
+      const key = "descarga." + createHash("sha256").update(url).digest("hex");
+      const [reserva] = await tx.select().from(schema.settings).where(eq(schema.settings.key, key));
+      try {
+        if (!reserva || typeof reserva.value !== "string") {
+          const video = await videoDe(url, deps.fetch);
+          await tx.insert(schema.settings).values({ key, value: video.url })
+            .onConflictDoUpdate({ target: schema.settings.key, set: { value: video.url, updatedAt: now } });
+          return "descargar";
+        }
+        // El borrado se confirma junto con el archivo o el motivo del fallo.
+        await tx.delete(schema.settings).where(eq(schema.settings.key, key));
+        await fs.writeFile(file, await downloadMp4(reserva.value, deps, MAX_LINK_MEDIA_BYTES));
+        if (!await storeFile(row, file, store, now, tx)) return true;
+      } catch (error) {
+        if (error instanceof ErrorScrapeCreators && error.motivo === "no_disponible") {
+          await guardar({ status: "failed", cloudTriedAt: now, error: error.message });
+          return false;
+        }
+        if (error instanceof ErrorScrapeCreators && error.motivo !== "temporal") {
+          await apuntarError(error, tx);
+          await guardar({ error: error.message, cloudTriedAt: now });
+          return false;
+        }
+      }
+      if (redDe(url) === "tiktok") {
+        await fs.rm(file, { force: true });
+        const problema = await descargar().catch(() => "No se pudo descargar");
+        if (!problema) return true;
+        if (definitivo(problema)) {
+          await guardar({ status: "failed", error: "Enlace no disponible", cloudTriedAt: now });
+          return false;
+        }
+      }
+      const fin = deps.now?.() ?? new Date();
+      await guardar({ error: `ScrapeCreators: ${intento} ${fin.getTime()} (fallo temporal)`, cloudTriedAt: intento >= 3 ? fin : null });
+      return false;
+    } finally {
+      await fs.rm(dir, { recursive: true, force: true });
+    }
+  });
 }
 
 /**
@@ -171,12 +262,15 @@ export async function fetchInCloud(row: Row, deps: FetchDeps = {}): Promise<bool
  * (ficha en vigor): entonces el enlace queda fallido para no esperar a nadie.
  */
 export async function requestFromMac(row: Row, now: Date = new Date(), requesterId?: number): Promise<boolean> {
+  if (row.status !== "pending" || esperaNube(row)) return false;
   const ownerId = requesterId === undefined ? await macOwnerId() : await executionMacOwner(requesterId);
   if (ownerId === null) {
     await getDb().update(media).set({ status: "failed", error: "Sin Mac del dueño para traer el enlace.", updatedAt: now }).where(eq(media.id, row.id));
     return false;
   }
   await getDb().transaction(async (tx) => {
+    const [actual] = await tx.select({ estado: media.status }).from(media).where(eq(media.id, row.id)).for("update");
+    if (actual?.estado !== "pending") return;
     const [active] = await tx
       .select({ id: agentTasks.id })
       .from(agentTasks)
@@ -186,7 +280,7 @@ export async function requestFromMac(row: Row, now: Date = new Date(), requester
       (
         await tx
           .insert(agentTasks)
-          .values({ kind: MEDIA_FETCH_TASK, url: row.url, createdBy: requesterId ?? ownerId, createdAt: now, updatedAt: now })
+          .values({ kind: MEDIA_FETCH_TASK, url: row.url, availableAt: await turnoInstagram(tx, row.url, now), createdBy: requesterId ?? ownerId, createdAt: now, updatedAt: now })
           .returning({ id: agentTasks.id })
       )[0].id;
     await tx.update(media).set({ agentTaskId: taskId, updatedAt: now }).where(eq(media.id, row.id));
@@ -274,16 +368,22 @@ export async function finishMediaFetchTask(agentId: number, taskId: number, resu
   if (task.status === "done" && result.ok) return;
   if (task.status !== "leased" || task.uploadId !== result.uploadId) throw taskLost();
   const close = (changes: Partial<typeof agentTasks.$inferInsert>) =>
-    getDb()
-      .update(agentTasks)
-      .set({ ...changes, leaseExpiresAt: null, uploadId: null, updatedAt: now })
-      .where(and(eq(agentTasks.id, task.id), eq(agentTasks.status, "leased"), eq(agentTasks.uploadId, result.uploadId)));
+    getDb().transaction(async tx => {
+      const cerradas = await tx.update(agentTasks)
+        .set({ ...changes, leaseExpiresAt: null, uploadId: null, updatedAt: now })
+        .where(and(eq(agentTasks.id, task.id), eq(agentTasks.status, "leased"), eq(agentTasks.uploadId, result.uploadId))).returning({ id: agentTasks.id });
+      if (!cerradas.length) throw taskLost();
+      if (changes.error) {
+        await frenarInstagram(tx, task.url, changes.error, now);
+        await tx.update(media).set({ status: "failed", error: ("Mac: " + changes.error).slice(0, MAX_ERROR), updatedAt: now })
+          .where(and(eq(media.url, task.url), eq(media.status, "pending")));
+      }
+    });
   const [row] = await getDb().select().from(media).where(eq(media.url, task.url));
   try {
     if (!result.ok) {
       const detail = (typeof result.error === "string" ? result.error.trim().slice(0, MAX_ERROR) : "") || NO_DETAIL;
       await close({ status: "failed", error: detail });
-      if (row && row.status === "pending") await getDb().update(media).set({ status: "failed", error: `Mac: ${detail}`.slice(0, MAX_ERROR), updatedAt: now }).where(eq(media.id, row.id));
       return;
     }
     const file = await completeTaskFile(result.uploadId, task.uploadReceived, result.totalBytes, MAX_LINK_MEDIA_BYTES);
@@ -292,7 +392,6 @@ export async function finishMediaFetchTask(agentId: number, taskId: number, resu
     const problem = !row ? "El enlace ya no se necesita." : !store ? "Sin almacén de archivos." : await storeFile(row, file, store, now);
     if (problem) {
       await close({ status: "failed", error: problem });
-      if (row && row.status === "pending") await getDb().update(media).set({ status: "failed", error: problem, updatedAt: now }).where(eq(media.id, row.id));
       return;
     }
     await close({ status: "done", error: null });

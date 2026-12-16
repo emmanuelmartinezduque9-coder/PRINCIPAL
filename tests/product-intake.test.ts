@@ -2,7 +2,7 @@ import { downloadJsonFromMac, UrlDownloadPending } from "@/server/url-download";
 import os from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createFakeHiggsfield, SAMPLE_IMAGE_URL, type FakeHiggsfield } from "@/connectors/higgsfield/fake";
 import { getDb, schema } from "@/db/client";
 import { createGateway } from "@/llm/gateway";
@@ -30,7 +30,7 @@ import {
 import { addProductPhoto, listProductPhotos } from "@/server/photos";
 import { brandAssetsOf } from "@/server/product-brand-assets";
 import { agentHeartbeat, appendTaskChunk, claimTask, createAgentToken, finishTask } from "@/server/agent";
-import { ensureLinkProfile, linkProfileById, requestProfileFromMac } from "@/server/link-profiles";
+import { ensureLinkProfile, linkProfileById, requestProfile, requestProfileFromMac } from "@/server/link-profiles";
 import { getProductFor } from "@/server/products";
 import { seedRules } from "@/server/rules";
 import { fakeMessages, type FakeReply } from "./helpers/fake-llm";
@@ -464,6 +464,17 @@ describe("alta desde un enlace", () => {
 describe("perfiles que lee el Mac (tarea `profile_fetch`)", () => {
   beforeEach(async () => {
     await truncateAll();
+  });
+
+  it("al fallar el alta vuelve al Mac en modo rápido", async () => {
+    const owner = await makeUser("dueno");
+    const { agentId } = await createAgentToken(owner, "Mac");
+    const perfil = await ensureLinkProfile("https://www.instagram.com/uno/");
+    vi.stubEnv("SCRAPECREATORS_API_KEY", "prueba");
+    try {
+      await requestProfile(perfil, new Date(), owner.id, { alta: true, fetch: async () => new Response(null, { status: 402 }) });
+      expect(await claimTask(agentId, new Date(), { can: ["perfil"] })).toMatchObject({ kind: "perfil", quick: true });
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it("solo un Mac 1.5.0 se lleva la tarea; entrega el JSON por trozos y el perfil queda listo", async () => {
