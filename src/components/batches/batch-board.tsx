@@ -988,7 +988,7 @@ export function BatchBoard({ batchId }: { batchId: number }) {
               <div className="flex flex-wrap items-center gap-x-3">
                 <FrameCountPicker batchId={batchId} value={data.batch.frameCount} editable={data.batch.mine} />
               </div>
-            ) : (
+            ) : phone && canDownloadEdited ? null : (
               <div className="flex flex-wrap items-center gap-x-3">
                 <span className="px-1 text-sm text-muted-foreground tabular-nums">
                   {done}/{rows.length} clips
