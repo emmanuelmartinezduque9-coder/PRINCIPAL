@@ -65,10 +65,11 @@ export interface HfGenjutsuRequest {
 /**
  * Wan 3.0 Prime como lo enviaba Codex: vídeo fuente + imágenes (la aprobada entre ellas; con
  * referencias no admite `start_image`), duración entera del tramo, `aspect_ratio: auto`, audio
- * propio y sin «thinking». Desde cero usa solo imágenes y formato 9:16.
+ * propio y sin «thinking». Desde cero usa solo imágenes y formato 9:16. Muse Video 2.0 (Meta) va por aquí también:
+ * mismas entradas, pero sin `start_image`, siempre 9:16 (no admite `auto`) y a 720p.
  */
 export interface HfWanRequest {
-  model: "wan3_0_prime" | "happy_wan_prime";
+  model: "wan3_0_prime" | "happy_wan_prime" | "muse_video_2_0";
   prompt: string;
   resolution: "480p" | "720p" | "1080p";
   duration: number;

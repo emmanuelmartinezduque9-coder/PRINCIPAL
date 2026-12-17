@@ -70,9 +70,9 @@ import { ownClipModel, submittedClipModel } from "@/components/batches/draft";
 
 describe("Desde cero con Wan Prime", () => {
   it("resuelve Wan solo si está elegido, y conserva Seedance por defecto", () => {
-    expect(DESDE_CERO_CLIP_MODELS).toEqual([SEEDANCE, WAN_PRIME, "happy_wan_prime"]);
-    for (const clipModel of [null, undefined, "auto", "hf_mult_motion_control", "otro", SEEDANCE, WAN_PRIME, "happy_wan_prime"]) {
-      const expected = clipModel === WAN_PRIME || clipModel === "happy_wan_prime" ? clipModel : SEEDANCE;
+    expect(DESDE_CERO_CLIP_MODELS).toEqual([SEEDANCE, WAN_PRIME, "happy_wan_prime", "muse_video_2_0"]);
+    for (const clipModel of [null, undefined, "auto", "hf_mult_motion_control", "otro", SEEDANCE, WAN_PRIME, "happy_wan_prime", "muse_video_2_0"]) {
+      const expected = clipModel === WAN_PRIME || clipModel === "happy_wan_prime" || clipModel === "muse_video_2_0" ? clipModel : SEEDANCE;
       expect(resolveVideoClipModel({ kind: "desde_cero", clipModel })).toBe(expected);
       expect(briefOf({ ...video, clipModel, productNotes: null, answers: null }).clipModel).toBe(expected);
     }
@@ -181,8 +181,25 @@ describe("Método Wan aprobado (MuffelGrün 264 y 296, 07/12/2026)", () => {
     const built = await buildDesdeCeroRequest(user, { ...video, clipModel: WAN_PRIME }, "clip", {});
     expect(built.request.medias).toEqual([{ role: "start_image", value: "approved-scene" }]);
   });
+  it("Muse Video 2.0 desde cero: solo imágenes, nunca start_image ni vídeo de la acción, y 4 s como mínimo en la petición y en el prompt", async () => {
+    (state.result.places as ShotPlace[])[1].actionFromReference = true;
+    state.jobs.push([{ jobId: "approved-scene" }]);
+    const withReference = { ...video, clipModel: "muse_video_2_0", referenceStatus: "ready", referenceStorageKey: "ref/9.mp4", cutsMs: [2000, 4000] } as unknown as Video;
+    const built = await buildDesdeCeroRequest(user, withReference, "clip:1", {});
+    expect(state.crop).not.toHaveBeenCalled();
+    expect(built.request).toMatchObject({ model: "muse_video_2_0", aspectRatio: "9:16", generateAudio: true, duration: 4 });
+    expect(built.request.medias[0]).toEqual({ role: "image_references", value: "approved-scene" });
+    expect(built.request.medias.every(m => m.role === "image_references")).toBe(true);
+    expect(built.request.prompt).toContain("This clip lasts 4.0 s.");
+    // Con una escena que bastaría sola, Wan usaría start_image; Muse no lo tiene.
+    state.result = { places: normalizeScenes([shot(0, 1, { productVisible: false, packagingVisible: false, imagePrompt: "A desk.", videoPrompt: "{START} The camera moves closer." }), shot(1, 1)]) };
+    state.jobs.push([{ jobId: "approved-scene" }]);
+    const alone = await buildDesdeCeroRequest(user, { ...video, clipModel: "muse_video_2_0" } as unknown as Video, "clip", {});
+    expect(alone.request.medias).toEqual([{ role: "image_references", value: "approved-scene" }]);
+    expect(wanClipSeconds(500, { minS: 4 })).toBe(4);
+  });
   it("pide a Wan la toma + 1 s (mínimo 3) y el audio en el idioma del país", () => {
-    expect([500, 1000, 2000, 3000, 3833, 5500, 8000, 20000].map(wanClipSeconds)).toEqual([3, 3, 3, 4, 5, 7, 9, 15]);
+    expect([500, 1000, 2000, 3000, 3833, 5500, 8000, 20000].map(ms => wanClipSeconds(ms))).toEqual([3, 3, 3, 4, 5, 7, 9, 15]);
     expect(wanLanguage("de")).toBe("German");
     expect(wanLanguage("ita")).toBe("Italian");
     expect(wanLanguage(null)).toBe("the language of the target country");

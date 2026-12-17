@@ -1,8 +1,8 @@
 import { productMacRequester } from "@/server/products";
-import { and, eq, sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { listCerebroProducts } from "@/server/products";
-import { ensureLinkProfile, profileTaskStatus, profileDataOf, requestProfileFromMac, resetLinkProfile, type ProfileData } from "@/server/link-profiles";
+import { ensureLinkProfile, profileTaskStatus, profileDataOf, requestProfile, type ProfileData } from "@/server/link-profiles";
 import { fillPendingDna } from "./adn";
 import { settleSplitTests } from "./vista";
 
@@ -96,8 +96,11 @@ export async function ingestProfile(accountId: number, data: ProfileData, observ
       await tx.update(schema.socialPosts).set({ excluded }).where(eq(schema.socialPosts.id, post.id));
       const age = post.publishedAt ? (observedAt.getTime() - post.publishedAt.getTime()) / 3600000 : null;
       if (!existing) posts++;
+      const m = schema.socialMetrics;
+      const [previa] = existing && (reel.comentarios == null || reel.megusta == null)
+        ? await tx.select({ likes: m.likes, comments: m.comments }).from(m).where(and(eq(m.postId, post.id), sql`${m.observedAt} <= ${observedAt}`)).orderBy(desc(m.observedAt)).limit(1) : [];
       const inserted = await tx.insert(schema.socialMetrics).values({
-        postId: post.id, observedAt, views: reel.vistas, comments: reel.comentarios ?? null, likes: reel.megusta ?? null,
+        postId: post.id, observedAt, views: reel.vistas, comments: reel.comentarios ?? previa?.comments ?? null, likes: reel.megusta ?? previa?.likes ?? null,
         ageHours: age !== null && age >= 0 ? age : null, rounded: reel.rounded ?? false, source, raw,
       }).onConflictDoNothing().returning({ id: schema.socialMetrics.id });
       metrics += inserted.length;
@@ -118,6 +121,10 @@ export async function ingestReadyProfile(url: string) {
   if (account && profile?.status === "ready" && data) await ingestProfile(account.id, data, profile.updatedAt);
 }
 
+export function intervaloPerfil(tipo: string, fallos: number) {
+  return Math.min(14 * 24, (tipo === "propia" ? 24 : 84) * 2 ** fallos) * 3600_000;
+}
+
 /** Cada fallo queda aislado: el barrido siguiente recupera lecturas y ADN pendientes. */
 export async function cerebroSweep(now = new Date()): Promise<void> {
   try {
@@ -132,14 +139,12 @@ export async function cerebroSweep(now = new Date()): Promise<void> {
         const profile = await ensureLinkProfile(url);
         if (profile.status === "ready") await ingestReadyProfile(url);
         if (profile.status === "pending" && ["queued", "leased"].includes(await profileTaskStatus(profile) ?? "")) continue;
-        // Las propias, cada 6 h (lecturas cerca de las 24, 48 y 72 h); los competidores de un producto, una vez al día;
-        // las cuentas que solo vienen del histórico no se vuelven a leer (no cargar el Mac ni la sesión de Instagram).
-        const every = account.kind === "propia" ? 6 : account.productId !== null ? 24 : null;
-        if (every === null) continue;
-        if (profile.agentTaskId === null || now.getTime() - profile.updatedAt.getTime() > every * 3600000) {
-          await resetLinkProfile(url);
+        // Las cuentas que solo vienen del histórico no se vuelven a leer.
+        if (account.kind !== "propia" && account.productId === null) continue;
+        const intervalo = intervaloPerfil(account.kind, profile.failures);
+        if (profile.status === "pending" || now.getTime() - profile.updatedAt.getTime() >= intervalo) {
           const product = account.productId === null ? undefined : await productMacRequester(account.productId);
-          await requestProfileFromMac(await ensureLinkProfile(url), now, product?.createdBy);
+          await requestProfile(profile, now, product?.createdBy);
         }
       } catch (error) { cerebroError(error); }
     }

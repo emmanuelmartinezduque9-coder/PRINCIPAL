@@ -1,3 +1,6 @@
+import { scrapeCreatorsReady } from "@/connectors/scrapecreators/client";
+import { definitivo, frenarInstagram, isRateLimited, rateLimitDelayMs, turnoInstagram } from "@/server/espera-instagram";
+export { isRateLimited, LINK_STAGGER_MS, rateLimitDelayMs } from "@/server/espera-instagram";
 import { executionMacOwner, macRequesters } from "@/server/mac-access";
 import { URL_TASK, claimUrlDownload, finishUrlDownload, type ClaimedUrlDownload } from "@/server/url-download";
 import { claimPhoneTask, appendPhoneChunk, finishPhoneTask, failPhoneTask, type ClaimedPhoneTask } from "@/server/phone-agent";
@@ -26,6 +29,7 @@ import {
   claimMediaFetchTask,
   failMediaFetchTask,
   finishMediaFetchTask,
+  cubierto,
   linkStoredOrComing,
   MEDIA_FETCH_TASK,
   type ClaimedMediaFetch,
@@ -57,8 +61,7 @@ import { createVideo, getVideoFor, MAX_REFERENCE_BYTES, requireVideoOwner, type 
  *
  * - Entra con una ficha que se enseña una sola vez; aquí solo queda su huella SHA-256. La ficha
  *   solo abre las rutas `/api/agente/…`: no es una sesión de persona.
- * - El Mac es de quien creó su ficha y atiende también a sus colaboradores: descarga con
- *   la sesión de Instagram de ese Mac. Quien no tiene Mac sube el archivo.
+ * - El Mac es de quien creó su ficha y atiende también a sus colaboradores: descarga sin iniciar sesión.
  * - El enlace que un vídeo espera está apuntado en el vídeo (`linkTaskId`). Una referencia que ya
  *   estaba lista sigue lista hasta que el archivo del Mac llega entero, y también si el enlace falla.
  * - Una tarea reservada sin latido en 5 minutos vuelve a la cola; a los 3 intentos falla. Ninguna
@@ -110,19 +113,6 @@ export const LINK_RETRY_DELAY_MS = 2 * 60_000;
  * cola se retrasan y se espacian (`LINK_STAGGER_MS`) para no seguir golpeando a la red.
  */
 export const MAX_RATE_LIMIT_RETRIES = 10;
-export const LINK_STAGGER_MS = 45_000;
-const RATE_LIMIT_BASE_MS = 5 * 60_000;
-const RATE_LIMIT_MAX_MS = 60 * 60_000;
-
-/** El fallo del Mac es un bloqueo temporal por exceso de peticiones (429), no un enlace roto. */
-export function isRateLimited(error: string | null | undefined): boolean {
-  return !!error && /\b429\b|too many requests|rate[- ]?limit|please wait a few minutes|try again later/i.test(error);
-}
-
-/** Cuánto se espera antes del reintento número `retry` (0, 1, 2…) tras un 429: 5, 10, 20, 40 y después 60 min. */
-export function rateLimitDelayMs(retry: number): number {
-  return Math.min(RATE_LIMIT_BASE_MS * 2 ** Math.max(0, retry), RATE_LIMIT_MAX_MS);
-}
 // Qué enlaces se admiten está en `@/lib/links` (lo comparten las pantallas); se reexporta aquí.
 export { LINK_HOSTS, linkOf };
 
@@ -324,7 +314,7 @@ export async function checkLinkRequest(user: AuthUser, url: unknown, now: Date =
   if (!link) throw new HttpError(400, BAD_LINK);
   await requireHiggsfieldConnected(user.id);
   // Un Mac que ahora mismo no da señales (se durmió, va cargado) no impide enviar el lote: el enlace le espera en cola.
-  if ((await agentStatus(user, now)).lastSeenAt === null) throw new HttpError(409, MAC_OFFLINE);
+  if (!cubierto(link) && (await agentStatus(user, now)).lastSeenAt === null) throw new HttpError(409, MAC_OFFLINE);
   return link;
 }
 
@@ -344,10 +334,9 @@ const STORED_LINK_WAIT_MS = 3 * 60_000;
 
 /** Cuándo puede el Mac coger un enlace nuevo. */
 async function linkStart(tx: Tx, link: string, now: Date): Promise<Date | null> {
-  const normal = museLinkWait(link, now) ?? (await linkCooldownSlot(tx, now));
-  if (!(await linkStoredOrComing(tx, link, now))) return normal;
-  const stored = new Date(now.getTime() + STORED_LINK_WAIT_MS);
-  return normal && normal > stored ? normal : stored;
+  const minimo = cubierto(link) ? new Date(now.getTime() + 600_000)
+    : museLinkWait(link, now) ?? (await linkStoredOrComing(tx, link, now) ? new Date(now.getTime() + STORED_LINK_WAIT_MS) : null);
+  return turnoInstagram(tx, link, now, minimo);
 }
 
 /** El cuerpo de `startLinkDownload`, dentro de la transacción de quien llama. */
@@ -532,6 +521,12 @@ export async function claimTask(
     eq(agentTasks.status, "queued"),
     inArray(agentTasks.createdBy, requesters),
     kinds,
+    // También protege enlaces que ya estaban en cola cuando se configuró la clave.
+    scrapeCreatorsReady() ? or(
+      ne(agentTasks.kind, "link_download"),
+      sql`${agentTasks.url} !~* '^https://([a-z0-9-]+[.])*((instagram|tiktok|facebook)[.]com|fb[.]watch)/'`,
+      lte(agentTasks.createdAt, new Date(now.getTime() - 600_000)),
+    ) : undefined,
     sql`(${agentTasks.kind} <> 'phone_publish' or exists (select 1 from publications p join phones m on m.id = p.phone_id where p.agent_task_id = ${agentTasks.id} and not m.paused))`,
     or(isNull(agentTasks.availableAt), lte(agentTasks.availableAt, now)),
   );
@@ -772,13 +767,13 @@ async function retryOrFailLink(tx: Tx, taskId: number, videoId: number, now: Dat
   const video = await lockVideoReference(tx, videoId);
   const waiting = video !== null && video.linkTaskId === taskId && video.referenceStatus !== "processing";
   const limited = isRateLimited(error);
-  if (!task || !waiting || task.autoRetry >= (limited ? MAX_RATE_LIMIT_RETRIES : MAX_LINK_RETRIES)) {
+  const pausa = task && await frenarInstagram(tx, task.url, error, now, task.autoRetry);
+  if (!task || !waiting || definitivo(error) || task.autoRetry >= (limited ? MAX_RATE_LIMIT_RETRIES : MAX_LINK_RETRIES)) {
     await failLinkReference(tx, videoId, taskId, LINK_FAILED);
     return [];
   }
   const delay = limited ? rateLimitDelayMs(task.autoRetry) : LINK_RETRY_DELAY_MS;
-  const availableAt = new Date(now.getTime() + delay);
-  if (limited) await delayQueuedLinks(tx, availableAt);
+  const availableAt = pausa ?? new Date(now.getTime() + delay);
   const [retry] = await tx
     .insert(agentTasks)
     .values({
@@ -793,42 +788,6 @@ async function retryOrFailLink(tx: Tx, taskId: number, videoId: number, now: Dat
     })
     .returning({ id: agentTasks.id });
   return expectLinkReference(tx, videoId, retry.id);
-}
-
-/**
- * Hora a la que puede salir un enlace nuevo: `null` (ya) salvo que en la última hora el Mac haya recibido un 429;
- * entonces va detrás de las que esperan el fin del bloqueo, a `LINK_STAGGER_MS` de la última (o a 5 min si no hay
- * ninguna esperando). Así el vigilante o un lote nuevo no vuelven a disparar el bloqueo.
- */
-async function linkCooldownSlot(tx: Tx, now: Date): Promise<Date | null> {
-  const recent = await tx
-    .select({ error: agentTasks.error })
-    .from(agentTasks)
-    .where(and(eq(agentTasks.kind, "link_download"), eq(agentTasks.status, "failed"), gte(agentTasks.updatedAt, new Date(now.getTime() - RATE_LIMIT_MAX_MS))));
-  if (!recent.some((row) => isRateLimited(row.error))) return null;
-  const [last] = await tx
-    .select({ at: max(agentTasks.availableAt) })
-    .from(agentTasks)
-    .where(and(eq(agentTasks.status, "queued"), eq(agentTasks.kind, "link_download")));
-  const base = last?.at && last.at > now ? last.at.getTime() : now.getTime() + RATE_LIMIT_BASE_MS - LINK_STAGGER_MS;
-  return new Date(base + LINK_STAGGER_MS);
-}
-
-/**
- * Tras un 429, las demás descargas de enlaces en cola no salen hasta `from` y salen de una en una, separadas
- * `LINK_STAGGER_MS` (la primera en cola, la primera). Una que ya esperaba más tarde se queda como estaba.
- */
-async function delayQueuedLinks(tx: Tx, from: Date): Promise<void> {
-  const queued = await tx
-    .select({ id: agentTasks.id, availableAt: agentTasks.availableAt })
-    .from(agentTasks)
-    .where(and(eq(agentTasks.status, "queued"), eq(agentTasks.kind, "link_download")))
-    .orderBy(asc(agentTasks.id));
-  for (const [i, row] of queued.entries()) {
-    const at = new Date(from.getTime() + (i + 1) * LINK_STAGGER_MS);
-    if (row.availableAt && row.availableAt >= at) continue;
-    await tx.update(agentTasks).set({ availableAt: at }).where(eq(agentTasks.id, row.id));
-  }
 }
 
 /**

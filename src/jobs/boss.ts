@@ -146,6 +146,7 @@ export async function enqueueJob<TData extends object>(
   name: string,
   ctx: Omit<JobContext, "jobName">,
   data: TData,
+  transaccion?: Parameters<Parameters<ReturnType<typeof getDb>["transaction"]>[0]>[0],
 ): Promise<string> {
   assertJobName(name);
   if (!jobHandler(name)) throw new Error(`No hay ningún trabajo definido con el nombre «${name}».`);
@@ -163,7 +164,7 @@ export async function enqueueJob<TData extends object>(
   await ensureQueue(current, name);
   const key = jobKey(name, ctx.userId, ctx.productId, payload);
   const job: QueuedJob = { userId: ctx.userId, productId: ctx.productId, data: payload };
-  return getDb().transaction(async (tx) => {
+  return (transaccion ?? getDb()).transaction(async (tx) => {
     // La fila del trabajo se confirma a la vez que su mensaje: si el mensaje se pierde, o el
     // proceso muere antes de empezarlo, la fila lo recuerda y el barrido lo vuelve a encolar.
     // Encolar otra vez un trabajo igual lo deja listo para repetirse, salvo que esté en marcha.

@@ -23,7 +23,7 @@ import type { Video } from "./videos";
  * Solo Wan (genera su propio audio): Genjutsu conserva el audio de la fuente y la referencia limpia sale sin sonido.
  */
 
-const WAN_MODELS = new Set(["wan3_0_prime", "happy_wan_prime"]);
+const WAN_MODELS = new Set(["wan3_0_prime", "happy_wan_prime", "muse_video_2_0"]);
 const CACHE_VERSION = "v1";
 
 export const CLEAN_REFERENCE_PROMPT = "Erase every piece of overlaid edit text from this video: caption lines, titles, subtitles, doubled or ghosted caption letters, call-to-action text and any emojis or text stickers drawn on top of the image, wherever they are in the frame. Where the text was, show the scene that is behind it, continuous with the rest of the frame. Change nothing else: same people, same faces, same hands, same products, same motion, same camera, same timing, same framing, same colours and lighting. Text that is physically part of the scene (store signs, price labels, packaging print, screens, clothing) stays exactly as it is.";

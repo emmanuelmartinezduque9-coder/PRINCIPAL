@@ -7,9 +7,8 @@
  * `MUSE_LINK_WAIT_MS`, lo intenta el Mac como siempre.
  */
 import crypto from "node:crypto";
-import dns from "node:dns/promises";
+import { downloadMp4 } from "@/server/descarga-mp4";
 import fs from "node:fs/promises";
-import net from "node:net";
 import os from "node:os";
 import path from "node:path";
 import { and, desc, eq, inArray, isNotNull } from "drizzle-orm";
@@ -82,59 +81,6 @@ function looksLikeMp4(bytes: Buffer): boolean {
   return bytes.length > 12 && bytes.subarray(4, 8).toString("latin1") === "ftyp";
 }
 
-function privateIp(ip: string): boolean {
-  if (net.isIPv4(ip)) {
-    const [a, b] = ip.split(".").map(Number);
-    return a === 0 || a === 10 || a === 127 || (a === 100 && b >= 64 && b <= 127) || (a === 169 && b === 254) || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || a >= 224;
-  }
-  const low = ip.toLowerCase();
-  if (low.startsWith("::ffff:")) return privateIp(low.slice(7));
-  return low === "::" || low === "::1" || low.startsWith("fc") || low.startsWith("fd") || low.startsWith("fe80");
-}
-
-async function hostIsPrivate(host: string): Promise<boolean> {
-  if (net.isIP(host)) return privateIp(host);
-  const found = await dns.lookup(host, { all: true }).catch(() => []);
-  return found.length === 0 || found.some((r) => privateIp(r.address));
-}
-
-/** Descarga el MP4 de `raw`: solo https, nunca la red interna, como mucho 3 saltos y 100 MB. */
-async function downloadMp4(raw: string, deps: MuseDeps): Promise<Buffer> {
-  const fetchFn = deps.fetch ?? ((url, init) => fetch(url, init));
-  const isPrivate = deps.isPrivate ?? hostIsPrivate;
-  let current = raw;
-  for (let hop = 0; hop < 4; hop++) {
-    let url: URL;
-    try { url = new URL(current); } catch { throw new HttpError(400, "El enlace del MP4 no es válido."); }
-    if (url.protocol !== "https:" || url.username || url.password) throw new HttpError(400, "El enlace del MP4 tiene que ser https.");
-    if (await isPrivate(url.hostname)) throw new HttpError(400, "Ese enlace no se puede abrir.");
-    const response = await fetchFn(url.href, { redirect: "manual", signal: AbortSignal.timeout(120_000) });
-    if (response.status >= 300 && response.status < 400) {
-      const location = response.headers.get("location");
-      if (!location) break;
-      current = new URL(location, url.href).href;
-      continue;
-    }
-    if (!response.ok || !response.body) throw new HttpError(400, `No se pudo descargar el MP4 (HTTP ${response.status}).`);
-    if (Number(response.headers.get("content-length") ?? 0) > MAX_REFERENCE_BYTES) throw new HttpError(400, TOO_BIG);
-    const reader = response.body.getReader();
-    const parts: Uint8Array[] = [];
-    let total = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      total += value.byteLength;
-      if (total > MAX_REFERENCE_BYTES) {
-        await reader.cancel().catch(() => {});
-        throw new HttpError(400, TOO_BIG);
-      }
-      parts.push(value);
-    }
-    return Buffer.concat(parts);
-  }
-  throw new HttpError(400, "El enlace del MP4 redirige demasiadas veces.");
-}
-
 /**
  * Muse entrega el vídeo de un enlace de Instagram o Facebook que la app espera (en cola o ya fallido): por
  * `mp4_url` (https) o `mp4_base64`. Se cierra la tarea del enlace (el Mac ya no la coge) y el archivo entra en la
@@ -160,7 +106,7 @@ export async function entregarReferenciaMuse(
     bytes = Buffer.from(input.mp4_base64.replace(/^data:[^,]*,/, ""), "base64");
     if (bytes.length > MAX_REFERENCE_BYTES) throw new HttpError(400, TOO_BIG);
   } else if (input.mp4_url) {
-    bytes = await downloadMp4(input.mp4_url, deps);
+    bytes = await downloadMp4(input.mp4_url, deps, MAX_REFERENCE_BYTES);
   } else {
     throw new HttpError(400, "Falta el vídeo: mp4_url o mp4_base64.");
   }
@@ -190,6 +136,8 @@ async function entregarArchivoDeEnlace(videoId: number, taskId: number, bytes: B
         id: uploadId, videoId, userId: locked.createdBy, agentTaskId: taskId, filename: "enlace", totalBytes: bytes.length,
         received: totalChunksOf(bytes.length), mime: "video/mp4",
       });
+      // El cierre y la preparación se confirman juntos, incluso si se reinicia el proceso.
+      await finishUpload(uploadId, { agentTaskId: taskId }, videoId, bytes.length, tx);
       return old;
     });
   } catch (error) {
@@ -197,7 +145,6 @@ async function entregarArchivoDeEnlace(videoId: number, taskId: number, bytes: B
     throw error;
   }
   await removeUploadFiles(discarded);
-  await finishUpload(uploadId, { agentTaskId: taskId }, videoId, bytes.length);
 }
 
 /**
@@ -205,14 +152,14 @@ async function entregarArchivoDeEnlace(videoId: number, taskId: number, bytes: B
  * pedírselo a Instagram. Lotes 157 y 158 (16/12/2026): Instagram rechazaba al Mac con 429 y los dos se quedaron casi
  * una hora «subiendo» con el MP4 ya en el almacén. Lo llama el seguimiento cada minuto. Devuelve cuántos puso.
  */
-export async function entregarEnlacesGuardados(deps: { store?: ObjectStore | null } = {}): Promise<number> {
+export async function entregarEnlacesGuardados(deps: { tarea?: number; store?: ObjectStore | null } = {}): Promise<number> {
   const v = schema.videos;
   const t = schema.agentTasks;
   const rows = await getDb()
     .select({ id: v.id, taskId: t.id, url: t.url })
     .from(v)
     .innerJoin(t, eq(t.id, v.linkTaskId))
-    .where(and(inArray(v.referenceStatus, ["uploading", "failed"]), eq(t.kind, "link_download"), inArray(t.status, ["queued", "failed"])))
+    .where(and(deps.tarea ? eq(t.id, deps.tarea) : undefined, inArray(v.referenceStatus, ["uploading", "failed", "ready"]), eq(t.kind, "link_download"), inArray(t.status, ["queued", "failed"])))
     .orderBy(desc(t.createdAt))
     .limit(50);
   let entregados = 0;

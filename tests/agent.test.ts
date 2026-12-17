@@ -50,6 +50,9 @@ import { addVideoToBatch, batchView, createBatch, duplicateBatchVideo } from "@/
 import "@/server/videos/clip";
 import { quoteGeneration } from "@/server/videos/generations";
 import { processReference } from "@/server/videos/intake";
+import { descargarEnlaces } from "@/server/videos/descargas-enlaces";
+import { ensureLinkMedia, fetchInCloud, requestFromMac } from "@/server/link-media";
+import { ensureLinkProfile, requestProfileFromMac } from "@/server/link-profiles";
 import { videoSweep } from "@/server/videos/sweep";
 import { appendChunk, CHUNK_BYTES, finishUpload, LINK_LOST, startUpload, UPLOAD_GONE, uploadPath, uploadProgress } from "@/server/videos/upload";
 import { createVideo, getVideoFor, videoView, type Video } from "@/server/videos/videos";
@@ -1268,10 +1271,15 @@ describe("entrega del archivo", () => {
     const { agentId } = await mac();
     const otro = await createVideo(dueno, v.productId);
     await requestLinkDownload(dueno, v.id, REEL, T0);
-    await requestLinkDownload(dueno, otro.id, TIKTOK, T0);
+    await requestLinkDownload(dueno, otro.id, REEL + "?igsh=otra", T0);
+    await requestFromMac((await ensureLinkMedia(REEL))!, T0);
+    await requestProfileFromMac(await ensureLinkProfile("https://www.instagram.com/ejemplo/"), T0);
+    const libre = await createVideo(dueno, v.productId);
+    await requestLinkDownload(dueno, libre.id, TIKTOK, T0);
     const first = await claim(agentId);
     expect(first.url).toBe(REEL);
     await fail(agentId, first, LIMIT, T0);
+    expect((await claim(agentId, later(MINUTE))).url).toBe(TIKTOK);
     // El reintento sale a los 5 min; la otra descarga en cola, detrás y espaciada.
     const retry = (await tasks()).at(-1)!;
     expect(retry).toMatchObject({ videoId: v.id, autoRetry: 1, availableAt: new Date(T0.getTime() + rateLimitDelayMs(0)) });
@@ -1282,7 +1290,9 @@ describe("entrega del archivo", () => {
     const tercero = await createVideo(dueno, v.productId);
     await requestLinkDownload(dueno, tercero.id, REEL, new Date(T0.getTime() + 1000));
     const nuevo = (await tasks()).at(-1)!;
-    expect(nuevo.availableAt!.getTime()).toBe(other.availableAt!.getTime() + LINK_STAGGER_MS);
+    const pendientes = (await tasks()).filter(t => ["media_fetch", "profile_fetch"].includes(t.kind));
+    expect(pendientes.map(t => t.availableAt!.getTime())).toEqual([1, 2].map(i => other.availableAt!.getTime() + i * LINK_STAGGER_MS));
+    expect(nuevo.availableAt!.getTime()).toBe(other.availableAt!.getTime() + 3 * LINK_STAGGER_MS);
     // Con 429 se pasa de los 3 reintentos normales y la espera crece; el vídeo sigue esperando.
     await getDb().update(schema.agentTasks).set({ autoRetry: MAX_LINK_RETRIES }).where(eq(schema.agentTasks.id, retry.id));
     const later4 = new Date(T0.getTime() + 3 * 60 * MINUTE);
@@ -1676,6 +1686,79 @@ describe("un enlace que la app ya tiene guardado no se vuelve a descargar (lotes
   const store = { download: async (_key: string, file: string) => fs.writeFileSync(file, samples.tres) } as unknown as ObjectStore;
   const guardado = () =>
     getDb().insert(schema.linkMedia).values({ url: `${REEL.split("?")[0]}?igsh=otra`, status: "ready", objectKey: "enlaces/1.mp4", mime: "video/mp4", size: samples.tres.length, durationMs: 3000 });
+
+  it("entrega sin Mac y comparte el gasto con dos peticiones simultáneas y otra cola", async () => {
+    vi.stubEnv("SCRAPECREATORS_API_KEY", "prueba");
+    try {
+      const { taskId } = await requestLinkDownload(dueno, v.id, REEL, T0);
+      expect((await taskOf(taskId))?.availableAt).toEqual(later(10 * MINUTE));
+      const api = vi.fn(async () => Response.json({ data: { xdt_shortcode_media: { video_url: "https://cdn.test/v" } } }));
+      const deps = {
+        store: { ...store, putFile: async () => {} } as ObjectStore,
+        isPrivate: async () => false,
+        fetch: async (url: RequestInfo | URL) => String(url).includes("scrapecreators.com") ? api() : new Response(new Uint8Array(samples.tres)),
+      };
+      const fila = (await ensureLinkMedia(REEL + "?igsh=uno"))!;
+      await Promise.all([descargarEnlaces(deps), fetchInCloud(fila, deps)]);
+      expect(await fetchInCloud((await ensureLinkMedia(REEL + "?igsh=dos"))!, deps)).toBe(true);
+      expect(api).toHaveBeenCalledTimes(1);
+      expect(await taskOf(taskId)).toMatchObject({ status: "done" });
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("el Mac solo puede tomar la referencia a partir del minuto diez", async () => {
+    const { agentId } = await mac();
+    vi.stubEnv("SCRAPECREATORS_API_KEY", "prueba");
+    try {
+      await requestLinkDownload(dueno, v.id, REEL, T0);
+      expect(await claimTask(agentId, later(10 * MINUTE - 1))).toBeNull();
+      expect((await claim(agentId, later(10 * MINUTE))).url).toBe(REEL);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("separa tres intentos temporales sin yt-dlp en Instagram", async () => {
+    vi.stubEnv("SCRAPECREATORS_API_KEY", "prueba");
+    try {
+      const fila = (await ensureLinkMedia(REEL))!;
+      const enviar = vi.fn(async () => new Response(null, { status: 429 }));
+      const yt = vi.fn(async () => ({ ok: false, error: "inesperado" }));
+      for (const minutos of [0, 0, 1, 2, 3]) {
+        await fetchInCloud(fila, { store, fetch: enviar, runYtDlp: yt, now: () => later(minutos * MINUTE) });
+      }
+      expect(enviar).toHaveBeenCalledTimes(3);
+      expect(yt).not.toHaveBeenCalled();
+      expect((await ensureLinkMedia(REEL))?.cloudTriedAt).toEqual(later(2 * MINUTE));
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it.each(["perfil", "enlace_medio"])("un 429 de %s frena también las referencias y los perfiles nuevos", async tipo => {
+    const { agentId } = await mac();
+    if (tipo === "perfil") await requestProfileFromMac(await ensureLinkProfile("https://www.instagram.com/uno/"), T0);
+    else await requestFromMac((await ensureLinkMedia(REEL))!, T0);
+    const tarea = await claimTask(agentId, T0, { can: ["perfil", "enlace_medio"] });
+    await requestLinkDownload(dueno, v.id, REEL, T0);
+    await finishTask(agentId, tarea!.taskId, { ok: false, error: "HTTP 429", uploadId: tarea!.uploadId }, T0);
+    await requestProfileFromMac(await ensureLinkProfile("https://www.instagram.com/dos/"), T0);
+    const cola = (await tasks()).filter(t => t.status === "queued");
+    expect(cola.map(t => t.availableAt)).toEqual([1, 2].map(i => later(5 * MINUTE + i * LINK_STAGGER_MS)));
+  });
+
+  it("un 404 deja la referencia fallida sin pedir nada al Mac", async () => {
+    vi.stubEnv("SCRAPECREATORS_API_KEY", "prueba");
+    try {
+      const { taskId } = await requestLinkDownload(dueno, v.id, REEL, T0);
+      await descargarEnlaces({ store, fetch: async () => new Response(null, { status: 404 }) });
+      expect(await taskOf(taskId)).toMatchObject({ status: "failed" });
+      expect((await getVideoFor(dueno, v.id)).referenceError).toBe("Enlace no disponible");
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it.each(["This content isn't available", "No suitable extractor", "Unsupported URL"])("no reintenta %s", async error => {
+    const { agentId } = await mac();
+    await requestLinkDownload(dueno, v.id, REEL, T0);
+    await fail(agentId, await claim(agentId), error);
+    expect((await tasks()).filter(t => t.status === "queued")).toHaveLength(0);
+  });
 
   it("el Mac espera, la app pone su copia y el vídeo sigue con el enlace original", async () => {
     const { agentId } = await mac();

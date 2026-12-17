@@ -16,7 +16,7 @@ import { z } from "zod";
 import type { HfMediaRef, HfUpscaleRequest, HfVideoRequest } from "@/connectors/higgsfield";
 import { getDb, schema } from "@/db/client";
 import { imagePart, textPart, type LlmContent } from "@/llm/content";
-import { MOTION_TRANSFER, OBJECT_SWAP, SEEDANCE, SOURCE_LIMITS, WAN_PRIME, isWan, resolveVideoClipModel } from "@/lib/clip-models";
+import { CLIP_MODEL_LABEL, MOTION_TRANSFER, MUSE_VIDEO, OBJECT_SWAP, SEEDANCE, SOURCE_LIMITS, WAN_PRIME, isWan, resolveVideoClipModel } from "@/lib/clip-models";
 import type { AutoPersonAvatar, ReferencePerson } from "@/lib/video-people";
 import type { AuthUser } from "@/server/auth";
 import { readAvatarImage } from "@/server/avatars";
@@ -597,8 +597,8 @@ export const WAN_MAX_CLIP_S = 15;
  * desde que arranca la acción. Antes se pedían 6 s para una toma de 3,8 s, el prompt decía 3,8 s y el desglose 4 s:
  * Wan repartía la acción en los 6 s, 1,6 veces más lenta (vídeo 80 de EisWerk).
  */
-export function wanClipSeconds(durationMs: number): number {
-  return Math.max(WAN_MIN_CLIP_S, Math.min(WAN_MAX_CLIP_S, Math.ceil(Math.round(durationMs) / 1000) + 1));
+export function wanClipSeconds(durationMs: number, options?: { minS?: number }): number {
+  return Math.max(options?.minS ?? WAN_MIN_CLIP_S, Math.min(WAN_MAX_CLIP_S, Math.ceil(Math.round(durationMs) / 1000) + 1));
 }
 
 /**
@@ -944,7 +944,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   }
   if (isWan(model)) manifest[0].role = "imagen_aprobada";
   // Se anexan a la lista definitiva: ningún adjunto existente cambia de índice o papel.
-  if (manifest.length > MAX_IMAGE_REFS[model]) throw new HttpError(409, `Las referencias necesarias del cuerpo superan el límite de ${isWan(model) ? `${model === WAN_PRIME ? "Wan 3.0 Prime" : "Happy Wan Prime"} (${MAX_IMAGE_REFS[model]} imágenes)` : "Seedance"}; no se omiten identidades ni producto.`);
+  if (manifest.length > MAX_IMAGE_REFS[model]) throw new HttpError(409, `Las referencias necesarias del cuerpo superan el límite de ${isWan(model) ? `${CLIP_MODEL_LABEL[model]} (${MAX_IMAGE_REFS[model]} imágenes)` : "Seedance"}; no se omiten identidades ni producto.`);
   const physicalReferences: string[] = [];
   if (functional.knowledge) {
     for (const frame of functionalEvidenceFrames(functional.knowledge)) {
@@ -964,6 +964,8 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const clipSeconds = shotClipSeconds(durationMs);
   const used = durationMs / 1000;
   const wan = isWan(model) && isDesdeCero(video);
+  // Los segundos que se piden a Wan y que dice el prompt; Muse Video 2.0 pide 4 s como mínimo.
+  const wanSeconds = wanClipSeconds(durationMs, model === MUSE_VIDEO ? { minS: SOURCE_LIMITS[MUSE_VIDEO].min } : undefined);
   const timing = !wan && !scenes && clipSeconds * 1000 > durationMs + 400
     ? ` Only the first ${used.toFixed(1)} s of this clip are used in the edit: the whole action happens within those ${used.toFixed(1)} seconds, starting already in motion; after that the shot only holds the final state.`
     : "";
@@ -1019,7 +1021,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const energize = (text: string) => (energetic ? withEnergy(text) : text);
   const shotPrompt = energize(shortForBlock(wan ? withoutClipLength(withoutCardPlan(shot.videoPrompt)) : shot.videoPrompt, blocks));
   const single = `${withoutMissingImages(resolvePlaceholders(shotPrompt, manifest, personTag).trim(), manifest.length, true)}${timing}${isDesdeCero(video) ? "" : spoken}${energetic ? ` ${ENERGY_PACING}` : ""}`;
-  const action = pair ? pairShotPrompt({ ...originalShot, videoPrompt: energize(originalShot.videoPrompt) }, { ...pair, videoPrompt: energize(pair.videoPrompt) }, manifest, personTag) + (energetic ? `\n\n${ENERGY_PACING}` : "") + cardOrders : scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${wan ? wanTimedAction(withoutCuts(single), used, wanClipSeconds(durationMs), (shot.peopleIds ?? []).length > 0) : single}${cardOrders}`;
+  const action = pair ? pairShotPrompt({ ...originalShot, videoPrompt: energize(originalShot.videoPrompt) }, { ...pair, videoPrompt: energize(pair.videoPrompt) }, manifest, personTag) + (energetic ? `\n\n${ENERGY_PACING}` : "") + cardOrders : scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${wan ? wanTimedAction(withoutCuts(single), used, wanSeconds, (shot.peopleIds ?? []).length > 0) : single}${cardOrders}`;
   // La corrección del dueño pide Genjutsu para esta toma (vídeo 75 de EisWerk, 08/12/2026: «vuelve a generar el gancho
   // usando gentjutsu motion transfer, el resto déjalo igual»): esa toma sale con Genjutsu desde su imagen aprobada y el
   // tramo de la referencia sin sonido (la canción de la referencia nunca entra en el montaje); las demás no se tocan.
@@ -1043,7 +1045,9 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     return { request: Object.assign(genjutsu, isolated ? { correctionNote: reason, isolatedShot: index } : {}), count: 1, snapshot: { ...snapshot, clipResolution: video.clipResolution } };
   }
   // Método Wan: el tramo de la referencia con la acción (solo con referencia), y el idioma para las risas y voces.
-  const actionVideo = wan ? await wanActionReference(video, deps, shot, index, takes) : null;
+  // Muse Video 2.0 desde cero va solo con imágenes: sus vídeos de referencia piden 4 s como mínimo y el tramo de una
+  // acción suele ser más corto.
+  const actionVideo = wan && model !== MUSE_VIDEO ? await wanActionReference(video, deps, shot, index, takes) : null;
   const actionWindow = actionVideo ? wanActionRange(shot, video.cutsMs ?? [], video.segmentDurationMs ?? null)?.action ?? null : null;
   const wanAudio = wan ? { language: wanLanguage(await productLanguage(video)) } : undefined;
   const rawPrompt = withoutBlacklist(`${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME ? `${wan ? wanSceneBlock(manifest, !!actionVideo, actionWindow) : "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below."}\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag, wanAudio)}` : ""}${wan && pair ? `\n\n${wanAmbientAudio(wanAudio!.language, (shot.peopleIds ?? []).length > 0)}` : ""}`);
@@ -1054,7 +1058,8 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   // Wan: `start_image` solo si la escena aprobada basta (sin producto, personas ni acción que copiar). Con la foto del
   // producto o el vídeo de la acción va en modo referencias: con `start_image` sin la foto, Wan inventó otro muñeco
   // (clip de la caja del vídeo 296).
-  const wanStart = wan && !actionVideo && manifest.length === 1;
+  // Muse Video 2.0 no tiene `start_image`: la imagen aprobada va siempre como referencia.
+  const wanStart = wan && model !== MUSE_VIDEO && !actionVideo && manifest.length === 1;
   for (const item of manifest) medias.push({
     role: (!isWan(model) || wanStart) && opening && item.source.kind === "approved_frame" ? "start_image" : "image_references",
     value: item.source.kind === "approved_frame" ? startJob : await mediaOf(user, video, item.source, deps),
@@ -1063,7 +1068,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const request: HfVideoRequest = isWan(model) ? {
     // Wan admite 20 000 caracteres: con más, 422 y el vídeo parado (ya hubo uno de 25 523 en «Desde cero»).
     model, prompt: fitPrompt(prompt), resolution: video.clipResolution as HfVideoRequest["resolution"],
-    duration: wan ? wanClipSeconds(durationMs) : Math.max(2, Math.min(30, Math.round(clipSeconds))),
+    duration: wan ? wanSeconds : Math.max(model === MUSE_VIDEO ? SOURCE_LIMITS[MUSE_VIDEO].min : 2, Math.min(30, Math.round(clipSeconds))),
     aspectRatio: "9:16", generateAudio: true, enableThinking: false, medias,
   } : {
     model: SEEDANCE,
