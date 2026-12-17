@@ -13,7 +13,9 @@ RUN apt-get update \
   && rm -rf /var/lib/apt/lists/*
 
 # Python del montador y de rea-video (versión fijada: el commit con el que se probó en el Mac).
-ARG REA_VIDEO_COMMIT=a124acd
+# El 17/12/2026 rea-video reescribió su historial y `a124acd` dejó de poderse clonar; `bbc9ef8` es el mismo commit
+# («Align model limits with vendor docs») con los mismos archivos instalables (solo faltan datos de `eval/`).
+ARG REA_VIDEO_COMMIT=bbc9ef85bfb6b07d010072de0ad2ad55bc81cd03
 ENV MONTADOR_PYTHON=/opt/montador/bin/python \
     REA_VIDEO_PYTHON=/opt/montador/bin/python \
     YT_DLP=/opt/montador/bin/yt-dlp \
