@@ -72,7 +72,7 @@ Antes Railpack (solo Node + ffmpeg). Ahora un `Dockerfile` propio, porque hace f
 
 - Node 22, ffmpeg, Noto Color Emoji (emojis de los rótulos) y DejaVu (pruebas).
 - `/opt/montador` (venv de Python): `montador/requirements.txt` (librosa, soundfile, numpy,
-  Pillow, freetype-py, uharfbuzz, yt-dlp) y **rea-video** en el commit `a124acd` (el que se usaba en
+  Pillow, freetype-py, uharfbuzz, yt-dlp) y **rea-video** en el commit `bbc9ef8` (antes `a124acd`; el 17/12/2026 rea-video reescribió su historial y es el mismo código) (el que se usaba en
   el Mac), con su modelo de separación ya dentro de la imagen.
 - La **fuente de los rótulos** (TikTok Display Medium) **no** va en el repositorio ni en la
   imagen: está en el almacén (`recursos/fuentes/TikTok-Display-Medium.ttf`), se sube una vez con
