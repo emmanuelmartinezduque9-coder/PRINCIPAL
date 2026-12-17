@@ -1,6 +1,6 @@
 import { withoutReference } from "./reference-state";
 import type { ReferencePerson, AutoPersonAvatar } from "@/lib/video-people";
-import { isClipModel, resolveVideoClipModel, SEEDANCE, type ClipModel } from "@/lib/clip-models";
+import { isClipModel, isWan, resolveVideoClipModel, SEEDANCE, type ClipModel } from "@/lib/clip-models";
 import type { PhotoInfo, PhotoRole } from "@/server/photos";
 import type { Video } from "@/server/videos/videos";
 
@@ -313,6 +313,8 @@ export const MAX_IMAGE_REFS: Record<ClipModel, number> = {
   wan3_0_prime: 10,
   // Happy Wan admite 50 imágenes, pero el tope de 20 medios por petición sigue valiendo.
   happy_wan_prime: 19,
+  // Muse Video 2.0: hasta 20 imágenes; con el vídeo de referencia, 19 para no pasar de 20 medios.
+  muse_video_2_0: 19,
 };
 
 /**
@@ -335,7 +337,7 @@ function genjutsuClipManifest(video: Video, refs: ManifestRefs, model: Exclude<C
   const avatars = avatarRefs(video, refs, true);
   const products = productRefs(video, refs, true).filter(ref => ref.role !== "avatar");
   const capacity = MAX_IMAGE_REFS[model] - 2; // apertura + una foto obligatoria del artículo
-  const overflow = (model === "wan3_0_prime" || model === "happy_wan_prime") && avatars.length > capacity;
+  const overflow = isWan(model) && avatars.length > capacity;
   const answer = video.ownerAnswers?.find(a => a.key === MAIN_PEOPLE_KEY)?.answer;
   let images: Ref[];
   let extras: ReferencePerson[] = [];

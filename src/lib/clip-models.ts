@@ -22,21 +22,26 @@ export const OBJECT_SWAP = "hf_mult_replace_object";
 export const WAN_PRIME = "wan3_0_prime";
 /** Happy Wan Prime (Falcon): mismas entradas que Wan 3.0 Prime, hasta 45 s (pruebas del 10/12/2026, GrummelBall). */
 export const HAPPY_WAN = "happy_wan_prime";
-export const DESDE_CERO_CLIP_MODELS = [SEEDANCE, WAN_PRIME, HAPPY_WAN] as const;
+/**
+ * Muse Video 2.0 (Meta): mismas entradas que Happy Wan (vídeo fuente + imagen aprobada y fotos como referencias; solo
+ * imágenes en «desde cero»), sin `start_image`, de 4 a 30 s, 720p y en 9:16 (prueba del 17/12/2026, GrummelBall).
+ */
+export const MUSE_VIDEO = "muse_video_2_0";
+export const DESDE_CERO_CLIP_MODELS = [SEEDANCE, WAN_PRIME, HAPPY_WAN, MUSE_VIDEO] as const;
 
 /** Un modelo real del proveedor. */
-export const CLIP_MODELS = [SEEDANCE, MOTION_TRANSFER, OBJECT_SWAP, WAN_PRIME, HAPPY_WAN] as const;
+export const CLIP_MODELS = [SEEDANCE, MOTION_TRANSFER, OBJECT_SWAP, WAN_PRIME, HAPPY_WAN, MUSE_VIDEO] as const;
 export type ClipModel = (typeof CLIP_MODELS)[number];
 
 /**
  * Valores guardados: un modelo o `auto` (vídeos de antes del 24/11/2026; resuelve igual que Motion
  * Transfer). En los selectores solo salen los modelos (`CLIP_MODEL_OPTIONS`).
  */
-export const CLIP_MODEL_CHOICES = ["auto", MOTION_TRANSFER, OBJECT_SWAP, WAN_PRIME, HAPPY_WAN, SEEDANCE] as const;
+export const CLIP_MODEL_CHOICES = ["auto", MOTION_TRANSFER, OBJECT_SWAP, WAN_PRIME, HAPPY_WAN, MUSE_VIDEO, SEEDANCE] as const;
 export type ClipModelChoice = (typeof CLIP_MODEL_CHOICES)[number];
 
 /** Lo que se elige en la tarjeta y en el grupo (orden de Emmanuel, 24/11/2026: sin «Automático»). */
-export const CLIP_MODEL_OPTIONS = [MOTION_TRANSFER, OBJECT_SWAP, WAN_PRIME, HAPPY_WAN, SEEDANCE] as const;
+export const CLIP_MODEL_OPTIONS = [MOTION_TRANSFER, OBJECT_SWAP, WAN_PRIME, HAPPY_WAN, MUSE_VIDEO, SEEDANCE] as const;
 
 /**
  * Regla fija de Emmanuel (24/11/2026): por defecto la réplica se hace con Genjutsu Motion Transfer;
@@ -57,6 +62,7 @@ export const CLIP_MODEL_LABEL: Record<ClipModelChoice, string> = {
   [OBJECT_SWAP]: "Genjutsu · Object Swap",
   [WAN_PRIME]: "Wan 3.0 Prime",
   [HAPPY_WAN]: "Happy Wan Prime",
+  [MUSE_VIDEO]: "Muse Video 2.0",
   [SEEDANCE]: "Seedance",
 };
 
@@ -67,14 +73,18 @@ export const CLIP_MODEL_HINT: Record<ClipModelChoice, string> = {
   [OBJECT_SWAP]: "Adapta producto, avatar y entorno sobre el vídeo original.",
   [WAN_PRIME]: "Wan 3.0 Prime usa el vídeo original y la imagen aprobada como referencias, con audio propio.",
   [HAPPY_WAN]: "Happy Wan Prime: como Wan 3.0 Prime (vídeo original e imagen aprobada como referencias, audio propio), más fiel al producto y hasta 45 s.",
+  [MUSE_VIDEO]: "Muse Video 2.0 (Meta): como Happy Wan (vídeo original e imagen aprobada como referencias, audio propio), de 4 a 30 s en 720p.",
   [SEEDANCE]: "Genera el clip desde la imagen aprobada, con el sonido de la escena.",
 };
 
 /** ¿Es un modelo Genjutsu (edita el vídeo original y conserva su audio)? */
 export const isGenjutsu = (model: ClipModel) => model === MOTION_TRANSFER || model === OBJECT_SWAP;
 
-/** ¿Es de la familia Wan (Wan 3.0 Prime o Happy Wan Prime)? Se envían y se montan igual. */
-export const isWan = (model: unknown): model is typeof WAN_PRIME | typeof HAPPY_WAN => model === WAN_PRIME || model === HAPPY_WAN;
+/** Los modelos que se envían y se montan como Wan: vídeo fuente e imágenes como referencias, audio propio. */
+export type WanFamily = typeof WAN_PRIME | typeof HAPPY_WAN | typeof MUSE_VIDEO;
+
+/** ¿Es de la familia Wan (Wan 3.0 Prime, Happy Wan Prime o Muse Video 2.0)? Se envían y se montan igual. */
+export const isWan = (model: unknown): model is WanFamily => model === WAN_PRIME || model === HAPPY_WAN || model === MUSE_VIDEO;
 
 /**
  * Duración del vídeo fuente que admite cada modelo, en segundos (Codex: `source_duration_limits`
@@ -87,6 +97,8 @@ export const SOURCE_LIMITS: Record<ClipModel, { min: number; max: number }> = {
   [OBJECT_SWAP]: { min: 4, max: 30 },
   [WAN_PRIME]: { min: 4, max: 30 },
   [HAPPY_WAN]: { min: 2, max: 45 },
+  // Muse Video 2.0: cada vídeo de referencia de 4 s como mínimo y 30 s en total (catálogo de Higgsfield, 17/12/2026).
+  [MUSE_VIDEO]: { min: 4, max: 30 },
 };
 
 /**
@@ -133,9 +145,9 @@ export const WAN_MAX_REQUEST_S = 15;
 
 /**
  * Segundos que se piden a Wan: el tramo entero redondeado hacia arriba (Codex: 12,4 s → 13); Wan 3.0 Prime hasta 15 s
- * y Happy Wan Prime hasta 45 s (su catálogo).
+ * Happy Wan Prime hasta 45 s y Muse Video 2.0 de 4 a 30 s (sus catálogos).
  */
-export function wanDurationSeconds(segmentDurationMs: number, model: typeof WAN_PRIME | typeof HAPPY_WAN = WAN_PRIME): number {
+export function wanDurationSeconds(segmentDurationMs: number, model: WanFamily = WAN_PRIME): number {
   const max = model === WAN_PRIME ? Math.min(WAN_MAX_REQUEST_S, SOURCE_LIMITS[model].max) : SOURCE_LIMITS[model].max;
   return Math.max(SOURCE_LIMITS[model].min, Math.min(max, Math.ceil(Math.round(segmentDurationMs) / 1000)));
 }
