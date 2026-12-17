@@ -266,14 +266,14 @@ describe("modelo del clip: las opciones de Codex", () => {
   it("por defecto Genjutsu Motion Transfer (regla fija); con un tramo de menos de 3 s, Seedance; sin elección (antes), Seedance", () => {
     expect(DEFAULT_CLIP_MODEL_CHOICE).toBe("hf_mult_motion_control");
     expect(resolveClipModel("hf_mult_motion_control", 2_500)).toBe("seedance_2_5");
-    expect([...CLIP_MODEL_OPTIONS]).toEqual(["hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime", "happy_wan_prime", "seedance_2_5"]);
+    expect([...CLIP_MODEL_OPTIONS]).toEqual(["hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime", "happy_wan_prime", "muse_video_2_0", "seedance_2_5"]);
     expect(resolveClipModel("auto", 6_000)).toBe("hf_mult_motion_control");
     expect(resolveClipModel("auto", 2_500)).toBe("seedance_2_5");
     expect(resolveClipModel("auto", null)).toBe("hf_mult_motion_control");
     expect(resolveClipModel(null, 6_000)).toBe("seedance_2_5");
     expect(resolveClipModel("hf_mult_replace_object", 2_000)).toBe("hf_mult_replace_object");
     // Solo las que usó Emmanuel en sus últimos lotes de Codex.
-    expect([...CLIP_MODEL_CHOICES]).toEqual(["auto", "hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime", "happy_wan_prime", "seedance_2_5"]);
+    expect([...CLIP_MODEL_CHOICES]).toEqual(["auto", "hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime", "happy_wan_prime", "muse_video_2_0", "seedance_2_5"]);
     expect(wanDurationSeconds(12_397)).toBe(13);
     expect(wanDurationSeconds(13_000)).toBe(13);
     // Lote 83, vídeo 361: 16 s fallaba siempre en Higgsfield; se piden 15.
@@ -340,6 +340,22 @@ describe("modelo del clip: las opciones de Codex", () => {
     expect(wanPrompt("OWNER CORRECTION — HIGHEST PRIORITY: x\n\nbody").startsWith("OWNER CORRECTION")).toBe(true);
     expect(wanPrompt("OWNER CORRECTION — HIGHEST PRIORITY: x\n\nbody")).toContain(WAN_NEW_LOOK);
     expect(videoParams(request as HfVideoRequest)).toMatchObject({ model: "wan3_0_prime", duration: 13, aspect_ratio: "auto", generate_audio: true, enable_thinking: false, use_unlim: false });
+  });
+
+  it("Muse Video 2.0: réplica como Happy Wan (vídeo entero + imagen aprobada), 9:16, 720p y los parámetros cotizados", async () => {
+    const approvedJobId = await readyForClip();
+    await getPool().query("update videos set segment_duration_ms = 11400, reference_duration_ms = 11400 where id = $1", [v.id]);
+    await withModel("muse_video_2_0", "muse_video_2_0", GENJUTSU_PROMPT);
+    const { request } = await buildClipRequest(ana, await fresh(), deps);
+    expect(request).toMatchObject({ model: "muse_video_2_0", duration: 12, aspectRatio: "9:16", generateAudio: true });
+    expect(request.medias).toContainEqual({ role: "video_references", value: "ref-media" });
+    expect(request.medias).toContainEqual({ role: "image_references", value: approvedJobId });
+    expect(request.medias.map((m) => m.role)).not.toContain("start_image");
+    expect((request as HfVideoRequest).prompt.startsWith(WAN_NEW_LOOK)).toBe(true);
+    expect(videoParams(request as HfVideoRequest)).toEqual({
+      model: "muse_video_2_0", mode: "generate", prompt: (request as HfVideoRequest).prompt, resolution: "720p", duration: 12,
+      aspect_ratio: "9:16", generate_audio: true, use_unlim: false, medias: request.medias,
+    });
   });
 
   it("un modelo elegido que no admite el tramo no se cambia solo: se pregunta antes de gastar", async () => {

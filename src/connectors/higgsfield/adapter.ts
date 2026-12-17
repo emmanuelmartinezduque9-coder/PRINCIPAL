@@ -223,6 +223,22 @@ export function videoParams(request: HfVideoRequest): Record<string, unknown> {
       medias,
     };
   }
+  if (request.model === "muse_video_2_0") {
+    // Muse Video 2.0 (Meta): exactamente los parámetros que Higgsfield aceptó al cotizar el 17/12/2026 (12 créditos
+    // por 12 s). Sale siempre a 720p y no admite `auto` ni `start_image`: todo va como `image_references` o
+    // `video_references`; sin «thinking».
+    return {
+      model: request.model,
+      mode: "generate",
+      prompt: compactPrompt(request.prompt),
+      resolution: "720p",
+      duration: request.duration,
+      aspect_ratio: request.aspectRatio === "auto" ? "9:16" : request.aspectRatio,
+      generate_audio: request.generateAudio,
+      use_unlim: false,
+      medias: medias.map((media) => media.role === "start_image" ? { ...media, role: "image_references" } : media),
+    };
+  }
   if (request.model === "wan3_0_prime") {
     // Los mismos parámetros que Codex (`genjutsu.parametros`, rama Wan).
     return {

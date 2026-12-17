@@ -1,9 +1,9 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { createGateway } from "@/llm/gateway";
 import { fillPendingDna } from "@/server/videos/cerebro/adn";
-import { ingestProfile, matchPublication, profileIdentity, shortcodeOf } from "@/server/videos/cerebro/ingesta";
+import { cerebroSweep, intervaloPerfil, ingestProfile, matchPublication, profileIdentity, shortcodeOf } from "@/server/videos/cerebro/ingesta";
 import { loadHistorical } from "@/server/videos/cerebro/importacion";
 import { profileDataOf, type ProfileData } from "@/server/link-profiles";
 import { makeProduct, makeUser } from "./helpers/fixtures";
@@ -24,6 +24,25 @@ async function fixture(handle = "eiswerrk", countLast: number | null = null) {
 }
 describe("cerebro de cuentas", () => {
   beforeEach(truncateAll);
+  it("espacia los fallos sin pedirle el perfil al Mac", async () => {
+    const { owner } = await fixture();
+    await getDb().insert(schema.agents).values({ name: "Mac", tokenHash: "prueba", createdBy: owner.id, lastSeenAt: now });
+    const enviar = vi.fn(async () => new Response(null, { status: 429 }));
+    vi.stubEnv("SCRAPECREATORS_API_KEY", "prueba");
+    vi.stubGlobal("fetch", enviar);
+    try {
+      const hora = 3600000;
+      await cerebroSweep(now);
+      await cerebroSweep(new Date(now.getTime() + 24 * hora));
+      expect(enviar).toHaveBeenCalledTimes(1);
+      await cerebroSweep(new Date(now.getTime() + 48 * hora));
+      expect(await getDb().select().from(schema.linkProfiles)).toMatchObject([{ failures: 2, status: "failed" }]);
+      expect(await getDb().select().from(schema.agentTasks)).toHaveLength(0);
+      expect(intervaloPerfil("competidor", 0)).toBe(84 * hora);
+      expect(intervaloPerfil("propia", 10)).toBe(14 * 24 * hora);
+    } finally { vi.unstubAllGlobals(); vi.unstubAllEnvs(); }
+  });
+
   it("ingiere perfiles y vídeos YouTube con las mismas cuentas y métricas", async () => {
     const { product } = await fixture();
     expect(profileIdentity("https://www.youtube.com/@Tienda/shorts")).toEqual({ network: "youtube", handle: "tienda" });
@@ -50,8 +69,9 @@ describe("cerebro de cuentas", () => {
     expect(await getDb().select().from(schema.socialPosts)).toHaveLength(1);
     expect(await getDb().select().from(schema.socialMetrics)).toMatchObject([{ ageHours: 24, views: 36400, comments: 0, likes: null, rounded: true }]);
     data.reels[0].fecha = null;
+    data.reels[0].comentarios = null;
     await ingestProfile(account.id, data, new Date(now.getTime() + 3600000));
-    expect(await getDb().select().from(schema.socialMetrics)).toHaveLength(2);
+    expect(await getDb().select().from(schema.socialMetrics)).toMatchObject([{ comments: 0 }, { comments: 0 }]);
     expect((await getDb().select().from(schema.socialPosts))[0].publishedAt).not.toBeNull();
   });
   it("WollZauber fija el penúltimo por fecha, no por orden de cuadrícula, y no desplaza el corte", async () => {
