@@ -2257,3 +2257,18 @@ export const chatRequestMessages = pgTable("chat_request_messages", {
   check("chat_author", sql`${t.author} in ('usuario','chat')`),
   index("chat_request_id").on(t.requestId, t.id),
 ]);
+
+/**
+ * Aviso de gasto excesivo en Higgsfield: una fila por vídeo que pasó de 100 créditos, para avisar una
+ * sola vez. `baseline` = ya los pasaba al activar el aviso (se apuntaron como avisados, sin avisar).
+ * Solo `src/server/videos/gastos-higgsfield.ts` toca esta tabla.
+ */
+export const higgsfieldSpendAlerts = pgTable("higgsfield_spend_alerts", {
+  videoId: bigint("video_id", { mode: "number" })
+    .primaryKey()
+    .references(() => videos.id, { onDelete: "cascade" }),
+  credits: integer("credits").notNull(),
+  createdAt: instant("created_at").notNull().defaultNow(),
+  notifiedAt: instant("notified_at"),
+  baseline: boolean("baseline").notNull().default(false),
+});
