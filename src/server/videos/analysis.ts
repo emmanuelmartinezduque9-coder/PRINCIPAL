@@ -235,6 +235,21 @@ async function verifyDesdeCeroReference(deps: { gateway?: LlmGateway }, ctx: Job
   }
 }
 
+const ESTILO_ABIERTO = "\n\nLo que la idea y la referencia dejan abierto (gancho, orden, duración de cada toma, encuadres, luz, gestos, rótulo) sigue la regla «Estilo de «Desde cero»»; donde aquí se da un valor por defecto distinto, vale el de esa regla.";
+
+/** Las hojas de fotogramas de los dos reels más vistos de los que aprende «Desde cero» (regla «Estilo de «Desde cero»»). */
+async function ejemplosDeEstilo() {
+  const { readFile } = await import("node:fs/promises");
+  const content: Array<ReturnType<typeof textPart> | ReturnType<typeof imagePart>> = [];
+  for (const id of ["DhD6KTIR4N6", "Dg9DrbpxO1y"]) {
+    content.push(
+      textPart(`Ejemplo de estilo ${id}: 3 fotogramas por segundo, de izquierda a derecha y de arriba abajo. Solo para ver el ritmo, los encuadres y cómo empieza y acaba cada acción. No se copia su producto, sus marcas, sus personas ni sus textos.`),
+      imagePart(await readFile(`${process.cwd()}/reglas/estilo-desde-cero/${id}.jpg`), "image/jpeg"),
+    );
+  }
+  return content;
+}
+
 async function askDesdeCero(
   deps: { gateway?: LlmGateway },
   ctx: JobContext,
@@ -307,15 +322,16 @@ ${nota}: ${receta || JSON.stringify(reel ?? input.product.summary)}. Corrige est
       .where(and(eq(schema.videos.id, video.id), eq(schema.videos.kind, "adaptar_referencia"), sql`${schema.videos.referenceMediaId} is not distinct from ${video.referenceMediaId}`));
     throw new StepFailedError(error);
   }
+  const estilo = await ejemplosDeEstilo();
   const examples = await examplesFor(video.id);
   const answer = await (deps.gateway ?? getGateway()).call({
     tier: "medium",
     stepKey: callKey,
     userId: ctx.userId,
     productId: ctx.productId,
-    rules: await loadRules([RULE_SLUGS.imagen, RULE_SLUGS.video, RULE_SLUGS.localizacion]),
-    instructions: desdeCeroInstructions(input.brief, marketOf(input.product), withoutReference(video)) + (wanCero ? wanDesgloseRules(withoutReference(video)) : "") + (referenceTakes ? `\nreferenceTakes verificado, obligatorio: ${JSON.stringify(referenceTakes)}` : "") + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text,
-    content: Array.isArray(extra) && extra.length > 0 ? [...(content as Exclude<LlmContent, string>), ...(extra as Exclude<LlmContent, string>)] : content,
+    rules: await loadRules([RULE_SLUGS.imagen, RULE_SLUGS.video, RULE_SLUGS.localizacion, RULE_SLUGS.estiloDesdeCero]),
+    instructions: desdeCeroInstructions(input.brief, marketOf(input.product), withoutReference(video)) + ESTILO_ABIERTO + (wanCero ? wanDesgloseRules(withoutReference(video)) : "") + (referenceTakes ? `\nreferenceTakes verificado, obligatorio: ${JSON.stringify(referenceTakes)}` : "") + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text,
+    content: [...(content as Exclude<LlmContent, string>), ...estilo, ...(typeof extra === "string" ? [textPart(extra)] : extra)],
     maxTokens: MAX_TOKENS,
     // sceneIndex se pide como obligatorio en el texto; si falta, cada toma cuenta como escena (desde-cero.ts), sin fallar el desglose.
     schema: referenceTakes ? desdeCeroSchema.extend({ shots: z.array(desdeCeroSchema.shape.shots.element).min(1) }) : desdeCeroSchema,
