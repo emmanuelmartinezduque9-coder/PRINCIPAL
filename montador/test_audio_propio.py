@@ -92,6 +92,27 @@ class AudioPropio(unittest.TestCase):
         with patch.object(doblar, 'pistas_bandit', return_value=(original, cancion*0, cancion*0)):
             self.assertFalse(audio_propio.original(*args)['cambiado'])
 
+    def test_564_los_recortes_de_los_planos_no_cortan_la_musica(self):
+        """Vídeo 564 (SegensSchein): cada cambio de plano quitaba entre 0,1 y 0,3 s de canción."""
+        from unittest.mock import patch
+        ruido = np.random.default_rng(564).normal(0, .1, 6*RATE).astype(np.float32)
+        ref = self.d / 'ref.wav'
+        doblar.escribir_wav(ref, np.repeat(ruido[:, None], 2, axis=1))
+        plan = dict(frames=120, duration_s=4, planos=[
+            dict(start_s=0, end_s=1, in_frame=3), dict(start_s=1, end_s=2.5, in_frame=38), dict(start_s=2.5, end_s=4, in_frame=92)])
+        salida = self.d / 'final.mp4'
+        fuente = doblar.leer(ref)
+        vacia = np.zeros_like(fuente)
+        for frases in ([], [dict(startS=1.5, endS=2)]):
+            with patch.object(doblar, 'pistas_bandit', return_value=(vacia, fuente, vacia)):
+                audio_propio.original(self.d / 'seedance.mp4', plan, salida, ref, frases)
+            x = doblar.leer(salida)[:, 0]
+            for t in (.2, .9, 2.4, 3.2):
+                i, j = round(t*RATE), round((t+.1)*RATE)
+                a, b = x[i:i+RATE//4], fuente[j:j+RATE//4, 0]
+                if not (frases and 1.1 < t < 2.2):
+                    self.assertGreater(np.corrcoef(a, b)[0, 1], .8, (t, frases))
+
     def test_523_repone_la_referencia_si_solo_suena_wan(self):
         final = self.d / 'final.mp4'
         r = audio_propio.original(self.d / 'seedance.mp4', {}, final, self.d / 'cancion.wav', [])
