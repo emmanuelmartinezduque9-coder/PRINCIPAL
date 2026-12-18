@@ -203,5 +203,13 @@
       "docs/adaptar-referencia-proceso-manual.md",
       "docs/adaptar-referencia.md"
     ]
+  },
+  {
+    "slug": "estilo-desde-cero",
+    "title": "Estilo de «Desde cero»",
+    "description": "Ritmo, orden, imagen, texto y sonido aprendidos de bellyjet_com. Se aplica a todo lo que la idea deja abierto.",
+    "file": "estilo-desde-cero.md",
+    "source": "docs/estilo-desde-cero-bellyjet.md",
+    "sources": ["docs/estilo-desde-cero-bellyjet.md"]
   }
 ]

@@ -386,3 +386,10 @@ unitarias de desde cero pasan (93 pruebas) con configuración temporal sin arran
 `127.0.0.1` (`EPERM`) al buscar puerto para PostgreSQL embebido, antes de ejecutar pruebas.
 Las regresiones de integración quedan pendientes de ejecución en un entorno que permita ese
 puerto; no se declara la suite completa verde ni la validación audiovisual terminada.
+
+## Aprende de bellyjet_com (Emmanuel, 18/12/2026)
+
+El desglose de «Desde cero» recibe la regla `estilo-desde-cero` (editable en Reglas) y las hojas de fotogramas de los dos
+reels más vistos de esa cuenta (`reglas/estilo-desde-cero/`). Mandan, por este orden: la idea del dueño, los cortes del vídeo
+de referencia si lo hay y esta regla para lo que quede abierto. Estudio completo: `docs/estilo-desde-cero-bellyjet.md`.
+No cambia modelos ni añade generaciones. Los demás tipos de vídeo no la reciben.
