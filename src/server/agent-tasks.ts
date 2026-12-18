@@ -1,3 +1,4 @@
+import { SOLO_ADULTOS } from "@/connectors/scrapecreators/client";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { getActiveUser } from "@/server/auth";
@@ -49,7 +50,7 @@ export interface LinkState {
 function stateOf(task: { url: string; status: string; error: string | null }): LinkState | null {
   if (task.status === "queued") return { url: task.url, status: "queued", error: null };
   if (task.status === "leased") return { url: task.url, status: "downloading", error: null };
-  if (task.status === "failed") return { url: task.url, status: "failed", error: LINK_FAILED };
+  if (task.status === "failed") return { url: task.url, status: "failed", error: task.error === SOLO_ADULTOS ? SOLO_ADULTOS : LINK_FAILED };
   return null;
 }
 
