@@ -68,3 +68,21 @@ describe("Muse Video 2.0 en la app", () => {
     expect(modelLabel(MUSE_VIDEO)).toBe("Muse Video 2.0");
   });
 });
+
+describe("«Traducción» con voz propia (Emmanuel, 18/12/2026)", () => {
+  it("Muse sale traducido salvo que él la apague; Genjutsu solo si la marca", async () => {
+    const { translationOn } = await import("@/lib/clip-models");
+    expect([translationOn(MUSE_VIDEO, undefined), translationOn(MUSE_VIDEO, null), translationOn(MUSE_VIDEO, true), translationOn(MUSE_VIDEO, false)]).toEqual([true, true, true, false]);
+    expect([translationOn("hf_mult_motion_control", undefined), translationOn("hf_mult_motion_control", true)]).toEqual([false, true]);
+  });
+  it("apagarla cambia el encargo del desglose y encenderla lo deja como siempre", async () => {
+    const { briefOf, analysisStaleness } = await import("@/server/videos/brief");
+    const video = { kind: "replicar", avatarMode: "automatico", note: null, adaptation: null, hookSeconds: null, productNotes: null, answers: null, clipModel: MUSE_VIDEO, segmentDurationMs: 9000, referenceMediaId: "a" };
+    expect(briefOf({ ...video, dubDialogue: true })).toEqual(briefOf(video));
+    expect(briefOf({ ...video, dubDialogue: false }).originalDialogue).toBe(true);
+    expect(analysisStaleness({ ...video, result: {} }, { ...video, dubDialogue: null })).toBeNull();
+    expect(analysisStaleness({ ...video, result: {} }, { ...video, dubDialogue: false })).toBe("brief");
+    expect(analysisStaleness({ ...video, result: { originalDialogue: true } }, { ...video, dubDialogue: false })).toBeNull();
+    expect(analysisStaleness({ ...briefOf({ ...video, dubDialogue: false }), referenceMediaId: "a" }, { ...video, dubDialogue: false })).toBeNull();
+  });
+});

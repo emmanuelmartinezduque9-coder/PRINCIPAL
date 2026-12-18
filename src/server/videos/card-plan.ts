@@ -11,7 +11,7 @@ import { getGateway, type LlmGateway } from "@/llm/gateway";
 import type { Brief } from "@/server/videos/brief";
 import { lastOrFirstShots } from "@/server/videos/body-note-trims";
 import { languageCode, otherLanguage, spokenText } from "@/server/videos/dialogue-contract";
-import { referenceDialoguePrompt } from "@/server/videos/habla-referencia";
+import { hearsReference, referenceDialoguePrompt } from "@/server/videos/habla-referencia";
 import { HAPPY_WAN, MUSE_VIDEO, MOTION_TRANSFER, OBJECT_SWAP, SEEDANCE, WAN_PRIME, type ClipModel } from "@/lib/clip-models";
 
 export const CARD_PHASES = ["desglose", "imagen", "clip", "montaje", "audio", "textos"] as const;
@@ -32,8 +32,13 @@ export function cardText(brief: Pick<Brief, "note" | "adaptation" | "answers" | 
   return JSON.stringify({ tarjeta: brief.note, adaptacion: brief.adaptation, respuestas: brief.answers, producto: brief.productNotes });
 }
 
+/** ¿Pide la tarjeta que se oiga hablar a alguien? */
+export function asksAudibleDialogue(text: string): boolean {
+  return /di[aá]logo|(?:habla[nr]?|hablando|dicen|pregunt[aá][^ ]*)[^.!?\n]{0,100}(?:alem[aá]n|ingl[eé]s|franc[eé]s|italiano|espa[nñ]ol)/i.test(text);
+}
+
 /** Misma tarjeta y mismos cortes: una sola llamada incluso si se reescribe el desglose. */
-export async function ensureCardPlan(ctx: JobContext, video: { id: number; cutsMs: number[] | null; segmentDurationMs: number | null; clipModel?: string | null; bodyClipIds?: number[]; functionalRevision?: string; functionalKnowledge?: unknown; conceptSnapshot?: ConceptSnapshot | null; conceptLanguage?: string; conceptDestination?: { name: string; language: string; countries: string[] }; songId?: number | null }, brief: Brief, gateway: LlmGateway = getGateway()): Promise<CardPlan> {
+export async function ensureCardPlan(ctx: JobContext, video: { id: number; cutsMs: number[] | null; segmentDurationMs: number | null; referenceMediaId?: string | null; clipModel?: string | null; bodyClipIds?: number[]; functionalRevision?: string; functionalKnowledge?: unknown; conceptSnapshot?: ConceptSnapshot | null; conceptLanguage?: string; conceptDestination?: { name: string; language: string; countries: string[] }; songId?: number | null }, brief: Brief, gateway: LlmGateway = getGateway()): Promise<CardPlan> {
   if (!video.conceptSnapshot && ![brief.note, brief.adaptation, brief.answers, brief.productNotes].some((text) => text?.trim())) {
     return { version: 1, orders: [], bodySource: brief.kind === "solo_gancho" || brief.openingWithBodies ? "library" : porTomas(brief.kind) ? "generated" : "reference" };
   }
@@ -74,8 +79,10 @@ export async function ensureCardPlan(ctx: JobContext, video: { id: number; cutsM
     });
     const segments = explicitSegments ? resolveSegments(explicitSegments, { kind: brief.kind, choice: video.clipModel, bodySource: plan.bodySource, manualBody: !!video.bodyClipIds?.length, variantId: brief.variantId }) : undefined;
     if (segments && orders.some(o => !segments.some(s => s.requirementIds.includes(o.id)))) throw new HttpError(409, "El plan omitió un requisito de la tarjeta.");
-    const audibleRequested = /di[aá]logo|(?:habla[nr]?|hablando|dicen|pregunt[aá][^ ]*)[^.!?\n]{0,100}(?:alem[aá]n|ingl[eé]s|franc[eé]s|italiano|espa[nñ]ol)/i.test(literalCard);
-    if (audibleRequested && segments && !plan.segments?.some(s => s.audio.dialogue.some(d => !d.silent && d.text.trim()))) throw new HttpError(409, "El plan omitió el diálogo audible pedido por la tarjeta.");
+    // «Con el mismo diálogo del vídeo de referencia» (vídeo 146 de EisWerk, 18/12/2026): el plan no oye la referencia y no
+    // puede escribir la frase. Con un modelo con voz propia la pone después el desglose, que sí la escucha.
+    const heardLater = hearsReference({ kind: brief.kind, model: brief.clipModel, hasConcept: !!video.conceptSnapshot, planHasDialogue: false, hasReference: !!video.referenceMediaId });
+    if (asksAudibleDialogue(literalCard) && !heardLater && segments && !plan.segments?.some(s => s.audio.dialogue.some(d => !d.silent && d.text.trim()))) throw new HttpError(409, "El plan omitió el diálogo audible pedido por la tarjeta.");
     // En «desde cero» la voz de cada toma la pone el montaje (la del clip o ElevenLabs): una toma con Genjutsu no se pregunta.
     const audioProblem = segments && !porTomas(brief.kind) && segmentAudioProblem(segments);
     if (audioProblem) throw new HttpError(409, audioProblem, "SEGMENT_AUDIO_CONFLICT");

@@ -176,3 +176,11 @@ export function resolveVideoClipModel(video: { kind?: string; clipModel?: string
 export function generatesAudio(model: unknown): boolean {
   return isWan(model) || model === SEEDANCE;
 }
+
+/**
+ * «Traducción» tal como vale en una tarjeta (Emmanuel, 18/12/2026: con Muse no salía la opción). Los modelos que generan
+ * su voz dicen el diálogo en el idioma del producto salvo que él la apague; en Genjutsu se dobla solo si él la marca.
+ */
+export function translationOn(model: unknown, value: boolean | null | undefined): boolean {
+  return generatesAudio(model) ? value !== false : value === true;
+}

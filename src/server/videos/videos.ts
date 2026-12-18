@@ -1,7 +1,7 @@
 import { porTomas } from "@/lib/video-por-tomas";
 import { releaseStopPatch } from "./paradas";
 import { captureVideoSignals } from "@/server/videos/aprendizaje/senales";
-import { isClipModelChoice, resolveVideoClipModel, SEEDANCE, sourceProblem, type ClipModel, type ClipModelChoice } from "@/lib/clip-models";
+import { generatesAudio, isClipModelChoice, resolveVideoClipModel, SEEDANCE, sourceProblem, translationOn, type ClipModel, type ClipModelChoice } from "@/lib/clip-models";
 import { and, asc, count, desc, eq, sql, lte } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { linkStateOf, type LinkState } from "@/server/agent-tasks";
@@ -447,6 +447,13 @@ export async function updateVideoChoices(user: AuthUser, videoId: number, input:
   if (input.dubDialogue !== undefined) {
     if (input.dubDialogue !== null && typeof input.dubDialogue !== "boolean") throw new HttpError(400, "Elige si se traduce el diálogo.");
     changes.dubDialogue = input.dubDialogue;
+    // En un modelo con voz propia el idioma va en el desglose y en el clip: con algo ya generado no se cambia.
+    const model = resolveVideoClipModel({ ...video, ...changes });
+    if (generatesAudio(model) && !porTomas(changes.kind ?? video.kind) && translationOn(model, input.dubDialogue) !== translationOn(model, video.dubDialogue)) {
+      const [made] = await getDb().select({ id: schema.generations.id }).from(schema.generations).where(eq(schema.generations.videoId, video.id)).limit(1);
+      if (made) throw new HttpError(409, "Este vídeo ya tiene imagen o clip con este idioma. Duplícalo para cambiar la traducción.");
+      changes.skipAutoAnalysis = false;
+    }
   }
 
   if (Object.keys(changes).length === 0) return video;
@@ -883,7 +890,8 @@ async function autoParts(user: AuthUser, video: Video): Promise<Pick<VideoView, 
   const { autoStatusOf } = await import("@/server/videos/autopilot");
   const { frameCountOf } = await import("@/server/videos/frame");
   const { dubDialogueOf } = await import("@/server/videos/doblaje");
-  return { auto: await autoStatusOf(user, video), frameCount: await frameCountOf(video), dubDialogue: await dubDialogueOf(video) };
+  const model = resolveVideoClipModel(video);
+  return { auto: await autoStatusOf(user, video), frameCount: await frameCountOf(video), dubDialogue: generatesAudio(model) ? translationOn(model, video.dubDialogue) : await dubDialogueOf(video) };
 }
 
 /** El montaje del vídeo y sus rótulos. `edits.ts` importa este módulo: se carga al pedirlo, sin ciclo al arrancar. */

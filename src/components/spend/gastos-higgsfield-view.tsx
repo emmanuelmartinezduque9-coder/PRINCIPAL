@@ -183,6 +183,7 @@ function PorVideo({ datos, cobrado, devuelto }: { datos: CobrosConVideos; cobrad
   if (grupos.length === 0) return <p className="px-4 py-6 text-sm text-muted-foreground">Sin cobros.</p>;
   return (
     <>
+      {datos.identificando ? <p role="status" className="border-b px-4 py-2 text-xs text-muted-foreground">Buscando de qué vídeo es cada cobro…</p> : null}
       <ul className="divide-y">
         {(todos ? grupos : grupos.slice(0, PRIMEROS)).map((g) => (
           <Grupo key={g.id} g={g} />
@@ -212,6 +213,7 @@ function FilaRecarga({ cuenta, r }: { cuenta: string; r: RecargaResumen }) {
     queryFn: () => api<CobrosConVideos>(`/api/gastos-higgsfield/recargas?cuenta=${encodeURIComponent(cuenta)}&recarga=${encodeURIComponent(r.id)}`),
     enabled: abierta,
     staleTime: FRESCO_MS,
+    refetchInterval: (q) => (q.state.data?.identificando ? 5000 : false),
   });
   const notas = [
     r.tipo !== null && r.restante > 0 ? `quedan ${fmt(r.restante)}` : null,
@@ -310,6 +312,7 @@ function Cuenta({ c, filtro, onFiltro }: { c: CuentaHiggsfield; filtro: Filtro; 
     queryKey: ["gastos-higgsfield", "cuenta", params.toString()],
     queryFn: () => api<GastoPeriodo>(`/api/gastos-higgsfield/cuentas?${params}`),
     staleTime: FRESCO_MS,
+    refetchInterval: (q) => (q.state.data?.identificando ? 5000 : false),
   });
   const datos = query.data;
   const mayor = datos?.porModelo[0]?.creditos ?? 0;

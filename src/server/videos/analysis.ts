@@ -11,7 +11,7 @@ import { modelForPart } from "@/server/videos/segment-plan";
 import { adaptationMechanicsSchema, type AdaptationMechanics } from "@/server/videos/adaptation-rules";
 import { examplesFor } from "@/server/videos/aprendizaje/ejemplos";
 import { corregirRotulo, traductorRotulo } from "./rotulo-replica";
-import { cardText, ensureCardPlan, phaseOrders, type CardPlan } from "@/server/videos/card-plan";
+import { asksAudibleDialogue, cardText, ensureCardPlan, phaseOrders, type CardPlan } from "@/server/videos/card-plan";
 import type { ReferencePerson, AutoPersonAvatar } from "@/lib/video-people";
 import { assignPeople, MissingPersonAvatarError, type AssignmentContext } from "@/server/videos/avatar-assignment";
 import { analysisBlockedByPause } from "@/server/videos/batch-pause";
@@ -112,8 +112,9 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
   const { hearsReference, referenceDialogue } = await import("@/server/videos/habla-referencia");
   const { requiredDialogue } = await import("@/server/videos/dialogue-contract");
   if (hearsReference({ kind: brief.kind, model: brief.clipModel, hasConcept: !!video.conceptSnapshot, planHasDialogue: requiredDialogue(cardPlan).length > 0, hasReference: !!video.referenceMediaId })) {
-    const heard = await referenceDialogue(ctx, { videoId: video.id, language: product.language, cardText: conceptNotes, productName: product.name }, deps.gateway);
+    const heard = await referenceDialogue(ctx, { videoId: video.id, language: product.language, cardText: conceptNotes, productName: product.name, original: brief.originalDialogue === true }, deps.gateway);
     if (heard.length) cardPlan = { ...cardPlan, referenceDialogue: heard };
+    else if (asksAudibleDialogue(conceptNotes)) throw new HttpError(409, "En la referencia no se oye a nadie hablar. ¿Qué frase exacta tiene que decir el vídeo?");
   }
   const planContent = textPart(phaseOrders(cardPlan, "desglose") + "\nPlan completo: " + JSON.stringify(cardPlan) + (product.kind === "cancion" ? "" : productPhysicsPrompt(product.physicalFacts ?? null, "clip") + "\nLa escala y el punto de montaje del DESTINO mandan sobre el original en cada toma. Si falta un dato, pídelo al conocimiento_funcional suministrado con su fuente; sin evidencia, tamaño desconocido sin exagerarlo. Escribe cm y relación con mano, rueda y caja en cada aparición."));
   extra = [...(typeof extra === "string" ? [textPart(extra)] : extra), planContent];
@@ -1199,6 +1200,7 @@ async function insertAnalysis(
     const [{ last }] = await tx.select({ last: max(analyses.version) }).from(analyses).where(eq(analyses.videoId, video.id));
     const storedBrief = { ...brief };
     delete storedBrief.openingWithBodies;
+    delete storedBrief.originalDialogue;
     const [row] = await tx
       .insert(analyses)
       .values({ videoId: video.id, version: (last ?? 0) + 1, status: "queued", referenceMediaId: video.referenceMediaId, ...storedBrief, createdBy: user.id })
@@ -1593,6 +1595,7 @@ async function executeAnalysis(analysisId: number, deps: { gateway?: LlmGateway 
     const superseded = analysisStaleness({ ...step.brief, referenceMediaId: row.referenceMediaId }, now) !== null;
     const storedBrief = { ...step.brief };
     delete storedBrief.openingWithBodies;
+    delete storedBrief.originalDialogue;
     // Guarda el mismo límite para el montaje. Al quitar la orden, limpia solo el valor automático anterior.
     const [previous] = await tx.select({ result: analyses.result }).from(analyses)
       .where(and(eq(analyses.videoId, row.videoId), eq(analyses.status, "done")))
@@ -1609,7 +1612,7 @@ async function executeAnalysis(analysisId: number, deps: { gateway?: LlmGateway 
       .set({
         status: superseded ? "failed" : "done",
         error: superseded ? BRIEF_CHANGED_WHILE_RUNNING : null,
-        result: { ...step.result, ...extras, ...(step.brief.kind === "adaptacion_concepto" ? { openingWithBodies: step.brief.openingWithBodies === true } : {}) },
+        result: { ...step.result, ...extras, ...(step.brief.kind === "adaptacion_concepto" ? { openingWithBodies: step.brief.openingWithBodies === true } : {}), ...(step.brief.originalDialogue ? { originalDialogue: true } : {}) },
         ...storedBrief,
         autoAvatarId,
         exampleIds: step.exampleIds ?? [],

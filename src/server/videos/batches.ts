@@ -14,7 +14,7 @@ import { adaptationSource, adaptationProvenance, operacionDeAdaptacion, resolveA
 import { captureBatchSignals, captureVideoSignals } from "@/server/videos/aprendizaje/senales";
 import { pinterestView, type PinterestView } from "@/server/videos/pinterest";
 import { checkReferences, listReferences, writeReferences } from "@/server/videos/referencias";
-import { resolveVideoClipModel, type ClipModel } from "@/lib/clip-models";
+import { generatesAudio, resolveVideoClipModel, translationOn, type ClipModel } from "@/lib/clip-models";
 import { and, asc, count, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { createVideoFromLink } from "@/server/agent";
@@ -520,7 +520,8 @@ export async function addVideoToBatch(
     ...audioColumns(songId),
     editReferenceUrl,
     ...(clipModel !== null || kind === "adaptacion_concepto" ? { clipModel } : {}),
-    ...(input.dubDialogue === true ? { dubDialogue: true } : {}),
+    // `false` solo se guarda con un modelo con voz propia: ahí es una elección suya (por defecto sale traducido).
+    ...(input.dubDialogue === true || (input.dubDialogue === false && generatesAudio(resolveVideoClipModel({ kind, clipModel, segmentDurationMs: null }))) ? { dubDialogue: input.dubDialogue } : {}),
   };
   // Los fondos y la operación no forman parte de analysisStaleness, pero sí afectan al prompt.
   const copyAnalysis = source && !snapshot && source.productId === input.productId && source.variantId === variantId
@@ -853,7 +854,7 @@ export async function batchView(user: AuthUser, batchId: number): Promise<BatchV
         title: video.title,
         productId: video.productId,
         productName: products.get(video.productId) ?? "",
-        dubDialogue: video.dubDialogue === true,
+        dubDialogue: translationOn(resolveVideoClipModel(video), video.dubDialogue),
         translationLanguage: markets.get(video.productId)?.language ?? "",
         note: video.note,
         adaptation: video.adaptation,
