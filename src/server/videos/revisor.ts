@@ -1,3 +1,4 @@
+import { porTomas } from "@/lib/video-por-tomas";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -269,9 +270,9 @@ export async function reviewVideo(videoId: number, editRunId: number, ctx: JobCo
     const referenceSilent = run.notes?.some(n => n.includes("la referencia no tiene diálogo hablado")) === true;
     const speechRequired = dialogue.length > 0 || segments.some(s => "speech" in s && !!s.speech) || (translation && !referenceSilent && (!reference || reference.some(f => !f.tipo) || !!referenceSpoken?.length));
     const expected: Expectations = {
-      durationS: ["desde_cero", "adaptacion_concepto"].includes(video.kind) && segments.length ? segments.reduce((n, s) => n + s.endS - s.startS, 0) : expectedReplicaDuration(video.segmentDurationMs, result, spec.fullMotionMs, spec.replicaExacta?.duracionS,
+      durationS: ["desde_cero", "adaptar_referencia", "adaptacion_concepto"].includes(video.kind) && segments.length ? segments.reduce((n, s) => n + s.endS - s.startS, 0) : expectedReplicaDuration(video.segmentDurationMs, result, spec.fullMotionMs, spec.replicaExacta?.duracionS,
         video.kind === "replicar" && !video.conceptSnapshot && !spec.editReferenceUrl ? video.referenceDurationMs : null),
-      shots: video.kind === "desde_cero" ? segments.length : undefined,
+      shots: porTomas(video.kind) ? segments.length : undefined,
       language: spec.product.language, speechRequired, songLyrics: spec.lyrics?.words.map(w => w.word).join(" "),
       speechWindows: dialogue.length ? dialogue : translation && referenceSpoken?.length ? referenceSpoken.map(f => ({ startS: f.desde, endS: f.hasta })) : undefined,
     };
@@ -333,9 +334,9 @@ export async function reviewVideo(videoId: number, editRunId: number, ctx: JobCo
       const repairable = video.kind === "replicar" ? repairableReplicaIssues(verdict.fallos, review, targetFor) : verdict.fallos;
       const kind = run.notes?.some(n => n.startsWith("Traducción con canción elegida:") && n.includes("queda la canción")) ? null : decideRepair(repairable, video.kind === "replicar" ? { ...review.attempts, clip: 0 } : review.attempts ?? {});
       const second = repairable.find(f => f.repararEn === "clip")?.segundo ?? 0;
-      let shotIndex = video.kind === "desde_cero" ? Math.max(0, segments.findIndex(s => second >= s.startS && second < s.endS)) : 0;
+      let shotIndex = porTomas(video.kind) ? Math.max(0, segments.findIndex(s => second >= s.startS && second < s.endS)) : 0;
       let sourceKind = shotIndex ? `clip:${shotIndex}` : "clip";
-      if (video.kind === "desde_cero") {
+      if (porTomas(video.kind)) {
         const { currentShots } = await import("./desde-cero");
         const shots = await currentShots(video);
         if (shots?.length) {

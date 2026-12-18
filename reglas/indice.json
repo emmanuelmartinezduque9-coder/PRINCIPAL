@@ -192,5 +192,12 @@
     "sources": [
       "docs/reglas-motor-del-dueno.md"
     ]
+  },
+  {
+    "slug": "adaptar-referencia",
+    "title": "Adaptar referencia",
+    "description": "Gancho, cuerpo del producto y voz nativa.",
+    "file": "adaptar-referencia.md",
+    "source": "docs/adaptar-referencia-proceso-manual.md"
   }
 ]

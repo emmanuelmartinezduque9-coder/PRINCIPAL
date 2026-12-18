@@ -139,7 +139,7 @@ export async function refreshCompetitorStyle(ctx:JobContext, fingerprint:string,
   const productKey = competitorCacheKey(ctx, scope);
   const existing = await validKnowledge(ctx, scope);
   // Las correcciones se aplican al escribir el vídeo: no cambian la evidencia de las fuentes.
-  if (existing && cacheFresh(existing, fingerprint)) return;
+  if (existing && (existing.data as Style).videos?.length && cacheFresh(existing, fingerprint)) return;
   const store = getObjectStore(); if (!store) throw new Error("Sin almacén para fotogramas de competencia");
   const prompt = await fs.readFile(path.join(process.cwd(),"scripts/estilo-competencia/PROMPT_ANALISIS.md"),"utf8");
   // Pide todas las descargas pendientes, hasta tres a la vez, antes de analizar.
@@ -399,4 +399,23 @@ export function functionalEvidenceFrames(knowledge: CompetitorKnowledge): Array<
     }
   }
   return [...new Map(refs.map(ref => [ref.key, ref])).values()];
+}
+
+/** La selección de candidatos ya está ordenada por visualizaciones. */
+export async function cuerpoMasViral(ctx: JobContext, scope: FunctionalScope, gateway?: LlmGateway) {
+  if (!ctx.productId) return;
+  await requireKnowledgeOwner(ctx);
+  let row = await validKnowledge(ctx, scope);
+  const primero = () => (row?.data as CompetitorKnowledge | undefined)?.videos?.[0];
+  if (!primero() && scope.variantId != null) row = await validKnowledge(ctx);
+  if (!primero()) {
+    const candidatos = await competitorCandidates(ctx.productId);
+    if (!candidatos.length) return;
+    await refreshCompetitorStyle(ctx, await competitorFingerprint(ctx.productId, candidatos), candidatos, gateway, scope);
+    row = await validKnowledge(ctx, scope);
+  }
+  const reel = primero();
+  if (!reel) return;
+  const tomas = reel.analysis.tomas.filter(t => t.papel !== "gancho" && t.papel !== "cta");
+  return tomas.length ? { url: reel.url, tomas } : undefined;
 }

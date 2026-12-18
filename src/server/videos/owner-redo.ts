@@ -1,3 +1,4 @@
+import { porTomas } from "@/lib/video-por-tomas";
 import { releaseStopPatch, stopPatch, readStop, classifyRecovery, completedRedoPatch, failedRedoPatch, repairAnalysis, BLOCK_REWRITE } from "./paradas";
 import { waitedForCredits } from "@/server/videos/credit-rejection";
 import { batchPaused } from "@/server/videos/batch-pause";
@@ -31,7 +32,7 @@ export async function redoFromCard(user: AuthUser, batchId: number | null, video
     const correction = reason as { sceneIndex: number; text: string };
     const video = await getVideoFor(user, videoId);
     requireVideoOwner(user, video);
-    if (video.kind !== "desde_cero" || video.batchId !== batchId) throw new HttpError(400, "Escena no válida.");
+    if (!porTomas(video.kind) || video.batchId !== batchId) throw new HttpError(400, "Escena no válida.");
     const { currentShots, shotKind } = await import("./desde-cero");
     const shots = await currentShots(video);
     if (!shots?.some(s => s.sceneIndex === correction.sceneIndex)) throw new HttpError(400, "Escena no válida.");
@@ -70,7 +71,7 @@ export async function redoFromCard(user: AuthUser, batchId: number | null, video
   let targetKind: GenerationKind = kind;
   let clipIndices: number[] | undefined;
   let correctionShots: ShotPlace[] | null = null;
-  if (kind === "clip" && video.kind === "desde_cero") {
+  if (kind === "clip" && porTomas(video.kind)) {
     const { currentShots, shotKind } = await import("./desde-cero");
     const shots = await currentShots(video);
     if (!shots?.length) throw new HttpError(409, "Haz primero el desglose.");
@@ -239,7 +240,7 @@ export async function sweepOwnerRedos(deps: GenDeps = {}) {
 export async function continueClipAfterOwnerApproval(user: AuthUser, videoId: number, deps: GenDeps = {}): Promise<boolean> {
   if (!await batchPaused(videoId)) return false;
   const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
-  if (!video || video.kind === "desde_cero" || video.ownerRedo || !video.approvedFrameResultId || video.approvedClipResultId) return false;
+  if (!video || porTomas(video.kind) || video.ownerRedo || !video.approvedFrameResultId || video.approvedClipResultId) return false;
   const [last] = await getDb().select({ id: schema.generations.id }).from(schema.generations)
     .where(eq(schema.generations.videoId, videoId)).orderBy(desc(schema.generations.id)).limit(1);
   const marked = await getDb().update(schema.videos).set({ ownerRedo: { kind: "clip", afterId: last?.id ?? 0 }, autoSkipped: false, ...releaseStopPatch(), updatedAt: new Date() })

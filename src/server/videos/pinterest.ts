@@ -1,3 +1,4 @@
+import { porTomas } from "@/lib/video-por-tomas";
 import { applyStoreIdentity, type StoreIdentity } from "./localization";
 import { withoutAddresses } from "@/server/videos/prompt-check";
 import { requirementTag } from "@/lib/avatar-choice";
@@ -285,7 +286,7 @@ export async function startPinterestAfterAnalysis(videoId: number, analysisId: n
   // entorno del dueño solo cubre los sitios de su tipo.
   const [analysis] = await getDb().select({ result: schema.videoAnalyses.result }).from(schema.videoAnalyses).where(eq(schema.videoAnalyses.id, analysisId));
   // Las tomas generadas aparte (réplica, adaptación o gancho con el resto generado): cada una busca su entorno real.
-  if (video.kind !== "desde_cero") {
+  if (!porTomas(video.kind)) {
     const { bodyScenesOf, pinterestTramoOf } = await import("@/server/videos/tomas");
     const scenes = bodyScenesOf((analysis?.result as Record<string, unknown> | null) ?? null)?.scenes ?? [];
     for (let i = 1; i <= scenes.length; i++) await ensurePinterestRun(videoId, analysisId, { tramo: pinterestTramoOf(video.kind, i) });
@@ -758,7 +759,7 @@ async function finishWithRefs(
 ): Promise<void> {
   const [owner] = await getDb().select({ kind: schema.videos.kind }).from(schema.videos).where(eq(schema.videos.id, run.videoId));
   // Los sitios extra y «Desde cero» (cada toma escribe su propio prompt) no reescriben el prompt con la sala.
-  if (run.tramo > 0 || owner?.kind === "desde_cero") {
+  if (run.tramo > 0 || porTomas(owner?.kind)) {
     await setRun(run.id, { status: "ready", refs, error: null, framePrompt: null, basePromptSha: null });
     return;
   }
@@ -1326,7 +1327,7 @@ async function runPinterestOnce(runId: number, deps: PinterestDeps): Promise<voi
     .orderBy(schema.videoFrames.index)
     .limit(1);
   // «Desde cero»: la referencia solo da el ritmo; su fotograma no es la composición de nada.
-  const frameJpeg = frame && video.kind !== "desde_cero" && run.tramo < 50 ? await makeThumbnail(Buffer.from(frame.data), "image", 768) : null;
+  const frameJpeg = frame && !porTomas(video.kind) && run.tramo < 50 ? await makeThumbnail(Buffer.from(frame.data), "image", 768) : null;
   const month = (deps.now ?? new Date()).toLocaleDateString("es-ES", { month: "long" });
 
   const [batchProduct] =
@@ -1353,7 +1354,7 @@ async function runPinterestOnce(runId: number, deps: PinterestDeps): Promise<voi
           `Países: ${product.countries.join(", ")}`,
           `Mes actual: ${month}`,
           video.note ? `Cambios pedidos para este vídeo: ${video.note}` : "",
-          video.adaptation ? (video.kind === "desde_cero" ? `Idea del vídeo entero (contexto; esta búsqueda es SOLO para la toma de abajo): ${video.adaptation}` : `Adaptación pedida: ${video.adaptation}`) : "",
+          video.adaptation ? (porTomas(video.kind) ? `Idea del vídeo entero (contexto; esta búsqueda es SOLO para la toma de abajo): ${video.adaptation}` : `Adaptación pedida: ${video.adaptation}`) : "",
           batchNotes ? `Indicaciones del lote para este producto: ${batchNotes}` : "",
           correction ? `CORRECCIONES DEL DUEÑO al rechazar las imágenes anteriores (mandan sobre todo lo demás): ${correction}` : "",
           "",

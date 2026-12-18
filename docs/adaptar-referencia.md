@@ -47,3 +47,15 @@ reel (aunque no tenga nada que ver con el producto) y la app hace sola lo que ha
    referencia o menos; clips lentos acelerados hasta 1,6×; cada clip entra ya en movimiento.
 9. **Descripción** del vídeo en el idioma del país (gancho, beneficio, CTA de comentario y hashtags), guardada y visible
    junto al vídeo montado.
+
+## Dónde está en el código
+
+- `drizzle/0095_adaptar_referencia.sql` y `src/db/schema.ts` amplían los tipos de vídeo y de desglose. Las tarjetas de lote son filas de `videos`. La referencia sigue siendo obligatoria. La migración carga las dos recetas y añade `videos.post_description`.
+- `src/lib/video-por-tomas.ts` identifica los tipos que comparten el flujo de imágenes, aprobación, clips y mejora de resolución. `src/server/videos/brief.ts` acepta la idea opcional. `src/lib/clip-models.ts` resuelve Happy Wan Prime por defecto.
+- En `src/server/videos/analysis.ts`, la primera lectura a 2 fps identifica la revelación y los cortes. Se añaden las muestras intermedias hasta 6 fps en el gancho y se entrega la secuencia cronológica al desglose. `habla-referencia.ts` transcribe y traduce. Las frases explícitas de la tarjeta tienen prioridad por toma.
+- `reglas/adaptar-referencia.md` contiene los cinco ejemplos aprobados. La fuente del cuerpo se decide en el servidor. Primero se usa `products.body_recipe`, después el primer reel ordenado por visualizaciones de `estilo-competencia.ts`. Si no hay caché se intenta construir. Sin material útil se registra el uso de la ficha en `internalNotes` y en el registro del servidor.
+- `adaptar-control.ts` comprueba el plan, agrupa el intervalo del gancho y prepara su referencia de vídeo. Si hay errores, `analysis.ts` hace una segunda petición con los fallos. Si persisten, deja el desglose fallido y detiene el vídeo. `desde-cero.ts` vuelve a comprobar las tomas y la petición final antes del envío. El fotograma cero guía el encuadre. La cuenta atrás con manta usa Seedance sin vídeo.
+- `tomas.ts`, `tramos.ts`, `frame.ts`, `pinterest.ts`, `generations.ts`, `lote.ts` y `autopilot.ts` comparten la producción por escena y toma. La adaptación reutiliza la imagen al volver al mismo sitio.
+- `edits.ts`, `montaje-nube.ts` y `voces-desde-cero.ts` mantienen el audio nativo. `montador/montar_auto.py` limita la duración a fotogramas completos, conserva el inicio del gancho y permite acelerar el cuerpo sin diálogo hasta 1,6×. `montador/montador.py` valida la velocidad y sincroniza el audio.
+- `publications.ts` genera la descripción al terminar el montaje y comprueba su identificador antes de guardarla. `src/components/videos/step-edit.tsx` permite copiarla. La elección del tipo está en `new-batch.tsx` y `brief-panel.tsx`. «Cuerpo de siempre» se edita en `src/components/products/product-fields.tsx`.
+- Pruebas específicas en `tests/adaptar-referencia.test.ts`, `tests/rules.test.ts` y `montador/test_montar_auto.py`. El flujo completo con PostgreSQL se comprueba con `tests/flujo-automatico.test.ts`.

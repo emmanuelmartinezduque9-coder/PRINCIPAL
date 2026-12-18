@@ -60,6 +60,7 @@ export function AutoNotice({ view, step }: { view: VideoViewJson; step: "imagen"
   if (!video.ownerRedo && current?.rejectReason && !current.rejectReason.startsWith("Corrección automática:")) {
     return <p role="status" className="text-sm text-muted-foreground">Escribe qué corrijo para pedir un intento nuevo.</p>;
   }
+  if (auto.state === "error") return <p role="alert">{auto.text}</p>;
   if (auto.state === "question") return <AutoQuestion view={view} />;
   if (auto.state === "lote" && video.batchId !== null) {
     return (

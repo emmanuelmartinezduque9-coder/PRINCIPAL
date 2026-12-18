@@ -716,6 +716,20 @@ class MetodoWan(unittest.TestCase):
         self.assertTrue(plan['planos_por_tramo'])
         self.assertEqual((plan['clips'][1]['in_frame'], plan['clips'][1]['out_frame']), (12, 24))
 
+    def test_adaptar_referencia_acelera_sin_alargar_ni_saltar_el_inicio(self):
+        clips = [dict(role='hook', path='h', durationMs=2000),
+                 dict(role='body', path='b', durationMs=1250, trim=dict(fromS=0, toS=1.25), fin_accion=60)]
+        spec = dict(SPEC, kind='adaptar_referencia', metodoWan=True, tomasReferencia=True, hookMs=2000,
+                    song=dict(path='/tmp/c.mp3', dropMs=8000, startMs=0), clips=clips)
+        with patch.object(ma.m, 'video_frames', return_value=4 * FPS):
+            plan, _ = ma.construir_plan(spec, [('hook', 'h'), ('body', 'b')], '/tmp/w', 'f.ttf', gancho=(4, 52))
+            gancho, cuerpo = plan['clips']
+            self.assertEqual((gancho['in_frame'], gancho['out_frame']), (0, 48))
+            self.assertEqual((cuerpo['out_frame'], cuerpo['out_frames']), (48, 30))
+            with patch.object(ma.m, 'sha256', return_value='prueba'):
+                tramos, _ = ma.m.build_timeline(plan['clips'])
+            self.assertEqual(tramos[1]['speed'], 1.6)
+
     def test_escenas_salida_por_tramo_no_cuenta_cortes_internos(self):
         segs = [dict(out_first=0, in_frame=0, out_frame=92, path='/tmp/h.mp4'), dict(out_first=92, in_frame=0, out_frame=60, path='/tmp/b.mp4')]
         with patch.object(ma.m, 'analyze_clip', return_value=dict(cortes_internos_f=[40])):

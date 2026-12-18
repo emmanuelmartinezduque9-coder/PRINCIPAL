@@ -471,7 +471,7 @@ def build_timeline(shots):
         n_src = b - a
         n_out = int(c.get('out_frames') or round(n_src / float(c.get('speed', 1.0))))
         speed = n_src / n_out
-        limit = MAX_HOOK_SPEED if c['role'] == 'hook' else 1.0
+        limit = 1.6 if c.get('adaptar_referencia') else MAX_HOOK_SPEED if c['role'] == 'hook' else 1.0
         if speed > limit + 1e-9 or speed < 1 - 1e-9:
             sys.exit(f'Plano {i} ({c["role"]}): velocidad {speed:.4f} no permitida (máx {limit}, nunca más lento)')
         fmap = [a + min(n_src - 1, int((k + 0.5) * speed)) for k in range(n_out)]

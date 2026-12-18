@@ -1,3 +1,4 @@
+import { porTomas } from "@/lib/video-por-tomas";
 import { prioritizeCorrection } from "./correccion-tramo";
 import { withoutReference } from "./reference-state";
 import { isCountdownTemplate } from "./concept-execution";
@@ -318,7 +319,7 @@ const CLIP_RELEASES_FRAME = ["not_sent", "failed"];
  */
 const noClipOf = (kind: GenerationKind, frameKind: GenerationKind = "frame"): GenerationGuard => async (tx, video) => {
   let clipKinds: GenerationKind[] = [kind];
-  if (video.kind === "desde_cero") {
+  if (porTomas(video.kind)) {
     const { currentShots, shotKind } = await import("./desde-cero");
     const { sceneIndexOf, shotSourceIndex } = await import("./tomas");
     const shots = await currentShots(video);
@@ -352,7 +353,7 @@ const clipKindOf = (frameKind: GenerationKind): GenerationKind => frameKind.repl
 async function requireKindFor(videoId: number, kind: GenerationKind): Promise<void> {
   if (kind !== "frame") {
     const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
-    if (video?.kind === "desde_cero") {
+    if (porTomas(video?.kind)) {
       const { currentShots } = await import("./desde-cero");
       const shots = await currentShots(video);
       const index = Number(kind.split(":")[1]);

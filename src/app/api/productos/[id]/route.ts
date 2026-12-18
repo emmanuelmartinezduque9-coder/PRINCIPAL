@@ -27,6 +27,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       kind: input.kind === undefined ? undefined : text(input.kind),
       name: text(input.name),
       summary: text(input.summary),
+      bodyRecipe: input.bodyRecipe === undefined ? undefined : text(input.bodyRecipe),
       physicalFacts: input.physicalFacts,
       language: text(input.language),
       countries:

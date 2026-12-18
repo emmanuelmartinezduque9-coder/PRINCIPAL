@@ -1,3 +1,5 @@
+import { palabraComentario, soloVozNativa } from "./adaptar-control";
+import { porTomas } from "@/lib/video-por-tomas";
 import { MAX_EDIT_TEXT } from "@/db/schema";
 import { approveCaptions, rotulosEdicion } from "./rotulos-edicion";
 import { requireDialogueVerification, requiredDialogue } from "@/server/videos/dialogue-contract";
@@ -286,7 +288,7 @@ async function fetchClip(clip: EditSpec["clips"][number], target: string, store:
     if (part.description !== undefined) {
       const { storedShotWindow } = await import("./shot-window-store");
       const [owner] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
-      if (owner?.kind === "desde_cero") {
+      if (porTomas(owner?.kind)) {
         const window = await storedShotWindow({ file, durationMs: part.durationMs, description: part.description, speech: part.speech?.text, context: part.context, stepKey: `video:${videoId}:window:${part.jobId}:${part.shotIndex}`, userId: owner.createdBy, productId: owner.productId, gateway: deps.gateway, jobId: part.jobId, videoId, shotIndex: part.shotIndex ?? i });
         const { validateShotWindow } = await import("./shot-window");
         Object.assign(part, validateShotWindow(window, part.durationMs, (await probeVideo(file)).durationMs, !!part.speech));
@@ -638,7 +640,7 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
           return proposed;
         });
       }
-      clips.push({ role: clip.role, path: target, ...(trim ? { trim } : {}), ...(clip.durationMs ? { durationMs: clip.durationMs } : {}) });
+      clips.push({ role: clip.role, path: target, ...(soloVozNativa(spec.kind) && clip.speech ? { speech: true } : {}), ...(trim ? { trim } : {}), ...(clip.durationMs ? { durationMs: clip.durationMs } : {}) });
     }
     let song: (NonNullable<EditSpec["song"]> & { path: string }) | null = null;
     if (spec.song) {
@@ -721,7 +723,10 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
     );
     // La tienda del anuncio (regla 5 de los rótulos): la que nombran las indicaciones del dueño o, si no, la de la
     // escena según la localización del desglose. Nunca el nombre del producto (vídeo 37 del lote 10: «zu EisWerk»).
-    const indications = [owner?.note, owner?.adaptation, batchProduct?.notes, phaseOrders(spec.cardPlan, "montaje"), phaseOrders(spec.cardPlan, "audio"), phaseOrders(spec.cardPlan, "textos")].filter(Boolean).join("\n");
+    const ctaProducto = spec.kind === "adaptar_referencia"
+      ? `Traduce los rótulos al idioma del país. CTA en los dos últimos clips: pide comentar «${palabraComentario(spec.product.name)}», salvo cambio explícito de la tarjeta.`
+      : "";
+    const indications = [ctaProducto, owner?.note, owner?.adaptation, batchProduct?.notes, phaseOrders(spec.cardPlan, "montaje"), phaseOrders(spec.cardPlan, "audio"), phaseOrders(spec.cardPlan, "textos")].filter(Boolean).join("\n");
     const [analysisRow] = await getDb()
       .select({ result: schema.videoAnalyses.result })
       .from(schema.videoAnalyses)
@@ -762,7 +767,7 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
           edicion = await rotulosEdicion(editRef.linkId, {
             file: referenceFile, dir, gateway: deps.gateway, userId: owner.userId,
             product: { ...spec.product, id: owner.productId }, place, shop,
-            indications: [cardNotes, batchProduct?.notes, phaseOrders(spec.cardPlan, "textos")].filter(Boolean).join("\n"),
+            indications: [ctaProducto, cardNotes, batchProduct?.notes, phaseOrders(spec.cardPlan, "textos")].filter(Boolean).join("\n"),
           });
           if (!edicion.cues.length) notes.push("La edición de referencia no trae rótulos. Se usa el titular de la ficha.");
           approveCaptions(spec, edicion);
@@ -807,7 +812,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         throw new Error(`No se pudo leer la edición de la referencia: ${messageOf(error)}`);
       }
     } else if (!spec.editReferenceUrl) {
-      notes.push(spec.kind === "desde_cero" ? "Desde cero sin referencia: rótulos con el estilo fijo por defecto de la app" : "No está el vídeo de referencia de la réplica: se monta con el patrón de siempre");
+      notes.push(porTomas(spec.kind) ? "Desde cero sin referencia: rótulos con el estilo fijo por defecto de la app" : "No está el vídeo de referencia de la réplica: se monta con el patrón de siempre");
     }
 
     // «¿Qué quieres cambiar?» (`cambio-montaje.ts`): los rótulos ya cambiados antes mandan sobre la lectura, y un
@@ -1003,8 +1008,8 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
 
     // 2b. «Desde cero» con Wan (genera audio): cada clip entra con su voz nativa y sus efectos, sin la música que traiga
     // (vídeo 301: la música y el «Okay, fine.» de la referencia salían en los clips). Ver `voz-nativa.ts`.
-    let nativeVoice = !!spec.nativeAudio;
-    if (spec.metodoWan && spec.kind === "desde_cero") {
+    let nativeVoice = soloVozNativa(spec.kind) || !!spec.nativeAudio;
+    if (spec.metodoWan && porTomas(spec.kind)) {
       const { cleanNativeClipAudio } = await import("@/server/videos/voz-nativa");
       const kept = await cleanNativeClipAudio({
         clips: clips.map((clip, i) => ({ path: clip.path, speech: spec.clips[i]?.speech ?? null })),
@@ -1213,7 +1218,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     }
 
     // 3c. «Desde cero»: las frases de la idea, habladas en el idioma del anuncio y mezcladas sobre la canción.
-    const spokenParts = !nativeVoice && spec.kind === "desde_cero" ? spec.clips[0]?.parts : undefined;
+    const spokenParts = !nativeVoice && porTomas(spec.kind) ? spec.clips[0]?.parts : undefined;
     if (spokenParts?.some((part) => part.speech)) {
       const { buildVoiceTrack, mixVoices } = await import("@/server/videos/voces-desde-cero");
       let offsetMs = 0;
@@ -1223,13 +1228,13 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         if (part.speech) parts.push({ file, offsetMs, durationMs: part.durationMs, speech: part.speech, sourceStartMs: part.startMs ?? 0 });
         offsetMs += part.durationMs;
       }
-      const track = await buildVoiceTrack({ parts, totalMs: offsetMs, language: spec.product.language, dir, doblar, userId: run.requestedBy, notes, elevenlabs: deps.elevenlabs });
+      const track = await buildVoiceTrack({ kind: spec.kind, parts, totalMs: offsetMs, language: spec.product.language, dir, doblar, userId: run.requestedBy, notes, elevenlabs: deps.elevenlabs });
       if (track && !(await mixVoices(output, track, dir))) notes.push("Desde cero: no se pudieron mezclar las voces sobre la canción");
     }
 
     // Las frases de las tomas generadas detrás del tramo replicado (vídeo 143: el diálogo en alemán), a su tiempo.
     // Con el gancho generado (vídeos 286 y 287), su frase («Eins, zwei, drei!») va desde el 0.
-    const spokenBodies = !nativeVoice && spec.kind !== "desde_cero" && spec.hookExact ? spec.clips.map((clip, i) => ({ clip, i })).filter(({ clip }) => clip.role === "body" || (spec.generatedOpening && clip.role === "hook")) : [];
+    const spokenBodies = !nativeVoice && !porTomas(spec.kind) && spec.hookExact ? spec.clips.map((clip, i) => ({ clip, i })).filter(({ clip }) => clip.role === "body" || (spec.generatedOpening && clip.role === "hook")) : [];
     if (spokenBodies.some(({ clip }) => clip.speech)) {
       const { buildVoiceTrack, mixVoices } = await import("@/server/videos/voces-desde-cero");
       let offsetMs = spec.generatedOpening ? 0 : spec.hookMs ?? 0;
@@ -1241,7 +1246,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         if (clip.speech) parts.push({ file: path.join(dir, `clip-${i}.mp4`), offsetMs, durationMs, speech: clip.speech, sourceStartMs: Math.round((used?.fromS ?? 0) * 1000) });
         offsetMs += durationMs;
       }
-      const track = await buildVoiceTrack({ parts, totalMs: offsetMs, language: spec.product.language, dir, doblar, userId: run.requestedBy, notes, elevenlabs: deps.elevenlabs });
+      const track = await buildVoiceTrack({ kind: spec.kind, parts, totalMs: offsetMs, language: spec.product.language, dir, doblar, userId: run.requestedBy, notes, elevenlabs: deps.elevenlabs });
       if (track && !(await mixVoices(output, track, dir))) notes.push("Tomas generadas: no se pudieron mezclar las voces sobre la canción");
     }
 
@@ -1501,6 +1506,10 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     if (!finished && store && key) await store.delete(key).catch(() => {});
     // «Traducción» cambiada mientras este montaje ya se ejecutaba (29/11/2026): se vuelve a montar solo con la nueva.
     if (finished) {
+      if (soloVozNativa(spec.kind)) {
+        await (await import("./publications")).descripcionAdaptada(spec.videoId, run.id, spec.texts, deps.gateway)
+          .catch(error => console.error("[montaje] No se pudo guardar la descripción", spec.videoId, error));
+      }
       await (await import("./revisor")).enqueueReview(spec.videoId, run.id)
         .catch(error => console.error("[revisor] revisión pendiente de reencolar", error));
       await remountIfTranslationChanged(spec, nowOf(deps));

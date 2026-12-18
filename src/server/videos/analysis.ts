@@ -1,3 +1,5 @@
+import { type DatosAdaptacion, ERROR_ADAPTACION, palabraComentario, agruparGancho, tiemposRevision, revisarAdaptacion, marca, conVideo } from "./adaptar-control";
+import { porTomas } from "@/lib/video-por-tomas";
 import { namedConceptInstructions } from "./named-concepts";
 import { openingPlaceProblem } from "./opening-place";
 import { sameDesdeCeroCard, DESDE_CERO_ANALYSIS_ATTEMPTS, DESDE_CERO_ANALYSIS_STOP } from "./desde-cero-analysis-policy";
@@ -118,9 +120,11 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
   if (brief.kind === "adaptacion_concepto" || brief.kind === "desde_cero") extra = [...extra, ...await (await import("@/server/videos/estilo-competencia")).competitorStyleContent(ctx, { variantId: video.variantId, corrections: [brief.note, brief.adaptation, brief.answers, brief.productNotes].filter(Boolean).join("\n") })];
   const variants = product.kind === "cancion" ? [] : await listVariants(user, video.productId);
   const refs = await manifestRefsFor(user, video, { forAnalysis: true });
-  if (brief.kind === "desde_cero") {
-    const answer = await askDesdeCero(deps, ctx, callKey, user, video, extra, { product, brief, variants, refs });
-    return { ...answer, data: withCardPlan(answer.data, cardPlan) };
+  if (porTomas(brief.kind)) {
+    const answer = await askDesdeCero(deps, ctx, callKey, user, video, extra, { product, brief, variants, refs, dialogue: cardPlan.referenceDialogue, indicacionesVoz: requiredDialogue({ segments: cardPlan.segments }, product.language) });
+    // La transcripción completa queda en la tarjeta. Cada clip recibe solo lo dicho durante su toma.
+    const plan = brief.kind === "adaptar_referencia" ? { ...cardPlan, referenceDialogue: [], segments: [] } : cardPlan;
+    return { ...answer, data: { ...withCardPlan(answer.data, plan), cardPlan } };
   }
   const content = await buildContent(user, video, brief, product, refs, variants);
   const replicaConRotulo = brief.kind === "replicar" && !video.conceptSnapshot && !await effectiveEditReferenceUrl(video);
@@ -208,17 +212,24 @@ async function verifyDesdeCeroReference(deps: { gateway?: LlmGateway }, ctx: Job
     const scores = await sceneScores(file, duration).catch(() => []);
     const cuts = scores.length ? scores.filter((s) => s.score >= CUT_CANDIDATE_SCORE && s.ms > 0).map((s) => s.ms) : await detectCuts(file, duration);
     // 2 fps y muestras junto a cada candidato: conservan la precisión del corte de ffmpeg.
-    const times = [...new Set([0, ...Array.from({ length: Math.ceil(duration / 500) }, (_, i) => i * 500), ...cuts.flatMap(ms => [ms - 40, ms, ms + 40])])].filter(ms => ms >= 0 && ms < duration).sort((a,b) => a-b);
+    const adaptar = video.kind === "adaptar_referencia";
+    const times = adaptar ? tiemposRevision(duration, 0) : [...new Set([0, ...Array.from({ length: Math.ceil(duration / 500) }, (_, i) => i * 500), ...cuts.flatMap(ms => [ms - 40, ms, ms + 40])])].filter(ms => ms >= 0 && ms < duration).sort((a,b) => a-b);
     const frames = await extractFrames(file, times);
     const content: Exclude<LlmContent, string> = [textPart(`Duración ${duration / 1000} s. Candidatos ffmpeg (no exhaustivos): ${JSON.stringify(cuts.map(ms => ms/1000))}.`)];
     for (const frame of frames) content.push(textPart(`Fotograma ${frame.timeMs / 1000} s`), imagePart(frame.jpeg, "image/jpeg"));
     const result = await (deps.gateway ?? getGateway()).call({
       rules: [], tier: "medium", stepKey: `${callKey}:reference-takes`, userId: ctx.userId, productId: ctx.productId,
-      instructions: "Desglosa SOLO la referencia, antes de cualquier adaptación. Inspecciona todos los fotogramas cronológicos: confirma, añade o quita cortes de ffmpeg. Un cambio de dibujo/acción/encuadre puede ser un corte aunque ffmpeg no lo vea. Devuelve TODAS las tomas consecutivas desde 0 hasta el final, con desdeS, hastaS, duracionS, queSeVe y camara (tipo de plano, altura, ángulo y movimiento). Para un corte añadido usa la marca del primer fotograma de la nueva toma. Para candidatos confirmados usa su fotograma exacto. No confundas movimiento continuo con corte. En rotulos, las franjas de cada toma (top y bottom, 0 arriba y 1 abajo) donde hay texto superpuesto en edición (rótulos, subtítulos, stickers de texto), también si está en el centro; vacío si no hay. El texto que es parte de la escena (envases, carteles) no cuenta.",
+      instructions: (adaptar ? "En finGancho indica el segundo del primer gran corte tras la revelación, máximo 6. Si no hay corte, el instante de la revelación. Deja tiempo para el cuerpo. Describe todos los gestos intermedios con sus segundos en queSeVe. " : "") + "Desglosa SOLO la referencia, antes de cualquier adaptación. Inspecciona todos los fotogramas cronológicos: confirma, añade o quita cortes de ffmpeg. Un cambio de dibujo/acción/encuadre puede ser un corte aunque ffmpeg no lo vea. Devuelve TODAS las tomas consecutivas desde 0 hasta el final, con desdeS, hastaS, duracionS, queSeVe y camara (tipo de plano, altura, ángulo y movimiento). Para un corte añadido usa la marca del primer fotograma de la nueva toma. Para candidatos confirmados usa su fotograma exacto. No confundas movimiento continuo con corte. En rotulos, las franjas de cada toma (top y bottom, 0 arriba y 1 abajo) donde hay texto superpuesto en edición (rótulos, subtítulos, stickers de texto), también si está en el centro; vacío si no hay. El texto que es parte de la escena (envases, carteles) no cuenta.",
       content, maxTokens: MAX_TOKENS,
-      schema: z.object({ takes: z.array(z.object({ desdeS: z.number().nonnegative(), hastaS: z.number().positive(), duracionS: z.number().positive(), queSeVe: z.string().min(1), camara: z.string().min(1), rotulos: z.array(z.object({ top: z.number().min(0).max(1), bottom: z.number().min(0).max(1) })).max(6).default([]) })).min(1) }),
+      schema: z.object({ finGancho: z.number().positive().optional(), takes: z.array(z.object({ desdeS: z.number().nonnegative(), hastaS: z.number().positive(), duracionS: z.number().positive(), queSeVe: z.string().min(1), camara: z.string().min(1), rotulos: z.array(z.object({ top: z.number().min(0).max(1), bottom: z.number().min(0).max(1) })).max(6).default([]) })).min(1) }),
     });
-    return referenceTimeline(result.data!.takes, duration, times, scores);
+    const tomas = referenceTimeline(result.data!.takes, duration, times, scores, adaptar);
+    if (!adaptar) return { tomas, muestras: [] };
+    const agrupadas = agruparGancho(tomas, result.data!.finGancho ?? tomas[0].hastaS);
+    const densas = tiemposRevision(duration, agrupadas[0].hastaS * 1000);
+    const adicionales = await extractFrames(file, densas.filter(ms => !times.includes(ms)));
+    const muestras = [...frames, ...adicionales].sort((a, b) => a.timeMs - b.timeMs);
+    return { tomas: agrupadas, muestras };
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
@@ -231,18 +242,75 @@ async function askDesdeCero(
   user: AuthUser,
   video: Video,
   extra: LlmContent,
-  input: { product: Product; brief: Brief; variants: VariantInfo[]; refs: ManifestRefs },
+  input: { product: Product; brief: Brief; variants: VariantInfo[]; refs: ManifestRefs; dialogue?: CardPlan["referenceDialogue"]; indicacionesVoz: CardPlan["referenceDialogue"] },
 ) {
-  const { desdeCeroContent, desdeCeroInstructions, desdeCeroSchema, toAnalysis, wanDesgloseRules } = await import("@/server/videos/desde-cero");
+  const { tomaAdaptada, desdeCeroContent, desdeCeroInstructions, desdeCeroSchema, toAnalysis, wanDesgloseRules } = await import("@/server/videos/desde-cero");
   const wanCero = isWan(resolveVideoClipModel(video));
   const frames = withoutReference(video) ? [] : await getDb()
     .select({ timeMs: schema.videoFrames.timeMs, mime: schema.videoFrames.mime, data: schema.videoFrames.data })
     .from(schema.videoFrames)
     .where(eq(schema.videoFrames.videoId, video.id))
     .orderBy(asc(schema.videoFrames.index));
-  const referenceTakes = withoutReference(video) ? undefined : await verifyDesdeCeroReference(deps, ctx, callKey, video);
+  const revision = withoutReference(video) ? undefined : await verifyDesdeCeroReference(deps, ctx, callKey, video);
+  const referenceTakes = revision?.tomas;
   const verifiedVideo = referenceTakes ? { ...video, cutsMs: referenceTakes.slice(1).map(t => Math.round(t.desdeS * 1000)) } : video;
-  const content = await desdeCeroContent(user, verifiedVideo, input.brief, input.product, input.refs, input.variants, frames.map((f) => ({ ...f, data: Buffer.from(f.data) })), ownerNotes(input.brief));
+  const content = await desdeCeroContent(user, verifiedVideo, input.brief, input.product, input.refs, input.variants, video.kind === "adaptar_referencia" ? [] : frames.map((f) => ({ ...f, data: Buffer.from(f.data) })), ownerNotes(input.brief));
+  if (video.kind === "adaptar_referencia" && referenceTakes) {
+    const visual: Array<ReturnType<typeof imagePart>> = [];
+    for (const frame of revision!.muestras) {
+      visual.push(textPart(`Referencia ${frame.timeMs / 1000} s`), imagePart(frame.jpeg, "image/jpeg"));
+    }
+    const receta = input.product.bodyRecipe?.trim();
+    const reel = receta ? undefined : await (await import("./estilo-competencia")).cuerpoMasViral(ctx, { variantId: video.variantId }, deps.gateway);
+    const fuente: "body_recipe" | "competencia" | "ficha" = receta ? "body_recipe" : reel ? "competencia" : "ficha";
+    const nota = reel ? `Cuerpo de competencia: ${reel.url}` : receta ? "Cuerpo de siempre del producto" : "Sin receta ni competencia disponible. Se usa la función descrita en la ficha.";
+    if (fuente === "ficha") console.warn(`[desglose] Vídeo ${video.id}. ${nota}`);
+    const rules = await loadRules([RULE_SLUGS.imagen, RULE_SLUGS.localizacion, "adaptar-referencia"]);
+    let fallos: string[] = [];
+    for (let intento = 0; intento < 2; intento++) {
+      const respuesta = await (deps.gateway ?? getGateway()).call({
+        tier: "medium", stepKey: intento ? callKey + ":corregir" : callKey, userId: ctx.userId, productId: ctx.productId, rules,
+        instructions: `Adapta la referencia según las reglas. Idea opcional: ${input.brief.adaptation ?? ""}. Cambios prioritarios: ${input.brief.note ?? ""}.
+Palabra para comentar: ${palabraComentario(input.product.name)}. Intervalos obligatorios: ${JSON.stringify(referenceTakes)}. Tramos solo en el gancho, en los demás [].
+${nota}: ${receta || JSON.stringify(reel ?? input.product.summary)}. Corrige estos fallos: ${fallos.join(" ")}`,
+        content: [content, visual, extra].flatMap(c => typeof c === "string" ? [textPart(c)] : c), maxTokens: MAX_TOKENS,
+        schema: desdeCeroSchema.extend({ shots: z.array(tomaAdaptada).min(1) }),
+      });
+      const tomas = respuesta.data!.shots;
+      if (tomas.length !== referenceTakes.length) {
+        fallos = [`Se necesitan exactamente ${referenceTakes.length} tomas, una por intervalo, recibidas ${tomas.length}.`];
+        continue;
+      }
+      // Un sitio conserva su imagen aunque se vuelva a él después de un corte.
+      const sitios = new Map<string, number>();
+      for (const toma of tomas) {
+        const sitio = toma.place.trim().toLowerCase();
+        if (!sitios.has(sitio)) sitios.set(sitio, sitios.size);
+        toma.sceneIndex = sitios.get(sitio);
+      }
+      const data = toAnalysis(respuesta.data!, video.segmentDurationMs!, verifiedVideo.cutsMs ?? [], referenceTakes, { wan: true });
+      const places = data.places!.map((p, i) => {
+        const t = tomas[i];
+        const enToma = (lineas: CardPlan["referenceDialogue"]) => lineas
+          ?.filter(d => d.startS >= p.startS && d.startS < p.endS).map(d => d.text).join(" ");
+        const speech = enToma(input.indicacionesVoz) || enToma(input.dialogue) || t.speech.trim();
+        const tiempos = t.tramos.map(tramo => marca(tramo) + " " + tramo.quePasa).join("\n");
+        return { ...p, sceneIndex: t.sceneIndex, papel: t.papel, tramos: t.tramos, cuentaAtrasConManta: t.cuentaAtrasConManta,
+          ...(t.papel === "cuerpo" ? { fuenteCuerpo: fuente } : {}),
+          ...(t.papel === "gancho" ? { revisionFps: 6, fotogramaInicio: frames[0]?.timeMs / 1000 } : {}),
+          actionFromReference: conVideo(t), generateAudio: true, speech,
+          videoPrompt: [tiempos, t.videoPrompt, speech && `Say exactly: "${speech}"`].filter(Boolean).join("\n") };
+      });
+      fallos = revisarAdaptacion(places);
+      if (!fallos.length) return { ...respuesta, data: { ...data,
+        shots: data.shots.map((s, i) => ({ ...s, papel: places[i].papel, tramos: places[i].tramos, speech: places[i].speech })),
+        places, videoPrompt: places[0].videoPrompt, internalNotes: [...(data.internalNotes ?? []), nota] }, brief: input.brief, exampleIds: [] };
+    }
+    const error = ERROR_ADAPTACION + " " + fallos.join(" ");
+    await getDb().update(schema.videos).set(stopPatch("fallo_con_coste", error))
+      .where(and(eq(schema.videos.id, video.id), eq(schema.videos.kind, "adaptar_referencia"), sql`${schema.videos.referenceMediaId} is not distinct from ${video.referenceMediaId}`));
+    throw new StepFailedError(error);
+  }
   const examples = await examplesFor(video.id);
   const answer = await (deps.gateway ?? getGateway()).call({
     tier: "medium",
@@ -299,7 +367,7 @@ async function checkVariant(deps: { gateway?: LlmGateway }, ctx: JobContext, key
 
 /** El texto de la tarjeta que cuenta como orden: la nota y, en los tipos que la muestran, la adaptación o la idea. */
 export const cardTextOf = (brief: Pick<Brief, "kind" | "note" | "adaptation">) =>
-  [brief.note, brief.kind === "adaptacion_concepto" || brief.kind === "desde_cero" ? brief.adaptation : null].filter(Boolean).join("\n");
+  [brief.note, brief.kind === "adaptacion_concepto" || porTomas(brief.kind) ? brief.adaptation : null].filter(Boolean).join("\n");
 
 /**
  * Si los colores por escena del resto generado no son los que la tarjeta enumera, en su orden (`colorMismatch`), se
@@ -402,7 +470,7 @@ export interface Analysis extends PhysicalAnalysis {
   /** Final del último plano solicitado, ajustado a los cortes reales de la referencia. */
   replicarHastaS?: number | null;
   conceptLogic: string;
-  shots: Array<{ startS: number; endS: number; seen: string; action: string; onScreenText: string }>;
+  shots: Array<DatosAdaptacion & { speech?: string; startS: number; endS: number; seen: string; action: string; onScreenText: string }>;
   adaptation: Array<{ original: string; equivalent: string; physicalAction: string; visibleResult: string; kept: string; changed: string; why: string }>;
   risks: Array<{
     kind: "funcion_inexistente" | "reveal_adelantado" | "escala" | "identidad" | "texto_en_pantalla" | "marca_ajena" | "otro";
@@ -457,7 +525,7 @@ export interface Analysis extends PhysicalAnalysis {
 }
 
 /** Un sitio de la referencia (ver `Analysis.places`). */
-export interface AnalysisPlace {
+export interface AnalysisPlace extends DatosAdaptacion {
   startS: number;
   endS: number;
   /** El tipo de sitio tal como es en la referencia («supermarket aisle», «city street»), en inglés. */
@@ -1102,7 +1170,8 @@ async function insertAnalysis(
       if (same || active) return null;
     }
     if (active) throw new HttpError(409, active.status === "paused" ? BUSY_PAUSED : BUSY);
-    if (video.kind === "desde_cero") {
+    if (video.kind === "adaptar_referencia" && readStop(video.autoStop)?.text.startsWith(ERROR_ADAPTACION)) return null;
+    if (porTomas(video.kind)) {
       const history = await tx.select().from(analyses).where(eq(analyses.videoId, video.id)).orderBy(desc(analyses.version));
       const input = { ...brief, referenceMediaId: video.referenceMediaId };
       const matching = history.filter(a => sameDesdeCeroCard(a, input));
@@ -1275,7 +1344,7 @@ async function analysisExtrasImpl(
   let autoAvatarId: number | null = null;
   // «Desde cero»: la idea manda sobre «quién sale»; si sale gente, cada persona lleva una persona REAL (biblioteca o
   // Pinterest), como con «Automático».
-  const fromScratchCast = brief.kind === "desde_cero" && (result.people?.length ?? 0) > 0 && (brief.avatarMode === "nadie" || brief.avatarMode === "sin_sustitucion");
+  const fromScratchCast = porTomas(brief.kind) && (result.people?.length ?? 0) > 0 && (brief.avatarMode === "nadie" || brief.avatarMode === "sin_sustitucion");
   if (brief.avatarMode === "automatico" || fromScratchCast) {
     const avatars = await activeAvatarSummaries();
     const target = avatarTarget({
@@ -1350,7 +1419,7 @@ export async function runAnalysis(analysisId: number, deps: { gateway?: LlmGatew
     // Una promesa colgada tampoco mantiene vivo el desglose indefinidamente.
     if (Date.now() - started >= ANALYSIS_STALE_MS) return;
     void getDb().update(analyses).set({ updatedAt: new Date() })
-      .where(and(eq(analyses.id, analysisId), eq(analyses.kind, "desde_cero"), eq(analyses.status, "running")))
+      .where(and(eq(analyses.id, analysisId), sql`${analyses.kind} in ('desde_cero', 'adaptar_referencia')`, eq(analyses.status, "running")))
       .catch(error => console.error(`[desglose] Pulso ${analysisId}:`, error));
   }, 60_000);
   heartbeat.unref();
