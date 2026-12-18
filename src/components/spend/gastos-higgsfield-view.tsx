@@ -84,7 +84,15 @@ function DetalleVideo({ videoId }: { videoId: number }) {
                 <li key={g.id} className="flex items-center gap-3 px-3 py-2">
                   <div className="flex gap-1">
                     {g.miniaturas.length > 0 ? (
-                      g.miniaturas.slice(0, 4).map((id) => <Miniatura key={id} src={`/api/resultados/${id}/miniatura`} alt={`${TIPO_FILA[g.tipo]} ${g.kind}`} />)
+                      g.miniaturas.slice(0, 4).map((id, i) =>
+                        g.enlaces[i] ? (
+                          <a key={id} href={g.enlaces[i].url} target="_blank" rel="noreferrer" title="Abrir en Higgsfield">
+                            <Miniatura src={`/api/resultados/${id}/miniatura`} alt={`${TIPO_FILA[g.tipo]} ${g.kind}`} />
+                          </a>
+                        ) : (
+                          <Miniatura key={id} src={`/api/resultados/${id}/miniatura`} alt={`${TIPO_FILA[g.tipo]} ${g.kind}`} />
+                        ),
+                      )
                     ) : (
                       <Miniatura src={null} alt="" />
                     )}
@@ -96,6 +104,15 @@ function DetalleVideo({ videoId }: { videoId: number }) {
                     <span className="truncate text-xs text-muted-foreground">
                       {g.modelo ?? "modelo sin apuntar"} · {ESTADO[g.estado] ?? g.estado} · {fecha(g.fecha)}
                     </span>
+                    {g.enlaces.length > 0 ? (
+                      <span className="flex flex-wrap gap-x-3 text-xs">
+                        {g.enlaces.map((e, i) => (
+                          <a key={e.url} href={e.url} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2">
+                            Abrir en Higgsfield{g.enlaces.length > 1 ? ` ${i + 1}` : ""}
+                          </a>
+                        ))}
+                      </span>
+                    ) : null}
                   </div>
                   <span className="text-right text-sm tabular-nums">
                     <span className="font-semibold">{fmt(g.creditos)}</span>
