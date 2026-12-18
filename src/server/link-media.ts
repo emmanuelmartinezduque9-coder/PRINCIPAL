@@ -229,7 +229,7 @@ async function traerConCerrojo(row: Row, url: string, store: ObjectStore | null,
         await fs.writeFile(file, await downloadMp4(reserva.value, deps, MAX_LINK_MEDIA_BYTES));
         if (!await storeFile(row, file, store, now, tx)) return true;
       } catch (error) {
-        if (error instanceof ErrorScrapeCreators && error.motivo === "no_disponible") {
+        if (error instanceof ErrorScrapeCreators && ["no_disponible", "solo_adultos"].includes(error.motivo)) {
           await guardar({ status: "failed", cloudTriedAt: now, error: error.message });
           return false;
         }

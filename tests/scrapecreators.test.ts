@@ -1,4 +1,5 @@
 import { downloadMp4 } from "@/server/descarga-mp4";
+import { definitivo } from "@/server/espera-instagram";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { perfilDe, reelsDe, saldo, scrapeCreatorsReady, videoDe } from "@/connectors/scrapecreators/client";
 
@@ -52,6 +53,13 @@ describe("ScrapeCreators", () => {
     const enviar = vi.fn(async () => new Response("solo-prueba", { status }));
     await expect(videoDe(reel, enviar)).rejects.toMatchObject({ motivo, message: expect.not.stringContaining("solo-prueba") });
     expect(enviar).toHaveBeenCalledTimes(status >= 500 ? 2 : 1);
+  });
+
+  it("una cuenta solo para adultos no es un fallo de la clave (hisgrace.official_)", async () => {
+    const enviar = vi.fn(async () => Response.json({ success: true, age_restricted: true, error: "forbidden" }, { status: 403 }));
+    const error = await reelsDe("instagram", "hisgrace.official_", enviar).catch(e => e);
+    expect(error).toMatchObject({ motivo: "solo_adultos" });
+    expect(definitivo(error.message)).toBe(true);
   });
 
   it("reintenta una espera agotada y oculta los errores de red", async () => {
