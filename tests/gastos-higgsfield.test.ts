@@ -105,7 +105,7 @@ async function escenario() {
     creditsSpent,
   });
   const [frame] = await db.insert(schema.generations).values(gen(barato.id, "frame", 1, "done", 6, 5)).returning();
-  await db.insert(schema.generationResults).values({ generationId: frame.id, index: 0, jobId: "job-1", url: "https://d8j0ntlcm91z4.cloudfront.net/u/hf_job-1.png", ok: true, thumbMime: "image/jpeg", thumb: Buffer.from([1, 2, 3]) });
+  await db.insert(schema.generationResults).values({ generationId: frame.id, index: 0, jobId: "0d0e0f10-1111-4222-8333-444455556666", url: "https://d8j0ntlcm91z4.cloudfront.net/u/hf_job-1.png", ok: true, thumbMime: "image/jpeg", thumb: Buffer.from([1, 2, 3]) });
   await db.insert(schema.generations).values([
     gen(barato.id, "clip", 1, "submitted", 40, null), // presupuestado
     gen(barato.id, "upscale", 1, "failed", 9, null), // no cuenta
@@ -138,7 +138,7 @@ describe("gastos de Higgsfield con la base de datos", () => {
       ["clip", "happy_wan_prime", "submitted", 0, 40, 0],
       ["upscale", "nano_banana_pro", "failed", 0, 0, 0],
     ]);
-    expect(gens[0].enlaces).toEqual([{ url: "https://d8j0ntlcm91z4.cloudfront.net/u/hf_job-1.png", jobId: "job-1" }]);
+    expect(gens[0].enlaces).toEqual([{ url: "https://higgsfield.ai/share/0d0e0f10-1111-4222-8333-444455556666", jobId: "0d0e0f10-1111-4222-8333-444455556666" }]);
   });
 
   it("solo el dueño lo ve", async () => {

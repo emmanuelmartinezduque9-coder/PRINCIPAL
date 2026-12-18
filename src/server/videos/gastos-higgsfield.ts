@@ -323,7 +323,7 @@ export async function detalleGastosVideo(user: AuthUser, videoId: number): Promi
   const gens = await db.execute(sql`
     select g.id, g.kind, g.round, g.status, g.credits_spent, g.quoted_credits, g.request->>'model' as model, g.intent_at, g.finished_at,
       coalesce((select json_agg(r.id order by r.index) from generation_results r where r.generation_id = g.id and r.ok and r.thumb is not null), '[]') as thumbs,
-      coalesce((select json_agg(json_build_object('url', r.url, 'jobId', r.job_id) order by r.index) from generation_results r where r.generation_id = g.id and r.ok and r.url is not null), '[]') as enlaces
+      coalesce((select json_agg(json_build_object('url', r.url, 'jobId', r.job_id) order by r.index) from generation_results r where r.generation_id = g.id and r.ok and r.job_id is not null), '[]') as enlaces
     from generations g where g.video_id = ${videoId} order by g.round, g.id`);
   const dubs = await db.execute(sql`
     select id, status, credits_spent, quoted_credits, language, created_at, updated_at from dubs where video_id = ${videoId} order by id`);
@@ -339,7 +339,9 @@ export async function detalleGastosVideo(user: AuthUser, videoId: number): Promi
       fecha: new Date(r.intent_at as string).toISOString(),
       terminada: r.finished_at ? new Date(r.finished_at as string).toISOString() : null,
       miniaturas: (typeof r.thumbs === "string" ? JSON.parse(r.thumbs) : (r.thumbs as number[])).map(Number),
-      enlaces: (typeof r.enlaces === "string" ? JSON.parse(r.enlaces) : (r.enlaces as Array<{ url: string; jobId: string }>)).filter((e: { url: string }) => /^https:\/\//.test(e.url)),
+      enlaces: (typeof r.enlaces === "string" ? JSON.parse(r.enlaces) : (r.enlaces as Array<{ url: string; jobId: string }>))
+        .filter((e: { jobId: string }) => /^[0-9a-f-]{36}$/i.test(e.jobId ?? ""))
+        .map((e: { jobId: string }) => ({ url: enlaceGeneracion(e.jobId), jobId: e.jobId })),
     })),
     ...dubs.rows.map((r) => ({
       id: `dub-${r.id}`,
@@ -494,6 +496,9 @@ export async function gastoPorCuenta(user: AuthUser, rango: Rango): Promise<Gast
  * historial de la cuenta (`transactions`), en el mismo segundo en que se envía el trabajo. Aquí se
  * atribuye a cada generación lo que su cuenta cobró en la ventana de su envío, sin usar un cobro dos veces.
  */
+/** Página de la generación exacta en Higgsfield (la misma a la que lleva «Copiar enlace» de su web). */
+export const enlaceGeneracion = (jobId: string) => `https://higgsfield.ai/share/${jobId}`;
+
 export interface CobroCuenta {
   key: string;
   /** Nombre del modelo tal como lo pone el historial («Muse Video 2.0»). */
