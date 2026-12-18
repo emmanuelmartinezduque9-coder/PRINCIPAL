@@ -3,520 +3,478 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, ChevronDown, ChevronRight, ImageOff } from "lucide-react";
 import Link from "next/link";
-import { Fragment, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { PageHeader } from "@/components/shell/page-header";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
+import { agruparCobros, sumaCobros, type GrupoCobros } from "@/lib/gastos-grupos";
 import { cn } from "@/lib/utils";
-import type { GastoCuenta, GeneracionGasto, Periodo, CobroDeRecarga, RecargaResumen, ResumenGastos, TipoGasto } from "@/server/videos/gastos-higgsfield";
+import type { CobroDeRecarga, CobrosConVideos, CuentaHiggsfield, GastoPeriodo, Periodo, RecargaResumen, ResumenGastos } from "@/server/videos/gastos-higgsfield";
 
-const ETIQUETA: Record<TipoGasto, string> = {
-  imagen: "Imágenes",
-  video: "Vídeo (clips)",
-  mejora: "Mejoras",
-  doblaje: "Doblajes",
-  mockup: "Mockups",
-  marca: "Imágenes de marca",
-};
-const TIPO_FILA: Record<TipoGasto, string> = { imagen: "Imagen", video: "Vídeo", mejora: "Mejora", doblaje: "Doblaje", mockup: "Mockup", marca: "Marca" };
-const ESTADO: Record<string, string> = {
-  intent: "Preparando",
-  submitting: "Enviando",
-  submitted: "Enviado",
-  done: "Hecho",
-  failed: "Falló",
-  not_sent: "No enviado",
-  unknown: "Desconocido",
-  skipped: "Omitido",
-};
 const PERIODOS: Array<{ id: Periodo; label: string }> = [
   { id: "hoy", label: "Hoy" },
   { id: "7d", label: "7 días" },
   { id: "mes", label: "Mes" },
   { id: "rango", label: "Rango" },
 ];
+const KIND: Record<string, string> = {
+  frame: "Imagen",
+  clip: "Vídeo",
+  upscale: "Mejora de calidad",
+  limpieza: "Limpieza de textos (ya apagada)",
+  mockup: "Mockup",
+  marca: "Imagen de marca",
+};
+/** Los movimientos de la cuenta se leen del historial de Higgsfield: no se repite la lectura en cada clic. */
+const FRESCO_MS = 60_000;
 
-const fmt = (n: number) => new Intl.NumberFormat("es-ES").format(n);
+const fmt = (n: number) => new Intl.NumberFormat("es-ES", { useGrouping: "always" } as Intl.NumberFormatOptions).format(n);
+const red = (n: number) => Math.round(n * 100) / 100;
 const fecha = (iso: string) => new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", timeZone: "Europe/Madrid" }).format(new Date(iso));
+const dia = (iso: string) => new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "short", year: "numeric", timeZone: "Europe/Madrid" }).format(new Date(iso));
 const hoyISO = () => new Date().toLocaleDateString("en-CA", { timeZone: "Europe/Madrid" });
+const neto = (r: RecargaResumen) => red(r.gastado - r.devuelto);
+const quienUsa = (c: CuentaHiggsfield) => (c.usan.length > 0 ? c.usan.join(", ") : "Sin asignar");
 
-function Cifra({ label, value, destacada }: { label: string; value: number; destacada?: boolean }) {
+function useRecargas(cuenta: string) {
+  return useQuery({
+    queryKey: ["gastos-higgsfield", "recargas", cuenta],
+    queryFn: () => api<{ recargas: RecargaResumen[]; saldo: number | null; diferencia: number | null }>(`/api/gastos-higgsfield/recargas?cuenta=${encodeURIComponent(cuenta)}`),
+    staleTime: FRESCO_MS,
+  });
+}
+
+const enCurso = (recargas: RecargaResumen[]) => recargas.filter((r) => r.tipo !== null && r.restante > 0);
+
+/** Círculo verde: lo que queda de la recarga en curso sobre su total. */
+function Anillo({ queda, total, className }: { queda: number; total: number; className?: string }) {
+  const r = 54;
+  const c = 2 * Math.PI * r;
+  const parte = total > 0 ? Math.max(0, Math.min(1, queda / total)) : 0;
   return (
-    <div className={cn("flex flex-col gap-1 rounded-lg border px-4 py-3", destacada && "bg-foreground/[0.04]")}>
-      <span className="text-xs text-muted-foreground">{label}</span>
-      <span className={cn("font-semibold tabular-nums", destacada ? "text-2xl" : "text-lg")}>{fmt(value)}</span>
-    </div>
+    <svg viewBox="0 0 128 128" className={cn("shrink-0", className)} role="img" aria-label={`Quedan ${fmt(queda)} de ${fmt(total)} créditos`}>
+      <circle cx="64" cy="64" r={r} fill="none" strokeWidth="13" className="stroke-foreground/10" />
+      {parte > 0 ? (
+        <circle cx="64" cy="64" r={r} fill="none" strokeWidth="13" strokeLinecap={parte > 0.02 ? "round" : "butt"} stroke="#22c55e" strokeDasharray={`${c * parte} ${c}`} transform="rotate(-90 64 64)" />
+      ) : null}
+      <text x="64" y="73" textAnchor="middle" className="fill-foreground text-[26px] font-semibold tabular-nums">{Math.round(parte * 100)}%</text>
+    </svg>
   );
 }
 
-function Miniatura({ src, alt }: { src: string | null; alt: string }) {
-  if (!src) {
+function Miniatura({ id }: { id: number | null }) {
+  if (id === null) {
     return (
-      <span className="flex size-12 shrink-0 items-center justify-center rounded-md bg-foreground/[0.06] text-muted-foreground">
+      <span className="flex h-14 w-10 shrink-0 items-center justify-center rounded-md bg-foreground/[0.06] text-muted-foreground">
         <ImageOff className="size-4" aria-hidden />
       </span>
     );
   }
   // eslint-disable-next-line @next/next/no-img-element
-  return <img src={src} alt={alt} loading="lazy" className="size-12 shrink-0 rounded-md object-cover" />;
+  return <img src={`/api/resultados/${id}/miniatura`} alt="" loading="lazy" className="h-14 w-10 shrink-0 rounded-md object-cover" />;
 }
 
-function DetalleVideo({ videoId }: { videoId: number }) {
-  const query = useQuery({
-    queryKey: ["gastos-higgsfield", "video", videoId],
-    queryFn: () => api<{ generaciones: GeneracionGasto[] }>(`/api/gastos-higgsfield/videos/${videoId}`),
-  });
-  if (query.isLoading) return <Skeleton className="m-3 h-20" />;
-  if (query.isError || !query.data) return <p className="px-5 py-3 text-sm text-destructive">No se pudo cargar el detalle.</p>;
-  const gens = query.data.generaciones;
-  if (gens.length === 0) return <p className="px-5 py-3 text-sm text-muted-foreground">Sin generaciones.</p>;
-  const rondas = [...new Set(gens.map((g) => g.ronda))];
+const Flecha = ({ abierta }: { abierta: boolean }) =>
+  abierta ? <ChevronDown className="size-4 shrink-0 text-muted-foreground" aria-hidden /> : <ChevronRight className="size-4 shrink-0 text-muted-foreground" aria-hidden />;
+
+// ─── Tarjetas de cuentas ─────────────────────────────────────────────────────────────────────────
+
+function TarjetaCuenta({ c, elegida, onClick }: { c: CuentaHiggsfield; elegida: boolean; onClick: () => void }) {
+  const query = useRecargas(c.cuenta);
+  const activas = enCurso(query.data?.recargas ?? []);
+  const total = activas.reduce((s, r) => s + r.creditos, 0);
   return (
-    <div className="flex flex-col gap-3 bg-foreground/[0.02] px-5 py-3">
-      {rondas.map((ronda) => (
-        <div key={String(ronda)} className="flex flex-col gap-1.5">
-          <h4 className="text-xs font-semibold text-muted-foreground">{ronda === null ? "Doblajes" : `Ronda ${ronda}`}</h4>
-          <ul className="flex flex-col divide-y rounded-md border bg-background">
-            {gens
-              .filter((g) => g.ronda === ronda)
-              .map((g) => (
-                <li key={g.id} className="flex items-center gap-3 px-3 py-2">
-                  <div className="flex gap-1">
-                    {g.miniaturas.length > 0 ? (
-                      g.miniaturas.slice(0, 4).map((id, i) =>
-                        g.enlaces[i] ? (
-                          <a key={id} href={g.enlaces[i].url} target="_blank" rel="noreferrer" title="Abrir en Higgsfield">
-                            <Miniatura src={`/api/resultados/${id}/miniatura`} alt={`${TIPO_FILA[g.tipo]} ${g.kind}`} />
-                          </a>
-                        ) : (
-                          <Miniatura key={id} src={`/api/resultados/${id}/miniatura`} alt={`${TIPO_FILA[g.tipo]} ${g.kind}`} />
-                        ),
-                      )
-                    ) : (
-                      <Miniatura src={null} alt="" />
-                    )}
-                  </div>
-                  <div className="flex min-w-0 flex-1 flex-col">
-                    <span className="text-sm font-medium">
-                      {TIPO_FILA[g.tipo]} <span className="font-normal text-muted-foreground">· {g.kind}</span>
-                    </span>
-                    <span className="truncate text-xs text-muted-foreground">
-                      {g.modelo ?? "modelo sin apuntar"} · {ESTADO[g.estado] ?? g.estado} · {fecha(g.fecha)}
-                    </span>
-                    {g.enlaces.length > 0 ? (
-                      <span className="flex flex-wrap gap-x-3 text-xs">
-                        {g.enlaces.map((e, i) => (
-                          <a key={e.url} href={e.url} target="_blank" rel="noreferrer" className="text-primary underline underline-offset-2">
-                            Abrir en Higgsfield{g.enlaces.length > 1 ? ` ${i + 1}` : ""}
-                          </a>
-                        ))}
-                      </span>
-                    ) : null}
-                  </div>
-                  <span className="text-right text-sm tabular-nums">
-                    <span className="font-semibold">{fmt(g.creditos)}</span>
-                    {g.presupuestado > 0 ? <span className="block text-xs text-muted-foreground">+{fmt(g.presupuestado)} sin cobrar</span> : null}
-                  </span>
-                </li>
-              ))}
-          </ul>
-        </div>
-      ))}
-    </div>
+    <button
+      type="button"
+      aria-pressed={elegida}
+      onClick={onClick}
+      className={cn("panel flex items-center gap-3 p-3 text-left transition-colors hover:bg-foreground/[0.03]", elegida && "bg-foreground/[0.05] ring-2 ring-primary")}
+    >
+      {query.isLoading ? <Skeleton className="size-16 shrink-0 rounded-full" /> : <Anillo queda={activas.reduce((s, r) => s + r.restante, 0)} total={total} className="size-16" />}
+      <span className="flex min-w-0 flex-1 flex-col">
+        <span className="truncate text-sm font-medium" title={c.cuenta}>{c.cuenta}</span>
+        <span className="truncate text-xs text-muted-foreground">{quienUsa(c)}</span>
+        <span className="mt-1 text-sm tabular-nums">
+          <b>{c.saldo === null ? "Saldo sin leer" : fmt(c.saldo)}</b>
+          {c.saldo !== null ? <span className="text-muted-foreground">{total > 0 ? ` de ${fmt(total)}` : " créditos"}</span> : null}
+        </span>
+        <span className="text-xs text-muted-foreground tabular-nums">
+          {query.isLoading ? "Leyendo lo gastado…" : query.isError ? "No se pudo leer lo gastado" : activas.length > 0 ? `${fmt(red(activas.reduce((s, r) => s + neto(r), 0)))} gastados de la recarga` : "Sin recarga en curso"}
+        </span>
+      </span>
+    </button>
   );
 }
 
-const dia = (iso: string) => new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "short", year: "numeric", timeZone: "Europe/Madrid" }).format(new Date(iso));
+// ─── Cobros por vídeo ────────────────────────────────────────────────────────────────────────────
 
-function useCobros(cuenta: string, recarga: string) {
-  return useQuery({
-    queryKey: ["gastos-higgsfield", "recarga", cuenta, recarga],
-    queryFn: () => api<{ cobros: CobroDeRecarga[] }>(`/api/gastos-higgsfield/recargas?cuenta=${encodeURIComponent(cuenta)}&recarga=${encodeURIComponent(recarga)}`),
-  });
+function Cobro({ c }: { c: CobroDeRecarga }) {
+  const [base, n] = (c.kind ?? "").split(":");
+  return (
+    <li className="flex items-start justify-between gap-3 py-2 text-sm">
+      <span className="flex min-w-0 flex-col">
+        <span>
+          {c.kind ? `${KIND[base] ?? c.kind}${n ? ` ${n}` : ""} · ` : ""}
+          <span className="text-muted-foreground">{c.modelo}</span>
+        </span>
+        {c.prompt ? <span className="truncate text-xs text-muted-foreground">«{c.prompt}…»</span> : null}
+        <span className="text-xs text-muted-foreground">
+          {fecha(c.fecha)}
+          {c.enlace ? (
+            <a href={c.enlace} target="_blank" rel="noreferrer" className="ml-2 text-primary underline underline-offset-2">
+              Abrir en Higgsfield
+            </a>
+          ) : null}
+        </span>
+      </span>
+      <span className="shrink-0 text-right font-semibold tabular-nums">
+        {fmt(c.creditos)}
+        {c.total !== null ? <span className="block text-xs font-normal text-muted-foreground">de {fmt(c.total)}; el resto, de otra recarga</span> : null}
+      </span>
+    </li>
+  );
 }
 
-/** Lo que suma la lista de cobros; tiene que ser lo cobrado en la recarga. */
-const suma = (cobros: CobroDeRecarga[]) => Math.round(cobros.reduce((s, c) => s + c.creditos, 0) * 100) / 100;
+function Grupo({ g }: { g: GrupoCobros }) {
+  const [abierto, setAbierto] = useState(false);
+  const v = g.video;
+  const veces = g.cobros.length === 1 ? "1 cobro" : `${g.cobros.length} cobros`;
+  return (
+    <li>
+      <button type="button" aria-expanded={abierto} onClick={() => setAbierto(!abierto)} className="flex w-full items-center gap-3 px-4 py-2.5 text-left hover:bg-foreground/[0.03]">
+        <Flecha abierta={abierto} />
+        <Miniatura id={v?.miniatura ?? null} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="truncate text-sm font-medium">{g.titulo}{v ? <span className="font-normal text-muted-foreground"> · {v.producto}</span> : null}</span>
+          <span className="truncate text-xs text-muted-foreground">
+            {veces}
+            {v ? ` · ${v.persona}${v.lote ? ` · ${v.lote}` : ""}` : g.tipo === "fuera" ? " · web de Higgsfield, Claude…" : ""}
+          </span>
+          {v?.excede ? <span className="text-xs font-medium text-destructive">{fmt(v.totalVideo)} créditos en total</span> : null}
+        </span>
+        <span className="text-base font-semibold tabular-nums">{fmt(g.total)}</span>
+      </button>
+      {abierto ? (
+        <div className="border-t bg-foreground/[0.02] px-4 py-1 sm:pl-12">
+          {v?.loteId ? (
+            <Link href={`/lotes/${v.loteId}`} className="inline-block py-1 text-xs text-primary underline underline-offset-2">
+              Ver el lote
+            </Link>
+          ) : null}
+          <ul className="divide-y">
+            {g.cobros.map((c, i) => (
+              <Cobro key={`${c.fecha}-${i}`} c={c} />
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </li>
+  );
+}
 
-function CobrosDeRecarga({ cuenta, r }: { cuenta: string; r: RecargaResumen }) {
-  const query = useCobros(cuenta, r.id);
-  if (query.isLoading) return <p className="text-xs text-muted-foreground">Leyendo todos los cobros de esta recarga en Higgsfield…</p>;
-  if (query.isError || !query.data) return <p className="text-xs text-destructive">No se pudieron leer los cobros de esta recarga.</p>;
-  const cobros = query.data.cobros;
-  if (cobros.length === 0) return <p className="text-xs text-muted-foreground">Sin cobros en esta recarga.</p>;
-  const app = cobros.filter((c) => c.deLaApp).reduce((s, c) => s + c.creditos, 0);
-  const fuera = cobros.filter((c) => !c.deLaApp).reduce((s, c) => s + c.creditos, 0);
+const PRIMEROS = 15;
+
+/** Los cobros agrupados por vídeo. El pie suma lo mismo que el total de arriba. */
+function PorVideo({ datos, cobrado, devuelto }: { datos: CobrosConVideos; cobrado: number; devuelto: number }) {
+  const [todos, setTodos] = useState(false);
+  const grupos = useMemo(() => agruparCobros(datos.cobros, datos.videos), [datos]);
+  const suma = sumaCobros(datos.cobros);
+  if (grupos.length === 0) return <p className="px-4 py-6 text-sm text-muted-foreground">Sin cobros.</p>;
   return (
     <>
-      <p className="mb-1 text-xs text-muted-foreground">
-        {cobros.length} cobros · desde la app {fmt(app)} · fuera de la app (web de Higgsfield, Claude…) {fmt(fuera)}
-        {r.devuelto > 0 ? ` · devuelto ${fmt(r.devuelto)}` : ""} · total gastado {fmt(Math.round((suma(cobros) - r.devuelto) * 100) / 100)}
-      </p>
-      {Math.abs(suma(cobros) - r.gastado) >= 0.05 ? (
-        <p className="mb-1 text-xs font-medium text-destructive">La lista suma {fmt(suma(cobros))} y lo cobrado es {fmt(r.gastado)}.</p>
-      ) : null}
       <ul className="divide-y">
-        {cobros.map((c, k) => (
-          <li key={`${c.fecha}-${k}`} className="flex items-baseline justify-between gap-3 py-1.5 text-xs">
-            <span className="min-w-0">
-              <span className="text-muted-foreground">{fecha(c.fecha)} · {c.modelo} · </span>
-              {c.deLaApp ? (
-                <>
-                  <span className="font-medium">{c.titulo ?? "Sin vídeo"}</span>
-                  {c.lote ? <span className="text-muted-foreground"> · {c.lote}</span> : null}
-                  {c.kind ? <span className="text-muted-foreground"> · {c.kind}</span> : null}
-                </>
-              ) : (
-                <>
-                  <span className="font-medium">Fuera de la app</span>
-                  {c.prompt ? <span className="text-muted-foreground"> · «{c.prompt}…»</span> : null}
-                </>
-              )}
-              {c.enlace ? (
-                <a href={c.enlace} target="_blank" rel="noreferrer" className="ml-2 text-primary underline underline-offset-2">
-                  Abrir en Higgsfield
-                </a>
-              ) : null}
-            </span>
-            <span className="shrink-0 font-semibold tabular-nums">
-              {fmt(c.creditos)}
-              {c.total !== null ? <span className="font-normal text-muted-foreground"> de {fmt(c.total)} (el resto, de otra recarga)</span> : null}
-            </span>
-          </li>
+        {(todos ? grupos : grupos.slice(0, PRIMEROS)).map((g) => (
+          <Grupo key={g.id} g={g} />
         ))}
       </ul>
+      {!todos && grupos.length > PRIMEROS ? (
+        <button type="button" onClick={() => setTodos(true)} className="w-full border-t px-4 py-2.5 text-sm font-medium text-primary hover:bg-foreground/[0.03]">
+          Ver los {grupos.length - PRIMEROS} restantes ({fmt(red(grupos.slice(PRIMEROS).reduce((s, g) => s + g.total, 0)))} créditos)
+        </button>
+      ) : null}
+      <dl className="flex flex-col gap-1 border-t px-4 py-3 text-sm tabular-nums">
+        <div className="flex justify-between"><dt className="text-muted-foreground">{datos.cobros.length} cobros</dt><dd>{fmt(suma)}</dd></div>
+        {devuelto > 0 ? <div className="flex justify-between"><dt className="text-muted-foreground">Devuelto por Higgsfield</dt><dd>−{fmt(devuelto)}</dd></div> : null}
+        <div className="flex justify-between font-semibold"><dt>Gastado</dt><dd>{fmt(red(suma - devuelto))}</dd></div>
+      </dl>
+      {Math.abs(suma - cobrado) >= 0.05 ? <p className="border-t px-4 py-2 text-sm font-medium text-destructive">Los cobros suman {fmt(suma)} y lo cobrado es {fmt(cobrado)}.</p> : null}
     </>
   );
 }
 
-/** Círculo verde: lo que queda de la recarga sobre su total. */
-function Anillo({ queda, total }: { queda: number; total: number }) {
-  const r = 52;
-  const c = 2 * Math.PI * r;
-  const parte = total > 0 ? Math.max(0, Math.min(1, queda / total)) : 0;
-  return (
-    <svg viewBox="0 0 128 128" className="size-36 shrink-0" role="img" aria-label={`Quedan ${fmt(queda)} de ${fmt(total)} créditos`}>
-      <circle cx="64" cy="64" r={r} fill="none" strokeWidth="12" className="stroke-foreground/10" />
-      <circle
-        cx="64" cy="64" r={r} fill="none" strokeWidth="12" strokeLinecap="round" stroke="#22c55e"
-        strokeDasharray={`${c * parte} ${c}`} transform="rotate(-90 64 64)"
-      />
-      <text x="64" y="62" textAnchor="middle" className="fill-foreground text-[22px] font-semibold tabular-nums">{fmt(Math.round(queda))}</text>
-      <text x="64" y="82" textAnchor="middle" className="fill-muted-foreground text-[11px]">de {fmt(total)}</text>
-    </svg>
-  );
-}
+// ─── Recargas ────────────────────────────────────────────────────────────────────────────────────
 
-const neto = (r: RecargaResumen) => Math.round((r.gastado - r.devuelto) * 100) / 100;
-
-function RecargaActiva({ cuenta, r, cuadra }: { cuenta: string; r: RecargaResumen; cuadra: boolean | null }) {
-  const lista = useCobros(cuenta, r.id).data?.cobros;
-  // En verde solo si coinciden las tres cuentas: la lista de cobros, lo gastado y el saldo de Higgsfield.
-  const listaSuma = lista ? Math.abs(suma(lista) - r.gastado) < 0.05 : null;
-  return (
-    <div className="rounded-lg border border-[#22c55e]/40 bg-[#22c55e]/[0.04] p-3">
-      <div className="flex flex-wrap items-center gap-4">
-        <Anillo queda={r.restante} total={r.creditos} />
-        <div className="flex min-w-0 flex-col gap-1 text-sm">
-          <span className="font-semibold">{r.tipo} · {dia(r.fecha!)}</span>
-          <span>Recargados <b className="tabular-nums">{fmt(r.creditos)}</b> · gastados <b className="tabular-nums">{fmt(neto(r))}</b> · quedan <b className="tabular-nums">{fmt(r.restante)}</b></span>
-          <span className="text-xs text-muted-foreground">
-            {r.cobros} cobros · cobrado {fmt(r.gastado)}{r.devuelto > 0 ? `, devuelto ${fmt(r.devuelto)}` : ""}
-            {r.caducado > 0 ? ` · ${fmt(r.caducado)} caducados` : ""}
-          </span>
-          {cuadra === false || listaSuma === false ? (
-            <span className="text-xs font-medium text-destructive">
-              {listaSuma === false ? "No cuadra: la lista de cobros no suma lo gastado." : "No cuadra con el saldo de Higgsfield."}
-            </span>
-          ) : cuadra && listaSuma ? (
-            <span className="text-xs font-medium text-[#16a34a]">Cuadra: los cobros suman lo gastado y coincide con el saldo de Higgsfield.</span>
-          ) : null}
-          {r.porModelo.length > 0 ? <span className="text-xs text-muted-foreground">{r.porModelo.slice(0, 6).map((m) => `${m.modelo} ${fmt(m.creditos)}`).join(" · ")}</span> : null}
-        </div>
-      </div>
-      <div className="mt-3 border-t pt-2">
-        <CobrosDeRecarga cuenta={cuenta} r={r} />
-      </div>
-    </div>
-  );
-}
-
-function Recargas({ cuenta }: { cuenta: string }) {
-  const [abierta, setAbierta] = useState<string | null>(null);
-  const [historial, setHistorial] = useState(false);
+function FilaRecarga({ cuenta, r }: { cuenta: string; r: RecargaResumen }) {
+  const [abierta, setAbierta] = useState(false);
   const query = useQuery({
-    queryKey: ["gastos-higgsfield", "recargas", cuenta],
-    queryFn: () => api<{ recargas: RecargaResumen[]; saldo: number | null; diferencia: number | null }>(`/api/gastos-higgsfield/recargas?cuenta=${encodeURIComponent(cuenta)}`),
+    queryKey: ["gastos-higgsfield", "recarga", cuenta, r.id],
+    queryFn: () => api<CobrosConVideos>(`/api/gastos-higgsfield/recargas?cuenta=${encodeURIComponent(cuenta)}&recarga=${encodeURIComponent(r.id)}`),
+    enabled: abierta,
+    staleTime: FRESCO_MS,
   });
-  if (query.isLoading) return <Skeleton className="mt-2 h-36" />;
-  if (query.isError || !query.data) return <p className="mt-2 text-xs text-destructive">No se pudo leer el historial de recargas.</p>;
-  if (query.data.recargas.length === 0) return <p className="mt-2 text-xs text-muted-foreground">Sin movimientos.</p>;
-  const activas = query.data.recargas.filter((r) => r.tipo !== null && r.restante > 0);
-  const pasadas = query.data.recargas.filter((r) => !activas.includes(r));
-  const { saldo, diferencia } = query.data;
-  const cuadra = diferencia === null ? null : Math.abs(diferencia) < 1;
+  const notas = [
+    r.tipo !== null && r.restante > 0 ? `quedan ${fmt(r.restante)}` : null,
+    r.devuelto > 0 ? `cobrado ${fmt(r.gastado)}, devuelto ${fmt(r.devuelto)}` : null,
+    r.caducado > 0 ? `${fmt(r.caducado)} caducados al renovar el plan` : null,
+    r.sinExplicar > 0 ? `${fmt(r.sinExplicar)} que Higgsfield ya no tiene y no salen en ningún cobro` : null,
+  ].filter(Boolean);
   return (
-    <div className="mt-2 flex flex-col gap-3">
-      {activas.length === 0 ? <p className="text-xs text-muted-foreground">Ninguna recarga con saldo ahora mismo.</p> : activas.map((r) => <RecargaActiva key={r.id} cuenta={cuenta} r={r} cuadra={cuadra} />)}
-      {saldo !== null && diferencia !== null ? (
-        <p className={cn("text-xs", cuadra ? "text-[#16a34a]" : "text-destructive")}>
-          Saldo que dice Higgsfield ahora: <b className="tabular-nums">{fmt(saldo)}</b>
-          {cuadra
-            ? " · cuadra con los movimientos"
-            : ` · según los movimientos deberían quedar ${fmt(Math.round((saldo - diferencia) * 100) / 100)} (${fmt(Math.abs(diferencia))} ${diferencia < 0 ? "de menos" : "de más"} en Higgsfield)`}
-        </p>
-      ) : (
-        <p className="text-xs text-muted-foreground">No se pudo leer el saldo de Higgsfield ahora mismo.</p>
-      )}
-      {pasadas.length > 0 ? (
-        <div>
-          <button type="button" className="flex items-center gap-1.5 text-sm font-semibold" aria-expanded={historial} onClick={() => setHistorial(!historial)}>
-            {historial ? <ChevronDown className="size-4" aria-hidden /> : <ChevronRight className="size-4" aria-hidden />}
-            Historial ({pasadas.length} recargas gastadas)
-          </button>
-          {historial ? (
-            <ul className="mt-2 flex flex-col gap-2">
-              {pasadas.map((r) => (
-                <li key={r.id} className="rounded-md border">
-                  <button type="button" className="flex w-full flex-col gap-0.5 px-3 py-2 text-left" aria-expanded={abierta === r.id} onClick={() => setAbierta(abierta === r.id ? null : r.id)}>
-                    <span className="flex items-baseline justify-between gap-3">
-                      <span className="flex items-center gap-1.5 text-sm font-medium">
-                        {abierta === r.id ? <ChevronDown className="size-4 shrink-0" aria-hidden /> : <ChevronRight className="size-4 shrink-0" aria-hidden />}
-                        {r.tipo ? `${r.tipo} · ${fmt(r.creditos)} créditos · ${dia(r.fecha!)}` : "Antes de la primera recarga del historial"}
-                      </span>
-                      <span className="text-sm font-semibold tabular-nums">{fmt(neto(r))} gastados</span>
-                    </span>
-                    <span className="ml-5.5 text-xs text-muted-foreground">
-                      {r.cobros} cobros
-                      {r.devuelto > 0 ? ` · cobrado ${fmt(r.gastado)}, devuelto ${fmt(r.devuelto)}` : ""}
-                      {r.caducado > 0 ? ` · ${fmt(r.caducado)} caducados al renovar el plan` : ""}
-                      {r.sinExplicar > 0 ? ` · ${fmt(r.sinExplicar)} que Higgsfield ya no tiene y no salen en ningún cobro` : ""}
-                    </span>
-                  </button>
-                  {abierta === r.id ? (
-                    <div className="border-t px-3 py-2">
-                      <CobrosDeRecarga cuenta={cuenta} r={r} />
-                    </div>
-                  ) : null}
-                </li>
-              ))}
-            </ul>
-          ) : null}
+    <li>
+      <button type="button" aria-expanded={abierta} onClick={() => setAbierta(!abierta)} className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-foreground/[0.03]">
+        <Flecha abierta={abierta} />
+        <span className="flex min-w-0 flex-1 flex-col">
+          <span className="text-sm font-medium">{r.tipo ? `${r.tipo} · ${fmt(r.creditos)}` : "Antes de la primera recarga"}</span>
+          <span className="text-xs text-muted-foreground">{[r.fecha ? dia(r.fecha) : null, ...notas].filter(Boolean).join(" · ")}</span>
+        </span>
+        <span className="text-right text-sm font-semibold tabular-nums">{fmt(neto(r))}<span className="block text-xs font-normal text-muted-foreground">gastados</span></span>
+      </button>
+      {abierta ? (
+        <div className="border-t bg-foreground/[0.02]">
+          {query.isLoading ? (
+            <p className="px-4 py-4 text-sm text-muted-foreground">Leyendo los cobros en Higgsfield…</p>
+          ) : query.isError || !query.data ? (
+            <p className="px-4 py-4 text-sm text-destructive">No se pudieron leer los cobros de esta recarga.</p>
+          ) : (
+            <PorVideo datos={query.data} cobrado={r.gastado} devuelto={r.devuelto} />
+          )}
         </div>
       ) : null}
+    </li>
+  );
+}
+
+// ─── Una cuenta ──────────────────────────────────────────────────────────────────────────────────
+
+interface Filtro {
+  periodo: Periodo;
+  desde: string;
+  hasta: string;
+}
+
+function Saldo({ c }: { c: CuentaHiggsfield }) {
+  const query = useRecargas(c.cuenta);
+  const datos = query.data;
+  const activas = enCurso(datos?.recargas ?? []);
+  const creditos = activas.reduce((s, r) => s + r.creditos, 0);
+  const queda = red(activas.reduce((s, r) => s + r.restante, 0));
+  const gastado = red(activas.reduce((s, r) => s + neto(r), 0));
+  const listaSuma = activas.every((r) => Math.abs(r.sumaCobros - r.gastado) < 0.05);
+  const diferencia = datos?.diferencia ?? null;
+  return (
+    <div className="flex items-center gap-4 p-4 sm:gap-6 sm:p-5">
+      {query.isLoading ? <Skeleton className="size-24 shrink-0 rounded-full sm:size-32" /> : <Anillo queda={queda} total={creditos} className="size-24 sm:size-32" />}
+      <div className="flex min-w-0 flex-1 flex-col gap-1">
+        <h2 className="truncate text-base font-semibold">{c.cuenta}</h2>
+        <p className="truncate text-sm text-muted-foreground">{quienUsa(c)}</p>
+        {query.isLoading ? (
+          <p className="text-sm text-muted-foreground">Leyendo los movimientos de la cuenta…</p>
+        ) : query.isError || !datos ? (
+          <p className="text-sm text-destructive">No se pudieron leer los movimientos de esta cuenta.</p>
+        ) : (
+          <>
+            <p className="text-sm tabular-nums">
+              {activas.length > 0 ? (
+                <>Quedan <b>{fmt(queda)}</b> de {fmt(creditos)} · gastados <b>{fmt(gastado)}</b></>
+              ) : (
+                "Sin recarga en curso"
+              )}
+            </p>
+            {diferencia === null || datos.saldo === null ? (
+              <p className="text-xs text-muted-foreground">No se pudo leer el saldo de Higgsfield ahora mismo.</p>
+            ) : !listaSuma ? (
+              <p className="text-xs font-medium text-destructive">No cuadra: los cobros no suman lo gastado.</p>
+            ) : Math.abs(diferencia) < 1 ? (
+              <p className="text-xs font-medium text-[#16a34a]">Cuadra con el saldo de Higgsfield ({fmt(datos.saldo)}).</p>
+            ) : (
+              <p className="text-xs font-medium text-destructive">
+                Higgsfield dice {fmt(datos.saldo)}: {fmt(Math.abs(diferencia))} {diferencia < 0 ? "menos" : "más"} de lo que sale de los movimientos.
+              </p>
+            )}
+          </>
+        )}
+      </div>
     </div>
   );
 }
 
-function PorCuenta({ params }: { params: string }) {
+function Cuenta({ c, filtro, onFiltro }: { c: CuentaHiggsfield; filtro: Filtro; onFiltro: (f: Filtro) => void }) {
+  const [recargas, setRecargas] = useState(false);
+  const lista = useRecargas(c.cuenta).data?.recargas ?? [];
+  const params = new URLSearchParams({ cuenta: c.cuenta, periodo: filtro.periodo });
+  if (filtro.periodo === "rango") {
+    params.set("desde", filtro.desde);
+    params.set("hasta", filtro.hasta);
+  }
   const query = useQuery({
-    queryKey: ["gastos-higgsfield", "cuentas", params],
-    queryFn: () => api<{ cuentas: GastoCuenta[] }>(`/api/gastos-higgsfield/cuentas?${params}`),
+    queryKey: ["gastos-higgsfield", "cuenta", params.toString()],
+    queryFn: () => api<GastoPeriodo>(`/api/gastos-higgsfield/cuentas?${params}`),
+    staleTime: FRESCO_MS,
   });
-  const total = query.data?.cuentas.reduce((sum, c) => sum + c.gastado, 0) ?? 0;
+  const datos = query.data;
+  const mayor = datos?.porModelo[0]?.creditos ?? 0;
   return (
-    <section className="panel overflow-hidden">
-      <h2 className="flex items-baseline justify-between border-b px-5 py-3 text-sm font-semibold tracking-tight">
-        <span>Por cuenta de Higgsfield</span>
-        {query.data ? <span className="tabular-nums">{fmt(total)} créditos</span> : null}
-      </h2>
-      <p className="border-b px-5 py-2 text-xs text-muted-foreground">Gasto real que apunta cada cuenta en su historial de Higgsfield (todo lo gastado con ella, también fuera de la app).</p>
-      {query.isLoading ? (
-        <Skeleton className="m-4 h-24" />
-      ) : query.isError || !query.data ? (
-        <p className="px-5 py-4 text-sm text-destructive">No se pudo leer las cuentas.</p>
-      ) : query.data.cuentas.length === 0 ? (
-        <p className="px-5 py-4 text-sm text-muted-foreground">No hay cuentas de Higgsfield conectadas.</p>
-      ) : (
-        <ul className="divide-y">
-          {query.data.cuentas.map((c) => (
-            <li key={c.cuenta} className="flex flex-col gap-1 px-5 py-3">
-              <div className="flex items-baseline justify-between gap-3">
-                <span className="min-w-0 truncate text-sm font-medium">{c.cuenta}</span>
-                <span className="text-sm font-semibold tabular-nums">{c.error ? "—" : fmt(c.gastado)}</span>
-              </div>
-              <span className="text-xs text-muted-foreground">
-                {c.usan.length > 0 ? `La usa: ${c.usan.join(", ")}` : "Sin asignar"}
-                {c.error ? ` · ${c.error}` : ` · ${c.movimientos} cobros${c.devuelto > 0 ? ` · ${fmt(c.devuelto)} devueltos` : ""}`}
-              </span>
-              {c.porModelo.length > 0 ? (
-                <span className="text-xs text-muted-foreground">{c.porModelo.slice(0, 6).map((m) => `${m.modelo} ${fmt(m.creditos)}`).join(" · ")}</span>
-              ) : null}
-              {c.error ? null : <Recargas cuenta={c.cuenta} />}
-            </li>
+    <div className="flex flex-col gap-4">
+      <section className="panel overflow-hidden">
+        <Saldo c={c} />
+        <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3 sm:px-5" role="group" aria-label={`Periodo de ${c.cuenta}`}>
+          {PERIODOS.map((p) => (
+            <Button key={p.id} size="sm" variant={filtro.periodo === p.id ? "default" : "outline"} aria-pressed={filtro.periodo === p.id} onClick={() => onFiltro({ ...filtro, periodo: p.id })}>
+              {p.label}
+            </Button>
           ))}
-        </ul>
-      )}
+          {filtro.periodo === "rango" ? (
+            <span className="flex items-center gap-2 text-sm">
+              <input type="date" aria-label="Desde" value={filtro.desde} onChange={(e) => onFiltro({ ...filtro, desde: e.target.value })} className="h-8 rounded-md border bg-background px-2" />
+              <span className="text-muted-foreground">a</span>
+              <input type="date" aria-label="Hasta" value={filtro.hasta} onChange={(e) => onFiltro({ ...filtro, hasta: e.target.value })} className="h-8 rounded-md border bg-background px-2" />
+            </span>
+          ) : null}
+        </div>
+        <div className="border-t px-4 py-4 sm:px-5">
+          {query.isLoading ? (
+            <Skeleton className="h-28" />
+          ) : query.isError || !datos ? (
+            <p role="alert" className="text-sm text-destructive">{query.error instanceof Error ? query.error.message : "No se pudo leer el gasto de esta cuenta."}</p>
+          ) : (
+            <div className="grid gap-4 md:grid-cols-[14rem_1fr]">
+              <div>
+                <p className="text-sm text-muted-foreground">Gastado</p>
+                <p className="text-3xl font-semibold tabular-nums">{fmt(datos.gastado)}</p>
+                {datos.devuelto > 0 ? <p className="text-xs text-muted-foreground tabular-nums">{fmt(datos.cobrado)} cobrados − {fmt(datos.devuelto)} devueltos</p> : null}
+              </div>
+              {datos.porModelo.length > 0 ? (
+                <ul className="flex flex-col gap-2" aria-label="Cobrado por modelo">
+                  {datos.porModelo.map((m) => (
+                    <li key={m.modelo} className="flex flex-col gap-1 text-sm">
+                      <span className="flex justify-between gap-3">
+                        <span className="truncate">{m.modelo}</span>
+                        <span className="font-medium tabular-nums">{fmt(m.creditos)}</span>
+                      </span>
+                      <span className="h-1.5 overflow-hidden rounded-full bg-foreground/[0.07]" aria-hidden>
+                        <span className="block h-full rounded-full bg-primary" style={{ width: `${mayor > 0 ? Math.max(1, (m.creditos / mayor) * 100) : 0}%` }} />
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="text-sm text-muted-foreground">Sin gasto en este periodo.</p>
+              )}
+            </div>
+          )}
+        </div>
+      </section>
+
+      <section className="panel overflow-hidden">
+        <h3 className="border-b px-4 py-3 text-sm font-semibold">En qué se ha gastado</h3>
+        {query.isLoading ? (
+          <p className="px-4 py-6 text-sm text-muted-foreground">Leyendo los cobros en Higgsfield…</p>
+        ) : datos ? (
+          <PorVideo key={params.toString()} datos={datos} cobrado={datos.cobrado} devuelto={datos.devuelto} />
+        ) : null}
+      </section>
+
+      <section className="panel overflow-hidden">
+        <button type="button" aria-expanded={recargas} onClick={() => setRecargas(!recargas)} className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-semibold hover:bg-foreground/[0.03]">
+          <Flecha abierta={recargas} />
+          Recargas e historial
+          {lista.length > 0 ? <span className="ml-auto font-normal text-muted-foreground">{lista.length}</span> : null}
+        </button>
+        {recargas ? (
+          lista.length > 0 ? (
+            <ul className="divide-y border-t">
+              {lista.map((r) => (
+                <FilaRecarga key={r.id} cuenta={c.cuenta} r={r} />
+              ))}
+            </ul>
+          ) : (
+            <p className="border-t px-4 py-4 text-sm text-muted-foreground">Todavía no hay recargas leídas.</p>
+          )
+        ) : null}
+      </section>
+    </div>
+  );
+}
+
+// ─── Aviso de vídeos caros ───────────────────────────────────────────────────────────────────────
+
+function Avisos() {
+  const qc = useQueryClient();
+  const query = useQuery({ queryKey: ["gastos-higgsfield", "avisos"], queryFn: () => api<ResumenGastos>("/api/gastos-higgsfield?periodo=hoy") });
+  const visto = useMutation({
+    mutationFn: (videoIds: number[]) => api("/api/gastos-higgsfield/avisos", { method: "POST", body: JSON.stringify({ videoIds }), headers: { "Content-Type": "application/json" } }),
+    onSuccess: () => qc.invalidateQueries({ queryKey: ["gastos-higgsfield", "avisos"] }),
+  });
+  const nuevos = query.data?.avisosNuevos ?? [];
+  if (!query.data || nuevos.length === 0) return null;
+  return (
+    <section role="alert" className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3">
+      <p className="flex items-center gap-2 text-sm font-semibold text-destructive">
+        <AlertTriangle className="size-4" aria-hidden />
+        {nuevos.length === 1 ? "Un vídeo ha pasado" : `${nuevos.length} vídeos han pasado`} de {query.data.umbral} créditos
+      </p>
+      <ul className="text-sm">
+        {nuevos.map((a) => (
+          <li key={a.videoId}>
+            {a.titulo} · <span className="font-semibold tabular-nums">{fmt(a.creditos)} créditos</span>
+          </li>
+        ))}
+      </ul>
+      <div>
+        <Button size="sm" variant="outline" disabled={visto.isPending} onClick={() => visto.mutate(nuevos.map((a) => a.videoId))}>
+          Visto
+        </Button>
+      </div>
     </section>
   );
 }
 
 export function GastosHiggsfieldView() {
-  const [periodo, setPeriodo] = useState<Periodo>("mes");
-  const [desde, setDesde] = useState(hoyISO());
-  const [hasta, setHasta] = useState(hoyISO());
-  const [abierto, setAbierto] = useState<number | null>(null);
-  const qc = useQueryClient();
-  const params = new URLSearchParams({ periodo });
-  if (periodo === "rango") {
-    params.set("desde", desde);
-    params.set("hasta", hasta);
-  }
+  const [elegida, setElegida] = useState<string | null>(null);
+  // Cada cuenta recuerda su propio periodo.
+  const [filtros, setFiltros] = useState<Record<string, Filtro>>({});
+  const detalle = useRef<HTMLDivElement>(null);
   const query = useQuery({
-    queryKey: ["gastos-higgsfield", params.toString()],
-    queryFn: () => api<ResumenGastos>(`/api/gastos-higgsfield?${params}`),
+    queryKey: ["gastos-higgsfield", "cuentas"],
+    queryFn: () => api<{ cuentas: CuentaHiggsfield[] }>("/api/gastos-higgsfield/cuentas"),
+    staleTime: FRESCO_MS,
   });
-  const visto = useMutation({
-    mutationFn: (videoIds: number[]) => api("/api/gastos-higgsfield/avisos", { method: "POST", body: JSON.stringify({ videoIds }), headers: { "Content-Type": "application/json" } }),
-    onSuccess: () => qc.invalidateQueries({ queryKey: ["gastos-higgsfield"] }),
-  });
-  const data = query.data;
-
+  const cuentas = query.data?.cuentas ?? [];
+  const actual = cuentas.find((c) => c.cuenta === elegida) ?? cuentas[0];
   return (
     <div className="flex flex-col gap-6">
       <PageHeader title="Gastos Higgsfield" />
-
-      <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Periodo">
-        {PERIODOS.map((p) => (
-          <Button key={p.id} size="sm" variant={periodo === p.id ? "default" : "outline"} aria-pressed={periodo === p.id} onClick={() => setPeriodo(p.id)}>
-            {p.label}
-          </Button>
-        ))}
-        {periodo === "rango" ? (
-          <span className="flex items-center gap-2 text-sm">
-            <input type="date" aria-label="Desde" value={desde} onChange={(e) => setDesde(e.target.value)} className="h-8 rounded-md border bg-background px-2" />
-            <span className="text-muted-foreground">a</span>
-            <input type="date" aria-label="Hasta" value={hasta} onChange={(e) => setHasta(e.target.value)} className="h-8 rounded-md border bg-background px-2" />
-          </span>
-        ) : null}
-      </div>
-
+      <Avisos />
       {query.isLoading ? (
         <Skeleton className="h-64" />
-      ) : query.isError || !data ? (
-        <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-3 text-sm">
-          {query.error instanceof Error ? query.error.message : "No se pudieron cargar los gastos."}
-        </p>
+      ) : query.isError ? (
+        <p role="alert" className="rounded-lg bg-destructive/10 px-3 py-3 text-sm">{query.error instanceof Error ? query.error.message : "No se pudieron leer las cuentas."}</p>
+      ) : !actual ? (
+        <p className="text-sm text-muted-foreground">No hay cuentas de Higgsfield conectadas.</p>
       ) : (
         <>
-          {data.avisosNuevos.length > 0 ? (
-            <section role="alert" className="flex flex-col gap-2 rounded-lg border border-destructive/40 bg-destructive/10 px-4 py-3">
-              <p className="flex items-center gap-2 text-sm font-semibold text-destructive">
-                <AlertTriangle className="size-4" aria-hidden />
-                {data.avisosNuevos.length === 1 ? "Un vídeo ha pasado" : `${data.avisosNuevos.length} vídeos han pasado`} de {data.umbral} créditos
-              </p>
-              <ul className="text-sm">
-                {data.avisosNuevos.map((a) => (
-                  <li key={a.videoId}>
-                    {a.titulo} · <span className="font-semibold tabular-nums">{fmt(a.creditos)} créditos</span>
-                  </li>
-                ))}
-              </ul>
-              <div>
-                <Button size="sm" variant="outline" disabled={visto.isPending} onClick={() => visto.mutate(data.avisosNuevos.map((a) => a.videoId))}>
-                  Visto
-                </Button>
-              </div>
-            </section>
-          ) : null}
-
-          <section className="panel flex flex-col gap-4 p-5">
-            <div className="grid grid-cols-2 gap-3 md:grid-cols-4 lg:grid-cols-7">
-              <Cifra label="Total gastado" value={data.total} destacada />
-              {(Object.keys(ETIQUETA) as TipoGasto[]).map((t) => (
-                <Cifra key={t} label={ETIQUETA[t]} value={data.porTipo[t]} />
-              ))}
-            </div>
-            <p className="text-sm text-muted-foreground">
-              Según lo que apunta la app de cada generación. Presupuestados sin cobrar todavía: <span className="font-semibold text-foreground tabular-nums">{fmt(data.presupuestado)}</span> créditos (enviados o en duda, aparte del total).
-            </p>
-          </section>
-
-          <PorCuenta params={params.toString()} />
-
-          <section className="panel overflow-hidden">
-            <h2 className="border-b px-5 py-3 text-sm font-semibold tracking-tight">Por vídeo</h2>
-            {data.videos.length === 0 ? (
-              <p className="px-5 py-6 text-sm text-muted-foreground">Sin gasto en este periodo</p>
-            ) : (
-              <table className="w-full text-sm">
-                <thead className="text-left text-xs text-muted-foreground">
-                  <tr className="border-b">
-                    <th className="px-5 py-2 font-medium">Vídeo</th>
-                    <th className="px-3 py-2 font-medium max-md:hidden">Producto</th>
-                    <th className="px-3 py-2 font-medium max-md:hidden">Persona</th>
-                    <th className="px-3 py-2 font-medium max-md:hidden">Fecha</th>
-                    <th className="px-5 py-2 text-right font-medium">Créditos</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {data.videos.map((v) => (
-                    <Fragment key={v.videoId}>
-                      <tr
-                        className={cn("cursor-pointer border-b hover:bg-foreground/[0.03]", v.excede && "bg-destructive/[0.06]")}
-                        onClick={() => setAbierto(abierto === v.videoId ? null : v.videoId)}
-                      >
-                        <td className="px-5 py-2.5">
-                          <button type="button" className="flex items-center gap-1.5 text-left font-medium" aria-expanded={abierto === v.videoId}>
-                            {abierto === v.videoId ? <ChevronDown className="size-4 shrink-0" aria-hidden /> : <ChevronRight className="size-4 shrink-0" aria-hidden />}
-                            <span>{v.titulo}</span>
-                          </button>
-                          {v.lote ? (
-                            <Link href={`/lotes/${v.loteId}`} onClick={(e) => e.stopPropagation()} className="ml-5.5 text-xs text-muted-foreground hover:underline">
-                              {v.lote}
-                            </Link>
-                          ) : null}
-                          {v.excede ? (
-                            <span className="ml-5.5 mt-1 flex w-fit items-center gap-1 rounded-full bg-destructive px-2 py-0.5 text-xs font-semibold text-white">
-                              <AlertTriangle className="size-3" aria-hidden />
-                              Más de {data.umbral} créditos · {fmt(v.totalVideo)} en total
-                            </span>
-                          ) : null}
-                        </td>
-                        <td className="px-3 py-2.5 max-md:hidden">{v.producto}</td>
-                        <td className="px-3 py-2.5 max-md:hidden">{v.persona}</td>
-                        <td className="px-3 py-2.5 whitespace-nowrap text-muted-foreground max-md:hidden">{fecha(v.fecha)}</td>
-                        <td className="px-5 py-2.5 text-right tabular-nums">
-                          <span className={cn("font-semibold", v.excede && "text-destructive")}>{fmt(v.creditos)}</span>
-                          {v.presupuestado > 0 ? <span className="block text-xs text-muted-foreground">+{fmt(v.presupuestado)} sin cobrar</span> : null}
-                        </td>
-                      </tr>
-                      {abierto === v.videoId ? (
-                        <tr className="border-b">
-                          <td colSpan={5} className="p-0">
-                            <DetalleVideo videoId={v.videoId} />
-                          </td>
-                        </tr>
-                      ) : null}
-                    </Fragment>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </section>
-
-          <section className="panel overflow-hidden">
-            <h2 className="border-b px-5 py-3 text-sm font-semibold tracking-tight">Imágenes de producto (mockups y marca)</h2>
-            {data.imagenesProducto.length === 0 ? (
-              <p className="px-5 py-6 text-sm text-muted-foreground">Sin imágenes de producto en este periodo</p>
-            ) : (
-              <ul className="divide-y">
-                {data.imagenesProducto.map((img) => (
-                  <li key={img.id} className="flex items-center gap-3 px-5 py-2.5">
-                    <Miniatura src={img.fotoId ? `/api/fotos/${img.fotoId}` : null} alt={`${img.detalle} de ${img.producto}`} />
-                    <div className="flex min-w-0 flex-1 flex-col">
-                      <span className="text-sm font-medium">
-                        {img.detalle} <span className="font-normal text-muted-foreground">· {img.producto}</span>
-                      </span>
-                      <span className="text-xs text-muted-foreground">{fecha(img.fecha)}</span>
-                    </div>
-                    <span className="text-sm font-semibold tabular-nums">{fmt(img.creditos)}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </section>
+          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3" role="group" aria-label="Cuentas de Higgsfield">
+            {cuentas.map((c) => (
+              <TarjetaCuenta
+                key={c.cuenta}
+                c={c}
+                elegida={c.cuenta === actual.cuenta}
+                onClick={() => {
+                  setElegida(c.cuenta);
+                  // En el móvil las tarjetas ocupan la pantalla: se baja a la cuenta elegida.
+                  if (window.matchMedia("(max-width: 639px)").matches) requestAnimationFrame(() => detalle.current?.scrollIntoView({ behavior: "smooth", block: "start" }));
+                }}
+              />
+            ))}
+          </div>
+          <div ref={detalle} className="scroll-mt-20">
+            <Cuenta
+              key={actual.cuenta}
+              c={actual}
+              filtro={filtros[actual.cuenta] ?? { periodo: "mes", desde: hoyISO(), hasta: hoyISO() }}
+              onFiltro={(f) => setFiltros((antes) => ({ ...antes, [actual.cuenta]: f }))}
+            />
+          </div>
         </>
       )}
     </div>

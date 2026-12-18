@@ -1,5 +1,6 @@
 import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
+import type { HiggsfieldPort } from "@/connectors/higgsfield/port";
 import type { AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
 import { getObjectStore } from "@/lib/object-store";
@@ -408,15 +409,12 @@ export async function marcarAvisados(user: AuthUser, videoIds: number[]): Promis
 
 // ─── Gasto por cuenta de Higgsfield (lo que dice la propia cuenta) ───────────────────────────────
 
-export interface GastoCuenta {
+export interface CuentaHiggsfield {
   cuenta: string;
   /** Quién la usa en la app (el dueño, las personas asignadas…). */
   usan: string[];
-  gastado: number;
-  devuelto: number;
-  movimientos: number;
-  porModelo: Array<{ modelo: string; creditos: number }>;
-  error: string | null;
+  /** Lo que dice Higgsfield ahora mismo; null si la cuenta no responde. */
+  saldo: number | null;
 }
 
 /** Suma el gasto de una lista de movimientos dentro del rango (los `spend` restan; los `refund` devuelven). */
@@ -444,11 +442,10 @@ export function sumarMovimientos(items: Array<{ model: string; credits: number; 
 }
 
 /**
- * El gasto real de cada cuenta de Higgsfield conectada, leído de su historial de movimientos
- * (`transactions`). Una cuenta conectada en varios sitios (personal y compartida) se cuenta una vez.
- * Solo lee; si una cuenta no responde, sale con su error y las demás siguen.
+ * Las cuentas de Higgsfield conectadas, con su saldo y quién las usa. Una cuenta conectada en varios sitios
+ * (personal y compartida) sale una vez. Su gasto se pide aparte, cuenta a cuenta.
  */
-export async function gastoPorCuenta(user: AuthUser, rango: Rango): Promise<GastoCuenta[]> {
+export async function cuentasHiggsfield(user: AuthUser): Promise<CuentaHiggsfield[]> {
   soloDueno(user);
   const { listHiggsfieldCredentials } = await import("@/server/credentials");
   const { personalAccount, sharedAccount, slotOfKind } = await import("@/connectors/higgsfield/account");
@@ -477,17 +474,10 @@ export async function gastoPorCuenta(user: AuthUser, rango: Rango): Promise<Gast
 
   return Promise.all(
     [...cuentas].map(async ([cuenta, { account, usan }]) => {
-      const base = { cuenta, usan: [...usan] };
-      try {
-        const port = higgsfieldFakeMode() ? getHiggsfield() : createHiggsfieldPort({ account });
-        if (!port.transactions) return { ...base, gastado: 0, devuelto: 0, movimientos: 0, porModelo: [], error: "Esta cuenta no da su historial" };
-        const items = await port.transactions(account.userId, rango.desde);
-        return { ...base, ...sumarMovimientos(items, rango), error: null };
-      } catch {
-        return { ...base, gastado: 0, devuelto: 0, movimientos: 0, porModelo: [], error: "No se pudo leer esta cuenta (¿desconectada?)" };
-      }
+      const port = higgsfieldFakeMode() ? getHiggsfield() : createHiggsfieldPort({ account });
+      return { cuenta, usan: [...usan], saldo: await port.balance(account.userId).then((b) => b.credits, () => null) };
     }),
-  ).then((rows) => rows.sort((a, b) => b.gastado - a.gastado));
+  ).then((rows) => rows.sort((a, b) => (b.saldo ?? -1) - (a.saldo ?? -1) || a.cuenta.localeCompare(b.cuenta)));
 }
 
 // ─── Apuntar el gasto real de cada generación ────────────────────────────────────────────────────
@@ -742,6 +732,8 @@ export function repartirPorRecargas(items: Array<{ model: string; credits: numbe
 /** Una recarga en la lista (sin sus cobros: se piden al abrirla). */
 export type RecargaResumen = Omit<Recarga, "claves" | "detalle"> & {
   id: string;
+  /** Lo que suman sus cobros uno a uno: tiene que ser `gastado`. */
+  sumaCobros: number;
   /** Créditos que según los movimientos quedarían, pero que Higgsfield ya no tiene en el saldo. */
   sinExplicar: number;
 };
@@ -776,14 +768,35 @@ export interface CobroDeRecarga {
   creditos: number;
   /** Lo que costó entero, si el resto salió de otra recarga. */
   total: number | null;
-  /** De la app: su vídeo. */
-  titulo: string | null;
-  lote: string | null;
+  /** De la app: su vídeo, o el producto si es un mockup o una imagen de marca. */
+  videoId: number | null;
+  producto: string | null;
+  /** `frame:2`, `clip`, `upscale`, `limpieza`, `mockup`, `marca`… */
   kind: string | null;
   /** Fuera de la app: el principio de su prompt, para reconocerla. */
   prompt: string | null;
   deLaApp: boolean;
   enlace: string | null;
+}
+
+/** El vídeo que hizo unos cobros, para ponerle cara. */
+export interface VideoDeCobro {
+  videoId: number;
+  titulo: string;
+  producto: string;
+  persona: string;
+  loteId: number | null;
+  lote: string | null;
+  /** Resultado con miniatura (`/api/resultados/<id>/miniatura`). */
+  miniatura: number | null;
+  /** Créditos de toda la vida del vídeo. */
+  totalVideo: number;
+  excede: boolean;
+}
+
+export interface CobrosConVideos {
+  cobros: CobroDeRecarga[];
+  videos: VideoDeCobro[];
 }
 
 async function cuentaYPuerto(cuenta: string) {
@@ -811,12 +824,20 @@ function recargasDe(cuenta: string): ReturnType<typeof leerRecargas> {
   return entrada.valor;
 }
 
+/** Movimientos ya leídos de cada cuenta (los antiguos no cambian). */
+const movimientos = new Map<string, Array<{ model: string; credits: number; action: string; at: Date }>>();
+
 async function leerRecargas(cuenta: string) {
   const { account, port } = await cuentaYPuerto(cuenta);
-  if (!port.transactions) return { account, port, recargas: [] as Recarga[] };
-  // Desde el inicio del año: hasta 200 páginas de 100 movimientos.
-  const items = await port.transactions(account.userId, new Date(Date.UTC(2026, 0, 1)), 200);
-  return { account, port, recargas: repartirPorRecargas(items) };
+  if (!port.transactions) return { account, port, items: [], recargas: [] as Recarga[] };
+  // La primera vez, desde el inicio del año (hasta 200 páginas de 100); después solo lo de los dos últimos días.
+  const antes = movimientos.get(cuenta) ?? [];
+  const ultimo = antes.reduce((m, t) => Math.max(m, t.at.getTime()), 0);
+  const desde = new Date(Math.max(Date.UTC(2026, 0, 1), ultimo - 2 * DIA));
+  const nuevos = await port.transactions(account.userId, desde, 200);
+  const items = [...nuevos, ...antes.filter((t) => t.at < desde)];
+  movimientos.set(cuenta, items);
+  return { account, port, items, recargas: repartirPorRecargas(items) };
 }
 
 /** Recargas de una cuenta (por su correo) con lo gastado en cada una. */
@@ -829,32 +850,62 @@ export async function gastoPorRecargas(user: AuthUser, cuenta: string): Promise<
   return {
     saldo,
     diferencia: saldo === null ? null : Math.round((saldo - queda) * 100) / 100,
-    recargas: ajustarAlSaldo(recargas, saldo).map(({ claves: _c, detalle: _d, ...r }) => ({ ...r, id: idDeRecarga({ ...r, claves: [], detalle: [] }) })),
+    recargas: ajustarAlSaldo(recargas, saldo).map(({ claves: _c, detalle, ...r }) => ({
+      ...r,
+      id: r.fecha ?? "previa",
+      sumaCobros: Math.round(detalle.reduce((s, c) => s + c.credits, 0) * 100) / 100,
+    })),
   };
 }
 
-/**
- * Todos los cobros de una recarga, uno por uno: los de la app con su vídeo y los de fuera (web de Higgsfield,
- * Claude…) reconocidos en el historial de generaciones de la cuenta por modelo y momento, con su enlace.
- */
-export async function cobrosDeRecarga(user: AuthUser, cuenta: string, id: string): Promise<CobroDeRecarga[]> {
+export interface GastoPeriodo extends CobrosConVideos {
+  /** Suma de los cobros. */
+  cobrado: number;
+  devuelto: number;
+  /** Cobrado menos devuelto. */
+  gastado: number;
+  porModelo: Array<{ modelo: string; creditos: number }>;
+}
+
+/** Lo gastado con una cuenta en un periodo, con cada cobro y su vídeo. Solo el dueño. */
+export async function gastoDeCuenta(user: AuthUser, cuenta: string, rango: Rango): Promise<GastoPeriodo> {
+  soloDueno(user);
+  const { account, port, items } = await recargasDe(cuenta);
+  const { gastado: cobrado, devuelto, porModelo } = sumarMovimientos(items, rango);
+  const cobros = items
+    .filter((t) => t.action === "spend" && t.credits < 0 && t.at >= rango.desde && t.at < rango.hasta)
+    .sort((a, b) => b.at.getTime() - a.at.getTime())
+    .map((t) => ({ key: claveCobro(t), model: t.model, credits: -t.credits, total: -t.credits, at: t.at.toISOString() }));
+  return { cobrado, devuelto, gastado: Math.round((cobrado - devuelto) * 100) / 100, porModelo, ...(await identificarCobros(account.userId, port, cobros)) };
+}
+
+/** Todos los cobros de una recarga, con su vídeo. Solo el dueño. */
+export async function cobrosDeRecarga(user: AuthUser, cuenta: string, id: string): Promise<CobrosConVideos> {
   soloDueno(user);
   const { account, port, recargas } = await recargasDe(cuenta);
   const recarga = recargas.find((r) => idDeRecarga(r) === id);
   if (!recarga) throw new HttpError(404, "Esa recarga ya no está en el historial");
-  const cobros = recarga.detalle;
-  if (cobros.length === 0) return [];
+  return identificarCobros(account.userId, port, recarga.detalle);
+}
+
+/**
+ * De qué es cada cobro: los de la app con su vídeo (o producto) y los de fuera (web de Higgsfield, Claude…)
+ * reconocidos en el historial de generaciones de la cuenta por modelo y momento, con su enlace.
+ */
+async function identificarCobros(userId: number, port: Pick<HiggsfieldPort, "history">, cobros: Recarga["detalle"]): Promise<CobrosConVideos> {
+  if (cobros.length === 0) return { cobros: [], videos: [] };
 
   // Generaciones de la app que se quedaron con estos cobros.
-  const deLaApp = new Map<string, { titulo: string | null; lote: string | null; kind: string; enlace: string | null }>();
+  const deLaApp = new Map<string, { videoId: number | null; kind: string; enlace: string | null }>();
+  const usados = new Set<string>();
   const filas = await getDb().execute(sql`
-    select g.kind, g.credit_tx, v.title, b.name as lote,
-      (select r.job_id from generation_results r where r.generation_id = g.id and r.ok order by r.index limit 1) as job
-    from generations g left join videos v on v.id = g.video_id left join batches b on b.id = v.batch_id
+    select g.kind, g.credit_tx, g.job_ids, g.video_id from generations g
     where g.credit_tx ?| array[${sql.join(cobros.map((c) => sql`${c.key}`), sql`, `)}]::text[]`);
   for (const f of filas.rows) {
-    const job = f.job ? String(f.job) : null;
-    const gen = { titulo: f.title ? String(f.title) : null, lote: f.lote ? String(f.lote) : null, kind: String(f.kind), enlace: job && /^[0-9a-f-]{36}$/i.test(job) ? enlaceGeneracion(job) : null };
+    const jobs = (Array.isArray(f.job_ids) ? f.job_ids : []).map(String);
+    // Sus trabajos ya tienen cobro: no se le dan a otro cobro cercano.
+    for (const j of jobs) usados.add(j);
+    const gen = { videoId: num(f.video_id), kind: String(f.kind), enlace: jobs[0] && /^[0-9a-f-]{36}$/i.test(jobs[0]) ? enlaceGeneracion(jobs[0]) : null };
     for (const k of (Array.isArray(f.credit_tx) ? f.credit_tx : []) as string[]) deLaApp.set(k, gen);
   }
 
@@ -867,7 +918,7 @@ export async function cobrosDeRecarga(user: AuthUser, cuenta: string, id: string
       for (let page = 0; page < 80; page += 1) {
         let res;
         try {
-          res = await port.history(account.userId, type, 100, cursor, { onlyCompleted: false });
+          res = await port.history(userId, type, 100, cursor, { onlyCompleted: false });
         } catch {
           break;
         }
@@ -885,7 +936,6 @@ export async function cobrosDeRecarga(user: AuthUser, cuenta: string, id: string
       }
     }
   }
-  const usados = new Set<string>();
   const parejas = cobros.map((c) => {
     if (deLaApp.has(c.key)) return null;
     const at = Date.parse(c.at);
@@ -897,33 +947,60 @@ export async function cobrosDeRecarga(user: AuthUser, cuenta: string, id: string
   });
   // Trabajos del historial que son de la app aunque el cobro no se apuntara en su generación.
   const jobs = parejas.filter((p): p is NonNullable<typeof p> => p !== null).map((p) => p.jobId);
-  const porTrabajo = new Map<string, { titulo: string | null; lote: string | null; kind: string }>();
+  const porTrabajo = new Map<string, { videoId: number | null; productoId: number | null; kind: string }>();
   if (jobs.length > 0) {
+    const lista = sql.join(jobs.map((j) => sql`${j}`), sql`, `);
     const rows = await getDb().execute(sql`
-      select j.job_id, g.kind, v.title, b.name as lote from generations g
+      select j.job_id, g.kind, g.video_id, null::bigint as product_id from generations g
       cross join lateral jsonb_array_elements_text(g.job_ids) as j(job_id)
-      left join videos v on v.id = g.video_id left join batches b on b.id = v.batch_id
-      where g.job_ids ?| array[${sql.join(jobs.map((j) => sql`${j}`), sql`, `)}]::text[]`);
-    for (const r of rows.rows) porTrabajo.set(String(r.job_id), { titulo: r.title ? String(r.title) : null, lote: r.lote ? String(r.lote) : null, kind: String(r.kind) });
+      where g.job_ids ?| array[${lista}]::text[]
+      union all select mockup_job_id, 'mockup', null, product_id from product_intakes where mockup_job_id in (${lista})
+      union all select job_id, 'marca', null, product_id from product_brand_assets where job_id in (${lista})`);
+    for (const r of rows.rows) porTrabajo.set(String(r.job_id), { videoId: num(r.video_id), productoId: num(r.product_id), kind: String(r.kind) });
   }
+  const productos = await productNamesByIds([...new Set([...porTrabajo.values()].flatMap((t) => (t.productoId === null ? [] : [t.productoId])))]);
+  // La limpieza de textos de la referencia la mandaba la app (apagada el 18/12/2026), sin generación propia.
   const esLimpieza = (prompt: string | null | undefined) => Boolean(prompt?.startsWith("Erase every piece of overlaid edit text"));
   const fechas = cobros.map((c) => Date.parse(c.at));
   const limpiezas = await videosDeLimpiezas(parejas.flatMap((p) => (p && esLimpieza(p.prompt) ? [p.jobId] : [])), new Date(Math.min(...fechas)), new Date(Math.max(...fechas)), getObjectStore());
-  return cobros.map((c, i) => {
-    const base = { fecha: c.at, modelo: c.model, creditos: c.credits, total: c.total - c.credits > 0.005 ? c.total : null };
+  const identificados = cobros.map((c, i): CobroDeRecarga => {
+    const base = { fecha: c.at, modelo: c.model, creditos: c.credits, total: c.total - c.credits > 0.005 ? c.total : null, producto: null, prompt: null };
     const app = deLaApp.get(c.key);
-    if (app) return { ...base, titulo: app.titulo, lote: app.lote, kind: app.kind, prompt: null, deLaApp: true, enlace: app.enlace };
+    if (app) return { ...base, ...app, deLaApp: true };
     const pareja = parejas[i];
     const enlace = pareja ? enlaceGeneracion(pareja.jobId) : null;
     const gen = pareja ? porTrabajo.get(pareja.jobId) : undefined;
-    if (gen) return { ...base, titulo: gen.titulo, lote: gen.lote, kind: gen.kind, prompt: null, deLaApp: true, enlace };
-    const prompt = pareja?.prompt ? pareja.prompt.replace(/\s+/g, " ") : null;
-    // La limpieza de textos de la referencia la mandaba la app (apagada el 18/12/2026), sin generación propia.
-    if (pareja && esLimpieza(prompt)) {
-      const video = limpiezas.get(pareja.jobId);
-      const limpieza = "limpieza de textos de la referencia (ya apagada)";
-      return { ...base, titulo: video?.titulo ?? "Vídeo sin localizar", lote: video?.lote ?? null, kind: limpieza, prompt: null, deLaApp: true, enlace };
-    }
-    return { ...base, titulo: null, lote: null, kind: null, prompt: prompt ? prompt.slice(0, 90) : null, deLaApp: false, enlace };
+    if (gen) return { ...base, videoId: gen.videoId, producto: gen.productoId === null ? null : productos.get(gen.productoId) ?? "producto borrado", kind: gen.kind, deLaApp: true, enlace };
+    if (pareja && esLimpieza(pareja.prompt)) return { ...base, videoId: limpiezas.get(pareja.jobId) ?? null, kind: "limpieza", deLaApp: true, enlace };
+    return { ...base, videoId: null, kind: null, prompt: pareja?.prompt ? pareja.prompt.replace(/\s+/g, " ").slice(0, 90) : null, deLaApp: false, enlace };
+  });
+  return { cobros: identificados, videos: await videosDeCobros([...new Set(identificados.flatMap((c) => (c.videoId === null ? [] : [c.videoId])))]) };
+}
+
+async function videosDeCobros(ids: number[]): Promise<VideoDeCobro[]> {
+  if (ids.length === 0) return [];
+  const [info, totales] = await Promise.all([
+    getDb().execute(sql`
+      select v.id, v.title, v.product_id, v.batch_id, b.name as lote, u.name as persona,
+        (select r.id from generation_results r join generations g on g.id = r.generation_id
+          where g.video_id = v.id and r.ok and r.thumb is not null order by r.id desc limit 1) as miniatura
+      from videos v left join batches b on b.id = v.batch_id left join users u on u.id = v.created_by
+      where v.id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`),
+    totalesDeVideos(ids),
+  ]);
+  const productos = await productNamesByIds([...new Set(info.rows.map((r) => Number(r.product_id)))]);
+  return info.rows.map((r) => {
+    const totalVideo = totales.get(Number(r.id)) ?? 0;
+    return {
+      videoId: Number(r.id),
+      titulo: String(r.title),
+      producto: productos.get(Number(r.product_id)) ?? "—",
+      persona: r.persona ? String(r.persona) : "—",
+      loteId: num(r.batch_id),
+      lote: r.lote ? String(r.lote) : null,
+      miniatura: num(r.miniatura),
+      totalVideo,
+      excede: totalVideo > UMBRAL_AVISO,
+    };
   });
 }

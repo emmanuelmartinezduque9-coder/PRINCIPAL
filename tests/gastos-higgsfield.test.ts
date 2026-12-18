@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { agruparCobros, sumaCobros } from "@/lib/gastos-grupos";
 import { sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb, schema } from "@/db/client";
@@ -103,6 +104,14 @@ describe("gastos de Higgsfield: cómo cuenta cada fila", () => {
     expect(ajustarAlSaldo(rec, 0).map((x) => [x.restante, x.sinExplicar])).toEqual([[0, 40], [0, 10], [0, 0]]);
     expect(ajustarAlSaldo(rec, 35).map((x) => [x.restante, x.sinExplicar])).toEqual([[35, 5], [0, 10], [0, 0]]);
     for (const saldo of [50, 49.2, 60, null]) expect(ajustarAlSaldo(rec, saldo).map((x) => [x.restante, x.sinExplicar])).toEqual([[40, 0], [10, 0], [0, 0]]);
+  });
+
+  it("agrupa los cobros por vídeo y los grupos suman lo mismo que la lista", () => {
+    const c = (creditos: number, videoId: number | null, deLaApp = true, producto: string | null = null) => ({ fecha: "2026-12-18T10:00:00.000Z", modelo: "x", creditos, total: null, videoId, producto, kind: null, prompt: null, deLaApp, enlace: null });
+    const cobros = [c(252, 1), c(2, 2), c(6, 1), c(8.5, null, false), c(10, null, true, "EisWerk"), c(3, null)];
+    const g = agruparCobros(cobros, []);
+    expect(g.map((x) => [x.id, x.total, x.cobros.length])).toEqual([["video-1", 258, 2], ["producto-EisWerk", 10, 1], ["fuera", 8.5, 1], ["suelto", 3, 1], ["video-2", 2, 1]]);
+    expect(g.reduce((n, x) => n + x.total, 0)).toBe(sumaCobros(cobros));
   });
 
   it("los periodos van en hora de Madrid", () => {
