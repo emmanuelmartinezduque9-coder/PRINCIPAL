@@ -10,7 +10,7 @@ export async function GET(request: Request) {
     const url = new URL(request.url);
     const cuenta = url.searchParams.get("cuenta") ?? "";
     const recarga = url.searchParams.get("recarga");
-    const body = recarga ? { cobros: await cobrosDeRecarga(user!, cuenta, recarga) } : { recargas: await gastoPorRecargas(user!, cuenta) };
+    const body = recarga ? { cobros: await cobrosDeRecarga(user!, cuenta, recarga) } : await gastoPorRecargas(user!, cuenta);
     return Response.json(body, { headers: { "Cache-Control": "no-store" } });
   });
 }

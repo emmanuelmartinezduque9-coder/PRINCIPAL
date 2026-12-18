@@ -774,10 +774,12 @@ async function recargasDe(cuenta: string) {
 }
 
 /** Recargas de una cuenta (por su correo) con lo gastado en cada una. */
-export async function gastoPorRecargas(user: AuthUser, cuenta: string): Promise<RecargaResumen[]> {
+export async function gastoPorRecargas(user: AuthUser, cuenta: string): Promise<{ recargas: RecargaResumen[]; saldo: number | null }> {
   soloDueno(user);
-  const { recargas } = await recargasDe(cuenta);
-  return recargas.map(({ claves: _c, detalle: _d, ...r }) => ({ ...r, id: idDeRecarga({ ...r, claves: [], detalle: [] }) }));
+  const { account, port, recargas } = await recargasDe(cuenta);
+  // El saldo que dice Higgsfield ahora mismo, para ver si cuadra con lo que queda de las recargas.
+  const saldo = await port.balance(account.userId).then((b) => b.credits, () => null);
+  return { saldo, recargas: recargas.map(({ claves: _c, detalle: _d, ...r }) => ({ ...r, id: idDeRecarga({ ...r, claves: [], detalle: [] }) })) };
 }
 
 /**
