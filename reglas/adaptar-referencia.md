@@ -9,8 +9,11 @@ cuentaAtrasConManta=true, imagen limpia antes de levantarla, Seedance sin vídeo
 Cuerpo con papel cuerpo copiado de la fuente proporcionada, sin inventar usos. CTA de comentario con la palabra
 clave del producto sobre los dos últimos clips. Si son acciones de demostración conservan papel cuerpo.
 Reserva papel cta para cierre exclusivo. Traduce los rótulos y el diálogo al idioma del país. speech literal
-por toma, speakers con sus personas, vacío si no hablan. No añadas voces. Una imagen por sitio, sceneIndex
-desde cero, mismo índice en el mismo sitio. imagePrompt solo al empezar la escena. Prompts en inglés con
+por toma, speakers con sus personas, vacío si no hablan. No añadas voces. Una imagen por sitio: en «sitio» pon
+un id corto del sitio físico y repite EXACTAMENTE el mismo id en todas las tomas que pasan allí (el mismo sofá con
+otro plano, más cerca o más abierto, sigue siendo el mismo sitio). Las tomas del mismo sitio continúan la misma
+escena: mismas personas, misma ropa, misma habitación y mismos objetos; no inventes otra habitación ni otra comida.
+imagePrompt solo en la primera toma de cada sitio. Prompts en inglés con
 {ARTICLE}, {PACKAGING}, {PERSON:id}, {WORKING}, sin numerar adjuntos. Describe físicamente el producto exacto.
 ORGANIC VIDEO FILMED WITH AN iPHONE, NOT AN AD. natural fast movements at real speed, no slow motion,
 every action already under way. No text, no subtitles.
