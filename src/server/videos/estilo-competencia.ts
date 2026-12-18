@@ -139,7 +139,7 @@ export async function refreshCompetitorStyle(ctx:JobContext, fingerprint:string,
   const productKey = competitorCacheKey(ctx, scope);
   const existing = await validKnowledge(ctx, scope);
   // Las correcciones se aplican al escribir el vídeo: no cambian la evidencia de las fuentes.
-  if (existing && (existing.data as Style).videos?.length && cacheFresh(existing, fingerprint)) return;
+  if (existing && cacheFresh(existing, fingerprint)) return;
   const store = getObjectStore(); if (!store) throw new Error("Sin almacén para fotogramas de competencia");
   const prompt = await fs.readFile(path.join(process.cwd(),"scripts/estilo-competencia/PROMPT_ANALISIS.md"),"utf8");
   // Pide todas las descargas pendientes, hasta tres a la vez, antes de analizar.

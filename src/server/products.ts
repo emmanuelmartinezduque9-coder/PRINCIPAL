@@ -381,3 +381,9 @@ export async function productMacRequester(productId: number): Promise<{ createdB
     .where(eq(schema.products.id, productId));
   return product;
 }
+
+/** Datos del producto para escribir la descripción de un vídeo (sin usuario: lo llama el montaje). */
+export async function productForDescription(productId: number) {
+  const [row] = await getDb().select().from(schema.products).where(eq(schema.products.id, productId));
+  return row ?? null;
+}

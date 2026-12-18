@@ -167,7 +167,8 @@ export async function publicationEditForTask(agentId: number, taskId: number): P
 export async function descripcionAdaptada(videoId: number, runId: number, textos: { main: string; cta: string }, gateway = getGateway()) {
   const [video] = await getDb().select().from(schema.videos).where(and(eq(schema.videos.id, videoId), eq(schema.videos.editRunId, runId)));
   if (!video || video.kind !== "adaptar_referencia") return;
-  const [producto] = await getDb().select().from(schema.products).where(eq(schema.products.id, video.productId));
+  const producto = await (await import("@/server/products")).productForDescription(video.productId);
+  if (!producto) return;
   const { palabraComentario } = await import("./adaptar-control");
   const respuesta = await gateway.call({
     tier: "small", stepKey: `descripcion:${runId}`, userId: video.createdBy, productId: producto.id, rules: [],
