@@ -496,12 +496,20 @@ export async function gastoPorCuenta(user: AuthUser, rango: Rango): Promise<Gast
  */
 export interface CobroCuenta {
   key: string;
+  /** Nombre del modelo tal como lo pone el historial («Muse Video 2.0»). */
+  model: string;
   credits: number;
   at: Date;
 }
 
 export interface EnvioGeneracion {
   id: number;
+  /** Modelo de la petición («muse_video_2_0»). */
+  modelo: string;
+  /** Trabajos enviados: un cobro por trabajo. */
+  trabajos: number;
+  /** Momento del envío: se eligen los cobros más cercanos a él. */
+  ancla: Date;
   desde: Date;
   hasta: Date;
 }
@@ -509,12 +517,33 @@ export interface EnvioGeneracion {
 /** Clave estable de un movimiento (el historial no da identificador). */
 export const claveCobro = (t: { model: string; credits: number; at: Date }) => `${t.at.toISOString()}|${t.model}|${t.credits}`;
 
-/** Cada generación (por orden de envío) se queda con los cobros libres de su ventana. */
+const normal = (s: string) => s.toLowerCase().replace(/[^a-z0-9]/g, "");
+/** Modelos cuyo nombre en el historial no se parece a su identificador. */
+const NOMBRE_EN_HISTORIAL: Record<string, string> = {
+  hf_mult_motion_control: "higgsfieldgenjutsumotiontransfer",
+  hf_mult_replace_object: "higgsfieldgenjutsuobjectswap",
+};
+
+/** ¿Este cobro del historial es del modelo de la petición? («muse_video_2_0» ↔ «Muse Video 2.0»). */
+export function esDelModelo(modelo: string, nombreHistorial: string): boolean {
+  const h = normal(nombreHistorial);
+  const m = NOMBRE_EN_HISTORIAL[modelo] ?? normal(modelo);
+  return m.length > 0 && (h === m || h.startsWith(m));
+}
+
+/**
+ * Cada generación se queda con UN cobro por trabajo, del MISMO modelo y el más cercano a su envío, sin repetir
+ * ninguno. Antes se sumaba todo lo cobrado en la ventana y una generación de Muse (8 créditos) se quedaba con los
+ * cobros de sus hermanas y con un Seedance de otro vídeo (410 en total, vídeo 43).
+ */
 export function emparejarCobros(envios: EnvioGeneracion[], cobros: CobroCuenta[], usados: Set<string>): Map<number, { creditos: number; claves: string[] }> {
-  const libres = cobros.filter((c) => !usados.has(c.key)).sort((a, b) => a.at.getTime() - b.at.getTime());
+  const libres = cobros.filter((c) => !usados.has(c.key));
   const out = new Map<number, { creditos: number; claves: string[] }>();
-  for (const envio of [...envios].sort((a, b) => a.desde.getTime() - b.desde.getTime())) {
-    const mios = libres.filter((c) => !usados.has(c.key) && c.at >= envio.desde && c.at <= envio.hasta);
+  for (const envio of [...envios].sort((a, b) => a.ancla.getTime() - b.ancla.getTime())) {
+    const mios = libres
+      .filter((c) => !usados.has(c.key) && c.at >= envio.desde && c.at <= envio.hasta && esDelModelo(envio.modelo, c.model))
+      .sort((a, b) => Math.abs(a.at.getTime() - envio.ancla.getTime()) - Math.abs(b.at.getTime() - envio.ancla.getTime()))
+      .slice(0, Math.max(1, envio.trabajos));
     for (const c of mios) usados.add(c.key);
     out.set(envio.id, { creditos: Math.ceil(mios.reduce((s, c) => s + c.credits, 0)), claves: mios.map((c) => c.key) });
   }
@@ -531,7 +560,8 @@ export async function apuntarGastoReal(ahora = new Date()): Promise<number> {
   const db = getDb();
   const pendientes = (
     await db.execute(sql`
-      select id, hf_account, submit_started_at, submitted_at from generations
+      select id, hf_account, submit_started_at, submitted_at, request->>'model' as modelo,
+        greatest(jsonb_array_length(job_ids), 1) as trabajos from generations
       where credits_spent is null and status in ('done', 'failed') and hf_account is not null
         and submit_started_at is not null and submit_started_at > ${new Date(ahora.getTime() - 3 * 86_400_000)}
         and coalesce(finished_at, submit_started_at) < ${new Date(ahora.getTime() - 2 * 60_000)}
@@ -541,6 +571,8 @@ export async function apuntarGastoReal(ahora = new Date()): Promise<number> {
     cuenta: String(r.hf_account),
     inicio: new Date(r.submit_started_at as string),
     fin: new Date((r.submitted_at ?? r.submit_started_at) as string),
+    modelo: String(r.modelo ?? ""),
+    trabajos: Number(r.trabajos ?? 1),
   }));
   if (pendientes.length === 0) return 0;
   const { personalAccount, sharedAccount, slotOfKind } = await import("@/connectors/higgsfield/account");
@@ -563,7 +595,7 @@ export async function apuntarGastoReal(ahora = new Date()): Promise<number> {
       if (!port.transactions) continue;
       cobros = (await port.transactions(userId, desde))
         .filter((t) => t.action === "spend" && t.credits < 0)
-        .map((t) => ({ key: claveCobro(t), credits: -t.credits, at: t.at }));
+        .map((t) => ({ key: claveCobro(t), model: t.model, credits: -t.credits, at: t.at }));
     } catch {
       continue; // cuenta desconectada o sin respuesta: se reintenta en el próximo barrido
     }
@@ -575,7 +607,7 @@ export async function apuntarGastoReal(ahora = new Date()): Promise<number> {
       ).rows.flatMap((r) => (Array.isArray(r.credit_tx) ? (r.credit_tx as string[]) : [])),
     );
     const parejas = emparejarCobros(
-      gens.map((g) => ({ id: g.id, desde: new Date(g.inicio.getTime() - ANTES_DEL_ENVIO_MS), hasta: new Date(g.fin.getTime() + DESPUES_DEL_ENVIO_MS) })),
+      gens.map((g) => ({ id: g.id, modelo: g.modelo, trabajos: g.trabajos, ancla: g.fin, desde: new Date(g.inicio.getTime() - ANTES_DEL_ENVIO_MS), hasta: new Date(g.fin.getTime() + DESPUES_DEL_ENVIO_MS) })),
       cobros,
       usados,
     );

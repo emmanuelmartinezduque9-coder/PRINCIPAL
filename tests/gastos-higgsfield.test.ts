@@ -11,6 +11,7 @@ import {
   resumenGastos,
   revisarAvisos,
   emparejarCobros,
+  esDelModelo,
   sumarMovimientos,
   tipoDeGeneracion,
 } from "@/server/videos/gastos-higgsfield";
@@ -46,28 +47,31 @@ describe("gastos de Higgsfield: cómo cuenta cada fila", () => {
     expect(r).toEqual({ gastado: 7, devuelto: 5, movimientos: 2, porModelo: [{ modelo: "Topaz Video", creditos: 5 }, { modelo: "Nano Banana 2.1", creditos: 2 }] });
   });
 
-  it("cada generación se queda con los cobros de su envío, sin repetir ninguno", () => {
-    const t = (s: number) => new Date(Date.UTC(2026, 11, 18, 10, 0, s));
+  it("cada generación se queda con un cobro de su modelo, el más cercano a su envío (vídeo 43: 8, no 410)", () => {
+    const t = (ms: number) => new Date(Date.UTC(2026, 11, 18, 0, 59, 33) + ms);
     const cobros = [
-      { key: "a", credits: 2, at: t(1) },
-      { key: "b", credits: 2, at: t(2) },
-      { key: "c", credits: 45, at: t(40) },
-      { key: "viejo", credits: 9, at: t(41) },
+      { key: "a", model: "Muse Video 2.0", credits: 5, at: t(447) },
+      { key: "b", model: "Muse Video 2.0", credits: 7, at: t(673) },
+      { key: "c", model: "Muse Video 2.0", credits: 8, at: t(859) },
+      { key: "s", model: "Seedance 2.5", credits: 390, at: t(12_000) },
+      { key: "g", model: "Higgsfield Genjutsu - Motion Transfer", credits: 60, at: t(20_000) },
     ];
+    const envio = (id: number, modelo: string, ms: number) => ({ id, modelo, trabajos: 1, ancla: t(ms), desde: t(ms - 5000), hasta: t(ms + 30_000) });
     const r = emparejarCobros(
-      [
-        { id: 1, desde: t(0), hasta: t(1) },
-        { id: 2, desde: t(0), hasta: t(3) },
-        { id: 3, desde: t(39), hasta: t(45) },
-      ],
+      [envio(1, "muse_video_2_0", 450), envio(2, "muse_video_2_0", 680), envio(3, "muse_video_2_0", 860), envio(4, "hf_mult_motion_control", 19_900)],
       cobros,
-      new Set(["viejo"]),
+      new Set(),
     );
-    expect([...r]).toEqual([
-      [1, { creditos: 2, claves: ["a"] }],
-      [2, { creditos: 2, claves: ["b"] }],
-      [3, { creditos: 45, claves: ["c"] }],
+    expect([...r].sort((x, y) => x[0] - y[0])).toEqual([
+      [1, { creditos: 5, claves: ["a"] }],
+      [2, { creditos: 7, claves: ["b"] }],
+      [3, { creditos: 8, claves: ["c"] }],
+      [4, { creditos: 60, claves: ["g"] }],
     ]);
+    expect(esDelModelo("happy_wan_prime", "Happy Wan Prime Video")).toBe(true);
+    expect(esDelModelo("wan3_0_prime", "Wan 3.0 Prime Video")).toBe(true);
+    expect(esDelModelo("nano_banana_2_1", "Nano Banana 2.1")).toBe(true);
+    expect(esDelModelo("seedance_2_5", "Muse Video 2.0")).toBe(false);
   });
 
   it("los periodos van en hora de Madrid", () => {
