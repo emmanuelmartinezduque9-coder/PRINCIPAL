@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import { S3Store } from "@/lib/object-store";
 import { historialDe } from "@/server/videos/gastos-higgsfield";
 
 const item = (jobId: string, at: number) => ({ jobId, model: "m", createdAt: new Date(at), prompt: null });
@@ -30,4 +31,10 @@ describe("historial de Higgsfield para poner nombre a los cobros (18/12/2026)", 
     const port = { history: vi.fn(async () => { throw new Error("caído"); }) } as never;
     expect(await historialDe("c@d", 1, port, 0, 1000)).toEqual({ historial: [], leyendo: false });
   });
+});
+
+it("leer del almacén un archivo que no existe falla al momento aunque cancelar la respuesta no termine", async () => {
+  const body = { cancel: () => new Promise<void>(() => {}) };
+  const store = new S3Store({ endpoint: "https://s3.test", bucket: "b", accessKeyId: "x", secretAccessKey: "y", region: "auto", pathStyle: true }, (async () => ({ ok: false, status: 404, body })) as never);
+  await expect(store.download("limpio/1.json", "/dev/null")).rejects.toThrow("HTTP 404");
 });

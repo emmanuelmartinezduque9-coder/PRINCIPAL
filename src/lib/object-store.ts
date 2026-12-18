@@ -166,7 +166,9 @@ export class S3Store implements ObjectStore {
   async download(key: string, filePath: string): Promise<void> {
     const response = await this.send(this.urlOf(key), { method: "GET" });
     if (!response.ok || !response.body) {
-      await response.body?.cancel().catch(() => {});
+      // Sin esperar: dentro de Next la respuesta está duplicada y cancelar una sola copia no termina nunca («Gastos
+      // Higgsfield» se quedaba cargando al mirar un archivo que no existe, 18/12/2026).
+      void response.body?.cancel().catch(() => {});
       throw new Error(`No se pudo leer ${key} del almacén (HTTP ${response.status}).`);
     }
     await pipeline(Readable.fromWeb(response.body as import("node:stream/web").ReadableStream), createWriteStream(filePath));

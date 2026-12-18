@@ -989,7 +989,11 @@ async function identificarCobros(cuenta: string, userId: number, port: Pick<Higg
   // La limpieza de textos de la referencia la mandaba la app (apagada el 18/12/2026), sin generación propia.
   const esLimpieza = (prompt: string | null | undefined) => Boolean(prompt?.startsWith("Erase every piece of overlaid edit text"));
   const fechas = cobros.map((c) => Date.parse(c.at));
-  const limpiezas = await videosDeLimpiezas(parejas.flatMap((p) => (p && esLimpieza(p.prompt) ? [p.jobId] : [])), new Date(Math.min(...fechas)), new Date(Math.max(...fechas)), getObjectStore());
+  const limpiezas = await Promise.race([
+    videosDeLimpiezas(parejas.flatMap((p) => (p && esLimpieza(p.prompt) ? [p.jobId] : [])), new Date(Math.min(...fechas)), new Date(Math.max(...fechas)), getObjectStore()),
+    // Un almacén que no contesta no puede dejar la pantalla cargando.
+    new Promise<Map<string, number>>((r) => setTimeout(() => r(new Map()), 8000)),
+  ]);
   const identificados = cobros.map((c, i): CobroDeRecarga => {
     const base = { fecha: c.at, modelo: c.model, creditos: c.credits, total: c.total - c.credits > 0.005 ? c.total : null, producto: null, prompt: null };
     const app = deLaApp.get(c.key);
