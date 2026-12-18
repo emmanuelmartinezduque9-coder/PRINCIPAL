@@ -156,15 +156,15 @@ export async function cleanReferenceForWan(video: Clean, deps: CleanDeps): Promi
 }
 
 /**
- * De qué vídeo fue cada limpieza ya pagada (para «Gastos Higgsfield»): `job_id` → vídeo y lote. Solo mira los vídeos
+ * De qué vídeo fue cada limpieza ya pagada (para «Gastos Higgsfield»): `job_id` → vídeo. Solo mira los vídeos
  * que movieron algo cerca de esos cobros; si no se encuentra, no se inventa.
  */
-export async function videosDeLimpiezas(jobIds: string[], desde: Date, hasta: Date, store: ObjectStore | null): Promise<Map<string, { titulo: string | null; lote: string | null }>> {
-  const found = new Map<string, { titulo: string | null; lote: string | null }>();
+export async function videosDeLimpiezas(jobIds: string[], desde: Date, hasta: Date, store: ObjectStore | null): Promise<Map<string, number>> {
+  const found = new Map<string, number>();
   if (jobIds.length === 0 || !store) return found;
   const rows = (await getDb().execute(sql`
-    select distinct v.created_by, v.reference_media_id, v.title, b.name as lote from videos v
-    join generations g on g.video_id = v.id left join batches b on b.id = v.batch_id
+    select distinct v.id, v.created_by, v.reference_media_id from videos v
+    join generations g on g.video_id = v.id
     where v.reference_media_id is not null and g.intent_at between ${new Date(desde.getTime() - 6 * 3600_000).toISOString()}::timestamptz and ${new Date(hasta.getTime() + 6 * 3600_000).toISOString()}::timestamptz`)).rows;
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), "limpiezas-"));
   try {
@@ -174,7 +174,7 @@ export async function videosDeLimpiezas(jobIds: string[], desde: Date, hasta: Da
         try {
           await store.download(cleanCacheKey(Number(row.created_by), String(row.reference_media_id)), file);
           const saved = JSON.parse(await fs.readFile(file, "utf8")) as { jobId?: string };
-          if (saved.jobId && jobIds.includes(saved.jobId)) found.set(saved.jobId, { titulo: row.title ? String(row.title) : null, lote: row.lote ? String(row.lote) : null });
+          if (saved.jobId && jobIds.includes(saved.jobId)) found.set(saved.jobId, Number(row.id));
         } catch {
           // Ese vídeo no tuvo limpieza.
         }
