@@ -62,3 +62,17 @@ describe("Adaptar referencia", () => {
     expect(doblar).not.toHaveBeenCalled();
   });
 });
+
+describe("una imagen por sitio (lote 174)", () => {
+  it("las tomas del mismo sofá comparten escena aunque su descripción cambie", async () => {
+    const { escenasPorSitio } = await import("@/server/videos/adaptar-control");
+    const tomas = escenasPorSitio([
+      { sitio: "regalo-alfombra", place: "Salón con alfombra crema" },
+      { sitio: "cocina-congelador", place: "Cocina con congelador" },
+      { sitio: "salon-sofa", place: "Salón de noche en el sofá" },
+      { sitio: "salon-sofa", place: "El mismo sofá navideño" },
+      { sitio: "salon-sofa", place: "El mismo sofá, ahora con más salón a la vista" },
+    ] as Array<{ sitio: string; place: string; sceneIndex?: number }>);
+    expect(tomas.map(t => t.sceneIndex)).toEqual([0, 1, 2, 2, 2]);
+  });
+});
