@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { getHiggsfield, type HfSeedanceEditRequest, type HiggsfieldPort } from "@/connectors/higgsfield";
 import { resolveVideoClipModel } from "@/lib/clip-models";
@@ -153,4 +153,35 @@ export async function cleanReferenceForWan(video: Clean, deps: CleanDeps): Promi
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * De qué vídeo fue cada limpieza ya pagada (para «Gastos Higgsfield»): `job_id` → vídeo y lote. Solo mira los vídeos
+ * que movieron algo cerca de esos cobros; si no se encuentra, no se inventa.
+ */
+export async function videosDeLimpiezas(jobIds: string[], desde: Date, hasta: Date, store: ObjectStore | null): Promise<Map<string, { titulo: string | null; lote: string | null }>> {
+  const found = new Map<string, { titulo: string | null; lote: string | null }>();
+  if (jobIds.length === 0 || !store) return found;
+  const rows = (await getDb().execute(sql`
+    select distinct v.created_by, v.reference_media_id, v.title, b.name as lote from videos v
+    join generations g on g.video_id = v.id left join batches b on b.id = v.batch_id
+    where v.reference_media_id is not null and g.intent_at between ${new Date(desde.getTime() - 6 * 3600_000).toISOString()}::timestamptz and ${new Date(hasta.getTime() + 6 * 3600_000).toISOString()}::timestamptz`)).rows;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "limpiezas-"));
+  try {
+    for (let i = 0; i < rows.length && found.size < jobIds.length; i += 10) {
+      await Promise.all(rows.slice(i, i + 10).map(async (row, k) => {
+        const file = path.join(dir, `${i + k}.json`);
+        try {
+          await store.download(cleanCacheKey(Number(row.created_by), String(row.reference_media_id)), file);
+          const saved = JSON.parse(await fs.readFile(file, "utf8")) as { jobId?: string };
+          if (saved.jobId && jobIds.includes(saved.jobId)) found.set(saved.jobId, { titulo: row.title ? String(row.title) : null, lote: row.lote ? String(row.lote) : null });
+        } catch {
+          // Ese vídeo no tuvo limpieza.
+        }
+      }));
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+  return found;
 }

@@ -129,11 +129,18 @@ function DetalleVideo({ videoId }: { videoId: number }) {
 
 const dia = (iso: string) => new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "short", year: "numeric", timeZone: "Europe/Madrid" }).format(new Date(iso));
 
-function CobrosDeRecarga({ cuenta, recarga }: { cuenta: string; recarga: string }) {
-  const query = useQuery({
+function useCobros(cuenta: string, recarga: string) {
+  return useQuery({
     queryKey: ["gastos-higgsfield", "recarga", cuenta, recarga],
     queryFn: () => api<{ cobros: CobroDeRecarga[] }>(`/api/gastos-higgsfield/recargas?cuenta=${encodeURIComponent(cuenta)}&recarga=${encodeURIComponent(recarga)}`),
   });
+}
+
+/** Lo que suma la lista de cobros; tiene que ser lo cobrado en la recarga. */
+const suma = (cobros: CobroDeRecarga[]) => Math.round(cobros.reduce((s, c) => s + c.creditos, 0) * 100) / 100;
+
+function CobrosDeRecarga({ cuenta, r }: { cuenta: string; r: RecargaResumen }) {
+  const query = useCobros(cuenta, r.id);
   if (query.isLoading) return <p className="text-xs text-muted-foreground">Leyendo todos los cobros de esta recarga en Higgsfield…</p>;
   if (query.isError || !query.data) return <p className="text-xs text-destructive">No se pudieron leer los cobros de esta recarga.</p>;
   const cobros = query.data.cobros;
@@ -144,7 +151,11 @@ function CobrosDeRecarga({ cuenta, recarga }: { cuenta: string; recarga: string 
     <>
       <p className="mb-1 text-xs text-muted-foreground">
         {cobros.length} cobros · desde la app {fmt(app)} · fuera de la app (web de Higgsfield, Claude…) {fmt(fuera)}
+        {r.devuelto > 0 ? ` · devuelto ${fmt(r.devuelto)}` : ""} · total gastado {fmt(Math.round((suma(cobros) - r.devuelto) * 100) / 100)}
       </p>
+      {Math.abs(suma(cobros) - r.gastado) >= 0.05 ? (
+        <p className="mb-1 text-xs font-medium text-destructive">La lista suma {fmt(suma(cobros))} y lo cobrado es {fmt(r.gastado)}.</p>
+      ) : null}
       <ul className="divide-y">
         {cobros.map((c, k) => (
           <li key={`${c.fecha}-${k}`} className="flex items-baseline justify-between gap-3 py-1.5 text-xs">
@@ -200,6 +211,9 @@ function Anillo({ queda, total }: { queda: number; total: number }) {
 const neto = (r: RecargaResumen) => Math.round((r.gastado - r.devuelto) * 100) / 100;
 
 function RecargaActiva({ cuenta, r, cuadra }: { cuenta: string; r: RecargaResumen; cuadra: boolean | null }) {
+  const lista = useCobros(cuenta, r.id).data?.cobros;
+  // En verde solo si coinciden las tres cuentas: la lista de cobros, lo gastado y el saldo de Higgsfield.
+  const listaSuma = lista ? Math.abs(suma(lista) - r.gastado) < 0.05 : null;
   return (
     <div className="rounded-lg border border-[#22c55e]/40 bg-[#22c55e]/[0.04] p-3">
       <div className="flex flex-wrap items-center gap-4">
@@ -211,16 +225,18 @@ function RecargaActiva({ cuenta, r, cuadra }: { cuenta: string; r: RecargaResume
             {r.cobros} cobros · cobrado {fmt(r.gastado)}{r.devuelto > 0 ? `, devuelto ${fmt(r.devuelto)}` : ""}
             {r.caducado > 0 ? ` · ${fmt(r.caducado)} caducados` : ""}
           </span>
-          {cuadra === null ? null : (
-            <span className={cn("text-xs font-medium", cuadra ? "text-[#16a34a]" : "text-destructive")}>
-              {cuadra ? "Cuadra con el saldo de Higgsfield." : "No cuadra con el saldo de Higgsfield."}
+          {cuadra === false || listaSuma === false ? (
+            <span className="text-xs font-medium text-destructive">
+              {listaSuma === false ? "No cuadra: la lista de cobros no suma lo gastado." : "No cuadra con el saldo de Higgsfield."}
             </span>
-          )}
+          ) : cuadra && listaSuma ? (
+            <span className="text-xs font-medium text-[#16a34a]">Cuadra: los cobros suman lo gastado y coincide con el saldo de Higgsfield.</span>
+          ) : null}
           {r.porModelo.length > 0 ? <span className="text-xs text-muted-foreground">{r.porModelo.slice(0, 6).map((m) => `${m.modelo} ${fmt(m.creditos)}`).join(" · ")}</span> : null}
         </div>
       </div>
       <div className="mt-3 border-t pt-2">
-        <CobrosDeRecarga cuenta={cuenta} recarga={r.id} />
+        <CobrosDeRecarga cuenta={cuenta} r={r} />
       </div>
     </div>
   );
@@ -280,7 +296,7 @@ function Recargas({ cuenta }: { cuenta: string }) {
                   </button>
                   {abierta === r.id ? (
                     <div className="border-t px-3 py-2">
-                      <CobrosDeRecarga cuenta={cuenta} recarga={r.id} />
+                      <CobrosDeRecarga cuenta={cuenta} r={r} />
                     </div>
                   ) : null}
                 </li>

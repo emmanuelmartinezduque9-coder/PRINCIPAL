@@ -2,7 +2,9 @@ import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import type { AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
+import { getObjectStore } from "@/lib/object-store";
 import { productNamesByIds } from "@/server/products";
+import { videosDeLimpiezas } from "./referencia-limpia";
 
 /**
  * «Gastos Higgsfield»: lo que se ha gastado en Higgsfield, sacado solo de las tablas que ya lo apuntan
@@ -904,6 +906,9 @@ export async function cobrosDeRecarga(user: AuthUser, cuenta: string, id: string
       where g.job_ids ?| array[${sql.join(jobs.map((j) => sql`${j}`), sql`, `)}]::text[]`);
     for (const r of rows.rows) porTrabajo.set(String(r.job_id), { titulo: r.title ? String(r.title) : null, lote: r.lote ? String(r.lote) : null, kind: String(r.kind) });
   }
+  const esLimpieza = (prompt: string | null | undefined) => Boolean(prompt?.startsWith("Erase every piece of overlaid edit text"));
+  const fechas = cobros.map((c) => Date.parse(c.at));
+  const limpiezas = await videosDeLimpiezas(parejas.flatMap((p) => (p && esLimpieza(p.prompt) ? [p.jobId] : [])), new Date(Math.min(...fechas)), new Date(Math.max(...fechas)), getObjectStore());
   return cobros.map((c, i) => {
     const base = { fecha: c.at, modelo: c.model, creditos: c.credits, total: c.total - c.credits > 0.005 ? c.total : null };
     const app = deLaApp.get(c.key);
@@ -914,8 +919,10 @@ export async function cobrosDeRecarga(user: AuthUser, cuenta: string, id: string
     if (gen) return { ...base, titulo: gen.titulo, lote: gen.lote, kind: gen.kind, prompt: null, deLaApp: true, enlace };
     const prompt = pareja?.prompt ? pareja.prompt.replace(/\s+/g, " ") : null;
     // La limpieza de textos de la referencia la mandaba la app (apagada el 18/12/2026), sin generación propia.
-    if (prompt?.startsWith("Erase every piece of overlaid edit text")) {
-      return { ...base, titulo: "Limpieza de textos de la referencia (la app, ya apagada)", lote: null, kind: null, prompt: null, deLaApp: true, enlace };
+    if (pareja && esLimpieza(prompt)) {
+      const video = limpiezas.get(pareja.jobId);
+      const limpieza = "limpieza de textos de la referencia (ya apagada)";
+      return { ...base, titulo: video?.titulo ?? "Vídeo sin localizar", lote: video?.lote ?? null, kind: limpieza, prompt: null, deLaApp: true, enlace };
     }
     return { ...base, titulo: null, lote: null, kind: null, prompt: prompt ? prompt.slice(0, 90) : null, deLaApp: false, enlace };
   });
