@@ -2,7 +2,7 @@
 
 La página «Conceptos virales» permite guardar conceptos validados por el usuario con nombre, notas y entre 1 y 10 enlaces distintos. Se pueden editar y desactivar o reactivar. Es independiente del catálogo histórico de plantillas de Biblioteca.
 
-La tabla `viral_concepts` (migración `0096_conceptos_virales`) guarda propietario, nombre, notas, enlaces JSON, estado activo, posición y fechas. Cada persona solo consulta y modifica sus propios conceptos, también si es dueño. El producto se autoriza con el ámbito normal de productos; la variante debe pertenecerle. Los lotes y vídeos conservan sus permisos habituales.
+La tabla `viral_concepts` (migración `0098_conceptos_virales`) guarda propietario, nombre, notas, enlaces JSON, estado activo, posición y fechas. Cada persona solo consulta y modifica sus propios conceptos, también si es dueño. El producto se autoriza con el ámbito normal de productos; la variante debe pertenecerle. Los lotes y vídeos conservan sus permisos habituales.
 
 Endpoints autenticados:
 

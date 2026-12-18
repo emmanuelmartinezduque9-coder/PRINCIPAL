@@ -84,3 +84,18 @@ export function palabraComentario(nombre: string) {
 }
 
 export const soloVozNativa = (kind: string) => kind === "adaptar_referencia";
+
+/**
+ * Una imagen por sitio: las tomas con el mismo id de sitio comparten escena (y su imagen), aunque cambie el plano o
+ * se vuelva al sitio después de un corte. Lote 174 (18/12/2026): agrupar por la descripción del sitio dio seis
+ * imágenes y salones distintos para las tomas del mismo sofá.
+ */
+export function escenasPorSitio<T extends { sitio?: string; place: string; sceneIndex?: number }>(tomas: T[]): T[] {
+  const sitios = new Map<string, number>();
+  for (const toma of tomas) {
+    const sitio = (toma.sitio || toma.place).trim().toLowerCase();
+    if (!sitios.has(sitio)) sitios.set(sitio, sitios.size);
+    toma.sceneIndex = sitios.get(sitio);
+  }
+  return tomas;
+}

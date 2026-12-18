@@ -98,6 +98,7 @@ const shotSchema = z.object({
 });
 
 export const tomaAdaptada = shotSchema.extend({
+  sitio: z.string().min(1).describe("Id corto del sitio físico («salon-sofa», «cocina-congelador», «aldi-pasillo»). El MISMO id en todas las tomas que pasan en el mismo sitio aunque cambien el plano, el encuadre, la acción o haya un corte; un id nuevo solo si de verdad cambia el sitio."),
   papel: z.enum(["gancho", "cuerpo", "cta"]),
   tramos: z.array(z.object({ desde: seconds, hasta: seconds, quePasa: z.string() })),
   cuentaAtrasConManta: z.boolean(),

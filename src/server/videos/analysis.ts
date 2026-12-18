@@ -1,4 +1,4 @@
-import { type DatosAdaptacion, ERROR_ADAPTACION, palabraComentario, agruparGancho, tiemposRevision, revisarAdaptacion, marca, conVideo } from "./adaptar-control";
+import { type DatosAdaptacion, ERROR_ADAPTACION, escenasPorSitio, palabraComentario, agruparGancho, tiemposRevision, revisarAdaptacion, marca, conVideo } from "./adaptar-control";
 import { porTomas } from "@/lib/video-por-tomas";
 import { namedConceptInstructions } from "./named-concepts";
 import { openingPlaceProblem } from "./opening-place";
@@ -282,12 +282,8 @@ ${nota}: ${receta || JSON.stringify(reel ?? input.product.summary)}. Corrige est
         continue;
       }
       // Un sitio conserva su imagen aunque se vuelva a él después de un corte.
-      const sitios = new Map<string, number>();
-      for (const toma of tomas) {
-        const sitio = toma.place.trim().toLowerCase();
-        if (!sitios.has(sitio)) sitios.set(sitio, sitios.size);
-        toma.sceneIndex = sitios.get(sitio);
-      }
+      // Una imagen por sitio: el id del sitio, no su descripción (lote 174, 18/12/2026: seis imágenes en vez de tres).
+      escenasPorSitio(tomas);
       const data = toAnalysis(respuesta.data!, video.segmentDurationMs!, verifiedVideo.cutsMs ?? [], referenceTakes, { wan: true });
       const places = data.places!.map((p, i) => {
         const t = tomas[i];
