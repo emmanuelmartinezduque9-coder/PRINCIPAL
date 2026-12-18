@@ -28,6 +28,8 @@ export interface ShotPlace extends AnalysisPlace {
   /** Índice base cero de la toma anterior de la misma escena, antes/después. */
   continuesFrom?: number;
   sceneIndex?: number;
+  /** Id del escenario («mcdonalds», «casa»): una sola imagen por escenario, su primer segundo (Emmanuel, 18/12/2026). */
+  sitio?: string;
   /**
    * Método Wan: la acción de esta toma copia un gesto concreto de SU toma de la referencia (presionar la cabeza → levanta
    * las manos → risas). Solo entonces va el tramo de la referencia como `video_references`.
@@ -549,6 +551,17 @@ export function pairAt(shots: ShotPlace[], index: number): ShotPlace | undefined
 /** Explicit scenes are consecutive runs; legacy analyses retain their single opening. */
 export function normalizeScenes<T extends ShotPlace>(shots: T[]): T[] {
   if (!shots.some(s => s.sceneIndex !== undefined)) return shots;
+  // Por escenario (Emmanuel, 18/12/2026): volver al mismo sitio, o cambiar de plano en él, no pide otra imagen.
+  if (shots.every(s => s.sitio)) {
+    const prompts = new Map<number, string>();
+    for (const s of shots) if (!prompts.get(s.sceneIndex!)) prompts.set(s.sceneIndex!, s.imagePrompt ?? "");
+    const vistas = new Set<number>();
+    return shots.map(shot => {
+      const primera = !vistas.has(shot.sceneIndex!);
+      vistas.add(shot.sceneIndex!);
+      return { ...shot, imagePrompt: primera ? prompts.get(shot.sceneIndex!)! : "" };
+    });
+  }
   if (shots[0]?.papel === "gancho") {
     const vistas = new Set<number>();
     return shots.map(shot => {
