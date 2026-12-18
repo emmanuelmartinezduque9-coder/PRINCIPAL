@@ -200,7 +200,7 @@ describe("petición de la imagen inicial", () => {
     // Composición, avatar, artículo y entorno, en ese orden.
     const manifestMediaIds = ["media-1", "media-2", "media-3", "media-4"];
     expect(request).toEqual({
-      model: "nano_banana_2_1",
+      model: "nano_banana_3",
       prompt: expect.any(String),
       aspectRatio: "9:16",
       resolution: "2k",
@@ -216,7 +216,7 @@ describe("petición de la imagen inicial", () => {
     expect(prompt).toContain(ownerEnvironmentParagraph("image 4"));
     expect(prompt.endsWith(`${ownerEnvironmentParagraph("image 4")}${productPhysicsPrompt(null, "image")} ${NO_PEOPLE_PICTURES_OWNER_ROOM} ${NO_FLOATING_LOGOS}`)).toBe(true);
     expect(prompt).not.toContain("overrides any earlier");
-    expect(DEFAULT_IMAGE_MODEL).toBe("nano_banana_2_1");
+    expect(DEFAULT_IMAGE_MODEL).toBe("nano_banana_3");
     expect(uploads().map(({ filename, contentType, type }) => ({ filename, contentType, type }))).toEqual([
       { filename: `fotograma-${v.id}.jpg`, contentType: "image/jpeg", type: "image" },
       { filename: `foto-${ids.avatar}.jpg`, contentType: "image/jpeg", type: "image" },
@@ -516,26 +516,27 @@ describe("aprobar y rechazar la imagen", () => {
 
 describe("modelo de imagen", () => {
   it("cualquiera cambia el modelo de imagen, y solo a uno de la lista", async () => {
-    expect(await getImageModel()).toBe("nano_banana_2_1");
+    expect(await getImageModel()).toBe("nano_banana_3");
     await expect(setImageModel(dueno, "otro")).rejects.toMatchObject({ status: 400, message: "Modelo de imagen no disponible." });
-    expect(await getImageModel()).toBe("nano_banana_2_1");
+    expect(await getImageModel()).toBe("nano_banana_3");
     await setImageModel(dueno, "nano_banana_pro");
     expect(await getImageModel()).toBe("nano_banana_pro");
   });
 
   it("un valor guardado que ya no está en la lista vuelve al modelo por defecto", async () => {
     await setSetting(IMAGE_MODEL_SETTING, "nano_banana_viejo");
-    expect(await getImageModel()).toBe("nano_banana_2_1");
+    expect(await getImageModel()).toBe("nano_banana_3");
   });
 
   it("GET y PUT, cualquiera con sesión", async () => {
     await as(ana);
     const seen = await (await getModelRoute()).json();
     expect(seen).toEqual({
-      model: "nano_banana_2_1",
+      model: "nano_banana_3",
       models: [
-        { id: "nano_banana_pro", name: "Nano Banana Pro" },
+        { id: "nano_banana_3", name: "Nano Banana 3" },
         { id: "nano_banana_2_1", name: "Nano Banana 2.1" },
+        { id: "nano_banana_pro", name: "Nano Banana Pro" },
       ],
     });
     const put = (model: unknown) => new Request("http://localhost/x", { method: "PUT", body: JSON.stringify({ model }) });
