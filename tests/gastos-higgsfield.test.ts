@@ -12,6 +12,7 @@ import {
   revisarAvisos,
   emparejarCobros,
   esDelModelo,
+  repartirPorRecargas,
   sumarMovimientos,
   tipoDeGeneracion,
 } from "@/server/videos/gastos-higgsfield";
@@ -72,6 +73,26 @@ describe("gastos de Higgsfield: cómo cuenta cada fila", () => {
     expect(esDelModelo("wan3_0_prime", "Wan 3.0 Prime Video")).toBe(true);
     expect(esDelModelo("nano_banana_2_1", "Nano Banana 2.1")).toBe(true);
     expect(esDelModelo("seedance_2_5", "Muse Video 2.0")).toBe(false);
+  });
+
+  it("reparte el gasto entre recargas: primero la más antigua, devoluciones a su recarga y el reset caduca el plan", () => {
+    const d = (dia: number, h = 0) => new Date(Date.UTC(2026, 10, dia, h));
+    const r = repartirPorRecargas([
+      { model: "Nano Banana 2.1", credits: -4, action: "spend", at: d(1) },
+      { model: "Subscription Credits", credits: 100, action: "grant", at: d(2) },
+      { model: "Seedance 2.5", credits: -60, action: "spend", at: d(3) },
+      { model: "Seedance 2.5", credits: 10, action: "refund", at: d(3, 1) },
+      { model: "Credit Package", credits: 50, action: "grant", at: d(4) },
+      { model: "Muse Video 2.0", credits: -70, action: "spend", at: d(5) },
+      { model: "Subscription Credits Reset", credits: -5, action: "deduct", at: d(6) },
+      { model: "Subscription Credits", credits: 200, action: "grant", at: d(6) },
+    ]);
+    expect(r.map((x) => [x.tipo, x.creditos, x.gastado, x.devuelto, x.restante, x.caducado, x.cobros])).toEqual([
+      ["Créditos del plan", 200, 0, 0, 200, 0, 0],
+      ["Recarga comprada", 50, 20, 0, 30, 0, 0],
+      ["Créditos del plan", 100, 110, 10, 0, 0, 2],
+      [null, 0, 4, 0, 0, 0, 1],
+    ]);
   });
 
   it("los periodos van en hora de Madrid", () => {

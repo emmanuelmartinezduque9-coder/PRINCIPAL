@@ -627,3 +627,175 @@ export async function apuntarGastoReal(ahora = new Date()): Promise<number> {
   }
   return apuntadas;
 }
+
+// ─── Gasto por recarga ───────────────────────────────────────────────────────────────────────────
+
+/** Movimientos del historial que meten créditos nuevos en la cuenta (cada uno abre una sección). */
+const RECARGAS: Record<string, string> = {
+  "Subscription Credits": "Créditos del plan",
+  "Credit Package": "Recarga comprada",
+  "Registration Credits": "Regalo de alta",
+};
+
+export interface Recarga {
+  /** null = gasto anterior a la primera recarga que aparece en el historial. */
+  tipo: string | null;
+  fecha: string | null;
+  creditos: number;
+  gastado: number;
+  devuelto: number;
+  caducado: number;
+  restante: number;
+  cobros: number;
+  porModelo: Array<{ modelo: string; creditos: number }>;
+  /** Claves de los cobros (para encontrar sus generaciones de la app). */
+  claves: string[];
+}
+
+/**
+ * Reparte el historial de una cuenta entre sus recargas, como las gasta Higgsfield: cada cobro sale de la
+ * recarga más antigua que aún tiene saldo; las devoluciones vuelven a la recarga del cobro del mismo modelo
+ * más reciente; el «Subscription Credits Reset» del plan caduca lo que quedaba de créditos del plan.
+ */
+export function repartirPorRecargas(items: Array<{ model: string; credits: number; action: string; at: Date }>): Recarga[] {
+  const orden = [...items].sort((a, b) => a.at.getTime() - b.at.getTime());
+  const nueva = (tipo: string | null, fecha: Date | null, creditos: number): Recarga & { _m: Map<string, number> } => ({
+    tipo, fecha: fecha?.toISOString() ?? null, creditos, gastado: 0, devuelto: 0, caducado: 0, restante: creditos, cobros: 0, porModelo: [], claves: [], _m: new Map(),
+  });
+  const secciones: Array<ReturnType<typeof nueva>> = [];
+  let previa: ReturnType<typeof nueva> | null = null;
+  const ultimaDelModelo = new Map<string, ReturnType<typeof nueva>>();
+  for (const t of orden) {
+    if (t.action === "grant" && RECARGAS[t.model]) {
+      secciones.push(nueva(RECARGAS[t.model], t.at, t.credits));
+      continue;
+    }
+    if (t.action === "spend" && t.credits < 0) {
+      let falta = -t.credits;
+      let primera: ReturnType<typeof nueva> | null = null;
+      for (const sec of secciones) {
+        if (falta <= 0) break;
+        if (sec.restante <= 0) continue;
+        const toma = Math.min(sec.restante, falta);
+        sec.restante -= toma;
+        sec.gastado += toma;
+        sec._m.set(t.model, (sec._m.get(t.model) ?? 0) + toma);
+        falta -= toma;
+        primera ??= sec;
+      }
+      if (falta > 0) {
+        previa ??= nueva(null, null, 0);
+        previa.gastado += falta;
+        previa._m.set(t.model, (previa._m.get(t.model) ?? 0) + falta);
+        primera ??= previa;
+      }
+      primera!.cobros += 1;
+      primera!.claves.push(claveCobro(t));
+      ultimaDelModelo.set(normal(t.model).replace(/(cashback|pricerefund)$/, ""), primera!);
+      continue;
+    }
+    if (t.action === "refund" || (t.action === "grant" && t.credits > 0)) {
+      const clave = normal(t.model).replace(/(cashback|pricerefund)$/, "");
+      const sec = ultimaDelModelo.get(clave) ?? secciones.findLast((x) => x.gastado > 0) ?? previa;
+      if (!sec) continue;
+      sec.devuelto += t.credits;
+      if (sec.tipo !== null) sec.restante += t.credits;
+      continue;
+    }
+    if (t.action === "deduct" && t.credits < 0) {
+      let falta = -t.credits;
+      for (const sec of secciones) {
+        if (falta <= 0) break;
+        if (sec.tipo !== RECARGAS["Subscription Credits"] && sec.tipo !== RECARGAS["Registration Credits"]) continue;
+        const quita = Math.min(sec.restante, falta);
+        sec.restante -= quita;
+        sec.caducado += quita;
+        falta -= quita;
+      }
+    }
+  }
+  const todas = previa ? [previa, ...secciones] : secciones;
+  const red = (n: number) => Math.round(n * 100) / 100;
+  return todas
+    .map(({ _m, ...r }) => ({
+      ...r,
+      gastado: red(r.gastado),
+      devuelto: red(r.devuelto),
+      caducado: red(r.caducado),
+      restante: red(Math.max(0, r.restante)),
+      porModelo: [..._m].map(([modelo, creditos]) => ({ modelo, creditos: red(creditos) })).sort((a, b) => b.creditos - a.creditos),
+    }))
+    .reverse();
+}
+
+export interface GeneracionDeRecarga {
+  generationId: number;
+  videoId: number | null;
+  titulo: string | null;
+  lote: string | null;
+  kind: string;
+  modelo: string | null;
+  creditos: number;
+  fecha: string | null;
+  enlace: string | null;
+}
+
+export interface RecargaConGeneraciones extends Omit<Recarga, "claves"> {
+  generaciones: GeneracionDeRecarga[];
+  /** Lo cobrado en esta recarga que no es de ninguna generación de la app (hecho en la web, Claude, otros). */
+  fueraDeLaApp: number;
+}
+
+/** Recargas de una cuenta (por su correo) con lo gastado en cada una y qué generaciones de la app lo gastaron. */
+export async function gastoPorRecargas(user: AuthUser, cuenta: string): Promise<RecargaConGeneraciones[]> {
+  soloDueno(user);
+  const { listHiggsfieldCredentials } = await import("@/server/credentials");
+  const { personalAccount, sharedAccount, slotOfKind } = await import("@/connectors/higgsfield/account");
+  const { createHiggsfieldPort } = await import("@/connectors/higgsfield/adapter");
+  const { getHiggsfield, higgsfieldFakeMode } = await import("@/connectors/higgsfield");
+  const cred = (await listHiggsfieldCredentials()).find((c) => (c.email ?? `${c.userId}:${c.kind}`) === cuenta);
+  if (!cred) throw new HttpError(404, "Esa cuenta no está conectada");
+  const slot = slotOfKind(cred.kind);
+  const account = slot ? sharedAccount(cred.userId, slot) : personalAccount(cred.userId);
+  const port = higgsfieldFakeMode() ? getHiggsfield() : createHiggsfieldPort({ account });
+  if (!port.transactions) return [];
+  // Desde el inicio del año: hasta 200 páginas de 100 movimientos.
+  const items = await port.transactions(account.userId, new Date(Date.UTC(2026, 0, 1)), 200);
+  const recargas = repartirPorRecargas(items);
+
+  const todas = recargas.flatMap((r) => r.claves);
+  const porClave = new Map<string, GeneracionDeRecarga>();
+  if (todas.length > 0) {
+    const filas = await getDb().execute(sql`
+      select g.id, g.kind, g.video_id, g.credits_spent, g.credit_tx, g.request->>'model' as modelo, coalesce(g.finished_at, g.submit_started_at) as fecha,
+        v.title, b.name as lote,
+        (select r.job_id from generation_results r where r.generation_id = g.id and r.ok order by r.index limit 1) as job
+      from generations g left join videos v on v.id = g.video_id left join batches b on b.id = v.batch_id
+      where g.credit_tx ?| array[${sql.join(todas.map((k) => sql`${k}`), sql`, `)}]::text[]`);
+    for (const f of filas.rows) {
+      const job = f.job ? String(f.job) : null;
+      const gen: GeneracionDeRecarga = {
+        generationId: Number(f.id),
+        videoId: num(f.video_id),
+        titulo: f.title ? String(f.title) : null,
+        lote: f.lote ? String(f.lote) : null,
+        kind: String(f.kind),
+        modelo: f.modelo ? String(f.modelo) : null,
+        creditos: Number(f.credits_spent ?? 0),
+        fecha: f.fecha ? new Date(f.fecha as string).toISOString() : null,
+        enlace: job && /^[0-9a-f-]{36}$/i.test(job) ? enlaceGeneracion(job) : null,
+      };
+      for (const k of (Array.isArray(f.credit_tx) ? f.credit_tx : []) as string[]) porClave.set(k, gen);
+    }
+  }
+  return recargas.map(({ claves, ...r }) => {
+    const gens = new Map<number, GeneracionDeRecarga>();
+    for (const k of claves) {
+      const g = porClave.get(k);
+      if (g) gens.set(g.generationId, g);
+    }
+    const generaciones = [...gens.values()].sort((a, b) => (b.fecha ?? "").localeCompare(a.fecha ?? ""));
+    const deLaApp = generaciones.reduce((sum, g) => sum + g.creditos, 0);
+    return { ...r, generaciones, fueraDeLaApp: Math.max(0, Math.round((r.gastado - deLaApp) * 100) / 100) };
+  });
+}
