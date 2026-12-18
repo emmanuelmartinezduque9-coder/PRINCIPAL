@@ -1194,11 +1194,13 @@ export async function finishedShotClip(video: Video, index: number): Promise<{ j
 }
 
 /** Para el montaje: cada toma con lo que dura (el clip de cada una se corta a eso al empalmar). */
-export async function splicePlan(video: Video): Promise<Array<{ index: number; sourceIndex?: number; startMs?: number; speed?: number; description?: string; context?: string; durationMs: number; speech?: { text: string; gender: "hombre" | "mujer" } }> | null> {
+export async function splicePlan(video: Video): Promise<Array<{ index: number; sourceIndex?: number; startMs?: number; speed?: number; slow?: boolean; description?: string; context?: string; durationMs: number; speech?: { text: string; gender: "hombre" | "mujer" } }> | null> {
   const shots = await currentShots(video);
   if (!shots) return null;
   const { latestDoneAnalysis } = await import("@/server/videos/videos");
-  const cast = (((await latestDoneAnalysis(video))?.result as { people?: ReferencePerson[] } | null)?.people) ?? [];
+  const analysis = (await latestDoneAnalysis(video))?.result as { people?: ReferencePerson[]; referenceTakes?: import("./tomas").ReferenceTake[] } | null;
+  const cast = analysis?.people ?? [];
+  const { shotSpeed } = await import("./shot-window");
   return Promise.all(shots.map(async (shot, index) => {
     const speaker = cast.find((p) => p.id === shot.speakers?.[0]);
     const text = shot.speech?.trim();
@@ -1216,10 +1218,12 @@ export async function splicePlan(video: Video): Promise<Array<{ index: number; s
       try {
         const clip = await (await import("./clip")).downloadableClip(video, sourceIndex);
         if (clip) window = await (await import("./shot-window-store")).readShotWindow(video.id, clip.jobId, index, shot.videoPrompt, text, context, durationMs) ?? window;
-      } catch { /* Sin decisión: montaje histórico. */ }
+      } catch { /* Sin decisión se usa el ritmo por defecto. */ }
     }
-    if (text) window.speed = 1;
-    return { index, sourceIndex, ...window, description: shot.videoPrompt, context, durationMs, ...(text ? { speech: { text, gender: speaker?.gender === "mujer" ? "mujer" as const : "hombre" as const } } : {}) };
+    const take = analysis?.referenceTakes?.[index];
+    const slow = video.kind === "desde_cero" && slowRequested(video.adaptation, video.note, take?.camara, take?.queSeVe);
+    const speed = shotSpeed(window.speed, text || slow ? "normal" : video.kind === "desde_cero" && !context ? "fast" : "legacy");
+    return { index, sourceIndex, startMs: window.startMs, speed, ...(slow ? { slow } : {}), description: shot.videoPrompt, context, durationMs, ...(text ? { speech: { text, gender: speaker?.gender === "mujer" ? "mujer" as const : "hombre" as const } } : {}) };
   }));
 }
 

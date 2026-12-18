@@ -133,12 +133,13 @@ ventanas explícitas y exactamente un corte seco visible, siguiendo `clip-dino.t
 
 Después de descargar el clip definitivo (Topaz si existe) y restaurar su audio, antes de empalmar,
 Claude recibe fotogramas cada 250 ms, con sus marcas de tiempo, acción, duración y frase. Elige
-`startMs` y `speed` por toma, localizando el corte en las parejas. Velocidad 1 por defecto; máximo
-1.25 solo si hace falta para mostrar la acción completa; con `speech` siempre 1 y frase entera.
+`startMs` y `speed` por toma, localizando el corte en las parejas. En «Desde cero» (18/12/2026), el cuerpo se limita a 2 s salvo transformación final (2–2,4 s), orden del dueño o cortes de referencia.
+El empalme usa 1,3x por defecto (máximo 1,5x según metraje), incluso con ventanas antiguas. Con diálogo o petición de lentitud mantiene 1x; las parejas de planos en un mismo clip no se aceleran, para no cruzar su corte.
+Wan conserva su sincronización propia.
 La decisión queda en `generations.raw.shotWindows`, asociada al trabajo real, índice, prompt,
 frase, papel dentro de la pareja y duración. No necesita migración. `splicePlan` recupera estas
 ventanas; el primer montaje las obtiene al descargar los clips. Cambiar el clip o contrato invalida
-la selección anterior. Un fallo de visión o persistencia usa inicio 0, velocidad 1 y sigue montando.
+la selección anterior. Un fallo de visión o persistencia usa inicio 0, velocidad por defecto y sigue montando.
 
 Se comprueba con la duración real que `startMs + durationMs * speed` no sobrepase el archivo,
 recortando el inicio. ffmpeg aplica `trim` con inicio, `setpts` y `atempo`, mantiene la duración
