@@ -40,7 +40,7 @@ export async function approveEdit(user: AuthUser, videoId: number) {
   if (video.editReview !== "pendiente" || video.editStatus !== "hecho") return;
   const [edit] = await getDb().select({ id: schema.edits.id }).from(schema.edits).where(eq(schema.edits.videoId, videoId)).orderBy(desc(schema.edits.version)).limit(1);
   if (!edit) throw new HttpError(400, "El vídeo aún no está montado.");
-  const answer = await getGateway().call<{ text: string }>({
+  const answer = video.kind === "adaptar_referencia" && video.postDescription ? { data: { text: video.postDescription } } : await getGateway().call<{ text: string }>({
     tier: "small", stepKey: `publicacion:${edit.id}`, userId: user.id, productId: product.id, rules: [],
     instructions: "Escribe una descripción orgánica de 2–4 líneas con CTA para comentar y 5–10 hashtags del nicho. Usa exclusivamente el idioma indicado. No inventes precios ni promesas. Devuelve {text}.",
     content: [textPart(JSON.stringify({ producto: product.name, descripcion: product.summary, idioma: product.language, pais: marketOf(product).countryLocal, nicho: product.niche }))],
@@ -161,4 +161,22 @@ export async function publicationEditForTask(agentId: number, taskId: number): P
       ),
     );
   return row ?? null;
+}
+
+/** El identificador del montaje evita que una respuesta lenta sobrescriba una edición posterior. */
+export async function descripcionAdaptada(videoId: number, runId: number, textos: { main: string; cta: string }, gateway = getGateway()) {
+  const [video] = await getDb().select().from(schema.videos).where(and(eq(schema.videos.id, videoId), eq(schema.videos.editRunId, runId)));
+  if (!video || video.kind !== "adaptar_referencia") return;
+  const producto = await (await import("@/server/products")).productForDescription(video.productId);
+  if (!producto) return;
+  const { palabraComentario } = await import("./adaptar-control");
+  const respuesta = await gateway.call({
+    tier: "small", stepKey: `descripcion:${runId}`, userId: video.createdBy, productId: producto.id, rules: [],
+    instructions: "Escribe una descripción breve en el idioma del país con el gancho del vídeo, un beneficio comprobable, CTA para comentar la palabra indicada y hashtags del nicho. Respeta el CTA del montaje si especifica otra palabra. Devuelve {text}.",
+    content: [textPart(JSON.stringify({ producto: producto.name, beneficio: producto.summary, idioma: producto.language, pais: marketOf(producto).countryLocal, textos, palabra: palabraComentario(producto.name) }))],
+    maxTokens: 700, schema: z.object({ text: z.string().trim().min(1).max(2200) }),
+  });
+  if (!respuesta.data?.text) throw new Error("No se pudo generar la descripción del montaje.");
+  await getDb().update(schema.videos).set({ postDescription: respuesta.data.text })
+    .where(and(eq(schema.videos.id, videoId), eq(schema.videos.editRunId, runId)));
 }

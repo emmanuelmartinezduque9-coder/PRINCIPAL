@@ -1,3 +1,5 @@
+import { ERROR_ADAPTACION } from "./adaptar-control";
+import { porTomas } from "@/lib/video-por-tomas";
 import { DESDE_CERO_ANALYSIS_STOP } from "./desde-cero-analysis-policy";
 import { waitedForCredits } from "@/server/videos/credit-rejection";
 import { releaseStopPatch, stopPatch, readStop, classifyRecovery, repairAnalysis, BLOCK_REWRITE } from "./paradas";
@@ -49,6 +51,7 @@ export type AutoStatus =
   | { state: "lote" }
   /** Vídeo de antes del flujo automático que aún no ha abierto quien lo creó. */
   | { state: "off" }
+  | { state: "error"; text: string }
   /** Algo en marcha o a punto de pedirse. */
   | { state: "working"; step: "desglose" | "imagen" | "clip" | "montaje" }
   /** La imagen espera la aprobación visual. */
@@ -77,10 +80,10 @@ async function placesOf(video: Video): Promise<Array<{ index: number; frameIndex
     if (shots) {
       const rows = await getDb().select().from(schema.generations).where(eq(schema.generations.videoId, video.id)).orderBy(asc(schema.generations.id));
       const { shotSourceIndex, sceneIndexOf } = await import("./tomas");
-      return shots.map((_, index) => ({ index, source: video.kind === "desde_cero" ? shotSourceIndex(shots, index) : index }))// La toma desactivada (el «resto» de una réplica con apertura aparte, vídeo 10 de BecherWacht) no se produce, como en el lote.
+      return shots.map((_, index) => ({ index, source: porTomas(video.kind) ? shotSourceIndex(shots, index) : index }))// La toma desactivada (el «resto» de una réplica con apertura aparte, vídeo 10 de BecherWacht) no se produce, como en el lote.
         .filter(item => item.index === item.source && !shots[item.index].disabled).map(({ index }) => {
         const of = (base: "frame" | "clip" | "upscale") => rows.filter((g) => g.kind === shotKind(base, base === "frame" ? sceneIndexOf(shots, index) : index));
-        return { index, frameIndex: sceneIndexOf(shots, index), video: index === 0 && video.kind !== "desde_cero" ? video : shotVideo(video, shots, index), frames: of("frame"), clips: of("clip"), upscales: of("upscale") };
+        return { index, frameIndex: sceneIndexOf(shots, index), video: index === 0 && !porTomas(video.kind) ? video : shotVideo(video, shots, index), frames: of("frame"), clips: of("clip"), upscales: of("upscale") };
       });
     }
   }
@@ -115,7 +118,7 @@ function isWait(error: HttpError): boolean {
  * puede arreglar (400, Higgsfield sin conectar…), se para con ese motivo; sin enviar nada.
  */
 async function requestAuto(user: AuthUser, video: Video, kind: GenerationKind, deps: GenDeps): Promise<void> {
-  if (video.kind === "desde_cero") {
+  if (porTomas(video.kind)) {
     const [current] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, video.id));
     if (!current || readStop(current.autoStop) || current.ownerRedo) return;
   }
@@ -131,7 +134,7 @@ async function requestAuto(user: AuthUser, video: Video, kind: GenerationKind, d
     }
     if (["analysis", "model"].includes(classifyRecovery(error.message, error.code))) {
       const repairing = await repairAnalysis(user, video.id, error.message);
-      if (video.kind === "desde_cero" && !repairing) await stop(video.id, `La preparación sigue fallando: ${error.message.slice(0, 400)}`);
+      if (porTomas(video.kind) && !repairing) await stop(video.id, `La preparación sigue fallando: ${error.message.slice(0, 400)}`);
     }
   }
 }
@@ -205,24 +208,24 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
   for (const place of places.filter((place, i) => places.findIndex(p => (p.frameIndex ?? 0) === (place.frameIndex ?? 0)) === i)) {
     const frame = frameStageOf(place.video, place.frames);
     if (frame === "need") {
-      if (video.kind !== "desde_cero") return busy ? undefined : requestAuto(user, video, kindAt("frame", place.frameIndex ?? 0), deps);
+      if (!porTomas(video.kind)) return busy ? undefined : requestAuto(user, video, kindAt("frame", place.frameIndex ?? 0), deps);
       await requestAuto(user, video, kindAt("frame", place.frameIndex ?? 0), deps);
       continue;
     }
     if (frame === "failed" && place.frames.at(-1)?.status === "not_sent") {
       const last = place.frames.at(-1)!;
-      if (video.kind === "desde_cero" && !retryable(place.frames, video)) return stop(video.id, last.error ?? "El envío de la imagen falla repetidamente.");
+      if (porTomas(video.kind) && !retryable(place.frames, video)) return stop(video.id, last.error ?? "El envío de la imagen falla repetidamente.");
       if (last.recheckUntil && last.recheckUntil > new Date()) {
-        if (video.kind === "desde_cero") continue;
+        if (porTomas(video.kind)) continue;
         return;
       }
       if (Date.now() - (last.finishedAt ?? last.intentAt).getTime() >= 30_000) await requestAuto(user, video, kindAt("frame", place.frameIndex ?? 0), deps);
-      if (video.kind === "desde_cero") continue;
+      if (porTomas(video.kind)) continue;
       return;
     }
     if (frame === "failed" && place.frames.at(-1)?.error === BLOCKED) {
       if (!await repairAnalysis(user, video.id, BLOCK_REWRITE, `sys:bloqueo-${place.frames.at(-1)!.id}`)) await requestAuto(user, video, kindAt("frame", place.frameIndex ?? 0), deps);
-      if (video.kind === "desde_cero") continue;
+      if (porTomas(video.kind)) continue;
       return;
     }
     if (frame === "failed" || frame === "maxed") return stop(video.id, frameStopReason(frame, place.frames));
@@ -233,24 +236,24 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
   for (const place of places) {
     const clip = clipStageOf(place.clips);
     if (clip === "need") {
-      if (video.kind !== "desde_cero") return busy ? undefined : requestAuto(user, video, kindAt("clip", place.index), deps);
+      if (!porTomas(video.kind)) return busy ? undefined : requestAuto(user, video, kindAt("clip", place.index), deps);
       await requestAuto(user, video, kindAt("clip", place.index), deps);
       continue;
     }
     if (clip === "failed" && place.clips.at(-1)?.status === "not_sent") {
       const last = place.clips.at(-1)!;
-      if (video.kind === "desde_cero" && !retryable(place.clips, video)) return stop(video.id, last.error ?? "El envío del clip falla repetidamente.");
+      if (porTomas(video.kind) && !retryable(place.clips, video)) return stop(video.id, last.error ?? "El envío del clip falla repetidamente.");
       if (last.recheckUntil && last.recheckUntil > new Date()) {
-        if (video.kind === "desde_cero") continue;
+        if (porTomas(video.kind)) continue;
         return;
       }
       if (Date.now() - (last.finishedAt ?? last.intentAt).getTime() >= 30_000) await requestAuto(user, video, kindAt("clip", place.index), deps);
-      if (video.kind === "desde_cero") continue;
+      if (porTomas(video.kind)) continue;
       return;
     }
     if (clip === "failed" && place.clips.at(-1)?.error === BLOCKED) {
       if (!await repairAnalysis(user, video.id, BLOCK_REWRITE, `sys:bloqueo-${place.clips.at(-1)!.id}`)) await requestAuto(user, video, kindAt("clip", place.index), deps);
-      if (video.kind === "desde_cero") continue;
+      if (porTomas(video.kind)) continue;
       return;
     }
     if (clip === "failed" || clip === "maxed") return stop(video.id, clipStopReason(clip, place.clips));
@@ -263,17 +266,17 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
   for (const place of places) {
     const lastUpscale = place.upscales.at(-1);
     if (lastUpscale && ["intent", "submitting", "submitted", "unknown"].includes(lastUpscale.status)) {
-      if (video.kind === "desde_cero") continue;
+      if (porTomas(video.kind)) continue;
       return;
     }
     const failedUpscales = place.upscales.filter((g) => (g.status === "failed" || g.status === "not_sent") && !waitedForCredits(g)).length;
     if (lastUpscale?.status !== "done" && failedUpscales < 3) {
-      if (video.kind !== "desde_cero") return busy ? undefined : requestAuto(user, video, kindAt("upscale", place.index), deps);
+      if (!porTomas(video.kind)) return busy ? undefined : requestAuto(user, video, kindAt("upscale", place.index), deps);
       await requestAuto(user, video, kindAt("upscale", place.index), deps);
     }
   }
 
-  if (video.kind === "desde_cero" && places.some(p => p.upscales.at(-1)?.status !== "done" && p.upscales.filter(g => ["failed", "not_sent"].includes(g.status) && !waitedForCredits(g)).length < 3)) return;
+  if (porTomas(video.kind) && places.some(p => p.upscales.at(-1)?.status !== "done" && p.upscales.filter(g => ["failed", "not_sent"].includes(g.status) && !waitedForCredits(g)).length < 3)) return;
 
   // 6. Montaje, en cuanto el clip está subido (una vez: «Volver a montar» es cosa de la persona).
   const { startEdit, ALREADY_RUNNING } = await import("@/server/videos/edits");
@@ -358,7 +361,7 @@ export async function resumeVideo(user: AuthUser, videoId: number, deps: GenDeps
   const video = await getVideoFor(user, videoId);
   requireVideoOwner(user, video);
   if (video.batchId !== null) return kickBatchOfVideo(video.id);
-  if (video.kind === "desde_cero" && readStop(video.autoStop)?.text === DESDE_CERO_ANALYSIS_STOP) {
+  if (porTomas(video.kind) && readStop(video.autoStop)?.text === DESDE_CERO_ANALYSIS_STOP) {
     const [last] = await getDb().select({ id: schema.videoAnalyses.id }).from(schema.videoAnalyses)
       .where(eq(schema.videoAnalyses.videoId, video.id)).orderBy(desc(schema.videoAnalyses.id)).limit(1);
     const key = "sys:desglose-desde-cero-reanudar";
@@ -416,6 +419,8 @@ export async function advanceSoloVideos(now: Date = new Date(), deps: GenDeps = 
 export async function autoStatusOf(user: AuthUser, video: Video): Promise<AutoStatus> {
   if (video.batchId !== null) return { state: "lote" };
   if (video.autoSince === null) return { state: "off" };
+  const parada = readStop(video.autoStop);
+  if (parada?.text.startsWith(ERROR_ADAPTACION)) return { state: "error", text: parada.text };
   if (video.autoStop !== null) return { state: "question", text: readStop(video.autoStop)?.text ?? video.autoStop, retry: true };
   if (video.review && ["pendiente", "reparando"].includes(video.review.status)) return { state: "working", step: "montaje" };
   if (video.editStatus === "hecho") return { state: "done" };

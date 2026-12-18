@@ -1,3 +1,4 @@
+import { porTomas } from "@/lib/video-por-tomas";
 import { variantProductMap } from "@/server/variants";
 import { selectConceptSnapshot } from "@/server/concept-library/selection";
 import { referenceReady } from "./reference-state";
@@ -443,7 +444,7 @@ export async function addVideoToBatch(
   const editReferenceUrl = checkEditReferenceUrl(input.editReferenceUrl) ?? null;
   const [groupModel] = await getDb().select({ clipModel: schema.batchProducts.clipModel }).from(schema.batchProducts)
     .where(and(eq(schema.batchProducts.batchId, batch.id), eq(schema.batchProducts.productId, input.productId)));
-  const clipModel = input.kind === "desde_cero" ? resolveVideoClipModel({ kind: input.kind, clipModel: input.clipModel == null ? null : checkClipModel(input.clipModel) }) : input.clipModel === undefined || input.clipModel === null
+  const clipModel = typeof input.kind === "string" && porTomas(input.kind) ? resolveVideoClipModel({ kind: input.kind, clipModel: input.clipModel == null ? null : checkClipModel(input.clipModel) }) : input.clipModel === undefined || input.clipModel === null
     ? concept ? "seedance_2_5" : (snapshot || input.kind === "adaptacion_concepto") && groupModel?.clipModel != null ? checkClipModel(groupModel.clipModel) : null
     : checkClipModel(input.clipModel);
   if (concept && clipModel !== "seedance_2_5") throw new HttpError(400, "Esta plantilla no tiene un vídeo de movimiento accesible: elige Seedance. Genjutsu y Wan necesitan una referencia real.");

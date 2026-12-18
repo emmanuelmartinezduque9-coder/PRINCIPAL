@@ -663,8 +663,15 @@
     {
       "idx": 94,
       "version": "7",
-      "when": 1797408001001,
-      "tag": "0095_memoria_producto",
+      "when": 1797552000000,
+      "tag": "0095_adaptar_referencia",
+      "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1797552001000,
+      "tag": "0096_memoria_producto",
       "breakpoints": true
     }
   ]

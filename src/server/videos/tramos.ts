@@ -1,3 +1,4 @@
+import { porTomas } from "@/lib/video-por-tomas";
 import { and, desc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { HttpError } from "@/server/http";
@@ -98,7 +99,7 @@ export async function tramosOf(
   result?: Record<string, unknown> | null,
 ): Promise<Tramo[] | null> {
   if (!video.segmentDurationMs) return null;
-  if (video.kind === "desde_cero") {
+  if (porTomas(video.kind)) {
     const shots = shotsOf(result === undefined ? await latestResult(video.id) : result, video.segmentDurationMs);
     return shots ? (shots.some(s => s.sceneIndex !== undefined) ? sceneShots(shots) : shots).map(shotAsTramo) : null;
   }
@@ -110,7 +111,7 @@ export async function tramosOf(
 /** Los sitios de un desglose ya leído (para `pinterest.ts`, que tiene el suyo). */
 export function placeOf(result: Record<string, unknown> | null, segmentMs: number | null, index: number, kind?: string): Tramo | null {
   if (!segmentMs) return null;
-  if (kind === "desde_cero") {
+  if (porTomas(kind)) {
     const shots = shotsOf(result, segmentMs);
     const shot = (shots?.some(s => s.sceneIndex !== undefined) ? sceneShots(shots) : shots)?.[index];
     return shot ? shotAsTramo(shot, index) : null;
@@ -127,8 +128,8 @@ export function placeOf(result: Record<string, unknown> | null, segmentMs: numbe
 
 /** Solo se generan los tipos únicos; los sufijos antiguos son referencias de entorno. */
 export async function videoForKind(video: Video, kind: GenerationKind): Promise<Video> {
-  if (kind.includes(":") && video.kind !== "desde_cero") throw new HttpError(409, "Este vídeo lleva una sola imagen");
-  if (video.kind === "desde_cero") return video;
+  if (kind.includes(":") && !porTomas(video.kind)) throw new HttpError(409, "Este vídeo lleva una sola imagen");
+  if (porTomas(video.kind)) return video;
   if (kind !== "frame") return video;
   const first = (await tramosOf(video))?.[0];
   return first ? { ...video, environmentPhotoId: first.ownerEnvironment ? video.environmentPhotoId : null } : video;
@@ -146,7 +147,7 @@ export interface PlaceFrameView {
 
 /** Las aperturas de los sitios extra de un vídeo, para la pantalla (vacío con un solo sitio). */
 export async function placeFrameViews(video: Video, viewerId: number): Promise<PlaceFrameView[]> {
-  if (video.kind !== "desde_cero") return [];
+  if (!porTomas(video.kind)) return [];
   const shots = shotsOf(await latestResult(video.id), video.segmentDurationMs);
   if (!shots?.some(s => s.sceneIndex !== undefined)) return [];
   const { generationView } = await import("./generations");

@@ -1,3 +1,4 @@
+import { porTomas } from "@/lib/video-por-tomas";
 import { redoFromCard } from "@/server/videos/owner-redo";
 import { getVideoFor } from "@/server/videos/videos";
 import "@/jobs/video-jobs"; // define `lote.avanzar`
@@ -17,7 +18,7 @@ export async function POST(request: Request, { params }: { params: Promise<{ vid
     const tramo = tramoParam(body?.tramo);
     if (Number.isNaN(tramo)) throw new HttpError(400, "Sitio no válido.");
     const current = await getVideoFor(user!, parseId(videoId));
-    if (current.kind === "desde_cero") {
+    if (porTomas(current.kind)) {
       const { currentShots } = await import("@/server/videos/desde-cero");
       if ((await currentShots(current))?.some(s => s.sceneIndex !== undefined)) {
         await redoFromCard(user!, current.batchId, current.id, "frame", { sceneIndex: tramo, text: body?.reason });

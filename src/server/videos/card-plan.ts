@@ -1,3 +1,4 @@
+import { porTomas } from "@/lib/video-por-tomas";
 import { namedConceptInstructions } from "./named-concepts";
 import type { ConceptSnapshot } from "@/lib/concept-snapshot";
 import { conceptAnalysisInstructions, conceptLiteralContent } from "./concept-execution";
@@ -34,7 +35,7 @@ export function cardText(brief: Pick<Brief, "note" | "adaptation" | "answers" | 
 /** Misma tarjeta y mismos cortes: una sola llamada incluso si se reescribe el desglose. */
 export async function ensureCardPlan(ctx: JobContext, video: { id: number; cutsMs: number[] | null; segmentDurationMs: number | null; clipModel?: string | null; bodyClipIds?: number[]; functionalRevision?: string; functionalKnowledge?: unknown; conceptSnapshot?: ConceptSnapshot | null; conceptLanguage?: string; conceptDestination?: { name: string; language: string; countries: string[] }; songId?: number | null }, brief: Brief, gateway: LlmGateway = getGateway()): Promise<CardPlan> {
   if (!video.conceptSnapshot && ![brief.note, brief.adaptation, brief.answers, brief.productNotes].some((text) => text?.trim())) {
-    return { version: 1, orders: [], bodySource: brief.kind === "solo_gancho" || brief.openingWithBodies ? "library" : brief.kind === "desde_cero" ? "generated" : "reference" };
+    return { version: 1, orders: [], bodySource: brief.kind === "solo_gancho" || brief.openingWithBodies ? "library" : porTomas(brief.kind) ? "generated" : "reference" };
   }
   const content = JSON.stringify({ brief, cutsMs: video.cutsMs, durationMs: video.segmentDurationMs, functionalRevision: video.functionalRevision, functionalKnowledge: video.functionalKnowledge, conceptSnapshot: video.conceptSnapshot ? conceptLiteralContent(video.conceptSnapshot) : null, conceptLanguage: video.conceptLanguage, conceptDestination: video.conceptDestination });
   // v3 (09/12/2026, vídeo 6 de BecherWacht): un desglose nuevo nunca reutiliza un plan hecho con el código anterior
@@ -46,7 +47,7 @@ export async function ensureCardPlan(ctx: JobContext, video: { id: number; cutsM
   const sent = JSON.stringify({ brief: fixedBrief, cutsMs: video.cutsMs, durationMs: video.segmentDurationMs, functionalRevision: video.functionalRevision, functionalKnowledge: video.functionalKnowledge, conceptSnapshot: video.conceptSnapshot ? conceptLiteralContent(video.conceptSnapshot) : null, conceptLanguage: video.conceptLanguage, conceptDestination: video.conceptDestination });
   const adLanguage = languageCode(video.conceptDestination?.language ?? video.conceptLanguage);
   // Con canción elegida o en «desde cero», la música la pone el montaje: el clip no imita la de la referencia (vídeo 299).
-  const songInEdit = brief.kind === "desde_cero" || (video.songId ?? null) !== null;
+  const songInEdit = porTomas(brief.kind) || (video.songId ?? null) !== null;
   return runStep(ctx, key, async () => {
     const response = await gateway.call({
       tier: "medium", stepKey: key, userId: ctx.userId, productId: ctx.productId, rules: [], maxTokens: 14000,
@@ -76,7 +77,7 @@ export async function ensureCardPlan(ctx: JobContext, video: { id: number; cutsM
     const audibleRequested = /di[aá]logo|(?:habla[nr]?|hablando|dicen|pregunt[aá][^ ]*)[^.!?\n]{0,100}(?:alem[aá]n|ingl[eé]s|franc[eé]s|italiano|espa[nñ]ol)/i.test(literalCard);
     if (audibleRequested && segments && !plan.segments?.some(s => s.audio.dialogue.some(d => !d.silent && d.text.trim()))) throw new HttpError(409, "El plan omitió el diálogo audible pedido por la tarjeta.");
     // En «desde cero» la voz de cada toma la pone el montaje (la del clip o ElevenLabs): una toma con Genjutsu no se pregunta.
-    const audioProblem = segments && brief.kind !== "desde_cero" && segmentAudioProblem(segments);
+    const audioProblem = segments && !porTomas(brief.kind) && segmentAudioProblem(segments);
     if (audioProblem) throw new HttpError(409, audioProblem, "SEGMENT_AUDIO_CONFLICT");
     return { ...plan, ...(segments?.length ? { sourceText: cardText(brief), segments } : {}), orders };
   });

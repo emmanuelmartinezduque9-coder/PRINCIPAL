@@ -1,3 +1,4 @@
+import { porTomas } from "@/lib/video-por-tomas";
 import { resolveVideoClipModel, type ClipModel } from "@/lib/clip-models";
 import { HttpError } from "@/server/http";
 
@@ -15,7 +16,7 @@ import { HttpError } from "@/server/http";
  * rótulos). Cada toma lleva su imagen y su clip con Seedance 2.5 y se empalman antes del montaje
  * (`desde-cero.ts`).
  */
-export const VIDEO_KINDS = ["replicar", "adaptacion_concepto", "solo_gancho", "desde_cero"] as const;
+export const VIDEO_KINDS = ["replicar", "adaptacion_concepto", "solo_gancho", "desde_cero", "adaptar_referencia"] as const;
 export type VideoKind = (typeof VIDEO_KINDS)[number];
 
 export const AVATAR_MODES = ["elegido", "biblioteca", "automatico", "sin_sustitucion", "nadie"] as const;
@@ -40,7 +41,7 @@ const ADAPTATION_TOO_LONG = `«Qué adaptación quieres» no puede tener más de
 const ADAPTATION_ONLY = "«Qué adaptación quieres» solo va con «Adaptación de concepto» o «Desde cero».";
 
 /** ¿El tipo usa el texto de `adaptation`? «Qué adaptación quieres» o, con «Desde cero», «Tu idea». */
-export const usesAdaptation = (kind: string) => kind === "adaptacion_concepto" || kind === "desde_cero";
+export const usesAdaptation = (kind: string) => kind === "adaptacion_concepto" || porTomas(kind);
 const NOTE_TOO_LONG = `«Cambios específicos» no puede tener más de ${thousands(MAX_NOTE)} caracteres.`;
 const BAD_HOOK_SECONDS = `El gancho dura entre ${MIN_HOOK_SECONDS} y ${MAX_HOOK_SECONDS} segundos.`;
 const PRODUCT_NOTES_TOO_LONG = `Las indicaciones no pueden tener más de ${thousands(MAX_PRODUCT_NOTES)} caracteres.`;
@@ -156,7 +157,7 @@ export function analysisStaleness(
     used.adaptation === now.adaptation &&
     used.hookSeconds === now.hookSeconds &&
     used.productNotes === now.productNotes &&
-    (now.kind === "desde_cero" ? ownerAnalysisAnswers(used.answers) === ownerAnalysisAnswers(now.answers) : used.answers === now.answers) &&
+    (porTomas(now.kind) ? ownerAnalysisAnswers(used.answers) === ownerAnalysisAnswers(now.answers) : used.answers === now.answers) &&
     used.clipModel === now.clipModel;
   return same ? null : "brief";
 }

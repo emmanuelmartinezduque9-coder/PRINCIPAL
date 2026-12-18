@@ -90,6 +90,7 @@ describe("una sola puerta: ningún camino sube la referencia por su cuenta", () 
       /^clip\.jobId$/, // Topaz sobre el clip que ya generamos (no es la referencia)
       /^actionVideo$/, // desde-cero: sale de `wanActionReference` (abajo)
       /^motion$/, // desde-cero: la corrección con Genjutsu (abajo)
+      /^await recortar\(rango\)$/, // adaptar-control.ts: `referenciaGancho` recibe `referenceWithoutCaptions` (desde-cero.ts)
       /^mediaId$/, // referencia-limpia.ts: la propia limpieza con Seedance, la llama `referenceWithoutCaptions`
     ];
     const bad = found.filter((entry) => !allowed.some((re) => re.test(entry.slice(entry.indexOf(": ") + 2))));
@@ -100,7 +101,8 @@ describe("una sola puerta: ningún camino sube la referencia por su cuenta", () 
 
   it("los vídeos de «desde cero» (tomas de Wan y corrección con Genjutsu) salen de la misma función", () => {
     const text = fs.readFileSync(path.join(process.cwd(), "src/server/videos/desde-cero.ts"), "utf8");
-    expect(text).toMatch(/const actionVideo = wan && model !== MUSE_VIDEO \? await wanActionReference\(/);
+    expect(text).toMatch(/const actionVideo = (?:shot\.papel \? guia\?\.value : )?wan && model !== MUSE_VIDEO \? await wanActionReference\(/);
+    expect(text).toMatch(/const guia = await referenciaGancho\(shot, async range => \{\s*const \{ referenceWithoutCaptions \}/);
     const body = text.slice(text.indexOf("async function wanActionReference("), text.indexOf("// ───", text.indexOf("async function wanActionReference(")));
     expect(body).toMatch(/return referenceWithoutCaptions\(video, deps, \{ range, takes, silent: true \}\);/);
     expect(text).toMatch(/const motion = await referenceWithoutCaptions\(video, deps, \{ range, padToMs: [^}]+silent: true, takes: /);

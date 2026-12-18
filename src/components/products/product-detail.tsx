@@ -53,6 +53,7 @@ function EditProductDialog({ product }: { product: ProductView }) {
     kind: product.kind,
     name: product.name,
     summary: product.summary,
+    bodyRecipe: product.bodyRecipe,
     physicalFacts: product.physicalFacts,
     language: product.language,
     countries: product.countries,

@@ -1,3 +1,4 @@
+import { porTomas } from "@/lib/video-por-tomas";
 import { withoutReference } from "./reference-state";
 import { dialogueFromShots, requiredDialogue, type RequiredDialogue } from "@/server/videos/dialogue-contract";
 import { generatesAudio, MOTION_TRANSFER, isWan, replicaLimitMs, resolveVideoClipModel } from "@/lib/clip-models";
@@ -300,7 +301,7 @@ export function assertClipCoverage(clips: EditSpec["clips"], active: Array<{ kin
 
 /** Los límites explícitos de una réplica parcial se respetan. */
 export function clipPolicy(models: readonly string[], kind: string, segmentMs: number | null, limitMs: number | null, dub: boolean) {
-  const nativeAudio = models.length > 0 && models.every(generatesAudio);
+  const nativeAudio = kind === "adaptar_referencia" || (models.length > 0 && models.every(generatesAudio));
   const fullMotionMs = kind === "replicar" && models.length === 1 && models[0] === MOTION_TRANSFER &&
     segmentMs && (limitMs == null || limitMs >= segmentMs) ? segmentMs : undefined;
   return { nativeAudio, ...(nativeAudio ? { preserveClipAudio: true } : {}), fullMotionMs, dubDialogue: !nativeAudio && dub };
@@ -338,7 +339,7 @@ async function buildSpec(video: Video, product: Product, alMontar = false): Prom
   // Cualquier tipo cuya tarjeta pide generar el resto (vídeos 125, 143 y 144): el tramo replicado y detrás sus tomas de
   // Seedance, en su orden y cada una con lo que dura, en lugar de los cuerpos de la biblioteca.
   const { currentShots } = await import("@/server/videos/desde-cero");
-  const generated = video.kind !== "desde_cero" ? await currentShots(video) : null;
+  const generated = !porTomas(video.kind) ? await currentShots(video) : null;
   const rest = generated?.[1];
   // Con gancho Seedance aparte del tramo Motion Transfer (`replicaOpeningPlan`, vídeo 85) manda ese plan.
   const openingMs = !openingPlan && generated && rest?.scenes?.length
@@ -386,13 +387,13 @@ async function buildSpec(video: Video, product: Product, alMontar = false): Prom
       if (!servableClipUrl(body.videoUrl)) throw new HttpError(409, BODY_NOT_SERVABLE);
       clips.push({ role: "body", bodyId: body.id, jobId: body.jobId, url: body.videoUrl, ...(video.bodyClipTrims?.[body.id] ? { trim: video.bodyClipTrims[body.id] } : {}) });
     }
-  } else if (video.kind === "desde_cero") {
+  } else if (porTomas(video.kind)) {
     // Una toma tras otra, cada una con lo que dura (todas hechas).
     const { splicePlan } = await import("@/server/videos/desde-cero");
     const plan = await splicePlan(video);
     if (!plan) throw new HttpError(409, NO_CLIP);
     shotDialogue = dialogueFromShots(plan, product.language);
-    if (isWan(resolveVideoClipModel(video))) {
+    if (video.kind === "adaptar_referencia" || isWan(resolveVideoClipModel(video))) {
       // Método Wan aprobado (07/12/2026, MuffelGrün 264 y 296): el clip de la primera toma es el gancho y los demás,
       // cuerpos enteros; el montador recorta cada uno a su acción (inicio del movimiento → fin de la reacción) y el
       // gancho a ~3,5 s hasta la revelación (`montar_auto.py`, `metodoWan`).
@@ -433,7 +434,7 @@ async function buildSpec(video: Video, product: Product, alMontar = false): Prom
     ? await getDb().select({ sections: schema.songLyrics.sections, words: schema.songLyrics.words }).from(schema.songLyrics).where(eq(schema.songLyrics.songId, song.id))
     : [];
   // «Desde cero» (orden de Emmanuel, 29/11/2026): nunca suena el audio de la referencia; la canción la elige él.
-  if (video.kind === "desde_cero" && !song) throw new HttpError(409, NO_SONG_FROM_SCRATCH);
+  if (porTomas(video.kind) && !song) throw new HttpError(409, NO_SONG_FROM_SCRATCH);
   // El modelo del trabajo manda sobre el selector, también tras un escalado de Topaz.
   const { readClipProvenance } = await import("./card-plan-check");
   const sources = await readClipProvenance({ clips });
@@ -445,14 +446,14 @@ async function buildSpec(video: Video, product: Product, alMontar = false): Prom
     }
     return source?.model ?? (c.bodyId != null ? "library" : resolveVideoClipModel(video));
   });
-  const dub = !personalized && video.kind !== "desde_cero" && await dubDialogueOf(video);
+  const dub = !personalized && !porTomas(video.kind) && await dubDialogueOf(video);
   let policy = clipPolicy(models, video.kind, video.segmentDurationMs, limitMs, dub);
   const planDialogue = shotDialogue ?? requiredDialogue(cardPlan, product.language);
   const originalReplica = usesOriginalReplica({
     nativeAudio: policy.nativeAudio, kind: video.kind, audioMode: video.audioMode, songId: video.songId,
     personalized, hasConcept: !!video.conceptSnapshot, hasPlan: !!cardPlan,
   });
-  const original = (policy.nativeAudio && !originalReplica) || personalized || video.kind === "desde_cero" ? null : await referenceAudioSource(video);
+  const original = (policy.nativeAudio && !originalReplica) || personalized || porTomas(video.kind) ? null : await referenceAudioSource(video);
   // Con diálogo, la pista nativa sirve de voz para la mezcla posterior.
   if (originalReplica && original && !planDialogue.length) policy = clipPolicy([], video.kind, video.segmentDurationMs, limitMs, false);
   const editReference = withoutReference(video) ? null : await effectiveEditReferenceUrl(video);
@@ -513,7 +514,7 @@ async function buildSpec(video: Video, product: Product, alMontar = false): Prom
     ...policy,
     // Con «Traducción» marcada se traduce el diálogo, pero las canciones nunca: siempre se decide habla o canto.
     dubForced: false,
-    ...(video.kind === "desde_cero" ? { musicOnly: true } : {}),
+    ...(porTomas(video.kind) ? { musicOnly: true } : {}),
   };
 }
 
@@ -574,7 +575,7 @@ export async function currentSpec(videoId: number): Promise<EditSpec> {
 export async function remountForTranslation(before: Video, after: Video, now: Date = new Date()): Promise<boolean> {
   if ((before.dubDialogue === true) === (after.dubDialogue === true)) return false;
   // Con audio nativo la traducción no cambia el montaje.
-  if (after.kind === "desde_cero" || generatesAudio(resolveVideoClipModel(after))) return false;
+  if (porTomas(after.kind) || generatesAudio(resolveVideoClipModel(after))) return false;
   const [queued] = await getDb()
     .select({ id: schema.editRuns.id })
     .from(schema.editRuns)
@@ -1037,7 +1038,7 @@ export async function saveEdit(
   });
   await tx
     .update(videos)
-    .set({ review: sql`jsonb_build_object('status', 'pendiente', 'checkedEditRunId', ${input.runId}::bigint, 'issues', '[]'::jsonb, 'repairs', coalesce(${videos.review}->'repairs', '0'::jsonb), 'attempts', coalesce(${videos.review}->'attempts', '{}'::jsonb), 'at', ${now.toISOString()}::text)`, editStatus: "hecho", editError: null, editReview: sql`case when exists (select 1 from products where products.id = ${videos.productId} and products.phone_id is not null) then 'pendiente' else null end`, editReviewReason: null })
+    .set({ postDescription: null, review: sql`jsonb_build_object('status', 'pendiente', 'checkedEditRunId', ${input.runId}::bigint, 'issues', '[]'::jsonb, 'repairs', coalesce(${videos.review}->'repairs', '0'::jsonb), 'attempts', coalesce(${videos.review}->'attempts', '{}'::jsonb), 'at', ${now.toISOString()}::text)`, editStatus: "hecho", editError: null, editReview: sql`case when exists (select 1 from products where products.id = ${videos.productId} and products.phone_id is not null) then 'pendiente' else null end`, editReviewReason: null })
     .where(and(eq(videos.id, input.videoId), eq(videos.editRunId, input.runId)));
   return { version };
 }

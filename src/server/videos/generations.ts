@@ -1,3 +1,4 @@
+import { porTomas } from "@/lib/video-por-tomas";
 import { ACCOUNT_SWITCHED, isCreditRejection, LOOKING_FOR_CREDITS } from "@/server/videos/credit-rejection";
 export { isCreditRejection };
 import { ClipPeopleCapacityError } from "./manifest";
@@ -213,12 +214,12 @@ async function buildRequest(user: AuthUser, video: Video, kind: GenerationKind, 
   // «Desde cero» (`desde-cero.ts`): una imagen, un clip con Seedance 2.5 y un Topaz por toma (`frame:N`…).
   // Y las tomas del cuerpo generado de un «Solo gancho» (`clip:N`, `upscale:N`; `tomas.ts`).
   // Regla 4 del dueño: una sola imagen por vídeo, en todos los tipos.
-  if (kind.startsWith("frame:") && video.kind !== "desde_cero") throw new HttpError(409, "Este vídeo lleva una sola imagen");
+  if (kind.startsWith("frame:") && !porTomas(video.kind)) throw new HttpError(409, "Este vídeo lleva una sola imagen");
   if (video.kind === "replicar" && kind === "clip:2") {
     const { buildReplicaOpeningRequest } = await import("./clip");
     return buildReplicaOpeningRequest(user, video, deps);
   }
-  if (video.kind === "desde_cero" || kind.includes(":")) {
+  if (porTomas(video.kind) || kind.includes(":")) {
     const { buildDesdeCeroRequest } = await import("@/server/videos/desde-cero");
     return buildDesdeCeroRequest(user, video, kind, deps).catch(asHttp) as Promise<Awaited<ReturnType<RequestBuilder>>>;
   }

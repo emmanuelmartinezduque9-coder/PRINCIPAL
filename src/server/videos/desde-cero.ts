@@ -1,3 +1,5 @@
+import { referenciaGancho, revisarAdaptacion, rangoGancho, frasesFijas } from "./adaptar-control";
+import { porTomas } from "@/lib/video-por-tomas";
 import { applyStoreIdentity } from "./localization";
 import { storeIdentityForVideo } from "./pinterest";
 import { changesAppearance } from "./correccion-tramo";
@@ -62,7 +64,7 @@ export { MAX_SHOTS, MIN_SHOT_MS, normalizeShots, shotClipSeconds, shotsOf, type 
  */
 
 export const DESDE_CERO = "desde_cero";
-export const isDesdeCero = (video: { kind: string }) => video.kind === DESDE_CERO;
+export const isDesdeCero = (video: { kind: string }) => porTomas(video.kind);
 
 const NO_FRAME = "Aprueba primero la imagen de esta toma.";
 const NO_SHOT = "Esa toma ya no existe: el desglose cambió.";
@@ -93,6 +95,13 @@ const shotSchema = z.object({
   speakers: z.array(z.string()).describe("Ids de people que dicen la frase (todos a la vez si la dicen juntos); vacío si nadie habla o habla quien graba."),
   imagePrompt: z.string().describe("Un prompt Nano Banana por escena con los marcadores {…}; solo en su primera toma, vacío en las demás."),
   videoPrompt: filled.describe("Prompt del clip de esta toma para Seedance 2.5, en inglés, con los marcadores {…}."),
+});
+
+export const tomaAdaptada = shotSchema.extend({
+  papel: z.enum(["gancho", "cuerpo", "cta"]),
+  tramos: z.array(z.object({ desde: seconds, hasta: seconds, quePasa: z.string() })),
+  cuentaAtrasConManta: z.boolean(),
+  action: z.string(),
 });
 
 const personSchema = z.object({
@@ -367,7 +376,7 @@ export async function desdeCeroContent(
     ...(notes === null ? [] : [textPart(notes)]),
     textPart(
       withoutReference(video) ? "No hay referencia de vídeo. Decide las tomas y sus segundos desde la idea: por defecto planos de 1–2 s y 8–15 s totales, salvo duración indicada por el dueño. No hay cortes a los que ajustarse." : [
-        `Ritmo de la referencia (solo el ritmo; no se copia nada de lo que se ve):`,
+        video.kind === "adaptar_referencia" ? "Copia el gancho desde 0 y usa el cuerpo indicado." : `Ritmo de la referencia (solo el ritmo; no se copia nada de lo que se ve):`,
         `Duración del tramo: ${secondsText(video.segmentDurationMs ?? 0)}.`,
         `Cortes de plano: ${cuts.length > 0 ? cuts.map(secondsText).join(", ") : "ninguno (es un solo plano: reparte las tomas a un ritmo natural)"}.`,
         `Planos de la referencia: ${planLengths(cuts, video.segmentDurationMs ?? 0)}.`,
@@ -490,12 +499,12 @@ function shotRefs(shot: ShotPlace, refs: ManifestRefs, video: Video, pinterest: 
     const avatarId = assigned.find((a) => a.personId === id)?.avatarId;
     out.push(avatarId ? { source: { kind: "avatar", avatarId }, role: "avatar", personId: id } : { source: { kind: "avatar_pending" }, role: "avatar", personId: id });
   }
-  const showsProduct = shot.productVisible !== false || shot.workingVisible === true;
+  const showsProduct = shot.papel === "gancho" || shot.productVisible !== false || shot.workingVisible === true;
   // En la imagen, las fotos del producto van las primeras (MuffelGrün vídeo 22, 08/12/2026: detrás de las personas,
   // el modelo inventaba otra figura); en el clip el orden no cambia (`@Image1` es el primer fotograma).
   if (showsProduct && !forClip) out.unshift(...photosFor(refs, "articulo").map((photoId) => ({ source: { kind: "photo" as const, photoId }, role: "articulo" as const })));
   else if (showsProduct) for (const photoId of photosFor(refs, "articulo")) out.push({ source: { kind: "photo", photoId }, role: "articulo" });
-  if (shot.packagingVisible) for (const photoId of photosFor(refs, "embalaje").slice(0, forClip ? 1 : 2)) out.push({ source: { kind: "photo", photoId }, role: "embalaje" });
+  if (shot.packagingVisible || shot.papel === "gancho") for (const photoId of photosFor(refs, "embalaje").slice(0, forClip ? 1 : 2)) out.push({ source: { kind: "photo", photoId }, role: "embalaje" });
   if (shot.workingVisible) for (const photoId of photosFor(refs, "funcionamiento").slice(0, 1)) out.push({ source: { kind: "photo", photoId }, role: "funcionamiento" });
   if (!forClip) for (const sha256 of pinterest) out.push({ source: { kind: "pinterest", sha256 }, role: "pinterest" });
   return out;
@@ -830,9 +839,13 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(video);
   if (!functional.ready) throw new HttpError(409, `Esperando evidencia funcional: ${functional.missing.join(", ")}`, "FUNCTIONAL_EVIDENCE_PENDING");
   const { base, index: storedIndex } = parseShotKind(kind);
-  const isolated = video.kind === "desde_cero" && base !== "frame" && storedIndex >= ISOLATED_SHOT_BASE;
+  const isolated = porTomas(video.kind) && base !== "frame" && storedIndex >= ISOLATED_SHOT_BASE;
   const index = isolated ? storedIndex - ISOLATED_SHOT_BASE : storedIndex;
   const { shots, result } = await shotsNow(video);
+  if (video.kind === "adaptar_referencia" && base === "clip") {
+    const fallos = revisarAdaptacion(shots);
+    if (fallos.length) throw new HttpError(409, fallos.join(" "), PROMPT_ERROR);
+  }
   const shotIndex = base === "frame" ? sceneStartIndex(shots, index) : index;
   const seen = shotVideo(video, shots, shotIndex);
   const originalShot = seen.shot!;
@@ -894,6 +907,14 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     const { getImageModel } = await import("@/server/videos/frame");
     const medias: HfMediaRef[] = [];
     for (const item of manifest) medias.push({ role: "image_references", value: await mediaOf(user, video, item.source, deps) });
+    if (video.kind === "adaptar_referencia" && shot.papel === "gancho") {
+      const [inicio] = await getDb().select().from(schema.videoFrames)
+        .where(and(eq(schema.videoFrames.videoId, video.id), eq(schema.videoFrames.index, 0)));
+      if (!inicio || inicio.timeMs > 300) throw new HttpError(409, "Falta el fotograma inicial del gancho.");
+      const value = await ensureMedia(video.createdBy, { bytes: Buffer.from(inicio.data), filename: "encuadre.jpg", contentType: inicio.mime, type: "image" }, deps);
+      medias.push({ role: "image_references", value });
+      prompt += `\nImage ${medias.length} guides only framing and pose at second zero. Replace the object and location as instructed. No overlays.`;
+    }
     if (shots[shotIndex].sceneIndex !== undefined) {
       for (let previous = shotIndex - 1; previous >= 0; previous--) {
         const related = shots[previous].place === shot.place || (shot.peopleIds ?? []).some(id => shots[previous].peopleIds?.includes(id));
@@ -936,7 +957,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     ...openingRefs,
     ...list.map((ref, i) => ({ index: i + 1 + openingRefs.length, tag: `@Image${i + 1 + openingRefs.length}`, source: ref.source, role: ref.role, ...(ref.personId ? { person: cast.find((p) => p.id === ref.personId) } : {}) }) as ManifestItem),
   ];
-  const model = isDesdeCero(video) ? resolveVideoClipModel(video) : SEEDANCE;
+  const model = shot.papel === "gancho" && shot.cuentaAtrasConManta ? SEEDANCE : isDesdeCero(video) ? resolveVideoClipModel(video) : SEEDANCE;
   // Wan necesita la imagen aprobada como @Image1 incluso en análisis antiguos.
   if (isWan(model) && !openingRefs.length) {
     manifest.unshift({ index: 1, tag: "@Image1", source: { kind: "approved_frame" }, role: "imagen_aprobada" });
@@ -1008,20 +1029,20 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   if (audioProblem) throw new HttpError(409, audioProblem, "SEGMENT_AUDIO_CONFLICT");
   // Los modelos de planes antiguos no sustituyen la selección actual de la tarjeta.
   const bodyOrderIds = new Set(segments.flatMap((segment) => segment.requirementIds));
-  const scopedPlan = cardPlan ? { ...cardPlan, segments: [], orders: cardPlan.orders.filter((order) => !segments.length || bodyOrderIds.has(order.id)) } : undefined;
+  const scopedPlan = cardPlan ? { ...cardPlan, ...(shot.papel ? { referenceDialogue: [] } : {}), segments: [], orders: cardPlan.orders.filter((order) => !segments.length || bodyOrderIds.has(order.id)) } : undefined;
   const baseTime = isDesdeCero(video) ? shot.startS : !opening && segments.length ? Math.min(...segments.map((segment) => segment.startS)) : 0;
   // «Desde cero»: la canción va en el montaje y la frase es la de la toma (una sola fuente, vídeos 299 y 301).
   const bodyContract = segmentPrompt(segments.map((segment) => ({ ...segment, startS: (Math.round(segment.startS * 1000) - Math.round(baseTime * 1000)) / 1000, endS: (Math.round(segment.endS * 1000) - Math.round(baseTime * 1000)) / 1000 })), isDesdeCero(video) ? undefined : generatedPart, isDesdeCero(video) ? { songInEdit: true, spokenByShot: true } : {});
   // Wan: cada clip lleva las órdenes de la tarjeta y SOLO el segmento de su toma, no el plan entero con todas las tomas
   // (vídeo 80: cada clip llevaba las 8 tomas y Wan mezclaba acciones de otras), ni otra duración de clip del desglose.
-  const cardOrders = scenes || wan ? `${phaseOrders(scopedPlan, "clip")}\n${bodyContract}` : `\n${bodyContract}`;
+  const cardOrders = shot.papel || scenes || wan ? `${phaseOrders(scopedPlan, "clip")}\n${bodyContract}` : `\n${bodyContract}`;
   // Ritmo rápido y enérgico (orden del dueño, 08/12/2026), salvo que la tarjeta o SU toma de la referencia pidan algo lento.
   const takes = (result as { referenceTakes?: import("./tomas").ReferenceTake[] } | null)?.referenceTakes;
   const energetic = isDesdeCero(video) && !slowRequested(video.adaptation, video.note, reason, ...owned, takes?.[index]?.camara, takes?.[index]?.queSeVe);
   const energize = (text: string) => (energetic ? withEnergy(text) : text);
   const shotPrompt = energize(shortForBlock(wan ? withoutClipLength(withoutCardPlan(shot.videoPrompt)) : shot.videoPrompt, blocks));
   const single = `${withoutMissingImages(resolvePlaceholders(shotPrompt, manifest, personTag).trim(), manifest.length, true)}${timing}${isDesdeCero(video) ? "" : spoken}${energetic ? ` ${ENERGY_PACING}` : ""}`;
-  const action = pair ? pairShotPrompt({ ...originalShot, videoPrompt: energize(originalShot.videoPrompt) }, { ...pair, videoPrompt: energize(pair.videoPrompt) }, manifest, personTag) + (energetic ? `\n\n${ENERGY_PACING}` : "") + cardOrders : scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${wan ? wanTimedAction(withoutCuts(single), used, wanSeconds, (shot.peopleIds ?? []).length > 0) : single}${cardOrders}`;
+  const action = shot.papel ? `${frasesFijas} ${rangoGancho(shot) ? "Copy Video 1 from zero, including every gesture, camera move and cut at the same time. Use the new product, people and place from the images." : ""}\n${resolvePlaceholders(withoutCardPlan(shot.videoPrompt), manifest, personTag)}${cardOrders}` : pair ? pairShotPrompt({ ...originalShot, videoPrompt: energize(originalShot.videoPrompt) }, { ...pair, videoPrompt: energize(pair.videoPrompt) }, manifest, personTag) + (energetic ? `\n\n${ENERGY_PACING}` : "") + cardOrders : scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${wan ? wanTimedAction(withoutCuts(single), used, wanSeconds, (shot.peopleIds ?? []).length > 0) : single}${cardOrders}`;
   // La corrección del dueño pide Genjutsu para esta toma (vídeo 75 de EisWerk, 08/12/2026: «vuelve a generar el gancho
   // usando gentjutsu motion transfer, el resto déjalo igual»): esa toma sale con Genjutsu desde su imagen aprobada y el
   // tramo de la referencia sin sonido (la canción de la referencia nunca entra en el montaje); las demás no se tocan.
@@ -1031,7 +1052,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     ? segments.find((segment) => segment.startS <= middle && segment.endS > middle && (segment.effectiveModel === MOTION_TRANSFER || segment.effectiveModel === OBJECT_SWAP))?.effectiveModel as typeof MOTION_TRANSFER | typeof OBJECT_SWAP | undefined ?? null
     : null;
   const askedModel = (isDesdeCero(video) && reason ? requestedShotModel(reason) : null) ?? plannedModel;
-  if (askedModel) {
+  if (askedModel && video.kind !== "adaptar_referencia") {
     if (withoutReference(video) || !video.referenceStorageKey) throw new HttpError(409, "Genjutsu copia el movimiento del vídeo de referencia y este vídeo no tiene. ¿Con qué modelo rehago la toma?", "GENJUTSU_NO_REFERENCE");
     const range = { startMs: Math.round(shot.startS * 1000), endMs: Math.round(shot.startS * 1000) + durationMs };
     const { referenceWithoutCaptions } = await import("./referencia-sin-rotulos");
@@ -1047,10 +1068,14 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   // Método Wan: el tramo de la referencia con la acción (solo con referencia), y el idioma para las risas y voces.
   // Muse Video 2.0 desde cero va solo con imágenes: sus vídeos de referencia piden 4 s como mínimo y el tramo de una
   // acción suele ser más corto.
-  const actionVideo = wan && model !== MUSE_VIDEO ? await wanActionReference(video, deps, shot, index, takes) : null;
-  const actionWindow = actionVideo ? wanActionRange(shot, video.cutsMs ?? [], video.segmentDurationMs ?? null)?.action ?? null : null;
+  const guia = await referenciaGancho(shot, async range => {
+    const { referenceWithoutCaptions } = await import("./referencia-sin-rotulos");
+    return referenceWithoutCaptions(video, deps, { range, takes, silent: true });
+  });
+  const actionVideo = shot.papel ? guia?.value : wan && model !== MUSE_VIDEO ? await wanActionReference(video, deps, shot, index, takes) : null;
+  const actionWindow = actionVideo && !shot.papel ? wanActionRange(shot, video.cutsMs ?? [], video.segmentDurationMs ?? null)?.action ?? null : null;
   const wanAudio = wan ? { language: wanLanguage(await productLanguage(video)) } : undefined;
-  const rawPrompt = withoutBlacklist(`${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME ? `${wan ? wanSceneBlock(manifest, !!actionVideo, actionWindow) : "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below."}\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag, wanAudio)}` : ""}${wan && pair ? `\n\n${wanAmbientAudio(wanAudio!.language, (shot.peopleIds ?? []).length > 0)}` : ""}`);
+  const rawPrompt = withoutBlacklist(`${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME && !shot.papel ? `${wan ? wanSceneBlock(manifest, !!actionVideo, actionWindow) : "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below."}\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag, wanAudio)}` : ""}${wan && pair ? `\n\n${wanAmbientAudio(wanAudio!.language, (shot.peopleIds ?? []).length > 0)}` : ""}`);
   const prompt = applyStoreIdentity(rawPrompt, await storeIdentityForVideo(video.id));
   const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
   if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
@@ -1064,7 +1089,8 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     role: (!isWan(model) || wanStart) && opening && item.source.kind === "approved_frame" ? "start_image" : "image_references",
     value: item.source.kind === "approved_frame" ? startJob : await mediaOf(user, video, item.source, deps),
   });
-  if (actionVideo) medias.push({ role: "video_references", value: actionVideo });
+  if (guia) medias.push(guia);
+  else if (actionVideo) medias.push({ role: "video_references", value: actionVideo });
   const request: HfVideoRequest = isWan(model) ? {
     // Wan admite 20 000 caracteres: con más, 422 y el vídeo parado (ya hubo uno de 25 523 en «Desde cero»).
     model, prompt: fitPrompt(prompt), resolution: video.clipResolution as HfVideoRequest["resolution"],
@@ -1081,6 +1107,11 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     bitrateMode: "high",
     medias,
   };
+  if (video.kind === "adaptar_referencia") {
+    const fallos = revisarAdaptacion(shots.map((t, i) => i === index
+      ? { ...t, videoPrompt: request.prompt, generateAudio: request.generateAudio } : t));
+    if (fallos.length) throw new HttpError(409, fallos.join(" "), PROMPT_ERROR);
+  }
   return { request: Object.assign(request, isolated ? { correctionNote: reason, isolatedShot: index } : {}), count: 1, snapshot: { ...snapshot, clipResolution: video.clipResolution } };
 }
 

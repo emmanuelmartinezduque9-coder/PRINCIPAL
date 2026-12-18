@@ -1,5 +1,6 @@
 "use client";
 
+import { porTomas } from "@/lib/video-por-tomas";
 import { translationHint } from "@/lib/translation-language";
 
 import { useQueryClient } from "@tanstack/react-query";
@@ -211,7 +212,7 @@ export function BriefPanel({ view }: { view: VideoViewJson }) {
   const save = useSaveBrief(video.id);
   const saveSong = useSaveSong(video.id);
   const kind = kindOf(video.kind);
-  const fromScratch = kind === "desde_cero";
+  const fromScratch = porTomas(kind);
   const adapting = kind === "adaptacion_concepto";
   const usesIdea = adapting || fromScratch;
   const hookOnly = kind === "solo_gancho";
@@ -224,7 +225,7 @@ export function BriefPanel({ view }: { view: VideoViewJson }) {
           options={KINDS.map((value) => ({ value, label: KIND_LABELS[value].long, short: KIND_LABELS[value].short, icon: KIND_LABELS[value].icon }))}
           value={kind}
           onChange={(next) => {
-            if (next !== kind) void save({ kind: next });
+            if (next !== kind) void save({ kind: next, ...(next === "adaptar_referencia" ? { clipModel: "happy_wan_prime" } : {}) });
           }}
           disabled={!mine}
           className="shrink-0"
@@ -260,9 +261,9 @@ export function BriefPanel({ view }: { view: VideoViewJson }) {
           ) : null}
           {usesIdea ? (
             <SavedText
-              label={fromScratch ? "Tu idea (de principio a fin)" : "Qué adaptación quieres"}
-              placeholder={fromScratch ? "Escribe el vídeo toma a toma: quién sale, dónde, qué hace y en qué orden. Los rótulos que quieras fijos, entre comillas." : undefined}
-              help={fromScratch ? "El vídeo de referencia solo marca el ritmo y la edición (planos, cortes, canción y rótulos)." : undefined}
+              label={kind === "adaptar_referencia" ? "Tu idea (opcional)" : fromScratch ? "Tu idea (de principio a fin)" : "Qué adaptación quieres"}
+              placeholder={kind === "adaptar_referencia" ? "Puedes dejarla en blanco" : fromScratch ? "Escribe el vídeo toma a toma: quién sale, dónde, qué hace y en qué orden. Los rótulos que quieras fijos, entre comillas." : undefined}
+              help={kind === "adaptar_referencia" ? "Se copia el gancho y se usa el cuerpo del producto." : fromScratch ? "El vídeo de referencia solo marca el ritmo y la edición (planos, cortes, canción y rótulos)." : undefined}
               max={MAX_ADAPTATION}
               rows={5}
               value={video.adaptation}

@@ -84,6 +84,7 @@ export const products = pgTable("products", {
   kind: text("kind").$type<"fisico" | "cancion">().notNull().default("fisico"),
   /** La frase de qué hace el producto. */
   summary: text("summary").notNull(),
+  bodyRecipe: text("body_recipe"),
   physicalFacts: jsonb("physical_facts").$type<ProductPhysicalFacts>(),
   language: text("language").notNull().default("de"),
   countries: text("countries").array().notNull().default(sql`'{DE,AT,CH}'::text[]`),
@@ -620,7 +621,8 @@ export const videos = pgTable(
     avatarLibraryId: bigint("avatar_library_id", { mode: "number" }).references(() => avatars.id, { onDelete: "set null" }),
     /** La variante del producto; `null`: las fotos de siempre del producto. */
     variantId: bigint("variant_id", { mode: "number" }).references(() => productVariants.id, { onDelete: "set null" }),
-    /** `replicar` (por defecto), `adaptacion_concepto`, `solo_gancho` o `desde_cero` (la idea del dueño en `adaptation`). */
+    postDescription: text("post_description"),
+    /** `replicar` (por defecto), `adaptacion_concepto`, `solo_gancho`, `desde_cero` o `adaptar_referencia` (idea opcional). */
     kind: text("kind").notNull().default("replicar"),
     /**
      * «Qué adaptación quieres» (máx. 12.000 caracteres). Solo cuenta con `kind = adaptacion_concepto`;
@@ -773,7 +775,7 @@ export const videos = pgTable(
       "videos_edit_reference_url_valid",
       sql`${t.editReferenceUrl} is null or (char_length(${t.editReferenceUrl}) <= 2000 and ${t.editReferenceUrl} like 'https://%')`,
     ),
-    check("videos_kind_valid", sql`${t.kind} in ('replicar', 'adaptacion_concepto', 'solo_gancho', 'desde_cero')`),
+    check("videos_kind_valid", sql`${t.kind} in ('replicar', 'adaptacion_concepto', 'solo_gancho', 'desde_cero', 'adaptar_referencia')`),
     check("videos_hook_seconds_valid", sql`${t.hookSeconds} between 2 and 8`),
     check("videos_adaptation_length", sql`${t.adaptation} is null or char_length(${t.adaptation}) <= 12000`),
     check("videos_avatar_mode_valid", sql`${t.avatarMode} in ('elegido', 'biblioteca', 'automatico', 'sin_sustitucion', 'nadie')`),
@@ -897,7 +899,7 @@ export const videoAnalyses = pgTable(
       .where(sql`${t.status} in ('queued', 'running', 'paused')`),
     index("video_analyses_status").on(t.status, t.updatedAt),
     check("video_analyses_status_valid", sql`${t.status} in ('queued', 'running', 'done', 'failed', 'paused')`),
-    check("video_analyses_kind_valid", sql`${t.kind} in ('replicar', 'adaptacion_concepto', 'solo_gancho', 'desde_cero')`),
+    check("video_analyses_kind_valid", sql`${t.kind} in ('replicar', 'adaptacion_concepto', 'solo_gancho', 'desde_cero', 'adaptar_referencia')`),
     check("video_analyses_avatar_mode_valid", sql`${t.avatarMode} in ('elegido', 'biblioteca', 'automatico', 'sin_sustitucion', 'nadie')`),
   ],
 );

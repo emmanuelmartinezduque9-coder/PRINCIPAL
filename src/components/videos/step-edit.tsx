@@ -69,6 +69,14 @@ export function StepEdit({ view }: { view: VideoViewJson }) {
       </div>
       <aside className="flex flex-col gap-4 lg:sticky lg:top-6" aria-label="Montaje">
         <EditNotice edit={edit} />
+        {edit.latest && video.kind === "adaptar_referencia" && video.postDescription && (
+          <section className="grid gap-2">
+            <h3 className="font-medium">Descripción para publicar</h3>
+            <p className="whitespace-pre-wrap text-sm">{video.postDescription}</p>
+            <Button variant="outline" onClick={() => navigator.clipboard.writeText(video.postDescription!)
+              .then(() => toast.success("Descripción copiada"), () => toast.error("Selecciona la descripción para copiarla manualmente"))}>Copiar descripción</Button>
+          </section>
+        )}
         <EditDownload videoId={video.id} edit={edit} />
         {/* El primer montaje se pide solo al terminar el clip: aquí solo «Volver a montar». */}
         {edit.latest !== null || edit.status === "fallido" ? <StartEditButton videoId={video.id} edit={edit} /> : null}
