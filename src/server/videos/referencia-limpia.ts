@@ -23,6 +23,13 @@ import type { Video } from "./videos";
  * Solo Wan (genera su propio audio): Genjutsu conserva el audio de la fuente y la referencia limpia sale sin sonido.
  */
 
+/**
+ * APAGADO (Emmanuel, 18/12/2026): «por qué mierda hay vídeos generados con Seedance 2.5 cuando yo nunca pedí generar
+ * con ese modelo». Cada limpieza costaba 250-400 créditos de Seedance. No se manda ninguna limpieza nueva: solo se
+ * reutilizan las ya pagadas; las demás referencias van tal cual. No se vuelve a encender sin su orden expresa.
+ */
+export const LIMPIEZA_NUEVA_CON_SEEDANCE = false;
+
 const WAN_MODELS = new Set(["wan3_0_prime", "happy_wan_prime", "muse_video_2_0"]);
 const CACHE_VERSION = "v1";
 
@@ -48,6 +55,8 @@ export interface CleanDeps {
   onScreenText?: () => Promise<string[]>;
   /** La cuenta de Higgsfield en uso: al cambiar de cuenta, la limpieza ya pagada se lleva a la nueva. */
   account?: () => Promise<CleanAccount>;
+  /** Solo pruebas: permite mandar una limpieza nueva aunque esté apagada (`LIMPIEZA_NUEVA_CON_SEEDANCE`). */
+  limpiezaNueva?: boolean;
 }
 
 /** Texto en pantalla que el desglose anotó en las tomas de la referencia. */
@@ -122,6 +131,7 @@ export async function cleanReferenceForWan(video: Clean, deps: CleanDeps): Promi
       }
       throw new HttpError(409, `${CLEANING_WAIT}: Seedance está borrando los rótulos del vídeo de referencia.`);
     }
+    if (!(deps.limpiezaNueva ?? LIMPIEZA_NUEVA_CON_SEEDANCE)) return null;
     const hasText = video.referenceStorageKey && deps.bands
       ? (await deps.bands()).length > 0
       : (await (deps.onScreenText ?? (() => analysisOnScreenText(video.id)))()).length > 0;

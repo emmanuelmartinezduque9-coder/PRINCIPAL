@@ -70,7 +70,7 @@ describe("la referencia de Wan ya limpia, al cambiar de cuenta", () => {
   const clean = (s: Setup, row: Awaited<ReturnType<typeof video>>) => cleanReferenceForWan(
     { ...row, clipModel: "happy_wan_prime", kind: "replicar", segmentDurationMs: 6000, referenceStorageKey: "referencias/1.mp4" },
     {
-      store: s.store, higgsfield: s.hf.port, bands: async () => [{ top: 0.1, bottom: 0.2 }],
+      limpiezaNueva: true, store: s.store, higgsfield: s.hf.port, bands: async () => [{ top: 0.1, bottom: 0.2 }],
       account: () => cleanAccountFor(row, {
         higgsfield: s.hf.port, portFor: () => s.oldPort, reference: async () => "ref-nueva",
         fetchBytes: async () => ({ bytes: Buffer.from("limpia"), contentType: "video/mp4" }),
