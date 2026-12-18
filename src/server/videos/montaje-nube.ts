@@ -274,7 +274,7 @@ export function shiftToCut(trim: { fromS: number; toS: number }, plannedStartS: 
  * Un clip a `target`. En «Desde cero» (`parts`), el de cada toma y su empalme por orden, cortando lo que Seedance
  * generó de más (cada toma dura lo que su plano en la referencia).
  */
-async function fetchClip(clip: EditSpec["clips"][number], target: string, store: ObjectStore | null, deps: MontajeDeps, videoId: number): Promise<void> {
+async function fetchClip(clip: EditSpec["clips"][number], target: string, store: ObjectStore | null, deps: MontajeDeps, videoId: number, desdeCero = false): Promise<void> {
   if (!clip.parts) {
     await fetchOne(clip, target, store, deps);
     await restoreUpscaledAudio(videoId, clip, target, store, deps);
@@ -289,14 +289,15 @@ async function fetchClip(clip: EditSpec["clips"][number], target: string, store:
       const { storedShotWindow } = await import("./shot-window-store");
       const [owner] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
       if (porTomas(owner?.kind)) {
-        const window = await storedShotWindow({ file, durationMs: part.durationMs, description: part.description, speech: part.speech?.text, context: part.context, stepKey: `video:${videoId}:window:${part.jobId}:${part.shotIndex}`, userId: owner.createdBy, productId: owner.productId, gateway: deps.gateway, jobId: part.jobId, videoId, shotIndex: part.shotIndex ?? i });
+        const pace = owner.kind !== "desde_cero" || part.context ? "legacy" : part.slow ? "normal" : "fast";
+        const window = await storedShotWindow({ pace, file, durationMs: part.durationMs, description: part.description, speech: part.speech?.text, context: part.context, stepKey: `video:${videoId}:window:${part.jobId}:${part.shotIndex}`, userId: owner.createdBy, productId: owner.productId, gateway: deps.gateway, jobId: part.jobId, videoId, shotIndex: part.shotIndex ?? i });
         const { validateShotWindow } = await import("./shot-window");
-        Object.assign(part, validateShotWindow(window, part.durationMs, (await probeVideo(file)).durationMs, !!part.speech));
+        Object.assign(part, validateShotWindow(window, part.durationMs, (await probeVideo(file)).durationMs, !!part.speech, pace));
       }
     }
     files.push({ path: file, durationMs: part.durationMs, startMs: part.startMs ?? 0, speed: part.speed });
   }
-  await spliceClips(files, target);
+  await spliceClips(files, target, desdeCero);
   console.log(`[montaje] Empalme de ${files.length} tomas: ${files.map((f) => `${(f.durationMs / 1000).toFixed(2)} s`).join(" + ")}.`);
 }
 
@@ -592,7 +593,7 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
     for (const [i, clip] of spec.clips.entries()) {
       const target = path.join(dir, `clip-${i}.mp4`);
       try {
-        await fetchClip(clip, target, store, deps, spec.videoId);
+        await fetchClip(clip, target, store, deps, spec.videoId, spec.kind === "desde_cero");
       } catch (error) {
         await finishFailed(run, montajeFailure("no se pudo descargar un clip"), messageOf(error), nowOf(deps), notes);
         return "failed";

@@ -210,6 +210,8 @@
     "title": "Estilo de «Desde cero»",
     "description": "Ritmo, orden, imagen, texto y sonido aprendidos de bellyjet_com. Se aplica a todo lo que la idea deja abierto.",
     "file": "estilo-desde-cero.md",
+    "replacesSha256": ["7a13d25df31d2994260703a6dded59406ef38365f59bfa601446e8a8a2702ab2"],
+    "updateNote": "Ritmo de Desde cero: cuerpo de hasta 2 s y empalme a 1,3x sin diálogo.",
     "source": "docs/estilo-desde-cero-bellyjet.md",
     "sources": [
       "docs/estilo-desde-cero-bellyjet.md"

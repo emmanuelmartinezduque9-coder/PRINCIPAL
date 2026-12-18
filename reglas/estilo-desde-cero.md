@@ -10,6 +10,9 @@ Orden de Emmanuel (18/12/2026): los vídeos «Desde cero» aprenden la imagen, e
 Se copia la forma de contarlo, nunca el producto, las marcas, las personas ni las frases de esa cuenta. El producto hace solo lo que hace de verdad según su ficha: si no tiene botón, segundo uso o cambio visible, esa toma se sustituye por otra demostración real suya.
 
 ## Ritmo
+- Solo para lo que la idea deja abierto. Con referencia mandan sus cortes y duraciones.
+- Ninguna toma del cuerpo supera los 2 s salvo la transformación final (2–2,4 s) o petición del dueño.
+- El montaje acelera a 1,3x las tomas sin diálogo si hay metraje suficiente. Con diálogo o si se pide lentitud, mantiene 1x.
 - Duración total de 12 a 14 s, con 7 a 9 tomas.
 - Gancho de 3 a 5 s en un solo plano, con algo nuevo cada medio segundo o segundo (coger → encender → tocar → se abre). Cambiar de acontecimiento vale más que cambiar de plano.
 - Cuerpo con tomas de 1,2 s de media. Una pulsación o un detalle, 0,7–1,2 s; colocar o encajar, 1–1,3 s; sacar el producto, 1–1,6 s; primer resultado, 1,1–1,8 s.

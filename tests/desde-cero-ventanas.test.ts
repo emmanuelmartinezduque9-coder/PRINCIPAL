@@ -9,7 +9,7 @@ import { spliceClips, probeVideo, spliceWindowFilters } from "@/server/media/ffm
 import { pairShotPrompt, splicePlan } from "@/server/videos/desde-cero";
 import { pairAt, shotSourceIndex, type ShotPlace } from "@/server/videos/tomas";
 
-const saved = vi.hoisted(() => ({ window: { startMs: 1120, speed: 1.25 } as { startMs: number; speed: number } | undefined, result: { places: [] as ShotPlace[] } }));
+const saved = vi.hoisted(() => ({ window: { startMs: 1120, speed: 1 } as { startMs: number; speed: number } | undefined, result: { places: [] as ShotPlace[] } }));
 vi.mock("@/server/videos/videos", async (importOriginal) => ({ ...await importOriginal<typeof import("@/server/videos/videos")>(), latestDoneAnalysis: async () => ({ result: saved.result }) }));
 vi.mock("@/server/videos/clip", async (importOriginal) => ({ ...await importOriginal<typeof import("@/server/videos/clip")>(), downloadableClip: async () => ({ jobId: "topaz", url: "https://example.com/clip.mp4" }) }));
 vi.mock("@/server/videos/shot-window-store", () => ({ readShotWindow: async () => saved.window }));
@@ -18,12 +18,16 @@ const shot = (startS: number, endS: number, extra: Partial<ShotPlace> = {}): Sho
 
 describe("Ventanas desde cero", () => {
   it("recorta inicio al límite real y limita velocidad", () => {
-    expect(validateShotWindow({ startMs: 3500, speed: 2 }, 2000, 4000)).toEqual({ startMs: 1500, speed: 1.25 });
-    expect(validateShotWindow({ startMs: -100, speed: 0 }, 2000, 4000)).toEqual({ startMs: 0, speed: 1 });
+    expect(validateShotWindow({ startMs: 3500, speed: 2 }, 2000, 4000)).toEqual({ startMs: 1000, speed: 1.5 });
+    expect(validateShotWindow({ startMs: -100, speed: 0 }, 2000, 4000)).toEqual({ startMs: 0, speed: 1.3 });
+    expect(validateShotWindow(undefined, 2000, 2300).speed).toBe(1.15);
+    expect(validateShotWindow(undefined, 2000, 1900).speed).toBe(1);
+    expect(validateShotWindow({ speed: 1.5 }, 2000, 4000, false, "normal").speed).toBe(1);
+    expect(validateShotWindow({ speed: 1 }, 2000, 4000, false, "legacy").speed).toBe(1);
     expect(validateShotWindow({ startMs: 3000, speed: 1.25 }, 2000, 4000, true)).toEqual({ startMs: 2000, speed: 1 });
   });
-  it("fallo de visión conserva inicio cero y velocidad uno", async () => {
-    expect(await safeShotWindow(async () => { throw new Error("Claude no disponible"); }, 1500, 4000)).toEqual({ startMs: 0, speed: 1 });
+  it("fallo de visión conserva inicio cero y ritmo rápido", async () => {
+    expect(await safeShotWindow(async () => { throw new Error("Claude no disponible"); }, 1500, 4000)).toEqual({ startMs: 0, speed: 1.3 });
   });
   it("genera trim, setpts y atempo conservando duración final", () => {
     const filter = spliceWindowFilters({ startMs: 300, durationMs: 2000, speed: 1.25 });
@@ -34,7 +38,7 @@ describe("Ventanas desde cero", () => {
   it("splicePlan devuelve ventanas persistentes sin mover los cortes", async () => {
     saved.result.places = [shot(0, 2), shot(2, 4, { continuesFrom: 0 })];
     const plan = await splicePlan({ id: 1, kind: "desde_cero", segmentDurationMs: 4000 } as Parameters<typeof splicePlan>[0]);
-    expect(plan?.map(p => [p.sourceIndex, p.durationMs, p.startMs, p.speed])).toEqual([[0, 2000, 1120, 1.25], [0, 2000, 1120, 1.25]]);
+    expect(plan?.map(p => [p.sourceIndex, p.durationMs, p.startMs, p.speed])).toEqual([[0, 2000, 1120, 1], [0, 2000, 1120, 1]]);
   });
   it("plan sin decisión conserva comportamiento actual y la frase nunca se acelera", async () => {
     saved.result.places = [shot(0, 2, { speech: "Hallo" })];
@@ -43,6 +47,13 @@ describe("Ventanas desde cero", () => {
     saved.window = undefined;
     plan = await splicePlan({ id: 1, kind: "desde_cero", segmentDurationMs: 2000 } as Parameters<typeof splicePlan>[0]);
     expect(plan?.[0]).toMatchObject({ startMs: 0, speed: 1, durationMs: 2000 });
+  });
+  it("sin decisión acelera salvo petición lenta en la tarjeta; «no slow motion» no la frena", async () => {
+    saved.window = undefined;
+    saved.result.places = [shot(0, 1), shot(1, 2, { videoPrompt: "No slow motion." })];
+    const video = { id: 1, kind: "desde_cero", segmentDurationMs: 2000 } as Parameters<typeof splicePlan>[0];
+    expect((await splicePlan(video))?.map(p => p.speed)).toEqual([1.3, 1.3]);
+    expect((await splicePlan({ ...video, note: "con calma" }))?.map(p => p.speed)).toEqual([1, 1]);
   });
   it("pareja tiene exactamente dos planos, un corte y referencia solo de textura", () => {
     const first = shot(0, 1.5);
@@ -67,7 +78,9 @@ it("ffmpeg real empalma dos ventanas del mismo clip con audio y duración fija",
     const source = path.join(dir, "source.mp4");
     const output = path.join(dir, "output.mp4");
     await exec("ffmpeg", ["-v", "error", "-y", "-f", "lavfi", "-i", "testsrc2=size=64x96:rate=24:duration=4", "-f", "lavfi", "-i", "sine=frequency=440:duration=4", "-c:v", "libx264", "-c:a", "aac", source]);
-    await spliceClips([{ path: source, startMs: 300, speed: 1.25, durationMs: 1000 }, { path: source, startMs: 2500, speed: 1, durationMs: 1000 }], output);
+    const parts = [{ path: source, startMs: 300, speed: 1.3, durationMs: 1000 }, { path: source, startMs: 2500, speed: 1, durationMs: 1000 }];
+    await spliceClips(parts, output, true);
+    expect(parts[0].speed).toBe(1.3);
     expect(Math.abs((await probeVideo(output)).durationMs - 2000)).toBeLessThanOrEqual(50);
     const audio = await exec("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name", "-of", "csv=p=0", output]);
     expect(audio.stdout.trim()).toBe("aac");

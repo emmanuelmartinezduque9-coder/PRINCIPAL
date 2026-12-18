@@ -102,7 +102,7 @@ export interface EditSpec {
      * «Desde cero» (`desde-cero.ts`): el clip de cada toma, en orden, con lo que dura en el vídeo. El montaje los
      * empalma (cortando lo que Seedance generó de más) y ese empalme es el clip. `jobId` y `url` son los de la primera.
      */
-    parts?: Array<{ jobId: string | null; url: string; durationMs: number; startMs?: number; speed?: number; shotIndex?: number; description?: string; context?: string; speech?: { text: string; gender: "hombre" | "mujer" } }>;
+    parts?: Array<{ jobId: string | null; url: string; durationMs: number; startMs?: number; speed?: number; slow?: boolean; shotIndex?: number; description?: string; context?: string; speech?: { text: string; gender: "hombre" | "mujer" } }>;
   }>;
   /** «Desde cero»: lo dicho en cada toma (`parts[].speech`) va hablado sobre la canción elegida; nada se dobla. */
   musicOnly?: boolean;
@@ -405,7 +405,7 @@ async function buildSpec(video: Video, product: Product, alMontar = false): Prom
     for (const part of wanMethod ? [] : plan) {
       const found = await downloadableClip(video, part.sourceIndex ?? part.index);
       if (!found) throw new HttpError(409, NO_CLIP);
-      parts.push({ jobId: found.jobId, url: found.url, durationMs: part.durationMs, startMs: part.startMs, speed: part.speed, shotIndex: part.index, description: part.description, context: part.context, ...(part.speech ? { speech: part.speech } : {}) });
+      parts.push({ jobId: found.jobId, url: found.url, durationMs: part.durationMs, startMs: part.startMs, speed: part.speed, ...(part.slow ? { slow: true } : {}), shotIndex: part.index, description: part.description, context: part.context, ...(part.speech ? { speech: part.speech } : {}) });
     }
     if (!wanMethod) clips.push({ role: "clip", jobId: clip.jobId, url: clip.url, parts });
   } else {
