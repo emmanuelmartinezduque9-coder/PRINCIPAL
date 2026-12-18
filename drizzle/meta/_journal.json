@@ -673,6 +673,13 @@
       "when": 1797560000000,
       "tag": "0097_avisos_gasto_higgsfield",
       "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1797570000000,
+      "tag": "0098_gasto_por_modelo",
+      "breakpoints": true
     }
   ]
 }

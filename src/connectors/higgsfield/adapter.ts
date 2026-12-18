@@ -647,12 +647,12 @@ export function createHiggsfieldPort(
   }
 
   return {
-    async transactions(userId, since) {
+    async transactions(userId, since, maxPages = 50) {
       return withCaller(userId, async (caller) => {
         const out: HfTransaction[] = [];
         let cursor: number | null = null;
         // Hasta 50 páginas de 100: de sobra para un mes; se para al pasar de `since`.
-        for (let page = 0; page < 50; page += 1) {
+        for (let page = 0; page < maxPages; page += 1) {
           const result = await caller.callTool("transactions", cursor === null ? { size: 100 } : { size: 100, cursor });
           if (result.isError) throw new HiggsfieldUnavailableError();
           const data = (result.data ?? {}) as { items?: unknown; next_cursor?: unknown };
