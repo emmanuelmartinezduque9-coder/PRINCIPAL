@@ -797,6 +797,8 @@ export interface VideoDeCobro {
 export interface CobrosConVideos {
   cobros: CobroDeRecarga[];
   videos: VideoDeCobro[];
+  /** Todavía se lee el historial de Higgsfield: faltan nombres por poner a los cobros de fuera de la app. */
+  identificando: boolean;
 }
 
 async function cuentaYPuerto(cuenta: string) {
@@ -876,7 +878,7 @@ export async function gastoDeCuenta(user: AuthUser, cuenta: string, rango: Rango
     .filter((t) => t.action === "spend" && t.credits < 0 && t.at >= rango.desde && t.at < rango.hasta)
     .sort((a, b) => b.at.getTime() - a.at.getTime())
     .map((t) => ({ key: claveCobro(t), model: t.model, credits: -t.credits, total: -t.credits, at: t.at.toISOString() }));
-  return { cobrado, devuelto, gastado: Math.round((cobrado - devuelto) * 100) / 100, porModelo, ...(await identificarCobros(account.userId, port, cobros)) };
+  return { cobrado, devuelto, gastado: Math.round((cobrado - devuelto) * 100) / 100, porModelo, ...(await identificarCobros(cuenta, account.userId, port, cobros)) };
 }
 
 /** Todos los cobros de una recarga, con su vídeo. Solo el dueño. */
@@ -885,15 +887,62 @@ export async function cobrosDeRecarga(user: AuthUser, cuenta: string, id: string
   const { account, port, recargas } = await recargasDe(cuenta);
   const recarga = recargas.find((r) => idDeRecarga(r) === id);
   if (!recarga) throw new HttpError(404, "Esa recarga ya no está en el historial");
-  return identificarCobros(account.userId, port, recarga.detalle);
+  return identificarCobros(cuenta, account.userId, port, recarga.detalle);
+}
+
+interface Historico { jobId: string; model: string; at: number; prompt: string | null }
+
+/**
+ * El historial ya leído de cada cuenta. Leer un mes entero puede pasar del minuto: se lee de fondo (imágenes y vídeos a la
+ * vez), se guarda y las lecturas siguientes solo piden lo nuevo.
+ */
+const historiales = new Map<string, { trabajos: Map<string, Historico>; cubierto: number; hasta: number; lectura: Promise<void> | null; pedido: number }>();
+const ESPERA_HISTORIAL_MS = 2500;
+
+export async function historialDe(cuenta: string, userId: number, port: Pick<HiggsfieldPort, "history">, desde: number, esperaMs = ESPERA_HISTORIAL_MS): Promise<{ historial: Historico[]; leyendo: boolean }> {
+  const h = historiales.get(cuenta) ?? { trabajos: new Map<string, Historico>(), cubierto: Infinity, hasta: 0, lectura: null, pedido: Infinity };
+  historiales.set(cuenta, h);
+  if (!h.lectura && (Date.now() - h.hasta > LECTURA_MS || desde < h.pedido)) {
+    // Con el tramo ya cubierto basta llegar a un día antes de la última lectura.
+    const tope = desde >= h.cubierto ? Math.max(desde, h.hasta - DIA) : desde;
+    const inicio = Date.now();
+    h.pedido = Math.min(h.pedido, desde);
+    h.lectura = Promise.all((["image", "video"] as const).map((type) => leerTipo(type, tope))).then((bien) => {
+      if (bien.every(Boolean)) h.cubierto = Math.min(h.cubierto, desde);
+      h.hasta = inicio;
+    }).finally(() => { h.lectura = null; });
+  }
+  if (h.lectura) await Promise.race([h.lectura, new Promise((r) => setTimeout(r, esperaMs))]);
+  return { historial: [...h.trabajos.values()].filter((t) => t.at >= desde), leyendo: h.lectura !== null };
+
+  async function leerTipo(type: "image" | "video", tope: number): Promise<boolean> {
+    let cursor: string | number | null = null;
+    for (let page = 0; page < 80; page += 1) {
+      let res;
+      try {
+        res = await port.history(userId, type, 100, cursor, { onlyCompleted: false });
+      } catch {
+        return false;
+      }
+      let viejo = false;
+      for (const it of res.items) {
+        if (!it.createdAt) continue;
+        if (it.createdAt.getTime() < tope) viejo = true;
+        else h.trabajos.set(it.jobId, { jobId: it.jobId, model: it.model, at: it.createdAt.getTime(), prompt: it.prompt });
+      }
+      if (viejo || res.end || res.nextCursor === null || res.items.length === 0) return true;
+      cursor = res.nextCursor;
+    }
+    return true;
+  }
 }
 
 /**
  * De qué es cada cobro: los de la app con su vídeo (o producto) y los de fuera (web de Higgsfield, Claude…)
  * reconocidos en el historial de generaciones de la cuenta por modelo y momento, con su enlace.
  */
-async function identificarCobros(userId: number, port: Pick<HiggsfieldPort, "history">, cobros: Recarga["detalle"]): Promise<CobrosConVideos> {
-  if (cobros.length === 0) return { cobros: [], videos: [] };
+async function identificarCobros(cuenta: string, userId: number, port: Pick<HiggsfieldPort, "history">, cobros: Recarga["detalle"]): Promise<CobrosConVideos> {
+  if (cobros.length === 0) return { cobros: [], videos: [], identificando: false };
 
   // Generaciones de la app que se quedaron con estos cobros.
   const deLaApp = new Map<string, { videoId: number | null; kind: string; enlace: string | null }>();
@@ -909,33 +958,11 @@ async function identificarCobros(userId: number, port: Pick<HiggsfieldPort, "his
     for (const k of (Array.isArray(f.credit_tx) ? f.credit_tx : []) as string[]) deLaApp.set(k, gen);
   }
 
-  // Historial de generaciones de la cuenta en el tramo de la recarga, para los cobros de fuera de la app.
-  const desde = new Date(Math.min(...cobros.map((c) => Date.parse(c.at))) - 10 * 60_000);
-  const historial: Array<{ jobId: string; model: string; at: number; prompt: string | null }> = [];
-  if (cobros.some((c) => !deLaApp.has(c.key))) {
-    for (const type of ["image", "video"] as const) {
-      let cursor: string | number | null = null;
-      for (let page = 0; page < 80; page += 1) {
-        let res;
-        try {
-          res = await port.history(userId, type, 100, cursor, { onlyCompleted: false });
-        } catch {
-          break;
-        }
-        let viejo = false;
-        for (const it of res.items) {
-          if (!it.createdAt) continue;
-          if (it.createdAt < desde) {
-            viejo = true;
-            continue;
-          }
-          historial.push({ jobId: it.jobId, model: it.model, at: it.createdAt.getTime(), prompt: it.prompt });
-        }
-        if (viejo || res.end || res.nextCursor === null || res.items.length === 0) break;
-        cursor = res.nextCursor;
-      }
-    }
-  }
+  // Historial de generaciones de la cuenta, para los cobros de fuera de la app. Mientras se lee, se enseña lo que ya hay.
+  const desde = Math.min(...cobros.map((c) => Date.parse(c.at))) - 10 * 60_000;
+  const { historial, leyendo } = cobros.some((c) => !deLaApp.has(c.key))
+    ? await historialDe(cuenta, userId, port, desde)
+    : { historial: [], leyendo: false };
   const parejas = cobros.map((c) => {
     if (deLaApp.has(c.key)) return null;
     const at = Date.parse(c.at);
@@ -974,7 +1001,7 @@ async function identificarCobros(userId: number, port: Pick<HiggsfieldPort, "his
     if (pareja && esLimpieza(pareja.prompt)) return { ...base, videoId: limpiezas.get(pareja.jobId) ?? null, kind: "limpieza", deLaApp: true, enlace };
     return { ...base, videoId: null, kind: null, prompt: pareja?.prompt ? pareja.prompt.replace(/\s+/g, " ").slice(0, 90) : null, deLaApp: false, enlace };
   });
-  return { cobros: identificados, videos: await videosDeCobros([...new Set(identificados.flatMap((c) => (c.videoId === null ? [] : [c.videoId])))]) };
+  return { cobros: identificados, identificando: leyendo, videos: await videosDeCobros([...new Set(identificados.flatMap((c) => (c.videoId === null ? [] : [c.videoId])))]) };
 }
 
 async function videosDeCobros(ids: number[]): Promise<VideoDeCobro[]> {
