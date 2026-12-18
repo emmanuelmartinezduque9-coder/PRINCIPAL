@@ -1556,28 +1556,10 @@ async function executeAnalysis(analysisId: number, deps: { gateway?: LlmGateway 
     : { extras: {}, autoAvatarId: null };
 
   const finished = await getDb().transaction(async (tx) => {
+    // La fila entera: con una lista de columnas, la indicación que se olvidaba (los cuerpos, lote 14; «Traducción»,
+    // lote 178) daba siempre el desglose por «indicaciones cambiadas» y el vídeo no avanzaba nunca.
     const [video] = await tx
-      .select({
-        referenceMediaId: schema.videos.referenceMediaId,
-        referenceStatus: schema.videos.referenceStatus,
-        conceptSnapshot: schema.videos.conceptSnapshot,
-        editOverride: schema.videos.editOverride,
-        kind: schema.videos.kind,
-        avatarMode: schema.videos.avatarMode,
-        avatarPhotoId: schema.videos.avatarPhotoId,
-        avatarLibraryId: schema.videos.avatarLibraryId,
-        variantId: schema.videos.variantId,
-        note: schema.videos.note,
-        adaptation: schema.videos.adaptation,
-        hookSeconds: schema.videos.hookSeconds,
-        clipModel: schema.videos.clipModel,
-        segmentDurationMs: schema.videos.segmentDurationMs,
-        batchId: schema.videos.batchId,
-        productId: schema.videos.productId,
-        ownerAnswers: schema.videos.ownerAnswers,
-        // Sin esto, una adaptación con cuerpos se daba siempre por «indicaciones cambiadas» (lote 14).
-        bodyClipIds: schema.videos.bodyClipIds,
-      })
+      .select()
       .from(schema.videos)
       .where(eq(schema.videos.id, row.videoId))
       .for("update");
