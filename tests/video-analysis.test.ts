@@ -758,6 +758,15 @@ describe("indicaciones del vídeo: tipo, adaptación, cambios específicos y qui
     expect(await analysisRow(analysisId)).toMatchObject(superseded);
   });
 
+  it("Muse con «Traducción» apagada: el desglose termina y vale, no se da por cambiado (lote 178, vídeo 152)", async () => {
+    await readyVideo();
+    await getPool().query("update videos set clip_model = 'muse_video_2_0', dub_dialogue = false where id = $1", [v.id]);
+    const { analysisId } = await requestAnalysis(ana, v.id);
+    const { client } = fakeMessages([reply()]);
+    await runAnalysis(analysisId, { gateway: createGateway({ client }) });
+    expect(await analysisRow(analysisId)).toMatchObject({ status: "done", error: null });
+  });
+
   it("«Solo gancho» con el resto generado (vídeo 125): el plan se guarda y sus órdenes del clip van UNA vez en el clip único de Seedance", async () => {
     await readyVideo();
     await updateVideoChoices(ana, v.id, { kind: "solo_gancho", hookSeconds: 4, note: "El resto con Seedance: tres paisajes amarillo, azul y rojo" });
