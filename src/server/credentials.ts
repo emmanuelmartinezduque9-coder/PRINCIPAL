@@ -92,3 +92,17 @@ export async function deleteAllCredentials(userId: number, executor: Pick<Return
   check(userId, "todas");
   await executor.delete(schema.credentials).where(eq(schema.credentials.userId, userId));
 }
+
+/** Todas las cuentas de Higgsfield guardadas (personales y compartidas), con su correo. Sin secretos. */
+export async function listHiggsfieldCredentials(): Promise<Array<{ userId: number; kind: string; email: string | null }>> {
+  const rows = await getDb()
+    .select({ userId: schema.credentials.userId, kind: schema.credentials.kind, meta: schema.credentials.meta })
+    .from(schema.credentials)
+    .orderBy(schema.credentials.userId, schema.credentials.kind);
+  return rows
+    .filter((row) => row.kind === "higgsfield" || row.kind.startsWith("higgsfield:compartida:"))
+    .map((row) => {
+      const meta = (row.meta ?? {}) as Record<string, unknown>;
+      return { userId: row.userId, kind: row.kind, email: typeof meta.email === "string" ? meta.email : null };
+    });
+}

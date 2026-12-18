@@ -190,8 +190,18 @@ export interface HfQuote {
   quoteRef: string | null;
 }
 
+/** Un movimiento de créditos de la cuenta (`spend` negativo, `refund` positivo…). */
+export interface HfTransaction {
+  model: string;
+  credits: number;
+  action: string;
+  at: Date;
+}
+
 export interface HiggsfieldPort {
   balance(userId: number): Promise<HfBalance>;
+  /** Movimientos de créditos de la cuenta desde `since` (más recientes primero). Solo lectura. */
+  transactions?(userId: number, since: Date): Promise<HfTransaction[]>;
   /** Sube el archivo y lo confirma; el `mediaId` sirve después como entrada de una generación. */
   uploadMedia(userId: number, file: HfMediaFile): Promise<{ mediaId: string }>;
   /** Respuestas en crudo de las herramientas gratuitas, para el informe. Sin secretos. */

@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { usePedidos } from "@/components/pedidos/use-pedidos";
-import { MessageSquare, Brain, ClipboardCheck, Smartphone, BookOpen, Film, Layers, LogOut, Menu, Music, Package, Settings, TrendingUp, UserRound, Users, Wallet, X, type LucideIcon } from "lucide-react";
+import { MessageSquare, Brain, Coins, ClipboardCheck, Smartphone, BookOpen, Film, Layers, LogOut, Menu, Music, Package, Settings, TrendingUp, UserRound, Users, Wallet, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -36,6 +36,7 @@ const NAV: NavItem[] = [
   { href: "/comprobacion", label: "Comprobación", icon: ClipboardCheck },
   { href: "/cerebro", label: "Cerebro", icon: Brain },
   { href: "/gasto", label: "Gasto", icon: Wallet, ownerOnly: true },
+  { href: "/gastos-higgsfield", label: "Gastos Higgsfield", icon: Coins, ownerOnly: true },
   { href: "/reglas", label: "Reglas", icon: BookOpen },
   { href: "/personas", label: "Personas", icon: Users, ownerOnly: true },
   { href: "/ajustes", label: "Ajustes", icon: Settings },
@@ -43,7 +44,7 @@ const NAV: NavItem[] = [
 
 const ROLE_LABELS: Record<AuthUser["role"], string> = { dueno: "Dueño", colaborador: "Colaborador" };
 
-/** Opciones del menú que ve una persona según su papel: todos, Productos, Lotes, Biblioteca, Canciones, Avatares, Mejoras (sus reportes), Comprobación (de sus vídeos) y Ajustes; el dueño, además Cerebro (de cuentas), Gasto, Reglas y Personas. */
+/** Opciones del menú que ve una persona según su papel: todos, Productos, Lotes, Biblioteca, Canciones, Avatares, Mejoras (sus reportes), Comprobación (de sus vídeos) y Ajustes; el dueño, además Cerebro (de cuentas), Gasto, Gastos Higgsfield, Reglas y Personas. */
 export function navFor(role: AuthUser["role"] | undefined): NavItem[] {
   return NAV.filter((item) => !item.ownerOnly || role === "dueno");
 }

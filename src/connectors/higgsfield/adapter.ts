@@ -19,6 +19,7 @@ import {
   type HfSubmitResult,
   type HfVideoRequest,
   type HiggsfieldPort,
+  type HfTransaction,
 } from "./port";
 
 /**
@@ -646,6 +647,33 @@ export function createHiggsfieldPort(
   }
 
   return {
+    async transactions(userId, since) {
+      return withCaller(userId, async (caller) => {
+        const out: HfTransaction[] = [];
+        let cursor: number | null = null;
+        // Hasta 50 páginas de 100: de sobra para un mes; se para al pasar de `since`.
+        for (let page = 0; page < 50; page += 1) {
+          const result = await caller.callTool("transactions", cursor === null ? { size: 100 } : { size: 100, cursor });
+          if (result.isError) throw new HiggsfieldUnavailableError();
+          const data = (result.data ?? {}) as { items?: unknown; next_cursor?: unknown };
+          const items = Array.isArray(data.items) ? (data.items as Array<Record<string, unknown>>) : [];
+          let older = false;
+          for (const item of items) {
+            const at = new Date(String(item.created_at ?? ""));
+            const credits = Number(item.credits);
+            if (Number.isNaN(at.getTime()) || !Number.isFinite(credits)) continue;
+            if (at < since) {
+              older = true;
+              break;
+            }
+            out.push({ model: String(item.display_name ?? "—"), credits, action: String(item.action ?? ""), at });
+          }
+          if (older || typeof data.next_cursor !== "number" || items.length === 0) break;
+          cursor = data.next_cursor;
+        }
+        return out;
+      });
+    },
     async balance(userId) {
       return withCaller(userId, async (caller) => {
         const result = await caller.callTool("balance", {});
