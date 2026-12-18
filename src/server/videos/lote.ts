@@ -1,3 +1,5 @@
+import { ERROR_ADAPTACION } from "./adaptar-control";
+import { porTomas } from "@/lib/video-por-tomas";
 import { DESDE_CERO_ANALYSIS_STOP } from "./desde-cero-analysis-policy";
 import { waitedForCredits } from "@/server/videos/credit-rejection";
 import { releaseStopPatch, stopPatch, readStop, classifyRecovery, stopQuestion, batchStopPatch, repairAnalysis, BLOCK_REWRITE } from "./paradas";
@@ -139,8 +141,8 @@ async function rowsOf(user: AuthUser, batch: Batch, options: { withSkipped?: boo
     const shots = done ? multiShotsOf(video.kind, (done.result as Record<string, unknown> | null) ?? null, video.segmentDurationMs, video) : null;
     if (shots) {
       const { shotVideo } = await import("@/server/videos/desde-cero");
-      row.parts = shots.map((_, index) => index).filter(index => !shots[index].disabled && (video.kind !== "desde_cero" || shotSourceIndex(shots, index) === index)).map((index) => ({
-        video: index === 0 && video.kind !== "desde_cero" ? video : shotVideo(video, shots, index),
+      row.parts = shots.map((_, index) => index).filter(index => !shots[index].disabled && (!porTomas(video.kind) || shotSourceIndex(shots, index) === index)).map((index) => ({
+        video: index === 0 && !porTomas(video.kind) ? video : shotVideo(video, shots, index),
         tramo: index,
         frameIndex: sceneIndexOf(shots, index),
         frames: ofKind(tramoKind("frame", sceneIndexOf(shots, index))),
@@ -258,7 +260,7 @@ function trailingBlocks(list: readonly Generation[], since = 0): number {
 
 export function retryable(list: readonly Generation[], video?: Pick<Video, "ownerAnswers"> & Partial<Pick<Video, "kind">>): boolean {
   const last = list.at(-1);
-  if (video?.kind === "desde_cero" && list.slice(-3).length === 3 && list.slice(-3).every(g => g.status === "not_sent" && g.error === NEVER_ARRIVED)) return false;
+  if (porTomas(video?.kind) && list.slice(-3).length === 3 && list.slice(-3).every(g => g.status === "not_sent" && g.error === NEVER_ARRIVED)) return false;
   if (!last || (last.status !== "failed" && last.status !== "not_sent") || last.rejectReason) return false;
   // Vencido o «no encontrado» todavía puede llegar (se sigue mirando): regenerarlo sería pagarlo dos veces.
   if (stillMayArrive(last)) return false;
@@ -316,7 +318,7 @@ const modelOf = (g: Generation) => (g.request as { model?: string } | null)?.mod
  * usa ahora: los de un modelo anterior no cuentan para sus reintentos.
  */
 const blockedClips = (row: Row) => {
-  const current = row.video.kind !== "desde_cero" && (row.tramo ?? 0) > 0 ? SEEDANCE : resolveVideoClipModel(row.video);
+  const current = !porTomas(row.video.kind) && (row.tramo ?? 0) > 0 ? SEEDANCE : resolveVideoClipModel(row.video);
   // Al volver a incluir el vídeo, los bloqueos de antes ya no cuentan (`sys:bloqueos-desde`: el último clip de entonces).
   const since = Number(row.video.ownerAnswers.find((answer) => answer.key === BLOCKS_SINCE)?.answer ?? 0);
   return row.clips.filter((g) => g.id > since && g.status === "failed" && g.error === BLOCKED && modelOf(g) === current).length;
@@ -346,7 +348,7 @@ const partClipStage = (row: Row, batch: Batch): Stage => {
   // así se bloquea, se rehace la imagen una vez (último recurso: vuelve a su revisión) y el clip se
   // intenta una vez más con ella. En «Desde cero» la toma se repite con el prompt saneado (`desde-cero.ts`).
   const blocked = blockedClips(row);
-  if (row.video.kind === "desde_cero" || (row.tramo ?? 0) > 0) return blocked <= MAX_BLOCKED_RETRIES ? "need" : stage;
+  if (porTomas(row.video.kind) || (row.tramo ?? 0) > 0) return blocked <= MAX_BLOCKED_RETRIES ? "need" : stage;
   // Bloqueos 1..MAX: prompt reescrito; el siguiente: una pregunta suya, con su imagen aprobada intacta.
   return blocked <= MAX_BLOCKED_RETRIES + 1 ? "need" : stage;
 };
@@ -386,7 +388,7 @@ const BLOCKED_IMAGE_NOTE =
 async function sanitizeFrameAfterBlock(user: AuthUser, row: Row): Promise<boolean> {
   // «Desde cero»: la imagen se repite con la manera de pedirla que toca (`blockedWay` en `desde-cero.ts`), sin rehacer
   // el desglose entero (tomas, personas y plan) por un bloqueo.
-  if (row.video.kind === "desde_cero") return false;
+  if (porTomas(row.video.kind)) return false;
   const last = row.frames.at(-1);
   if (!last || last.status !== "failed" || last.error !== BLOCKED) return false;
   const [latest] = row.analyses;
@@ -410,7 +412,7 @@ async function sanitizeFrameAfterBlock(user: AuthUser, row: Row): Promise<boolea
  */
 async function sanitizeAfterBlock(user: AuthUser, row: Row): Promise<boolean> {
   // «Desde cero»: el reintento lleva el prompt saneado de la toma (`desde-cero.ts`), sin rehacer el desglose.
-  if (row.video.kind === "desde_cero" || (row.tramo ?? 0) > 0) return false;
+  if (porTomas(row.video.kind) || (row.tramo ?? 0) > 0) return false;
   const last = row.clips.at(-1);
   if (!last || last.status !== "failed" || last.error !== BLOCKED) return false;
   const [latest] = row.analyses;
@@ -582,6 +584,7 @@ async function askRow(user: AuthUser, row: Row, photos: PhotoInfo[], linkFailed:
   const ask = (q: Omit<BatchQuestion, "videoId">[]): RowAsk => ({ state: "questions", questions: q.map((x) => ({ ...x, videoId: video.id })) });
 
   const stopped = readStop(video.autoStop);
+  if (stopped?.text.startsWith(ERROR_ADAPTACION)) return { state: "waiting" };
   if (stopped) return ask([stopQuestion(stopped)]);
   // La referencia: mientras se sube, se prepara o el Mac trae un enlace, se espera.
   const uploadingNow = video.referenceStatus === "uploading" && video.updatedAt.getTime() > Date.now() - UPLOAD_WAIT_MS;
@@ -633,7 +636,7 @@ async function askRow(user: AuthUser, row: Row, photos: PhotoInfo[], linkFailed:
     questions.push({ key: "sys:adaptacion", kind: "adaptacion", text: "¿Qué adaptación quieres?", options: [], freeText: true, href: null });
   }
   // «Desde cero» sin canción (orden de Emmanuel, 29/11/2026): nunca suena la referencia; la elige él.
-  if (video.kind === "desde_cero" && video.songId === null && context.productKind !== "cancion") {
+  if (porTomas(video.kind) && video.songId === null && context.productKind !== "cancion") {
     questions.push({
       key: "sys:cancion",
       kind: "cancion",
@@ -793,7 +796,7 @@ export async function answerQuestion(user: AuthUser, batchId: number, input: { v
     if (video.ownerRedo) await (await import("./owner-redo")).advanceOwnerRedo(video.id);
   } else if (question.key === "sys:parada") {
     if (value !== "continuar") throw new HttpError(400, BAD_ANSWER);
-    if (video.kind === "desde_cero" && readStop(video.autoStop)?.text === DESDE_CERO_ANALYSIS_STOP) {
+    if (porTomas(video.kind) && readStop(video.autoStop)?.text === DESDE_CERO_ANALYSIS_STOP) {
       const [lastAnalysis] = await getDb().select({ id: schema.videoAnalyses.id }).from(schema.videoAnalyses).where(eq(schema.videoAnalyses.videoId, video.id)).orderBy(desc(schema.videoAnalyses.id)).limit(1);
       const last = lastAnalysis?.id ?? 0;
       await saveAnswer(video.id, { key: "sys:desglose-desde-cero-reanudar", question: "Reintentar el desglose", answer: String(last), inBrief: false });
@@ -1063,7 +1066,7 @@ async function committedCredits(batch: Batch): Promise<number> {
       and(
         eq(schema.videos.batchId, batch.id),
         eq(schema.generations.ownerOverride, false),
-        or(inArray(schema.generations.kind, ["frame", "clip", "upscale"]), eq(schema.videos.kind, "desde_cero")),
+        or(inArray(schema.generations.kind, ["frame", "clip", "upscale"]), inArray(schema.videos.kind, ["desde_cero", "adaptar_referencia"])),
         ne(schema.generations.status, "not_sent"),
         // Un bloqueo del filtro de Higgsfield se devuelve (comprobado en sus movimientos, 23/11/2026).
         sql`not (${schema.generations.status} = 'failed' and ${schema.generations.error} is not distinct from ${BLOCKED})`,
@@ -1284,7 +1287,7 @@ export async function onRequestError(user: AuthUser, batch: Batch, row: Row, kin
 
 /** Pide directamente una generación; conserva las reglas de permisos, referencias y rondas. */
 async function requestFor(user: AuthUser, batch: Batch, rows: Row[], row: Row, kind: GenerationKind, deps: GenDeps): Promise<boolean> {
-  if (row.video.kind === "desde_cero") {
+  if (porTomas(row.video.kind)) {
     const [current] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, row.video.id));
     if (!current || readStop(current.autoStop) || current.ownerRedo) return false;
   }
@@ -1347,7 +1350,7 @@ export const ANALYSIS_BACKOFF_MS = 30 * 60_000;
  * intentos (los fallos de la API de Claude tienen su propio tope); agotados, cada `ANALYSIS_BACKOFF_MS`.
  */
 function analysisRetryDue(row: Row, now: Date = new Date()): boolean {
-  if (row.video.kind === "desde_cero") return true; // El límite durable se aplica bajo analysisLock.
+  if (porTomas(row.video.kind)) return true; // El límite durable se aplica bajo analysisLock.
   const failedHere = row.analyses.filter((a) => a.status === "failed" && a.referenceMediaId === row.video.referenceMediaId);
   const failed = failedHere.filter((a) => !isClaudeSideFailure(a.error)).length;
   if (failed <= MAX_ANALYSIS_RETRIES && failedHere.length <= MAX_CLAUDE_SIDE_RETRIES) return true;
@@ -1413,7 +1416,7 @@ export async function autoAnswer(user: AuthUser, batch: Batch, rows: Row[], asks
       else if (question.kind === "biblioteca" || question.kind === "modelo") value = values.find((v) => v !== SKIP) ?? null;
       else if (question.kind === "variante") value = NO_VARIANT;
       // La canción de «Desde cero» la decide él: nunca se responde sola.
-      else if (question.kind === "cancion" && row.video.kind === "desde_cero") continue;
+      else if (question.kind === "cancion" && porTomas(row.video.kind)) continue;
       else if (question.kind === "cancion") value = ORIGINAL_AUDIO;
       else if (question.kind === "desglose" && values.includes(RETRY)) {
         const failedHere = row.analyses.filter((a) => a.status === "failed" && a.referenceMediaId === row.video.referenceMediaId);
@@ -1532,7 +1535,7 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
     if (s === "failed" && (await reuploadMissingMedia(row, list))) return false;
     const last = list.at(-1);
     // Agotados los reintentos de un bloqueo (las 10 maneras) o el mismo error tres veces seguidas: UNA pregunta.
-    const blockedOut = last?.error === BLOCKED && (kind === "frame" || row.video.kind === "desde_cero" || (row.tramo ?? 0) > 0);
+    const blockedOut = last?.error === BLOCKED && (kind === "frame" || porTomas(row.video.kind) || (row.tramo ?? 0) > 0);
     if (s === "failed" && !retryable(list, row.video) && (last?.error !== BLOCKED || blockedOut)) {
       const blockedAgain = last?.error === BLOCKED;
       const detail = last ? failureDetail(last) : "";
@@ -1631,14 +1634,14 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
         if (kind === "frame" && (partsOf(row).find(p => (p.frameIndex ?? 0) === (part.frameIndex ?? 0)) !== part || !wants(partFrameStage(part, batch), part.frames) || waitingAnalysis.has(row.video.id))) continue;
         if (kind === "clip" && (frameStage(row, batch) !== "approved" || !wants(partClipStage(part, batch), part.clips))) continue;
         if (kind === "upscale" && partUpscaleStage(part, batch) !== "need") continue;
-        if (row.video.kind !== "desde_cero" && all(row).some((g) => BUSY_GENERATION.includes(g.status))) break;
+        if (!porTomas(row.video.kind) && all(row).some((g) => BUSY_GENERATION.includes(g.status))) break;
         // Un clip bloqueado por el filtro se repite con el prompt reescrito (cuando el desglose esté listo).
         if (kind === "clip" && (await sanitizeAfterBlock(user, part))) continue;
         if (kind === "frame" && (await sanitizeFrameAfterBlock(user, part))) continue;
         if (await requestFor(user, batch, rows, part, tramoKind(kind, kind === "frame" ? part.frameIndex ?? 0 : part.tramo ?? 0), deps)) {
           slots -= 1;
           // Lo recién apuntado ocupa los huecos de la siguiente fila.
-          if (row.video.kind !== "desde_cero") {
+          if (!porTomas(row.video.kind)) {
             rows = await rowsOf(user, batch);
             break;
           }

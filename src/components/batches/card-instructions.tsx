@@ -1,5 +1,6 @@
 "use client";
 
+import { porTomas } from "@/lib/video-por-tomas";
 import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import type { BatchRowJson } from "./labels";
 
@@ -9,7 +10,7 @@ import type { BatchRowJson } from "./labels";
  */
 export function CardInstructions({ row }: { row: BatchRowJson }) {
   const parts = [
-    row.adaptation?.trim() ? { label: row.kind === "desde_cero" ? "Idea del vídeo" : "Adaptación del concepto", text: row.adaptation.trim() } : null,
+    row.adaptation?.trim() ? { label: porTomas(row.kind) ? "Idea del vídeo" : "Adaptación del concepto", text: row.adaptation.trim() } : null,
     row.note?.trim() ? { label: "Indicaciones", text: row.note.trim() } : null,
   ].filter((part): part is { label: string; text: string } => part !== null);
   if (parts.length === 0) return null;

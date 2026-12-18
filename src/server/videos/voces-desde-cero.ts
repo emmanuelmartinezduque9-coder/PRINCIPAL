@@ -31,6 +31,7 @@ const ffmpeg = (args: string[]) => runProgram("ffmpeg", ["-v", "error", "-nostdi
 
 /** La pista con todas las voces a su tiempo (WAV), o `null` si no hay ninguna; apunta en `notes` de dónde salió cada una. */
 export async function buildVoiceTrack(input: {
+  kind?: string;
   parts: SpokenPart[];
   totalMs: number;
   language: string;
@@ -46,6 +47,11 @@ export async function buildVoiceTrack(input: {
     if (own) {
       voices.push({ file: own, offsetMs: part.offsetMs });
       input.notes.push(`Desde cero: «${part.speech.text}» con la voz de Seedance`);
+      continue;
+    }
+    // «Adaptar referencia»: la voz va SOLO dentro del clip, nunca ElevenLabs encima (orden del 17/12/2026).
+    if (input.kind === "adaptar_referencia") {
+      input.notes.push(`Adaptar referencia: «${part.speech.text}» no se oye claro en el clip; no se pega ninguna voz encima`);
       continue;
     }
     // Una acotación o una risa sin palabras («(ríe)», «Hahaha») no se lee en voz alta (vídeos 298 y 314).

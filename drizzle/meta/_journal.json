@@ -659,6 +659,13 @@
       "when": 1797408000001,
       "tag": "0094_muse_video",
       "breakpoints": true
+    },
+    {
+      "idx": 94,
+      "version": "7",
+      "when": 1797552000000,
+      "tag": "0095_adaptar_referencia",
+      "breakpoints": true
     }
   ]
 }

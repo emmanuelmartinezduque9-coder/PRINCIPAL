@@ -32,6 +32,7 @@ export interface HeardPhrase { desde: number; hasta: number; texto: string; idio
  * pone ya la frase: «desde cero» y los conceptos llevan su diálogo propio, y un plan que ya trae diálogo manda.
  */
 export function hearsReference(input: { kind: string; model: string; hasConcept: boolean; planHasDialogue: boolean; hasReference: boolean }): boolean {
+  if (input.kind === "adaptar_referencia") return input.hasReference;
   if (!input.hasReference || input.hasConcept || input.planHasDialogue) return false;
   if (input.kind === "desde_cero") return false;
   return isWan(input.model) || input.model === SEEDANCE;

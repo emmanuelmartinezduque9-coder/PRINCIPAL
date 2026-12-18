@@ -1,5 +1,6 @@
 "use client";
 
+import { porTomas } from "@/lib/video-por-tomas";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, Copy, FileVideo, Link2, Loader2, MonitorOff, Pencil, Plus, RotateCcw, Send, Tag, Trash2, Upload, X } from "lucide-react";
 import Link from "next/link";
@@ -502,7 +503,7 @@ function RowCard({
             </label> : null}
             {/* Con canción elegida, el diálogo doblado suena encima de ella (PR 35, orden del dueño del 04/12/2026: no se
                 esconde al elegir canción). «Desde cero» no tiene diálogo de la referencia. */}
-            {!row.preserveSourceSong && row.kind !== "desde_cero" && !generatesAudio(ownClipModel(row)) ? (
+            {!row.preserveSourceSong && !porTomas(row.kind) && !generatesAudio(ownClipModel(row)) ? (
               <TranslationSwitch
                 label={`Traducción de ${name}`}
                 checked={row.dubDialogue === true}
@@ -510,8 +511,8 @@ function RowCard({
                 onChange={(dubDialogue) => onChange({ dubDialogue })}
               />
             ) : null}
-            <span title={row.kind === "desde_cero" ? undefined : CLIP_MODEL_HINT[ownClipModel(row)]}>
-              <ClipModelSelect compact fromScratch={row.kind === "desde_cero"} allowedChoices={row.kind === "desde_cero" ? DESDE_CERO_CLIP_MODELS : row.source.type === "library" ? [SEEDANCE] : undefined} label={`Modelo de ${name}`} value={ownClipModel(row)} onChange={(clipModel) => clipModel && onChange({ clipModel, clipModelExplicit: true })} />
+            <span title={porTomas(row.kind) ? undefined : CLIP_MODEL_HINT[ownClipModel(row)]}>
+              <ClipModelSelect compact fromScratch={porTomas(row.kind)} allowedChoices={porTomas(row.kind) ? DESDE_CERO_CLIP_MODELS : row.source.type === "library" ? [SEEDANCE] : undefined} label={`Modelo de ${name}`} value={ownClipModel(row)} onChange={(clipModel) => clipModel && onChange({ clipModel, clipModelExplicit: true })} />
             </span>
             <span className="mx-1 h-5 w-px bg-border" aria-hidden />
             <ReferenceImagesButton count={row.refs?.length ?? 0} inherited={groupRefs.length} open={imagesOpen} onOpenChange={setImagesOpen} />
@@ -540,7 +541,7 @@ function RowCard({
               <option value="auto">{inferredOperation ? ADAPTATION_OPERATION_LABELS[inferredOperation] : "Según el destino"} · automático</option>
               {ADAPTATION_OPERATIONS.map((value) => <option key={value} value={value}>{ADAPTATION_OPERATION_LABELS[value]}</option>)}
             </select>
-          ) : row.source.type === "scratch" ? <span className="text-sm font-medium">Desde cero</span> : <KindSegmented value={row.kind} onChange={(kind) => onChange({ kind })} className="max-w-full overflow-x-auto" />}
+          ) : row.source.type === "scratch" ? <span className="text-sm font-medium">Desde cero</span> : <KindSegmented value={row.kind} onChange={(kind) => onChange({ kind, ...(kind === "adaptar_referencia" ? { clipModel: "happy_wan_prime", clipModelExplicit: true } : {}) })} className="max-w-full overflow-x-auto" />}
           <div className="relative min-w-60 flex-1">
             <Textarea
               aria-label="Cambios específicos"
@@ -583,20 +584,20 @@ function RowCard({
         {row.source.type === "library" ? <div className="space-y-1 text-xs text-muted-foreground"><p>{row.source.snapshot.fixedMechanic.description} · Adaptación nueva pendiente de aprobación.</p><p>Seedance disponible. Genjutsu y Wan requieren un vídeo fuente reproducible, que esta versión histórica no tiene adjunto.</p></div> : null}
         {summary ? <div className="flex flex-col gap-1 text-xs text-muted-foreground"><p>Se conserva: {summary.preserved}.</p><p>Se adapta: {summary.adapted}.</p></div> : null}
         {row.source.type === "missing" ? <RedropZone name={name} onFile={onRedrop} disabled={busy} /> : null}
-        {(row.kind === "adaptacion_concepto" || row.kind === "desde_cero") ? (
+        {(row.kind === "adaptacion_concepto" || porTomas(row.kind)) ? (
           <div className="flex flex-col gap-1.5">
-            {row.kind === "desde_cero" ? <label htmlFor={`idea-${row.key}`} className="text-sm font-medium">Tu idea (de principio a fin)</label> : null}
+            {porTomas(row.kind) ? <label htmlFor={`idea-${row.key}`} className="text-sm font-medium">{row.kind === "adaptar_referencia" ? "Tu idea (opcional)" : "Tu idea (de principio a fin)"}</label> : null}
             <Textarea
               id={`idea-${row.key}`}
-              aria-label={row.kind === "desde_cero" ? "Tu idea (de principio a fin)" : "Qué adaptación quieres"}
-              placeholder={row.kind === "desde_cero" ? "Escribe el vídeo toma a toma: quién sale, dónde, qué hace y en qué orden. Los rótulos que quieras fijos, entre comillas." : row.note.trim() ? "Qué adaptación quieres (opcional: ya vale lo de Indicaciones)" : "Qué adaptación quieres"}
+              aria-label={row.kind === "adaptar_referencia" ? "Tu idea (opcional)" : porTomas(row.kind) ? "Tu idea (de principio a fin)" : "Qué adaptación quieres"}
+              placeholder={row.kind === "adaptar_referencia" ? "Opcional" : porTomas(row.kind) ? "Escribe el vídeo toma a toma: quién sale, dónde, qué hace y en qué orden. Los rótulos que quieras fijos, entre comillas." : row.note.trim() ? "Qué adaptación quieres (opcional: ya vale lo de Indicaciones)" : "Qué adaptación quieres"}
               value={row.adaptation}
               maxLength={MAX_ADAPTATION}
               rows={2}
               onChange={(event) => onChange({ adaptation: event.target.value })}
-              className={cn("min-h-16 resize-y", row.adaptation.trim() === "" && row.note.trim() === "" && (row.kind === "desde_cero" ? "border-brand/40" : "border-kind-adapt/40"))}
+              className={cn("min-h-16 resize-y", row.adaptation.trim() === "" && row.note.trim() === "" && (porTomas(row.kind) ? "border-brand/40" : "border-kind-adapt/40"))}
             />
-            {row.kind === "desde_cero" ? <p className="text-xs text-muted-foreground">{row.source.type === "scratch" ? "Claude decide las tomas y su duración a partir de tu idea. Elige la canción de la biblioteca." : "La referencia solo marca el ritmo y la edición (planos, cortes y rótulos)."}</p> : null}
+            {porTomas(row.kind) ? <p className="text-xs text-muted-foreground">{row.kind === "adaptar_referencia" ? "Copia el gancho y usa el cuerpo del producto." : row.source.type === "scratch" ? "Claude decide las tomas y su duración a partir de tu idea. Elige la canción de la biblioteca." : "La referencia solo marca el ritmo y la edición (planos, cortes y rótulos)."}</p> : null}
           </div>
         ) : null}
         {(row.kind === "solo_gancho" || row.kind === "adaptacion_concepto") && productId !== null ? (
@@ -1006,7 +1007,7 @@ export function NewBatch() {
                 editCtaText: row.editCtaText,
                 kind: row.kind,
                 // Lo escrito en «Indicaciones» basta como adaptación (orden de Emmanuel, 01/12/2026: no se exige rellenar las dos).
-                adaptation: ["adaptacion_concepto", "desde_cero"].includes(row.kind) ? row.adaptation.trim() || row.note.trim() : null,
+                adaptation: row.kind === "adaptar_referencia" ? row.adaptation.trim() || null : ["adaptacion_concepto", "desde_cero"].includes(row.kind) ? row.adaptation.trim() || row.note.trim() : null,
                 ...(row.kind === "solo_gancho" ? { hookSeconds: row.hookSeconds } : {}),
                 ...(["solo_gancho", "adaptacion_concepto"].includes(row.kind) ? { bodyClipIds: row.bodies, bodyClipTrims: Object.fromEntries(Object.entries(row.bodyClipTrims ?? {}).filter(([id]) => row.bodies.includes(Number(id)))) } : {}),
                 note: row.note.trim() || null,

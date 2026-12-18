@@ -318,6 +318,9 @@ def preparar_tomas_referencia(spec, norm):
         d1, _ = m.motion_curves(m.gray_frames(p))
         acts.append(d1)
     ventanas = ventanas_tomas_referencia([(float(c['durationMs']), a) for c, a in zip(con_dur, acts)])
+    if spec.get('kind') == 'adaptar_referencia':
+        for c, act, (a, b) in zip(con_dur[1:], acts[1:], ventanas[1:]):
+            c['fin_accion'] = max(b, ventana_accion(act)[1])
     gancho = ventanas[0]
     cortes = []
     for c, (a, b) in zip(con_dur[1:], ventanas[1:]):
@@ -603,6 +606,16 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
                         raise Fallo('El tramo supera la duración del cuerpo')
                     end = total
                 plan_clips.append(dict(role='body', path=p, in_frame=round(a * m.FPS), out_frame=end, **voz))
+        if spec.get('kind') == 'adaptar_referencia':
+            for plano, clip in zip(plan_clips, [hook_spec, *body_specs]):
+                limite = max(1, math.floor(clip['durationMs'] * m.FPS / 1000))
+                inicio = 0 if plano['role'] == 'hook' else plano['in_frame']
+                fin = min(inicio + limite, plano['out_frame'])
+                # Si la acción sigue, cabe hasta un 60 % más de material en el mismo tiempo.
+                if not clip.get('speech') and plano['role'] == 'body':
+                    fin = min(clip.get('fin_accion', fin), inicio + math.floor(limite * 1.6))
+                plano.update(in_frame=inicio, out_frame=fin, out_frames=min(limite, fin - inicio),
+                             adaptar_referencia=True)
     else:
         tipo = 'replica'
         plan_clips = [dict(role='replica', auto=True, path=p) for _, p in clips[:1]]
