@@ -11,6 +11,8 @@ import {
   resumenGastos,
   revisarAvisos,
   emparejarCobros,
+  esDelModelo,
+  repartirPorRecargas,
   sumarMovimientos,
   tipoDeGeneracion,
 } from "@/server/videos/gastos-higgsfield";
@@ -46,27 +48,50 @@ describe("gastos de Higgsfield: cómo cuenta cada fila", () => {
     expect(r).toEqual({ gastado: 7, devuelto: 5, movimientos: 2, porModelo: [{ modelo: "Topaz Video", creditos: 5 }, { modelo: "Nano Banana 2.1", creditos: 2 }] });
   });
 
-  it("cada generación se queda con los cobros de su envío, sin repetir ninguno", () => {
-    const t = (s: number) => new Date(Date.UTC(2026, 11, 18, 10, 0, s));
+  it("cada generación se queda con un cobro de su modelo, el más cercano a su envío (vídeo 43: 8, no 410)", () => {
+    const t = (ms: number) => new Date(Date.UTC(2026, 11, 18, 0, 59, 33) + ms);
     const cobros = [
-      { key: "a", credits: 2, at: t(1) },
-      { key: "b", credits: 2, at: t(2) },
-      { key: "c", credits: 45, at: t(40) },
-      { key: "viejo", credits: 9, at: t(41) },
+      { key: "a", model: "Muse Video 2.0", credits: 5, at: t(447) },
+      { key: "b", model: "Muse Video 2.0", credits: 7, at: t(673) },
+      { key: "c", model: "Muse Video 2.0", credits: 8, at: t(859) },
+      { key: "s", model: "Seedance 2.5", credits: 390, at: t(12_000) },
+      { key: "g", model: "Higgsfield Genjutsu - Motion Transfer", credits: 60, at: t(20_000) },
     ];
+    const envio = (id: number, modelo: string, ms: number) => ({ id, modelo, trabajos: 1, ancla: t(ms), desde: t(ms - 5000), hasta: t(ms + 30_000) });
     const r = emparejarCobros(
-      [
-        { id: 1, desde: t(0), hasta: t(1) },
-        { id: 2, desde: t(0), hasta: t(3) },
-        { id: 3, desde: t(39), hasta: t(45) },
-      ],
+      [envio(1, "muse_video_2_0", 450), envio(2, "muse_video_2_0", 680), envio(3, "muse_video_2_0", 860), envio(4, "hf_mult_motion_control", 19_900)],
       cobros,
-      new Set(["viejo"]),
+      new Set(),
     );
-    expect([...r]).toEqual([
-      [1, { creditos: 2, claves: ["a"] }],
-      [2, { creditos: 2, claves: ["b"] }],
-      [3, { creditos: 45, claves: ["c"] }],
+    expect([...r].sort((x, y) => x[0] - y[0])).toEqual([
+      [1, { creditos: 5, claves: ["a"] }],
+      [2, { creditos: 7, claves: ["b"] }],
+      [3, { creditos: 8, claves: ["c"] }],
+      [4, { creditos: 60, claves: ["g"] }],
+    ]);
+    expect(esDelModelo("happy_wan_prime", "Happy Wan Prime Video")).toBe(true);
+    expect(esDelModelo("wan3_0_prime", "Wan 3.0 Prime Video")).toBe(true);
+    expect(esDelModelo("nano_banana_2_1", "Nano Banana 2.1")).toBe(true);
+    expect(esDelModelo("seedance_2_5", "Muse Video 2.0")).toBe(false);
+  });
+
+  it("reparte el gasto entre recargas: primero la más antigua, devoluciones a su recarga y el reset caduca el plan", () => {
+    const d = (dia: number, h = 0) => new Date(Date.UTC(2026, 10, dia, h));
+    const r = repartirPorRecargas([
+      { model: "Nano Banana 2.1", credits: -4, action: "spend", at: d(1) },
+      { model: "Subscription Credits", credits: 100, action: "grant", at: d(2) },
+      { model: "Seedance 2.5", credits: -60, action: "spend", at: d(3) },
+      { model: "Seedance 2.5", credits: 10, action: "refund", at: d(3, 1) },
+      { model: "Credit Package", credits: 50, action: "grant", at: d(4) },
+      { model: "Muse Video 2.0", credits: -70, action: "spend", at: d(5) },
+      { model: "Subscription Credits Reset", credits: -5, action: "deduct", at: d(6) },
+      { model: "Subscription Credits", credits: 200, action: "grant", at: d(6) },
+    ]);
+    expect(r.map((x) => [x.tipo, x.creditos, x.gastado, x.devuelto, x.restante, x.caducado, x.cobros])).toEqual([
+      ["Créditos del plan", 200, 0, 0, 200, 0, 0],
+      ["Recarga comprada", 50, 20, 0, 30, 0, 0],
+      ["Créditos del plan", 100, 110, 10, 0, 0, 2],
+      [null, 0, 4, 0, 0, 0, 1],
     ]);
   });
 
@@ -101,7 +126,7 @@ async function escenario() {
     creditsSpent,
   });
   const [frame] = await db.insert(schema.generations).values(gen(barato.id, "frame", 1, "done", 6, 5)).returning();
-  await db.insert(schema.generationResults).values({ generationId: frame.id, index: 0, jobId: "job-1", ok: true, thumbMime: "image/jpeg", thumb: Buffer.from([1, 2, 3]) });
+  await db.insert(schema.generationResults).values({ generationId: frame.id, index: 0, jobId: "0d0e0f10-1111-4222-8333-444455556666", url: "https://d8j0ntlcm91z4.cloudfront.net/u/hf_job-1.png", ok: true, thumbMime: "image/jpeg", thumb: Buffer.from([1, 2, 3]) });
   await db.insert(schema.generations).values([
     gen(barato.id, "clip", 1, "submitted", 40, null), // presupuestado
     gen(barato.id, "upscale", 1, "failed", 9, null), // no cuenta
@@ -134,6 +159,7 @@ describe("gastos de Higgsfield con la base de datos", () => {
       ["clip", "happy_wan_prime", "submitted", 0, 40, 0],
       ["upscale", "nano_banana_pro", "failed", 0, 0, 0],
     ]);
+    expect(gens[0].enlaces).toEqual([{ url: "https://higgsfield.ai/share/0d0e0f10-1111-4222-8333-444455556666", jobId: "0d0e0f10-1111-4222-8333-444455556666" }]);
   });
 
   it("solo el dueño lo ve", async () => {
