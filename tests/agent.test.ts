@@ -1753,6 +1753,17 @@ describe("un enlace que la app ya tiene guardado no se vuelve a descargar (lotes
     } finally { vi.unstubAllEnvs(); }
   });
 
+  it("un reel solo para adultos cierra el vídeo y dice el motivo (lote 179)", async () => {
+    vi.stubEnv("SCRAPECREATORS_API_KEY", "prueba");
+    try {
+      const { taskId } = await requestLinkDownload(dueno, v.id, REEL, T0);
+      await descargarEnlaces({ store, fetch: async () => Response.json({ success: false, message: "This post is age restricted" }, { status: 403 }) });
+      expect(await taskOf(taskId)).toMatchObject({ status: "failed" });
+      expect((await getVideoFor(dueno, v.id)).referenceError).toMatch(/solo para adultos/);
+      expect((await linkOfVideo(v))?.error).toMatch(/solo para adultos/);
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it.each(["This content isn't available", "No suitable extractor", "Unsupported URL"])("no reintenta %s", async error => {
     const { agentId } = await mac();
     await requestLinkDownload(dueno, v.id, REEL, T0);

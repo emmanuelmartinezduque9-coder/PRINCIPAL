@@ -1,7 +1,8 @@
 type Fallo = "sin_saldo" | "clave" | "no_disponible" | "temporal" | "solo_adultos";
+export const SOLO_ADULTOS = "Instagram lo marca como solo para adultos y no deja leerlo: sube el vídeo como archivo.";
 export class ErrorScrapeCreators extends Error {
   constructor(readonly motivo: Fallo) {
-    super({ clave: "La clave de ScrapeCreators no es válida.", sin_saldo: "ScrapeCreators se ha quedado sin saldo.", no_disponible: "Enlace no disponible", solo_adultos: "Instagram lo marca como solo para adultos y no deja leerlo: sube el vídeo como archivo.", temporal: "ScrapeCreators no responde. Inténtalo más tarde." }[motivo]);
+    super({ clave: "La clave de ScrapeCreators no es válida.", sin_saldo: "ScrapeCreators se ha quedado sin saldo.", no_disponible: "Enlace no disponible", solo_adultos: SOLO_ADULTOS, temporal: "ScrapeCreators no responde. Inténtalo más tarde." }[motivo]);
   }
 }
 
