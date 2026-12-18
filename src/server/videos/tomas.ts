@@ -1,3 +1,4 @@
+import { porTomas } from "@/lib/video-por-tomas";
 import { cardPlanOf } from "./card-plan";
 import { replicaRange, replicaOpeningPlan } from "./segment-plan";
 import { isWan, replicaLimitMs, resolveVideoClipModel, SEEDANCE, type WanFamily } from "@/lib/clip-models";
@@ -144,7 +145,7 @@ export function refineCuts(cutsMs: number[], scores: SceneScore[], segmentMs: nu
  * La verificación visual es la autoridad: puede añadir y quitar candidatos de ffmpeg. Cada corte se coloca después en
  * el fotograma real del cambio de plano (`refineCuts`), no en la rejilla de fotogramas que vio la verificación.
  */
-export function referenceTimeline(takes: Array<Omit<ReferenceTake, "rotulos"> & { rotulos?: ReferenceTake["rotulos"] }>, segmentMs: number, frameTimesMs: number[], scores: SceneScore[] = []): ReferenceTake[] {
+export function referenceTimeline(takes: Array<Omit<ReferenceTake, "rotulos"> & { rotulos?: ReferenceTake["rotulos"] }>, segmentMs: number, frameTimesMs: number[], scores: SceneScore[] = [], conservarCortes = false): ReferenceTake[] {
   const ordered = takes.toSorted((a, b) => a.desdeS - b.desdeS);
   const snap = (s: number) => scores.length ? Math.round(s * 1000) : frameTimesMs.reduce((best, ms) => Math.abs(ms - s * 1000) < Math.abs(best - s * 1000) ? ms : best, frameTimesMs[0] ?? 0);
   const raw = [...new Set(ordered.slice(1).map(t => snap(t.desdeS)).filter(ms => ms > 0 && ms < segmentMs))].sort((a, b) => a - b);
@@ -158,7 +159,7 @@ export function referenceTimeline(takes: Array<Omit<ReferenceTake, "rotulos"> & 
     const bands = (source.rotulos ?? []).map((b) => ({ top: Math.max(0, Math.min(1, b.top)), bottom: Math.max(0, Math.min(1, b.bottom)) })).filter((b) => b.bottom > b.top);
     return { desdeS: ms / 1000, hastaS: end / 1000, duracionS: (end - ms) / 1000, queSeVe: source.queSeVe, camara: source.camara, ...(bands.length ? { rotulos: bands } : {}) };
   });
-  return withoutMicroTakes(timeline);
+  return conservarCortes ? timeline : withoutMicroTakes(timeline);
 }
 
 /**
@@ -292,7 +293,7 @@ export function bodyShotsOf(result: Record<string, unknown> | null | undefined, 
  * `replicarHastaS` si la tarjeta limita la réplica («los dos primeros clips»), o el tramo entero.
  */
 export function multiShotsOf(kind: string, result: Record<string, unknown> | null | undefined, segmentMs: number | null, video?: { clipModel: string | null; cutsMs?: number[] | null }): ShotPlace[] | null {
-  if (kind === "desde_cero") {
+  if (porTomas(kind)) {
     const shots = shotsOf(result, segmentMs);
     // Método Wan (07/12/2026): una toma = un clip = un plano continuo; nunca parejas antes/después (vídeo 297).
     return shots && video && isWan(resolveVideoClipModel({ kind, clipModel: video.clipModel })) ? withoutPairs(shots) : shots;
@@ -322,7 +323,7 @@ export function multiShotsOf(kind: string, result: Record<string, unknown> | nul
  * referencia replicada (`tramos.ts`).
  */
 export const BODY_TRAMO_BASE = 50;
-export const pinterestTramoOf = (kind: string, index: number) => (kind === "desde_cero" ? index : BODY_TRAMO_BASE + index);
+export const pinterestTramoOf = (kind: string, index: number) => (porTomas(kind) ? index : BODY_TRAMO_BASE + index);
 
 // ───────────────────────── Plan de producción ─────────────────────────
 
@@ -377,7 +378,7 @@ export function productionPlanOf(
   const segmentMs = video.segmentDurationMs ?? 0;
   const coverage = (result?.cardCoverage as CardCoverage[] | null | undefined) ?? [];
   const coversOf = (n: number) => coverage.filter((item) => item.shot === n).map((item) => item.phrase);
-  if (video.kind === "desde_cero") {
+  if (porTomas(video.kind)) {
     const allShots = shotsOf(result, video.segmentDurationMs) ?? [];
     const generated = allShots.map((shot, i) => ({
       index: i, model: resolveVideoClipModel(video) as typeof SEEDANCE | WanFamily, durationS: Math.round(((pairAt(allShots, i)?.endS ?? shot.endS) - shot.startS) * 100) / 100,
@@ -548,6 +549,15 @@ export function pairAt(shots: ShotPlace[], index: number): ShotPlace | undefined
 /** Explicit scenes are consecutive runs; legacy analyses retain their single opening. */
 export function normalizeScenes<T extends ShotPlace>(shots: T[]): T[] {
   if (!shots.some(s => s.sceneIndex !== undefined)) return shots;
+  if (shots[0]?.papel === "gancho") {
+    const vistas = new Set<number>();
+    return shots.map(shot => {
+      const escena = shot.sceneIndex!;
+      if (vistas.has(escena)) return { ...shot, imagePrompt: "" };
+      vistas.add(escena);
+      return shot;
+    });
+  }
   let scene = -1;
   return shots.map((shot, i) => {
     const paired = shotSourceIndex(shots, i) !== i;
@@ -558,6 +568,6 @@ export function normalizeScenes<T extends ShotPlace>(shots: T[]): T[] {
 }
 export const sceneIndexOf = (shots: ShotPlace[], index: number): number => shots[index]?.sceneIndex ?? 0;
 export function sceneShots(shots: ShotPlace[]): ShotPlace[] {
-  return shots.filter((shot, i) => i === 0 || shot.sceneIndex !== undefined && shot.sceneIndex !== shots[i - 1].sceneIndex);
+  return shots.filter((shot, i) => i === 0 || shot.sceneIndex !== undefined && sceneStartIndex(shots, shot.sceneIndex) === i);
 }
 export const sceneStartIndex = (shots: ShotPlace[], scene: number): number => shots.findIndex((_, i) => sceneIndexOf(shots, i) === scene);

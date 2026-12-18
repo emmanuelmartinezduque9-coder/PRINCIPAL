@@ -114,7 +114,7 @@ export function validatePhysicalFacts(value: unknown): ProductPhysicalFacts | nu
  * Las reglas de los datos de un producto (nombre, frase, idioma y países), con los valores por
  * defecto. Lanza 400 con un mensaje para la persona. La usan crear, cambiar y el importador.
  */
-export function validateProductInput(input: { name: string; summary: string; language?: string; countries?: string[]; kind?: string; physicalFacts?: unknown }) {
+export function validateProductInput(input: { name: string; summary: string; language?: string; countries?: string[]; kind?: string; bodyRecipe?: string | null; physicalFacts?: unknown }) {
   const name = input.name.trim();
   const summary = input.summary.trim();
   if (!name) throw new HttpError(400, "Escribe el nombre del producto.");
@@ -132,13 +132,13 @@ export function validateProductInput(input: { name: string; summary: string; lan
   if (!countries.every((c) => (COUNTRIES as readonly string[]).includes(c))) {
     throw new HttpError(400, "País no disponible.");
   }
-  return { name, summary, language, countries, kind: kind as Product["kind"], ...(input.physicalFacts === undefined ? {} : { physicalFacts: validatePhysicalFacts(input.physicalFacts) }) };
+  return { ...(input.bodyRecipe === undefined ? {} : { bodyRecipe: input.bodyRecipe?.trim() || null }), name, summary, language, countries, kind: kind as Product["kind"], ...(input.physicalFacts === undefined ? {} : { physicalFacts: validatePhysicalFacts(input.physicalFacts) }) };
 }
 
 /** Crea un producto. Si lo crea un colaborador, queda asignado a él en la misma operación. */
 export async function createProduct(
   user: AuthUser,
-  input: { name: string; summary: string; language?: string; countries?: string[]; kind?: string; physicalFacts?: unknown },
+  input: { name: string; summary: string; language?: string; countries?: string[]; kind?: string; bodyRecipe?: string | null; physicalFacts?: unknown },
   options: {
     /** Enlace del que sale (alta desde un enlace). */
     sourceUrl?: string;
@@ -200,6 +200,7 @@ export async function allProductNames(): Promise<string[]> {
 }
 
 export interface ProductChanges {
+  bodyRecipe?: string | null;
   physicalFacts?: unknown;
   kind?: string;
   name?: string;
@@ -284,6 +285,7 @@ export async function updateProduct(user: AuthUser, productId: number, changes: 
     extra.archivedAt = changes.archived ? (current.archivedAt ?? new Date()) : null;
   }
   const values = validateProductInput({
+    bodyRecipe: changes.bodyRecipe,
     physicalFacts: changes.physicalFacts,
     kind: changes.kind ?? current.kind,
     name: changes.name ?? current.name,
@@ -378,4 +380,10 @@ export async function productMacRequester(productId: number): Promise<{ createdB
   const [product] = await getDb().select({ createdBy: schema.products.createdBy }).from(schema.products)
     .where(eq(schema.products.id, productId));
   return product;
+}
+
+/** Datos del producto para escribir la descripción de un vídeo (sin usuario: lo llama el montaje). */
+export async function productForDescription(productId: number) {
+  const [row] = await getDb().select().from(schema.products).where(eq(schema.products.id, productId));
+  return row ?? null;
 }

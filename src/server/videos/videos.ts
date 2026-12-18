@@ -1,3 +1,4 @@
+import { porTomas } from "@/lib/video-por-tomas";
 import { releaseStopPatch } from "./paradas";
 import { captureVideoSignals } from "@/server/videos/aprendizaje/senales";
 import { isClipModelChoice, resolveVideoClipModel, SEEDANCE, sourceProblem, type ClipModel, type ClipModelChoice } from "@/lib/clip-models";
@@ -62,7 +63,7 @@ export function checkClipModel(value: unknown): ClipModelChoice {
 /** Por qué el tramo de la referencia no sirve para el modelo del clip (la pregunta para el dueño), o `null`. */
 export function clipModelProblem(video: Pick<Video, "clipModel" | "segmentDurationMs"> & { kind?: string }): string | null {
   // «Desde cero» no usa vídeo fuente: sus clips tienen duración por toma.
-  if (video.kind === "desde_cero") return null;
+  if (porTomas(video.kind)) return null;
   const model = resolveVideoClipModel(video);
   return model === SEEDANCE || video.segmentDurationMs === null ? null : sourceProblem(model, video.segmentDurationMs);
 }

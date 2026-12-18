@@ -1,3 +1,4 @@
+import { porTomas } from "@/lib/video-por-tomas";
 import { z } from "zod";
 import { MOTION_TRANSFER, OBJECT_SWAP, SEEDANCE, WAN_PRIME, isWan, resolveVideoClipModel, resolveClipModel, type ClipModel } from "@/lib/clip-models";
 import { spokenText } from "@/server/videos/dialogue-contract";
@@ -28,7 +29,7 @@ export function segmentModel(input: { kind: string; choice?: string | null; requ
   // Genjutsu pedido en la tarjeta para un tramo («el gancho con Seedance y el resto con Genjutsu», vídeos 286 y 287): ese
   // tramo copia el movimiento de la referencia; los demás, el modelo de la tarjeta. Nunca pregunta por la contradicción.
   if (input.kind === "desde_cero" && (input.requestedModel === MOTION_TRANSFER || input.requestedModel === OBJECT_SWAP)) return { model: input.requestedModel, reason: DESDE_CERO_GENJUTSU };
-  if (input.kind === "desde_cero") return { model: resolveVideoClipModel({ kind: input.kind, clipModel: input.choice }), reason: "Modelo de desde cero elegido en la tarjeta" };
+  if (porTomas(input.kind)) return { model: resolveVideoClipModel({ kind: input.kind, clipModel: input.choice }), reason: input.kind === "adaptar_referencia" ? "Modelo de Adaptar referencia" : "Modelo de desde cero elegido en la tarjeta" };
   if (input.part === "body" && input.manualBody) return { model: null, reason: "Cuerpo elegido a mano: reutilizar sin regenerar" };
   const scopedChoice = input.kind === "solo_gancho" && input.part === "body" ? null : input.choice;
   if (scopedChoice && scopedChoice !== "auto" && input.requestedModel && scopedChoice !== input.requestedModel) {
@@ -36,7 +37,7 @@ export function segmentModel(input: { kind: string; choice?: string | null; requ
   }
   const explicit = input.requestedModel || (scopedChoice !== "auto" ? scopedChoice : null);
   if (explicit) return { model: resolveClipModel(explicit, null), reason: "Selección expresa para este segmento" };
-  if (input.kind === "adaptacion_concepto" || input.kind === "desde_cero" || (input.part === "body" && input.bodySource === "generated")) {
+  if (input.kind === "adaptacion_concepto" || porTomas(input.kind) || (input.part === "body" && input.bodySource === "generated")) {
     return { model: SEEDANCE, reason: "Adaptación sin elección expresa o cuerpo nuevo descrito: Seedance" };
   }
   return { model: resolveClipModel(input.choice ?? MOTION_TRANSFER, input.durationMs), reason: "Modelo del gancho o réplica" };
@@ -70,7 +71,7 @@ export function segmentPrompt(segments: NarrativeSegment[], part?: "opening" | "
 export function resolveSegments(segments: NarrativeSegment[], input: {kind: string; choice?: string | null; bodySource: string; manualBody?: boolean; variantId?: number | null}): NarrativeSegment[] {
   return segments.map(s => {
     if (s.endS <= s.startS) throw new HttpError(409, "Plan de segmento con duración inválida");
-    const effective = segmentModel({ ...input, choice: input.kind === "desde_cero" ? input.choice : s.requestedModel || input.choice, part: s.part, requestedModel: s.requestedModel, durationMs: (s.endS-s.startS)*1000 });
+    const effective = segmentModel({ ...input, choice: porTomas(input.kind) ? input.choice : s.requestedModel || input.choice, part: s.part, requestedModel: s.requestedModel, durationMs: (s.endS-s.startS)*1000 });
     return { ...s, effectiveModel: effective.model ?? undefined, modelReason: effective.reason, reuse: effective.model === null, variantId: input.variantId ?? null };
   });
 }

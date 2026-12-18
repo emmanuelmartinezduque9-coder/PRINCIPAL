@@ -6,6 +6,7 @@
  * en ella se perdía. Aquí se separa esa voz (`doblar.py voz-original`, sin ElevenLabs ni créditos) y se pone encima de la
  * canción en su momento, con la misma mezcla y comprobación que «Traducción». Lo cantado no entra nunca.
  */
+import { porTomas } from "@/lib/video-por-tomas";
 import path from "node:path";
 import { describeOverSong, placeOnEdit, type AppliedPlan, type OverSongResult } from "@/server/videos/voz-sobre-cancion";
 
@@ -18,7 +19,7 @@ const AFTER_S = 0.3;
 /** ¿Toca conservar la voz de la referencia? Solo réplicas con canción elegida, sin «Traducción» y con el clip mudo. */
 export function keepsReferenceVoice(input: { kind: string; hasSong: boolean; dub: boolean; nativeAudio: boolean; personalized: boolean; hasConcept: boolean; dialogueRequired: boolean; changes: string[] }): boolean {
   if (!input.hasSong || input.dub || input.nativeAudio || input.personalized || input.hasConcept || input.dialogueRequired) return false;
-  if (input.kind === "desde_cero") return false;
+  if (porTomas(input.kind)) return false;
   return !input.changes.some(silencesVoice);
 }
 

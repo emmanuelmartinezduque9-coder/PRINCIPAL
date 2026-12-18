@@ -1,3 +1,4 @@
+import { porTomas } from "@/lib/video-por-tomas";
 import { createHash } from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
@@ -136,7 +137,7 @@ export async function adaptationSource(user: AuthUser, sourceVideoId: number, se
   // El mismo plan que usa el ejecutor y splicePlan: normaliza cortes/duración y no confunde
   // cada sitio crudo con una toma generada. El prompt sigue siendo el request enviado.
   const plan = multiShotsOf(sourceVideo.kind, analysis.result as Record<string, unknown>, sourceVideo.segmentDurationMs, sourceVideo);
-  const narrative = sourceVideo.kind === "desde_cero" && chosen.has("clip") && approvals.length === 1 ? plan : null;
+  const narrative = porTomas(sourceVideo.kind) && chosen.has("clip") && approvals.length === 1 ? plan : null;
   if (narrative && narrative.length > 1) for (let index = 1; index < narrative.length; index += 1) {
     chosen.set(`clip:${index}`, chosen.get("clip")!);
     approvals.push([`clip:${index}`, clip.id]);

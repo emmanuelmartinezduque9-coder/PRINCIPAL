@@ -31,6 +31,7 @@ export async function POST(request: Request) {
       kind: input.kind === undefined ? undefined : text(input.kind),
       name: text(input.name),
       summary: text(input.summary),
+      bodyRecipe: input.bodyRecipe === undefined ? undefined : text(input.bodyRecipe),
       physicalFacts: input.physicalFacts,
       // Un valor que no es texto o no es una lista se rechaza con el mensaje de siempre.
       language: input.language === undefined ? undefined : text(input.language),

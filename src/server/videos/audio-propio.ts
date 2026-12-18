@@ -1,3 +1,4 @@
+import { porTomas } from "@/lib/video-por-tomas";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 
@@ -53,7 +54,7 @@ export function ownAudioPlan(
   seedance: Set<string>,
   audio: { song: boolean; referenceAudio: boolean; kind: string; dialogueRequired?: boolean },
 ): { paths: string[]; mode: "sustituir" | "debajo" | "voz_arriba" } | null {
-  if (audio.kind === "desde_cero") return null;
+  if (porTomas(audio.kind)) return null;
   const paths = clips
     .filter((c) => audio.dialogueRequired || (c.jobId && seedance.has(c.jobId)))
     // La réplica de la referencia con su audio sonando: ese audio ya va con lo que se ve.

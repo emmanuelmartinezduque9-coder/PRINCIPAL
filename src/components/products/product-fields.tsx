@@ -12,6 +12,7 @@ export interface ProductValues {
   kind: "fisico" | "cancion";
   name: string;
   summary: string;
+  bodyRecipe?: string | null;
   language: string;
   countries: string[];
   physicalFacts?: ProductPhysicalFacts | null;
@@ -69,6 +70,11 @@ export function ProductFields({
           placeholder="Hace helado en 2 minutos sin hielo"
         />
       </div>
+
+      {values.kind === "fisico" && <div className="flex flex-col gap-2">
+        <Label htmlFor="bodyRecipe">Cuerpo de siempre</Label>
+        <Textarea id="bodyRecipe" rows={4} value={values.bodyRecipe ?? ""} onChange={(e) => set({ bodyRecipe: e.target.value })} placeholder="Acciones del producto después del gancho, en orden" />
+      </div>}
 
       {values.kind === "fisico" ? (
         <fieldset className="flex flex-col gap-3">

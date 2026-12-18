@@ -27,8 +27,19 @@ export function canSaveToPhotos(): boolean {
   return cached;
 }
 
+/**
+ * Solo móviles y tabletas (iPhone, iPad, Android). Chrome y Brave en el Mac también dicen que comparten archivos, pero
+ * allí la hoja de compartir falla y se escondía la descarga normal (lote 163, 17/12/2026: «no me deja descargar»).
+ */
+export function isMobileDevice(userAgent: string, maxTouchPoints: number): boolean {
+  if (/iPhone|iPad|iPod|Android/i.test(userAgent)) return true;
+  // El iPad con iPadOS se presenta como un Mac, pero tiene pantalla táctil; el Mac no.
+  return /Macintosh/i.test(userAgent) && maxTouchPoints > 1;
+}
+
 function checkShareFiles(): boolean {
   if (typeof navigator === "undefined" || typeof navigator.canShare !== "function" || typeof File === "undefined") return false;
+  if (!isMobileDevice(navigator.userAgent ?? "", navigator.maxTouchPoints ?? 0)) return false;
   try {
     return navigator.canShare({ files: [new File([new Uint8Array(1)], "prueba.mp4", { type: "video/mp4" })] });
   } catch {

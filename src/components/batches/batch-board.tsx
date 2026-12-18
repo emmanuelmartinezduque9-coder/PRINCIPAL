@@ -1,5 +1,6 @@
 "use client";
 
+import { porTomas } from "@/lib/video-por-tomas";
 import { RedoBanner } from "@/components/videos/redo-banner";
 import { ReferenceLinks } from "@/components/videos/reference-links";
 
@@ -174,6 +175,7 @@ function CostCell({ row }: { row: BatchRowJson }) {
 const KIND_TINT: Record<BatchRowJson["kind"], string> = {
   replicar: "bg-muted text-muted-foreground",
   adaptacion_concepto: "bg-kind-adapt/12 text-kind-adapt",
+  adaptar_referencia: "bg-brand/12 text-brand",
   desde_cero: "bg-brand/12 text-brand",
   solo_gancho: "bg-kind-hook/12 text-kind-hook",
 };
@@ -203,7 +205,7 @@ function KindChip({ row }: { row: BatchRowJson }) {
  */
 function RowModel({ row, onDone }: { row: BatchRowJson; onDone: () => void }) {
   const [saving, setSaving] = useState(false);
-  const title = row.kind === "desde_cero" ? undefined : clipModelHint(row.clipModel ?? row.clipModelResolved, row.clipModelResolved);
+  const title = porTomas(row.kind) ? undefined : clipModelHint(row.clipModel ?? row.clipModelResolved, row.clipModelResolved);
   async function save(clipModel: ClipModelChoice | null) {
     if (!clipModel) return;
     setSaving(true);
@@ -219,13 +221,13 @@ function RowModel({ row, onDone }: { row: BatchRowJson; onDone: () => void }) {
   if (!row.mine) {
     return (
       <span title={title} className="inline-flex h-5 shrink-0 items-center rounded-md bg-muted px-1.5 text-[11px] font-medium text-muted-foreground">
-        {row.kind === "desde_cero" ? CLIP_MODEL_LABEL[resolveVideoClipModel(row)] : CLIP_MODEL_LABEL[row.clipModel as ClipModelChoice] ?? row.clipModelResolved}
+        {porTomas(row.kind) ? CLIP_MODEL_LABEL[resolveVideoClipModel(row)] : CLIP_MODEL_LABEL[row.clipModel as ClipModelChoice] ?? row.clipModelResolved}
       </span>
     );
   }
   return (
     <span title={title} className="inline-flex max-w-full min-w-0">
-      <ClipModelSelect compact fromScratch={row.kind === "desde_cero"} allowedChoices={row.kind === "desde_cero" ? DESDE_CERO_CLIP_MODELS : undefined} label={`Modelo del vídeo de ${row.title}`} value={row.kind === "desde_cero" ? resolveVideoClipModel(row) : row.clipModel ?? row.clipModelResolved} disabled={saving} onChange={(next) => void save(next)} />
+      <ClipModelSelect compact fromScratch={porTomas(row.kind)} allowedChoices={porTomas(row.kind) ? DESDE_CERO_CLIP_MODELS : undefined} label={`Modelo del vídeo de ${row.title}`} value={porTomas(row.kind) ? resolveVideoClipModel(row) : row.clipModel ?? row.clipModelResolved} disabled={saving} onChange={(next) => void save(next)} />
     </span>
   );
 }

@@ -39,7 +39,7 @@ const VERDICT: Record<Verdict, { icon: string; label: string; tone: string }> = 
   sin_comprobar: { icon: "◻️", label: "Sin comprobar", tone: "text-muted-foreground" },
 };
 const EVIDENCE: Record<Evidence["kind"], string> = { medida: "Medida", vision: "Fotogramas", ninguna: "Sin evidencia" };
-const KIND: Record<string, string> = { replicar: "Replicar", adaptacion_concepto: "Adaptación", solo_gancho: "Solo gancho", desde_cero: "Desde cero" };
+const KIND: Record<string, string> = { replicar: "Replicar", adaptacion_concepto: "Adaptación", solo_gancho: "Solo gancho", adaptar_referencia: "Adaptar referencia", desde_cero: "Desde cero" };
 
 export function ComprobacionPage({ tab, videoId, batchId }: { tab: string | null; videoId: number | null; batchId: number | null }) {
   const active = TABS.some((t) => t.key === tab) ? tab! : "video";

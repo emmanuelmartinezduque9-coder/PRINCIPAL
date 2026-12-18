@@ -400,3 +400,22 @@ export function functionalEvidenceFrames(knowledge: CompetitorKnowledge): Array<
   }
   return [...new Map(refs.map(ref => [ref.key, ref])).values()];
 }
+
+/** La selección de candidatos ya está ordenada por visualizaciones. */
+export async function cuerpoMasViral(ctx: JobContext, scope: FunctionalScope, gateway?: LlmGateway) {
+  if (!ctx.productId) return;
+  await requireKnowledgeOwner(ctx);
+  let row = await validKnowledge(ctx, scope);
+  const primero = () => (row?.data as CompetitorKnowledge | undefined)?.videos?.[0];
+  if (!primero() && scope.variantId != null) row = await validKnowledge(ctx);
+  if (!primero()) {
+    const candidatos = await competitorCandidates(ctx.productId);
+    if (!candidatos.length) return;
+    await refreshCompetitorStyle(ctx, await competitorFingerprint(ctx.productId, candidatos), candidatos, gateway, scope);
+    row = await validKnowledge(ctx, scope);
+  }
+  const reel = primero();
+  if (!reel) return;
+  const tomas = reel.analysis.tomas.filter(t => t.papel !== "gancho" && t.papel !== "cta");
+  return tomas.length ? { url: reel.url, tomas } : undefined;
+}
