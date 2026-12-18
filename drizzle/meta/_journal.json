@@ -677,8 +677,15 @@
     {
       "idx": 96,
       "version": "7",
-      "when": 1797560001000,
-      "tag": "0098_memoria_producto",
+      "when": 1797570000000,
+      "tag": "0098_gasto_por_modelo",
+      "breakpoints": true
+    },
+    {
+      "idx": 97,
+      "version": "7",
+      "when": 1797570001000,
+      "tag": "0099_memoria_producto",
       "breakpoints": true
     }
   ]
