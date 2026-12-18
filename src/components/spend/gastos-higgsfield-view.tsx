@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import type { GastoCuenta, GeneracionGasto, Periodo, RecargaConGeneraciones, ResumenGastos, TipoGasto } from "@/server/videos/gastos-higgsfield";
+import type { GastoCuenta, GeneracionGasto, Periodo, CobroDeRecarga, RecargaResumen, ResumenGastos, TipoGasto } from "@/server/videos/gastos-higgsfield";
 
 const ETIQUETA: Record<TipoGasto, string> = {
   imagen: "Imágenes",
@@ -129,23 +129,70 @@ function DetalleVideo({ videoId }: { videoId: number }) {
 
 const dia = (iso: string) => new Intl.DateTimeFormat("es-ES", { day: "numeric", month: "short", year: "numeric", timeZone: "Europe/Madrid" }).format(new Date(iso));
 
+function CobrosDeRecarga({ cuenta, recarga }: { cuenta: string; recarga: string }) {
+  const query = useQuery({
+    queryKey: ["gastos-higgsfield", "recarga", cuenta, recarga],
+    queryFn: () => api<{ cobros: CobroDeRecarga[] }>(`/api/gastos-higgsfield/recargas?cuenta=${encodeURIComponent(cuenta)}&recarga=${encodeURIComponent(recarga)}`),
+  });
+  if (query.isLoading) return <p className="text-xs text-muted-foreground">Leyendo todos los cobros de esta recarga en Higgsfield…</p>;
+  if (query.isError || !query.data) return <p className="text-xs text-destructive">No se pudieron leer los cobros de esta recarga.</p>;
+  const cobros = query.data.cobros;
+  if (cobros.length === 0) return <p className="text-xs text-muted-foreground">Sin cobros en esta recarga.</p>;
+  const app = cobros.filter((c) => c.deLaApp).reduce((s, c) => s + c.creditos, 0);
+  const fuera = cobros.filter((c) => !c.deLaApp).reduce((s, c) => s + c.creditos, 0);
+  return (
+    <>
+      <p className="mb-1 text-xs text-muted-foreground">
+        {cobros.length} cobros · desde la app {fmt(app)} · fuera de la app (web de Higgsfield, Claude…) {fmt(fuera)}
+      </p>
+      <ul className="divide-y">
+        {cobros.map((c, k) => (
+          <li key={`${c.fecha}-${k}`} className="flex items-baseline justify-between gap-3 py-1.5 text-xs">
+            <span className="min-w-0">
+              <span className="text-muted-foreground">{fecha(c.fecha)} · {c.modelo} · </span>
+              {c.deLaApp ? (
+                <>
+                  <span className="font-medium">{c.titulo ?? "Sin vídeo"}</span>
+                  {c.lote ? <span className="text-muted-foreground"> · {c.lote}</span> : null}
+                  {c.kind ? <span className="text-muted-foreground"> · {c.kind}</span> : null}
+                </>
+              ) : (
+                <>
+                  <span className="font-medium">Fuera de la app</span>
+                  {c.prompt ? <span className="text-muted-foreground"> · «{c.prompt}…»</span> : null}
+                </>
+              )}
+              {c.enlace ? (
+                <a href={c.enlace} target="_blank" rel="noreferrer" className="ml-2 text-primary underline underline-offset-2">
+                  Abrir en Higgsfield
+                </a>
+              ) : null}
+            </span>
+            <span className="shrink-0 font-semibold tabular-nums">{fmt(c.creditos)}</span>
+          </li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
 function Recargas({ cuenta }: { cuenta: string }) {
-  const [abierta, setAbierta] = useState<number | null>(null);
+  const [abierta, setAbierta] = useState<string | null>(null);
   const query = useQuery({
     queryKey: ["gastos-higgsfield", "recargas", cuenta],
-    queryFn: () => api<{ recargas: RecargaConGeneraciones[] }>(`/api/gastos-higgsfield/recargas?cuenta=${encodeURIComponent(cuenta)}`),
+    queryFn: () => api<{ recargas: RecargaResumen[] }>(`/api/gastos-higgsfield/recargas?cuenta=${encodeURIComponent(cuenta)}`),
   });
   if (query.isLoading) return <Skeleton className="mt-2 h-16" />;
   if (query.isError || !query.data) return <p className="mt-2 text-xs text-destructive">No se pudo leer el historial de recargas.</p>;
   if (query.data.recargas.length === 0) return <p className="mt-2 text-xs text-muted-foreground">Sin movimientos.</p>;
   return (
     <ul className="mt-2 flex flex-col gap-2">
-      {query.data.recargas.map((r, i) => (
-        <li key={`${r.fecha}-${i}`} className="rounded-md border">
-          <button type="button" className="flex w-full flex-col gap-0.5 px-3 py-2 text-left" aria-expanded={abierta === i} onClick={() => setAbierta(abierta === i ? null : i)}>
+      {query.data.recargas.map((r) => (
+        <li key={r.id} className="rounded-md border">
+          <button type="button" className="flex w-full flex-col gap-0.5 px-3 py-2 text-left" aria-expanded={abierta === r.id} onClick={() => setAbierta(abierta === r.id ? null : r.id)}>
             <span className="flex items-baseline justify-between gap-3">
               <span className="flex items-center gap-1.5 text-sm font-medium">
-                {abierta === i ? <ChevronDown className="size-4 shrink-0" aria-hidden /> : <ChevronRight className="size-4 shrink-0" aria-hidden />}
+                {abierta === r.id ? <ChevronDown className="size-4 shrink-0" aria-hidden /> : <ChevronRight className="size-4 shrink-0" aria-hidden />}
                 {r.tipo ? `${r.tipo} · ${fmt(r.creditos)} créditos · ${dia(r.fecha!)}` : "Antes de la primera recarga del historial"}
               </span>
               <span className="text-sm font-semibold tabular-nums">{fmt(Math.round((r.gastado - r.devuelto) * 100) / 100)} gastados</span>
@@ -158,30 +205,9 @@ function Recargas({ cuenta }: { cuenta: string }) {
             </span>
             {r.porModelo.length > 0 ? <span className="ml-5.5 text-xs text-muted-foreground">{r.porModelo.slice(0, 6).map((m) => `${m.modelo} ${fmt(m.creditos)}`).join(" · ")}</span> : null}
           </button>
-          {abierta === i ? (
+          {abierta === r.id ? (
             <div className="border-t px-3 py-2">
-              {r.generaciones.length === 0 ? (
-                <p className="text-xs text-muted-foreground">Ninguna generación de la app en esta recarga.</p>
-              ) : (
-                <ul className="divide-y">
-                  {r.generaciones.map((g) => (
-                    <li key={g.generationId} className="flex items-baseline justify-between gap-3 py-1.5 text-xs">
-                      <span className="min-w-0">
-                        <span className="font-medium">{g.titulo ?? "Sin vídeo"}</span>
-                        {g.lote ? <span className="text-muted-foreground"> · {g.lote}</span> : null}
-                        <span className="text-muted-foreground"> · {g.kind} · {g.modelo ?? "modelo sin apuntar"}{g.fecha ? ` · ${fecha(g.fecha)}` : ""}</span>
-                        {g.enlace ? (
-                          <a href={g.enlace} target="_blank" rel="noreferrer" className="ml-2 text-primary underline underline-offset-2">
-                            Abrir en Higgsfield
-                          </a>
-                        ) : null}
-                      </span>
-                      <span className="shrink-0 font-semibold tabular-nums">{fmt(g.creditos)}</span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-              {r.fueraDeLaApp > 0 ? <p className="mt-1 text-xs text-muted-foreground">Fuera de la app (web de Higgsfield, Claude u otros): {fmt(r.fueraDeLaApp)} créditos.</p> : null}
+              <CobrosDeRecarga cuenta={cuenta} recarga={r.id} />
             </div>
           ) : null}
         </li>
