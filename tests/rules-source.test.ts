@@ -127,11 +127,11 @@ describe("reglas sembradas: la copia limpia está limpia y conserva el criterio"
     expect(text("reglas/imagen-nano-banana.md")).toContain(`«${titles.get("video-seedance")}»`);
   });
 
-  it("la regla de imagen dice el generador que usa el dueño: Nano Banana 2.1 a 2K, no Pro", () => {
+  it("la regla de imagen dice el generador que usa el dueño: Nano Banana 3 a 2K", () => {
     const imagen = text("reglas/imagen-nano-banana.md");
     expect(indice.find((e) => e.slug === "imagen-nano-banana")?.title).toBe("Imágenes con Nano Banana");
     expect(imagen.split("\n")[0]).toBe("# Imágenes con Nano Banana");
-    expect(imagen).toContain("Nano Banana 2.1 a 2K");
+    expect(imagen).toContain("Nano Banana 3 a 2K");
     expect(imagen).not.toContain("cambiar a otro generador por defecto");
   });
 

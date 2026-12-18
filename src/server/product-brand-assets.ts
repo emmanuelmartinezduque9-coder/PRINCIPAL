@@ -192,7 +192,7 @@ async function submit(row: Row, owner: AuthUser, product: Product, brief: BrandB
       medias.push({ role: "image_references", value: await ensureMedia(owner.id, { bytes: photo.data, filename: `marca-${photoId}.jpg`, contentType: photo.mime, type: "image" }, { higgsfield: hf }) });
     }
     const request: HfImageRequest = {
-      model: row.kind === "caja" ? "nano_banana_pro" : await getImageModel(),
+      model: await getImageModel(),
       prompt,
       // El logo web va en vertical (3:4); la marca y la caja, cuadradas (como en Codex).
       aspectRatio: row.kind === "logo_web" ? "3:4" : "1:1",
