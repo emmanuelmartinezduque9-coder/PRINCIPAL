@@ -62,6 +62,11 @@ describe("ScrapeCreators", () => {
     expect(definitivo(error.message)).toBe(true);
   });
 
+  it("un reel solo para adultos se reconoce por su mensaje real (Dg5u_FRJrvc)", async () => {
+    const enviar = vi.fn(async () => Response.json({ success: true, error: "forbidden", errorStatus: 403, message: "Shoot it looks like the post is age restricted :(" }, { status: 403 }));
+    await expect(videoDe(reel, enviar)).rejects.toMatchObject({ motivo: "solo_adultos" });
+  });
+
   it("reintenta una espera agotada y oculta los errores de red", async () => {
     const enviar = vi.fn<typeof fetch>()
       .mockRejectedValueOnce(new DOMException("solo-prueba", "TimeoutError"))

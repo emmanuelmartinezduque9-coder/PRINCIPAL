@@ -1,7 +1,7 @@
 type Fallo = "sin_saldo" | "clave" | "no_disponible" | "temporal" | "solo_adultos";
 export class ErrorScrapeCreators extends Error {
   constructor(readonly motivo: Fallo) {
-    super({ clave: "La clave de ScrapeCreators no es válida.", sin_saldo: "ScrapeCreators se ha quedado sin saldo.", no_disponible: "Enlace no disponible", solo_adultos: "Instagram marca esta cuenta como solo para adultos y no deja leerla.", temporal: "ScrapeCreators no responde. Inténtalo más tarde." }[motivo]);
+    super({ clave: "La clave de ScrapeCreators no es válida.", sin_saldo: "ScrapeCreators se ha quedado sin saldo.", no_disponible: "Enlace no disponible", solo_adultos: "Instagram lo marca como solo para adultos y no deja leerlo: sube el vídeo como archivo.", temporal: "ScrapeCreators no responde. Inténtalo más tarde." }[motivo]);
   }
 }
 
@@ -51,8 +51,11 @@ async function pedir(ruta: string, params: Record<string, string>, enviar: typeo
         await res.body?.cancel().catch(() => {});
         continue;
       }
-      // Un 403 también llega con la clave bien puesta: la cuenta es solo para adultos (hisgrace.official_, 18/12/2026).
-      if (res.status === 403 && objeto(await res.clone().json().catch(() => null))?.age_restricted === true) throw new ErrorScrapeCreators("solo_adultos");
+      // Un 403 también llega con la clave bien puesta: la cuenta o el reel es solo para adultos. En los reels solo lo dice `message` (18/12/2026).
+      if (res.status === 403) {
+        const aviso = objeto(await res.clone().json().catch(() => null));
+        if (aviso?.age_restricted === true || /age.restricted/i.test(String(aviso?.message ?? ""))) throw new ErrorScrapeCreators("solo_adultos");
+      }
       if (!res.ok) throw new ErrorScrapeCreators(res.status === 402 ? "sin_saldo" : [401, 403].includes(res.status) ? "clave" : res.status === 404 ? "no_disponible" : "temporal");
       const datos = objeto(await res.json());
       if (!datos || datos.success === false) inesperado();
