@@ -12,7 +12,7 @@ import {
   revisarAvisos,
   emparejarCobros,
   esDelModelo,
-  repartirPorRecargas,
+  ajustarAlSaldo, repartirPorRecargas,
   sumarMovimientos,
   tipoDeGeneracion,
 } from "@/server/videos/gastos-higgsfield";
@@ -89,10 +89,20 @@ describe("gastos de Higgsfield: cómo cuenta cada fila", () => {
     ]);
     expect(r.map((x) => [x.tipo, x.creditos, x.gastado, x.devuelto, x.restante, x.caducado, x.cobros])).toEqual([
       ["Créditos del plan", 200, 0, 0, 200, 0, 0],
-      ["Recarga comprada", 50, 20, 0, 30, 0, 0],
+      ["Recarga comprada", 50, 20, 0, 30, 0, 1],
       ["Créditos del plan", 100, 110, 10, 0, 0, 2],
       [null, 0, 4, 0, 0, 0, 1],
     ]);
+    // El cobro de 70 salió de dos recargas: cada lista enseña su parte y suma lo mismo que su resumen.
+    expect(r[1].detalle.map((c) => [c.credits, c.total])).toEqual([[20, 70]]);
+    for (const x of r) expect(x.detalle.reduce((n, c) => n + c.credits, 0)).toBe(x.gastado);
+  });
+
+  it("manda el saldo real de Higgsfield: con saldo 0 la recarga pasa al historial y lo que falta queda a la vista", () => {
+    const rec = [{ tipo: "Recarga comprada", restante: 40 }, { tipo: "Créditos del plan", restante: 10 }, { tipo: null, restante: 0 }];
+    expect(ajustarAlSaldo(rec, 0).map((x) => [x.restante, x.sinExplicar])).toEqual([[0, 40], [0, 10], [0, 0]]);
+    expect(ajustarAlSaldo(rec, 35).map((x) => [x.restante, x.sinExplicar])).toEqual([[35, 5], [0, 10], [0, 0]]);
+    for (const saldo of [50, 49.2, 60, null]) expect(ajustarAlSaldo(rec, saldo).map((x) => [x.restante, x.sinExplicar])).toEqual([[40, 0], [10, 0], [0, 0]]);
   });
 
   it("los periodos van en hora de Madrid", () => {

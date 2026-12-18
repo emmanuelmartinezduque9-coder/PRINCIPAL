@@ -2,7 +2,9 @@ import { sql } from "drizzle-orm";
 import { getDb } from "@/db/client";
 import type { AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
+import { getObjectStore } from "@/lib/object-store";
 import { productNamesByIds } from "@/server/products";
+import { videosDeLimpiezas } from "./referencia-limpia";
 
 /**
  * «Gastos Higgsfield»: lo que se ha gastado en Higgsfield, sacado solo de las tablas que ya lo apuntan
@@ -650,8 +652,8 @@ export interface Recarga {
   porModelo: Array<{ modelo: string; creditos: number }>;
   /** Claves de los cobros (para encontrar sus generaciones de la app). */
   claves: string[];
-  /** Cada cobro de la sección (lo que costó entero), del más reciente al más antiguo. */
-  detalle: Array<{ key: string; model: string; credits: number; at: string }>;
+  /** Cada cobro de la sección, del más reciente al más antiguo: lo que salió de ESTA recarga y lo que costó entero. */
+  detalle: Array<{ key: string; model: string; credits: number; total: number; at: string }>;
 }
 
 /**
@@ -675,6 +677,12 @@ export function repartirPorRecargas(items: Array<{ model: string; credits: numbe
     if (t.action === "spend" && t.credits < 0) {
       let falta = -t.credits;
       let primera: ReturnType<typeof nueva> | null = null;
+      // Un cobro puede salir de dos recargas (lo último de una y el resto de la siguiente): va en las dos, con su parte.
+      const apunta = (sec: ReturnType<typeof nueva>, parte: number) => {
+        sec.cobros += 1;
+        sec.claves.push(claveCobro(t));
+        sec.detalle.push({ key: claveCobro(t), model: t.model, credits: Math.round(parte * 100) / 100, total: -t.credits, at: t.at.toISOString() });
+      };
       for (const sec of secciones) {
         if (falta <= 0) break;
         if (sec.restante <= 0) continue;
@@ -683,17 +691,16 @@ export function repartirPorRecargas(items: Array<{ model: string; credits: numbe
         sec.gastado += toma;
         sec._m.set(t.model, (sec._m.get(t.model) ?? 0) + toma);
         falta -= toma;
+        apunta(sec, toma);
         primera ??= sec;
       }
       if (falta > 0) {
         previa ??= nueva(null, null, 0);
         previa.gastado += falta;
         previa._m.set(t.model, (previa._m.get(t.model) ?? 0) + falta);
+        apunta(previa, falta);
         primera ??= previa;
       }
-      primera!.cobros += 1;
-      primera!.claves.push(claveCobro(t));
-      primera!.detalle.push({ key: claveCobro(t), model: t.model, credits: -t.credits, at: t.at.toISOString() });
       ultimaDelModelo.set(normal(t.model).replace(/(cashback|pricerefund)$/, ""), primera!);
       continue;
     }
@@ -733,7 +740,30 @@ export function repartirPorRecargas(items: Array<{ model: string; credits: numbe
 }
 
 /** Una recarga en la lista (sin sus cobros: se piden al abrirla). */
-export type RecargaResumen = Omit<Recarga, "claves" | "detalle"> & { id: string };
+export type RecargaResumen = Omit<Recarga, "claves" | "detalle"> & {
+  id: string;
+  /** Créditos que según los movimientos quedarían, pero que Higgsfield ya no tiene en el saldo. */
+  sinExplicar: number;
+};
+
+/**
+ * Manda el saldo real de Higgsfield: si es menor que lo que queda según los movimientos, lo que falta se quita de
+ * las recargas más antiguas (se gastan primero) y se enseña como «sin explicar». Con saldo 0 ninguna sigue en curso.
+ * Higgsfield da el saldo sin decimales: una diferencia de menos de 1 crédito es redondeo.
+ */
+export function ajustarAlSaldo<T extends { tipo: string | null; restante: number }>(recargas: T[], saldo: number | null): Array<T & { sinExplicar: number }> {
+  const queda = recargas.reduce((s, r) => s + (r.tipo === null ? 0 : r.restante), 0);
+  let falta = saldo === null || queda - saldo < 1 ? 0 : queda - saldo;
+  const red = (n: number) => Math.round(n * 100) / 100;
+  return [...recargas]
+    .reverse()
+    .map((r) => {
+      const quita = r.tipo === null ? 0 : Math.min(r.restante, falta);
+      falta -= quita;
+      return { ...r, restante: red(r.restante - quita), sinExplicar: red(quita) };
+    })
+    .reverse();
+}
 
 /** Identificador estable de una recarga: su fecha (o «previa» para el gasto anterior a la primera). */
 const idDeRecarga = (r: Recarga) => r.fecha ?? "previa";
@@ -742,7 +772,10 @@ const idDeRecarga = (r: Recarga) => r.fecha ?? "previa";
 export interface CobroDeRecarga {
   fecha: string;
   modelo: string;
+  /** Lo que salió de esta recarga. */
   creditos: number;
+  /** Lo que costó entero, si el resto salió de otra recarga. */
+  total: number | null;
   /** De la app: su vídeo. */
   titulo: string | null;
   lote: string | null;
@@ -765,7 +798,20 @@ async function cuentaYPuerto(cuenta: string) {
   return { account, port: higgsfieldFakeMode() ? getHiggsfield() : createHiggsfieldPort({ account }) };
 }
 
-async function recargasDe(cuenta: string) {
+/** Los movimientos se leen enteros (medio minuto en las cuentas grandes): la lista y sus cobros comparten la lectura. */
+const LECTURA_MS = 60_000;
+const lecturas = new Map<string, { hasta: number; valor: ReturnType<typeof leerRecargas> }>();
+
+function recargasDe(cuenta: string): ReturnType<typeof leerRecargas> {
+  const previa = lecturas.get(cuenta);
+  if (previa && previa.hasta > Date.now()) return previa.valor;
+  const entrada = { hasta: Infinity, valor: leerRecargas(cuenta) };
+  lecturas.set(cuenta, entrada);
+  entrada.valor.then(() => { entrada.hasta = Date.now() + LECTURA_MS; }, () => { if (lecturas.get(cuenta) === entrada) lecturas.delete(cuenta); });
+  return entrada.valor;
+}
+
+async function leerRecargas(cuenta: string) {
   const { account, port } = await cuentaYPuerto(cuenta);
   if (!port.transactions) return { account, port, recargas: [] as Recarga[] };
   // Desde el inicio del año: hasta 200 páginas de 100 movimientos.
@@ -774,12 +820,17 @@ async function recargasDe(cuenta: string) {
 }
 
 /** Recargas de una cuenta (por su correo) con lo gastado en cada una. */
-export async function gastoPorRecargas(user: AuthUser, cuenta: string): Promise<{ recargas: RecargaResumen[]; saldo: number | null }> {
+export async function gastoPorRecargas(user: AuthUser, cuenta: string): Promise<{ recargas: RecargaResumen[]; saldo: number | null; diferencia: number | null }> {
   soloDueno(user);
   const { account, port, recargas } = await recargasDe(cuenta);
   // El saldo que dice Higgsfield ahora mismo, para ver si cuadra con lo que queda de las recargas.
   const saldo = await port.balance(account.userId).then((b) => b.credits, () => null);
-  return { saldo, recargas: recargas.map(({ claves: _c, detalle: _d, ...r }) => ({ ...r, id: idDeRecarga({ ...r, claves: [], detalle: [] }) })) };
+  const queda = recargas.reduce((s, r) => s + (r.tipo === null ? 0 : r.restante), 0);
+  return {
+    saldo,
+    diferencia: saldo === null ? null : Math.round((saldo - queda) * 100) / 100,
+    recargas: ajustarAlSaldo(recargas, saldo).map(({ claves: _c, detalle: _d, ...r }) => ({ ...r, id: idDeRecarga({ ...r, claves: [], detalle: [] }) })),
+  };
 }
 
 /**
@@ -849,13 +900,17 @@ export async function cobrosDeRecarga(user: AuthUser, cuenta: string, id: string
   const porTrabajo = new Map<string, { titulo: string | null; lote: string | null; kind: string }>();
   if (jobs.length > 0) {
     const rows = await getDb().execute(sql`
-      select r.job_id, g.kind, v.title, b.name as lote from generation_results r
-      join generations g on g.id = r.generation_id left join videos v on v.id = g.video_id left join batches b on b.id = v.batch_id
-      where r.job_id in (${sql.join(jobs.map((j) => sql`${j}`), sql`, `)})`);
+      select j.job_id, g.kind, v.title, b.name as lote from generations g
+      cross join lateral jsonb_array_elements_text(g.job_ids) as j(job_id)
+      left join videos v on v.id = g.video_id left join batches b on b.id = v.batch_id
+      where g.job_ids ?| array[${sql.join(jobs.map((j) => sql`${j}`), sql`, `)}]::text[]`);
     for (const r of rows.rows) porTrabajo.set(String(r.job_id), { titulo: r.title ? String(r.title) : null, lote: r.lote ? String(r.lote) : null, kind: String(r.kind) });
   }
+  const esLimpieza = (prompt: string | null | undefined) => Boolean(prompt?.startsWith("Erase every piece of overlaid edit text"));
+  const fechas = cobros.map((c) => Date.parse(c.at));
+  const limpiezas = await videosDeLimpiezas(parejas.flatMap((p) => (p && esLimpieza(p.prompt) ? [p.jobId] : [])), new Date(Math.min(...fechas)), new Date(Math.max(...fechas)), getObjectStore());
   return cobros.map((c, i) => {
-    const base = { fecha: c.at, modelo: c.model, creditos: c.credits };
+    const base = { fecha: c.at, modelo: c.model, creditos: c.credits, total: c.total - c.credits > 0.005 ? c.total : null };
     const app = deLaApp.get(c.key);
     if (app) return { ...base, titulo: app.titulo, lote: app.lote, kind: app.kind, prompt: null, deLaApp: true, enlace: app.enlace };
     const pareja = parejas[i];
@@ -864,8 +919,10 @@ export async function cobrosDeRecarga(user: AuthUser, cuenta: string, id: string
     if (gen) return { ...base, titulo: gen.titulo, lote: gen.lote, kind: gen.kind, prompt: null, deLaApp: true, enlace };
     const prompt = pareja?.prompt ? pareja.prompt.replace(/\s+/g, " ") : null;
     // La limpieza de textos de la referencia la mandaba la app (apagada el 18/12/2026), sin generación propia.
-    if (prompt?.startsWith("Erase every piece of overlaid edit text")) {
-      return { ...base, titulo: "Limpieza de textos de la referencia (la app, ya apagada)", lote: null, kind: null, prompt: null, deLaApp: true, enlace };
+    if (pareja && esLimpieza(prompt)) {
+      const video = limpiezas.get(pareja.jobId);
+      const limpieza = "limpieza de textos de la referencia (ya apagada)";
+      return { ...base, titulo: video?.titulo ?? "Vídeo sin localizar", lote: video?.lote ?? null, kind: limpieza, prompt: null, deLaApp: true, enlace };
     }
     return { ...base, titulo: null, lote: null, kind: null, prompt: prompt ? prompt.slice(0, 90) : null, deLaApp: false, enlace };
   });
