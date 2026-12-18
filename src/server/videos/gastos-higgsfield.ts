@@ -833,23 +833,38 @@ export async function cobrosDeRecarga(user: AuthUser, cuenta: string, id: string
     }
   }
   const usados = new Set<string>();
-  return cobros.map((c) => {
-    const app = deLaApp.get(c.key);
-    const base = { fecha: c.at, modelo: c.model, creditos: c.credits };
-    if (app) return { ...base, titulo: app.titulo, lote: app.lote, kind: app.kind, prompt: null, deLaApp: true, enlace: app.enlace };
+  const parejas = cobros.map((c) => {
+    if (deLaApp.has(c.key)) return null;
     const at = Date.parse(c.at);
     const pareja = historial
-      .filter((h) => !usados.has(h.jobId) && Math.abs(h.at - at) <= 120_000 && esDelModelo(h.model, c.model))
+      .filter((h) => !usados.has(h.jobId) && Math.abs(h.at - at) <= 300_000 && esDelModelo(h.model, c.model))
       .sort((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0];
     if (pareja) usados.add(pareja.jobId);
-    return {
-      ...base,
-      titulo: null,
-      lote: null,
-      kind: null,
-      prompt: pareja?.prompt ? pareja.prompt.replace(/\s+/g, " ").slice(0, 90) : null,
-      deLaApp: false,
-      enlace: pareja ? enlaceGeneracion(pareja.jobId) : null,
-    };
+    return pareja ?? null;
+  });
+  // Trabajos del historial que son de la app aunque el cobro no se apuntara en su generación.
+  const jobs = parejas.filter((p): p is NonNullable<typeof p> => p !== null).map((p) => p.jobId);
+  const porTrabajo = new Map<string, { titulo: string | null; lote: string | null; kind: string }>();
+  if (jobs.length > 0) {
+    const rows = await getDb().execute(sql`
+      select r.job_id, g.kind, v.title, b.name as lote from generation_results r
+      join generations g on g.id = r.generation_id left join videos v on v.id = g.video_id left join batches b on b.id = v.batch_id
+      where r.job_id in (${sql.join(jobs.map((j) => sql`${j}`), sql`, `)})`);
+    for (const r of rows.rows) porTrabajo.set(String(r.job_id), { titulo: r.title ? String(r.title) : null, lote: r.lote ? String(r.lote) : null, kind: String(r.kind) });
+  }
+  return cobros.map((c, i) => {
+    const base = { fecha: c.at, modelo: c.model, creditos: c.credits };
+    const app = deLaApp.get(c.key);
+    if (app) return { ...base, titulo: app.titulo, lote: app.lote, kind: app.kind, prompt: null, deLaApp: true, enlace: app.enlace };
+    const pareja = parejas[i];
+    const enlace = pareja ? enlaceGeneracion(pareja.jobId) : null;
+    const gen = pareja ? porTrabajo.get(pareja.jobId) : undefined;
+    if (gen) return { ...base, titulo: gen.titulo, lote: gen.lote, kind: gen.kind, prompt: null, deLaApp: true, enlace };
+    const prompt = pareja?.prompt ? pareja.prompt.replace(/\s+/g, " ") : null;
+    // La limpieza de textos de la referencia la mandaba la app (apagada el 18/12/2026), sin generación propia.
+    if (prompt?.startsWith("Erase every piece of overlaid edit text")) {
+      return { ...base, titulo: "Limpieza de textos de la referencia (la app, ya apagada)", lote: null, kind: null, prompt: null, deLaApp: true, enlace };
+    }
+    return { ...base, titulo: null, lote: null, kind: null, prompt: prompt ? prompt.slice(0, 90) : null, deLaApp: false, enlace };
   });
 }
