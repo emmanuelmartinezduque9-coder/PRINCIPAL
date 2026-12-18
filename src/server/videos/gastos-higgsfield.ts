@@ -394,3 +394,87 @@ export async function marcarAvisados(user: AuthUser, videoIds: number[]): Promis
     update higgsfield_spend_alerts set notified_at = now()
     where notified_at is null and video_id in (${sql.join(ids.map((id) => sql`${id}`), sql`, `)})`);
 }
+
+// ─── Gasto por cuenta de Higgsfield (lo que dice la propia cuenta) ───────────────────────────────
+
+export interface GastoCuenta {
+  cuenta: string;
+  /** Quién la usa en la app (el dueño, las personas asignadas…). */
+  usan: string[];
+  gastado: number;
+  devuelto: number;
+  movimientos: number;
+  porModelo: Array<{ modelo: string; creditos: number }>;
+  error: string | null;
+}
+
+/** Suma el gasto de una lista de movimientos dentro del rango (los `spend` restan; los `refund` devuelven). */
+export function sumarMovimientos(items: Array<{ model: string; credits: number; action: string; at: Date }>, rango: Rango) {
+  let gastado = 0;
+  let devuelto = 0;
+  let movimientos = 0;
+  const porModelo = new Map<string, number>();
+  for (const t of items) {
+    if (t.at < rango.desde || t.at >= rango.hasta) continue;
+    if (t.action === "spend" && t.credits < 0) {
+      gastado += -t.credits;
+      movimientos += 1;
+      porModelo.set(t.model, (porModelo.get(t.model) ?? 0) + -t.credits);
+    } else if (t.action === "refund" && t.credits > 0) {
+      devuelto += t.credits;
+    }
+  }
+  return {
+    gastado: Math.round(gastado * 100) / 100,
+    devuelto: Math.round(devuelto * 100) / 100,
+    movimientos,
+    porModelo: [...porModelo].map(([modelo, creditos]) => ({ modelo, creditos: Math.round(creditos * 100) / 100 })).sort((a, b) => b.creditos - a.creditos),
+  };
+}
+
+/**
+ * El gasto real de cada cuenta de Higgsfield conectada, leído de su historial de movimientos
+ * (`transactions`). Una cuenta conectada en varios sitios (personal y compartida) se cuenta una vez.
+ * Solo lee; si una cuenta no responde, sale con su error y las demás siguen.
+ */
+export async function gastoPorCuenta(user: AuthUser, rango: Rango): Promise<GastoCuenta[]> {
+  soloDueno(user);
+  const { listHiggsfieldCredentials } = await import("@/server/credentials");
+  const { personalAccount, sharedAccount, slotOfKind } = await import("@/connectors/higgsfield/account");
+  const { createHiggsfieldPort } = await import("@/connectors/higgsfield/adapter");
+  const { getHiggsfield, higgsfieldFakeMode } = await import("@/connectors/higgsfield");
+  const db = getDb();
+  const personas = new Map((await db.execute(sql`select id, name, role from users`)).rows.map((r) => [Number(r.id), { name: String(r.name), dueno: r.role === "dueno" }]));
+  const asignadas = (await db.execute(sql`select user_id, owner_id, slot from higgsfield_assignments`)).rows.map((r) => ({ userId: Number(r.user_id), ownerId: Number(r.owner_id), slot: Number(r.slot) }));
+
+  const cuentas = new Map<string, { account: ReturnType<typeof personalAccount>; usan: Set<string> }>();
+  for (const cred of await listHiggsfieldCredentials()) {
+    const slot = slotOfKind(cred.kind);
+    const account = slot ? sharedAccount(cred.userId, slot) : personalAccount(cred.userId);
+    const key = cred.email ?? `${cred.userId}:${cred.kind}`;
+    const entry = cuentas.get(key) ?? { account, usan: new Set<string>() };
+    const persona = personas.get(cred.userId);
+    if (slot) {
+      for (const a of asignadas.filter((x) => x.ownerId === cred.userId && x.slot === slot)) entry.usan.add(personas.get(a.userId)?.name ?? `persona ${a.userId}`);
+      if (asignadas.every((x) => !(x.ownerId === cred.userId && x.slot === slot))) entry.usan.add(`compartida ${slot} (sin asignar)`);
+    } else {
+      // El dueño usa su personal; un colaborador, la suya si no tiene una compartida asignada.
+      if (persona?.dueno || !asignadas.some((x) => x.userId === cred.userId)) entry.usan.add(persona?.name ?? `persona ${cred.userId}`);
+    }
+    cuentas.set(key, entry);
+  }
+
+  return Promise.all(
+    [...cuentas].map(async ([cuenta, { account, usan }]) => {
+      const base = { cuenta, usan: [...usan] };
+      try {
+        const port = higgsfieldFakeMode() ? getHiggsfield() : createHiggsfieldPort({ account });
+        if (!port.transactions) return { ...base, gastado: 0, devuelto: 0, movimientos: 0, porModelo: [], error: "Esta cuenta no da su historial" };
+        const items = await port.transactions(account.userId, rango.desde);
+        return { ...base, ...sumarMovimientos(items, rango), error: null };
+      } catch {
+        return { ...base, gastado: 0, devuelto: 0, movimientos: 0, porModelo: [], error: "No se pudo leer esta cuenta (¿desconectada?)" };
+      }
+    }),
+  ).then((rows) => rows.sort((a, b) => b.gastado - a.gastado));
+}

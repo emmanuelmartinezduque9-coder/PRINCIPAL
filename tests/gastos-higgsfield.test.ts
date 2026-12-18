@@ -10,6 +10,7 @@ import {
   rangoDe,
   resumenGastos,
   revisarAvisos,
+  sumarMovimientos,
   tipoDeGeneracion,
 } from "@/server/videos/gastos-higgsfield";
 import { truncateAll } from "./helpers/global-setup";
@@ -27,6 +28,21 @@ describe("gastos de Higgsfield: cómo cuenta cada fila", () => {
 
   it("el tipo sale del kind con o sin sufijo", () => {
     expect(["frame", "frame:2", "clip", "clip:3", "upscale", "upscale:1"].map(tipoDeGeneracion)).toEqual(["imagen", "imagen", "video", "video", "mejora", "mejora"]);
+  });
+
+  it("por cuenta suma los cobros del periodo y aparte lo devuelto", () => {
+    const at = (iso: string) => new Date(iso);
+    const r = sumarMovimientos(
+      [
+        { model: "Nano Banana 2.1", credits: -2, action: "spend", at: at("2026-12-16T00:45:00Z") },
+        { model: "Topaz Video", credits: -5, action: "spend", at: at("2026-12-16T00:04:00Z") },
+        { model: "Nano Banana 2.1", credits: -2, action: "spend", at: at("2026-12-10T00:00:00Z") },
+        { model: "Topaz Video", credits: 5, action: "refund", at: at("2026-12-16T00:05:00Z") },
+        { model: "—", credits: 1000, action: "grant", at: at("2026-12-16T00:06:00Z") },
+      ],
+      { desde: at("2026-12-15T23:00:00Z"), hasta: at("2026-12-16T23:00:00Z") },
+    );
+    expect(r).toEqual({ gastado: 7, devuelto: 5, movimientos: 2, porModelo: [{ modelo: "Topaz Video", creditos: 5 }, { modelo: "Nano Banana 2.1", creditos: 2 }] });
   });
 
   it("los periodos van en hora de Madrid", () => {

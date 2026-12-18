@@ -9,7 +9,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
-import type { GeneracionGasto, Periodo, ResumenGastos, TipoGasto } from "@/server/videos/gastos-higgsfield";
+import type { GastoCuenta, GeneracionGasto, Periodo, ResumenGastos, TipoGasto } from "@/server/videos/gastos-higgsfield";
 
 const ETIQUETA: Record<TipoGasto, string> = {
   imagen: "Imágenes",
@@ -110,6 +110,48 @@ function DetalleVideo({ videoId }: { videoId: number }) {
   );
 }
 
+function PorCuenta({ params }: { params: string }) {
+  const query = useQuery({
+    queryKey: ["gastos-higgsfield", "cuentas", params],
+    queryFn: () => api<{ cuentas: GastoCuenta[] }>(`/api/gastos-higgsfield/cuentas?${params}`),
+  });
+  const total = query.data?.cuentas.reduce((sum, c) => sum + c.gastado, 0) ?? 0;
+  return (
+    <section className="panel overflow-hidden">
+      <h2 className="flex items-baseline justify-between border-b px-5 py-3 text-sm font-semibold tracking-tight">
+        <span>Por cuenta de Higgsfield</span>
+        {query.data ? <span className="tabular-nums">{fmt(total)} créditos</span> : null}
+      </h2>
+      <p className="border-b px-5 py-2 text-xs text-muted-foreground">Gasto real que apunta cada cuenta en su historial de Higgsfield (todo lo gastado con ella, también fuera de la app).</p>
+      {query.isLoading ? (
+        <Skeleton className="m-4 h-24" />
+      ) : query.isError || !query.data ? (
+        <p className="px-5 py-4 text-sm text-destructive">No se pudo leer las cuentas.</p>
+      ) : query.data.cuentas.length === 0 ? (
+        <p className="px-5 py-4 text-sm text-muted-foreground">No hay cuentas de Higgsfield conectadas.</p>
+      ) : (
+        <ul className="divide-y">
+          {query.data.cuentas.map((c) => (
+            <li key={c.cuenta} className="flex flex-col gap-1 px-5 py-3">
+              <div className="flex items-baseline justify-between gap-3">
+                <span className="min-w-0 truncate text-sm font-medium">{c.cuenta}</span>
+                <span className="text-sm font-semibold tabular-nums">{c.error ? "—" : fmt(c.gastado)}</span>
+              </div>
+              <span className="text-xs text-muted-foreground">
+                {c.usan.length > 0 ? `La usa: ${c.usan.join(", ")}` : "Sin asignar"}
+                {c.error ? ` · ${c.error}` : ` · ${c.movimientos} cobros${c.devuelto > 0 ? ` · ${fmt(c.devuelto)} devueltos` : ""}`}
+              </span>
+              {c.porModelo.length > 0 ? (
+                <span className="text-xs text-muted-foreground">{c.porModelo.slice(0, 6).map((m) => `${m.modelo} ${fmt(m.creditos)}`).join(" · ")}</span>
+              ) : null}
+            </li>
+          ))}
+        </ul>
+      )}
+    </section>
+  );
+}
+
 export function GastosHiggsfieldView() {
   const [periodo, setPeriodo] = useState<Periodo>("mes");
   const [desde, setDesde] = useState(hoyISO());
@@ -187,9 +229,11 @@ export function GastosHiggsfieldView() {
               ))}
             </div>
             <p className="text-sm text-muted-foreground">
-              Presupuestados sin cobrar todavía: <span className="font-semibold text-foreground tabular-nums">{fmt(data.presupuestado)}</span> créditos (enviados o en duda, aparte del total).
+              Según lo que apunta la app de cada generación. Presupuestados sin cobrar todavía: <span className="font-semibold text-foreground tabular-nums">{fmt(data.presupuestado)}</span> créditos (enviados o en duda, aparte del total).
             </p>
           </section>
+
+          <PorCuenta params={params.toString()} />
 
           <section className="panel overflow-hidden">
             <h2 className="border-b px-5 py-3 text-sm font-semibold tracking-tight">Por vídeo</h2>
