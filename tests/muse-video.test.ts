@@ -8,6 +8,7 @@ import {
 import { mentionedModels, modelLabel } from "@/lib/comprobacion";
 import { requestedModeChange } from "@/server/videos/cambio-modo";
 import { modelsNamedIn, requestedModelOf } from "@/server/videos/card-plan";
+import { analysisInstructions, MUSE_CHANGES_PER_SHOT } from "@/server/videos/analysis";
 import { MAX_IMAGE_REFS } from "@/server/videos/manifest";
 
 /** Muse Video 2.0 (Meta), probado a mano el 17/12/2026 con GrummelBall y la referencia de ZoomBall (12 s). */
@@ -24,6 +25,13 @@ describe("Muse Video 2.0 en la app", () => {
     expect(resolveVideoClipModel({ kind: "desde_cero", clipModel: MUSE_VIDEO })).toBe(MUSE_VIDEO);
     expect(resolveVideoClipModel({ kind: "replicar", clipModel: MUSE_VIDEO, segmentDurationMs: 12_000 })).toBe(MUSE_VIDEO);
     expect(MAX_IMAGE_REFS[MUSE_VIDEO]).toBe(19);
+  });
+
+  it("el desglose de una réplica con Muse pide cambios concretos en cada toma; con Wan, no", () => {
+    const brief = (clipModel: string, kind = "replicar") => ({ kind, clipModel, avatarMode: "automatico", hookSeconds: null, adaptation: null, note: null, answers: null, changes: null, productNotes: null }) as unknown as Parameters<typeof analysisInstructions>[0];
+    expect(analysisInstructions(brief(MUSE_VIDEO))).toContain(MUSE_CHANGES_PER_SHOT);
+    expect(analysisInstructions(brief("wan3_0_prime"))).not.toContain(MUSE_CHANGES_PER_SHOT);
+    expect(analysisInstructions(brief(MUSE_VIDEO, "adaptacion_concepto"))).not.toContain(MUSE_CHANGES_PER_SHOT);
   });
 
   it("duración: el tramo hacia arriba, de 4 a 30 s", () => {
