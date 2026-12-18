@@ -1,10 +1,16 @@
 import { handle } from "@/server/http";
-import { gastoPorRecargas } from "@/server/videos/gastos-higgsfield";
+import { cobrosDeRecarga, gastoPorRecargas } from "@/server/videos/gastos-higgsfield";
 
-/** Gasto de una cuenta de Higgsfield repartido por recargas, con las generaciones de cada una. Solo el dueño. */
+/**
+ * Gasto de una cuenta de Higgsfield repartido por recargas. Con `recarga`, todos los cobros de esa recarga
+ * (dentro y fuera de la app) con su enlace. Solo el dueño.
+ */
 export async function GET(request: Request) {
   return handle(async (user) => {
-    const cuenta = new URL(request.url).searchParams.get("cuenta") ?? "";
-    return Response.json({ recargas: await gastoPorRecargas(user!, cuenta) }, { headers: { "Cache-Control": "no-store" } });
+    const url = new URL(request.url);
+    const cuenta = url.searchParams.get("cuenta") ?? "";
+    const recarga = url.searchParams.get("recarga");
+    const body = recarga ? { cobros: await cobrosDeRecarga(user!, cuenta, recarga) } : { recargas: await gastoPorRecargas(user!, cuenta) };
+    return Response.json(body, { headers: { "Cache-Control": "no-store" } });
   });
 }

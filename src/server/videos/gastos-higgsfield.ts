@@ -650,6 +650,8 @@ export interface Recarga {
   porModelo: Array<{ modelo: string; creditos: number }>;
   /** Claves de los cobros (para encontrar sus generaciones de la app). */
   claves: string[];
+  /** Cada cobro de la sección (lo que costó entero), del más reciente al más antiguo. */
+  detalle: Array<{ key: string; model: string; credits: number; at: string }>;
 }
 
 /**
@@ -660,7 +662,7 @@ export interface Recarga {
 export function repartirPorRecargas(items: Array<{ model: string; credits: number; action: string; at: Date }>): Recarga[] {
   const orden = [...items].sort((a, b) => a.at.getTime() - b.at.getTime());
   const nueva = (tipo: string | null, fecha: Date | null, creditos: number): Recarga & { _m: Map<string, number> } => ({
-    tipo, fecha: fecha?.toISOString() ?? null, creditos, gastado: 0, devuelto: 0, caducado: 0, restante: creditos, cobros: 0, porModelo: [], claves: [], _m: new Map(),
+    tipo, fecha: fecha?.toISOString() ?? null, creditos, gastado: 0, devuelto: 0, caducado: 0, restante: creditos, cobros: 0, porModelo: [], claves: [], detalle: [], _m: new Map(),
   });
   const secciones: Array<ReturnType<typeof nueva>> = [];
   let previa: ReturnType<typeof nueva> | null = null;
@@ -691,6 +693,7 @@ export function repartirPorRecargas(items: Array<{ model: string; credits: numbe
       }
       primera!.cobros += 1;
       primera!.claves.push(claveCobro(t));
+      primera!.detalle.push({ key: claveCobro(t), model: t.model, credits: -t.credits, at: t.at.toISOString() });
       ultimaDelModelo.set(normal(t.model).replace(/(cashback|pricerefund)$/, ""), primera!);
       continue;
     }
@@ -719,6 +722,7 @@ export function repartirPorRecargas(items: Array<{ model: string; credits: numbe
   return todas
     .map(({ _m, ...r }) => ({
       ...r,
+      detalle: [...r.detalle].reverse(),
       gastado: red(r.gastado),
       devuelto: red(r.devuelto),
       caducado: red(r.caducado),
@@ -728,27 +732,28 @@ export function repartirPorRecargas(items: Array<{ model: string; credits: numbe
     .reverse();
 }
 
-export interface GeneracionDeRecarga {
-  generationId: number;
-  videoId: number | null;
+/** Una recarga en la lista (sin sus cobros: se piden al abrirla). */
+export type RecargaResumen = Omit<Recarga, "claves" | "detalle"> & { id: string };
+
+/** Identificador estable de una recarga: su fecha (o «previa» para el gasto anterior a la primera). */
+const idDeRecarga = (r: Recarga) => r.fecha ?? "previa";
+
+/** Un cobro de la recarga con lo que lo gastó: una generación de la app o una de fuera (web, Claude…). */
+export interface CobroDeRecarga {
+  fecha: string;
+  modelo: string;
+  creditos: number;
+  /** De la app: su vídeo. */
   titulo: string | null;
   lote: string | null;
-  kind: string;
-  modelo: string | null;
-  creditos: number;
-  fecha: string | null;
+  kind: string | null;
+  /** Fuera de la app: el principio de su prompt, para reconocerla. */
+  prompt: string | null;
+  deLaApp: boolean;
   enlace: string | null;
 }
 
-export interface RecargaConGeneraciones extends Omit<Recarga, "claves"> {
-  generaciones: GeneracionDeRecarga[];
-  /** Lo cobrado en esta recarga que no es de ninguna generación de la app (hecho en la web, Claude, otros). */
-  fueraDeLaApp: number;
-}
-
-/** Recargas de una cuenta (por su correo) con lo gastado en cada una y qué generaciones de la app lo gastaron. */
-export async function gastoPorRecargas(user: AuthUser, cuenta: string): Promise<RecargaConGeneraciones[]> {
-  soloDueno(user);
+async function cuentaYPuerto(cuenta: string) {
   const { listHiggsfieldCredentials } = await import("@/server/credentials");
   const { personalAccount, sharedAccount, slotOfKind } = await import("@/connectors/higgsfield/account");
   const { createHiggsfieldPort } = await import("@/connectors/higgsfield/adapter");
@@ -757,45 +762,94 @@ export async function gastoPorRecargas(user: AuthUser, cuenta: string): Promise<
   if (!cred) throw new HttpError(404, "Esa cuenta no está conectada");
   const slot = slotOfKind(cred.kind);
   const account = slot ? sharedAccount(cred.userId, slot) : personalAccount(cred.userId);
-  const port = higgsfieldFakeMode() ? getHiggsfield() : createHiggsfieldPort({ account });
-  if (!port.transactions) return [];
+  return { account, port: higgsfieldFakeMode() ? getHiggsfield() : createHiggsfieldPort({ account }) };
+}
+
+async function recargasDe(cuenta: string) {
+  const { account, port } = await cuentaYPuerto(cuenta);
+  if (!port.transactions) return { account, port, recargas: [] as Recarga[] };
   // Desde el inicio del año: hasta 200 páginas de 100 movimientos.
   const items = await port.transactions(account.userId, new Date(Date.UTC(2026, 0, 1)), 200);
-  const recargas = repartirPorRecargas(items);
+  return { account, port, recargas: repartirPorRecargas(items) };
+}
 
-  const todas = recargas.flatMap((r) => r.claves);
-  const porClave = new Map<string, GeneracionDeRecarga>();
-  if (todas.length > 0) {
-    const filas = await getDb().execute(sql`
-      select g.id, g.kind, g.video_id, g.credits_spent, g.credit_tx, g.request->>'model' as modelo, coalesce(g.finished_at, g.submit_started_at) as fecha,
-        v.title, b.name as lote,
-        (select r.job_id from generation_results r where r.generation_id = g.id and r.ok order by r.index limit 1) as job
-      from generations g left join videos v on v.id = g.video_id left join batches b on b.id = v.batch_id
-      where g.credit_tx ?| array[${sql.join(todas.map((k) => sql`${k}`), sql`, `)}]::text[]`);
-    for (const f of filas.rows) {
-      const job = f.job ? String(f.job) : null;
-      const gen: GeneracionDeRecarga = {
-        generationId: Number(f.id),
-        videoId: num(f.video_id),
-        titulo: f.title ? String(f.title) : null,
-        lote: f.lote ? String(f.lote) : null,
-        kind: String(f.kind),
-        modelo: f.modelo ? String(f.modelo) : null,
-        creditos: Number(f.credits_spent ?? 0),
-        fecha: f.fecha ? new Date(f.fecha as string).toISOString() : null,
-        enlace: job && /^[0-9a-f-]{36}$/i.test(job) ? enlaceGeneracion(job) : null,
-      };
-      for (const k of (Array.isArray(f.credit_tx) ? f.credit_tx : []) as string[]) porClave.set(k, gen);
+/** Recargas de una cuenta (por su correo) con lo gastado en cada una. */
+export async function gastoPorRecargas(user: AuthUser, cuenta: string): Promise<RecargaResumen[]> {
+  soloDueno(user);
+  const { recargas } = await recargasDe(cuenta);
+  return recargas.map(({ claves: _c, detalle: _d, ...r }) => ({ ...r, id: idDeRecarga({ ...r, claves: [], detalle: [] }) }));
+}
+
+/**
+ * Todos los cobros de una recarga, uno por uno: los de la app con su vídeo y los de fuera (web de Higgsfield,
+ * Claude…) reconocidos en el historial de generaciones de la cuenta por modelo y momento, con su enlace.
+ */
+export async function cobrosDeRecarga(user: AuthUser, cuenta: string, id: string): Promise<CobroDeRecarga[]> {
+  soloDueno(user);
+  const { account, port, recargas } = await recargasDe(cuenta);
+  const recarga = recargas.find((r) => idDeRecarga(r) === id);
+  if (!recarga) throw new HttpError(404, "Esa recarga ya no está en el historial");
+  const cobros = recarga.detalle;
+  if (cobros.length === 0) return [];
+
+  // Generaciones de la app que se quedaron con estos cobros.
+  const deLaApp = new Map<string, { titulo: string | null; lote: string | null; kind: string; enlace: string | null }>();
+  const filas = await getDb().execute(sql`
+    select g.kind, g.credit_tx, v.title, b.name as lote,
+      (select r.job_id from generation_results r where r.generation_id = g.id and r.ok order by r.index limit 1) as job
+    from generations g left join videos v on v.id = g.video_id left join batches b on b.id = v.batch_id
+    where g.credit_tx ?| array[${sql.join(cobros.map((c) => sql`${c.key}`), sql`, `)}]::text[]`);
+  for (const f of filas.rows) {
+    const job = f.job ? String(f.job) : null;
+    const gen = { titulo: f.title ? String(f.title) : null, lote: f.lote ? String(f.lote) : null, kind: String(f.kind), enlace: job && /^[0-9a-f-]{36}$/i.test(job) ? enlaceGeneracion(job) : null };
+    for (const k of (Array.isArray(f.credit_tx) ? f.credit_tx : []) as string[]) deLaApp.set(k, gen);
+  }
+
+  // Historial de generaciones de la cuenta en el tramo de la recarga, para los cobros de fuera de la app.
+  const desde = new Date(Math.min(...cobros.map((c) => Date.parse(c.at))) - 10 * 60_000);
+  const historial: Array<{ jobId: string; model: string; at: number; prompt: string | null }> = [];
+  if (cobros.some((c) => !deLaApp.has(c.key))) {
+    for (const type of ["image", "video"] as const) {
+      let cursor: string | number | null = null;
+      for (let page = 0; page < 80; page += 1) {
+        let res;
+        try {
+          res = await port.history(account.userId, type, 100, cursor, { onlyCompleted: false });
+        } catch {
+          break;
+        }
+        let viejo = false;
+        for (const it of res.items) {
+          if (!it.createdAt) continue;
+          if (it.createdAt < desde) {
+            viejo = true;
+            continue;
+          }
+          historial.push({ jobId: it.jobId, model: it.model, at: it.createdAt.getTime(), prompt: it.prompt });
+        }
+        if (viejo || res.end || res.nextCursor === null || res.items.length === 0) break;
+        cursor = res.nextCursor;
+      }
     }
   }
-  return recargas.map(({ claves, ...r }) => {
-    const gens = new Map<number, GeneracionDeRecarga>();
-    for (const k of claves) {
-      const g = porClave.get(k);
-      if (g) gens.set(g.generationId, g);
-    }
-    const generaciones = [...gens.values()].sort((a, b) => (b.fecha ?? "").localeCompare(a.fecha ?? ""));
-    const deLaApp = generaciones.reduce((sum, g) => sum + g.creditos, 0);
-    return { ...r, generaciones, fueraDeLaApp: Math.max(0, Math.round((r.gastado - deLaApp) * 100) / 100) };
+  const usados = new Set<string>();
+  return cobros.map((c) => {
+    const app = deLaApp.get(c.key);
+    const base = { fecha: c.at, modelo: c.model, creditos: c.credits };
+    if (app) return { ...base, titulo: app.titulo, lote: app.lote, kind: app.kind, prompt: null, deLaApp: true, enlace: app.enlace };
+    const at = Date.parse(c.at);
+    const pareja = historial
+      .filter((h) => !usados.has(h.jobId) && Math.abs(h.at - at) <= 120_000 && esDelModelo(h.model, c.model))
+      .sort((a, b) => Math.abs(a.at - at) - Math.abs(b.at - at))[0];
+    if (pareja) usados.add(pareja.jobId);
+    return {
+      ...base,
+      titulo: null,
+      lote: null,
+      kind: null,
+      prompt: pareja?.prompt ? pareja.prompt.replace(/\s+/g, " ").slice(0, 90) : null,
+      deLaApp: false,
+      enlace: pareja ? enlaceGeneracion(pareja.jobId) : null,
+    };
   });
 }
