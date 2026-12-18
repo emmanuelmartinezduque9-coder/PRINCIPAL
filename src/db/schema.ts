@@ -925,6 +925,8 @@ export const generations = pgTable(
     count: integer("count").notNull(),
     quotedCredits: integer("quoted_credits").notNull(),
     creditsSpent: integer("credits_spent"),
+    /** Cobros del historial de la cuenta (`transactions`) atribuidos a esta generación; evita contarlos dos veces. */
+    creditTx: jsonb("credit_tx").$type<string[]>(),
     jobIds: jsonb("job_ids").$type<string[]>().notNull().default([]),
     /** Por qué falló o no se envió, en español y apto para la persona. */
     error: text("error"),

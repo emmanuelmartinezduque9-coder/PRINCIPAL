@@ -3,6 +3,7 @@ import { afterReviewAnalysisJob, advanceReviewGeneration } from "@/server/videos
 import { queuePendingSongs } from "@/jobs/canciones";
 import { CANCION_JOB, ensurePersonalizedSong } from "@/server/videos/canciones";
 import { defineJob, defineSchedule } from "@/jobs/registry";
+import { apuntarGastoReal } from "@/server/videos/gastos-higgsfield";
 import { StepFailedError } from "@/jobs/steps";
 import { probeConnections } from "@/server/higgsfield";
 import { ANALYSIS_JOB, runAnalysis } from "@/server/videos/analysis";
@@ -153,3 +154,8 @@ defineJob<{ videoId: number }>(CANCION_JOB, async ({ videoId }) => {
   await ensurePersonalizedSong(videoId);
   await kickVideo(videoId);
 }, "Crear la canción personalizada");
+
+// Gasto real de cada generación, leído del historial de su cuenta de Higgsfield (gastos-higgsfield.ts).
+defineSchedule("gasto.apuntar", "*/5 * * * *", async () => {
+  await apuntarGastoReal();
+});

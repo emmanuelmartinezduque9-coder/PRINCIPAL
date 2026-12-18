@@ -1,3 +1,4 @@
+ALTER TABLE "generations" ADD COLUMN "credit_tx" jsonb;--> statement-breakpoint
 CREATE TABLE "higgsfield_spend_alerts" (
   "video_id" bigint PRIMARY KEY NOT NULL REFERENCES "videos"("id") ON DELETE cascade,
   "credits" integer NOT NULL,

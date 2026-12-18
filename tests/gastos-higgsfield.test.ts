@@ -10,6 +10,7 @@ import {
   rangoDe,
   resumenGastos,
   revisarAvisos,
+  emparejarCobros,
   sumarMovimientos,
   tipoDeGeneracion,
 } from "@/server/videos/gastos-higgsfield";
@@ -43,6 +44,30 @@ describe("gastos de Higgsfield: cómo cuenta cada fila", () => {
       { desde: at("2026-12-15T23:00:00Z"), hasta: at("2026-12-16T23:00:00Z") },
     );
     expect(r).toEqual({ gastado: 7, devuelto: 5, movimientos: 2, porModelo: [{ modelo: "Topaz Video", creditos: 5 }, { modelo: "Nano Banana 2.1", creditos: 2 }] });
+  });
+
+  it("cada generación se queda con los cobros de su envío, sin repetir ninguno", () => {
+    const t = (s: number) => new Date(Date.UTC(2026, 11, 18, 10, 0, s));
+    const cobros = [
+      { key: "a", credits: 2, at: t(1) },
+      { key: "b", credits: 2, at: t(2) },
+      { key: "c", credits: 45, at: t(40) },
+      { key: "viejo", credits: 9, at: t(41) },
+    ];
+    const r = emparejarCobros(
+      [
+        { id: 1, desde: t(0), hasta: t(1) },
+        { id: 2, desde: t(0), hasta: t(3) },
+        { id: 3, desde: t(39), hasta: t(45) },
+      ],
+      cobros,
+      new Set(["viejo"]),
+    );
+    expect([...r]).toEqual([
+      [1, { creditos: 2, claves: ["a"] }],
+      [2, { creditos: 2, claves: ["b"] }],
+      [3, { creditos: 45, claves: ["c"] }],
+    ]);
   });
 
   it("los periodos van en hora de Madrid", () => {

@@ -59,11 +59,13 @@ const DIA = 86_400_000;
  */
 export function rangoDe(periodo: Periodo, ahora = new Date(), desde?: string | null, hasta?: string | null): Rango {
   const hoy = inicioDelDia(ahora);
-  if (periodo === "hoy") return { desde: hoy, hasta: ahora };
-  if (periodo === "7d") return { desde: new Date(hoy.getTime() - 6 * DIA), hasta: ahora };
+  // Hasta el final de hoy: lo apuntado en este mismo instante (con microsegundos) también entra.
+  const finDeHoy = new Date(hoy.getTime() + DIA);
+  if (periodo === "hoy") return { desde: hoy, hasta: finDeHoy };
+  if (periodo === "7d") return { desde: new Date(hoy.getTime() - 6 * DIA), hasta: finDeHoy };
   if (periodo === "mes") {
     const { y, m } = partesMadrid(ahora);
-    return { desde: medianocheMadrid(y, m, 1), hasta: ahora };
+    return { desde: medianocheMadrid(y, m, 1), hasta: finDeHoy };
   }
   const d = fechaValida(desde);
   const h = fechaValida(hasta);
@@ -477,4 +479,109 @@ export async function gastoPorCuenta(user: AuthUser, rango: Rango): Promise<Gast
       }
     }),
   ).then((rows) => rows.sort((a, b) => b.gastado - a.gastado));
+}
+
+// ─── Apuntar el gasto real de cada generación ────────────────────────────────────────────────────
+
+/**
+ * Desde diciembre de 2026 Higgsfield ya no devuelve lo cobrado al enviar ni al consultar un trabajo, y la
+ * app no cotiza antes de generar: las generaciones quedaban con 0 créditos. El cobro sí sale en el
+ * historial de la cuenta (`transactions`), en el mismo segundo en que se envía el trabajo. Aquí se
+ * atribuye a cada generación lo que su cuenta cobró en la ventana de su envío, sin usar un cobro dos veces.
+ */
+export interface CobroCuenta {
+  key: string;
+  credits: number;
+  at: Date;
+}
+
+export interface EnvioGeneracion {
+  id: number;
+  desde: Date;
+  hasta: Date;
+}
+
+/** Clave estable de un movimiento (el historial no da identificador). */
+export const claveCobro = (t: { model: string; credits: number; at: Date }) => `${t.at.toISOString()}|${t.model}|${t.credits}`;
+
+/** Cada generación (por orden de envío) se queda con los cobros libres de su ventana. */
+export function emparejarCobros(envios: EnvioGeneracion[], cobros: CobroCuenta[], usados: Set<string>): Map<number, { creditos: number; claves: string[] }> {
+  const libres = cobros.filter((c) => !usados.has(c.key)).sort((a, b) => a.at.getTime() - b.at.getTime());
+  const out = new Map<number, { creditos: number; claves: string[] }>();
+  for (const envio of [...envios].sort((a, b) => a.desde.getTime() - b.desde.getTime())) {
+    const mios = libres.filter((c) => !usados.has(c.key) && c.at >= envio.desde && c.at <= envio.hasta);
+    for (const c of mios) usados.add(c.key);
+    out.set(envio.id, { creditos: Math.ceil(mios.reduce((s, c) => s + c.credits, 0)), claves: mios.map((c) => c.key) });
+  }
+  return out;
+}
+
+const ANTES_DEL_ENVIO_MS = 5_000;
+const DESPUES_DEL_ENVIO_MS = 30_000;
+/** Sin cobro encontrado pasado este tiempo, se apunta 0 (plan ilimitado o cobro devuelto) y no se reintenta. */
+const SIN_COBRO_TRAS_MS = 60 * 60_000;
+
+/** Barrido: apunta el gasto real de las generaciones terminadas sin cargo. Se llama cada pocos minutos. */
+export async function apuntarGastoReal(ahora = new Date()): Promise<number> {
+  const db = getDb();
+  const pendientes = (
+    await db.execute(sql`
+      select id, hf_account, submit_started_at, submitted_at from generations
+      where credits_spent is null and status in ('done', 'failed') and hf_account is not null
+        and submit_started_at is not null and submit_started_at > ${new Date(ahora.getTime() - 3 * 86_400_000)}
+        and coalesce(finished_at, submit_started_at) < ${new Date(ahora.getTime() - 2 * 60_000)}
+      order by submit_started_at limit 500`)
+  ).rows.map((r) => ({
+    id: Number(r.id),
+    cuenta: String(r.hf_account),
+    inicio: new Date(r.submit_started_at as string),
+    fin: new Date((r.submitted_at ?? r.submit_started_at) as string),
+  }));
+  if (pendientes.length === 0) return 0;
+  const { personalAccount, sharedAccount, slotOfKind } = await import("@/connectors/higgsfield/account");
+  const { createHiggsfieldPort } = await import("@/connectors/higgsfield/adapter");
+  const { higgsfieldFakeMode } = await import("@/connectors/higgsfield");
+  if (higgsfieldFakeMode()) return 0;
+
+  let apuntadas = 0;
+  for (const cuenta of new Set(pendientes.map((p) => p.cuenta))) {
+    const gens = pendientes.filter((p) => p.cuenta === cuenta);
+    const sep = cuenta.indexOf(":");
+    const userId = Number(cuenta.slice(0, sep));
+    const kind = cuenta.slice(sep + 1);
+    const slot = slotOfKind(kind);
+    const account = slot ? sharedAccount(userId, slot) : personalAccount(userId);
+    const desde = new Date(Math.min(...gens.map((g) => g.inicio.getTime())) - ANTES_DEL_ENVIO_MS);
+    let cobros: CobroCuenta[];
+    try {
+      const port = createHiggsfieldPort({ account });
+      if (!port.transactions) continue;
+      cobros = (await port.transactions(userId, desde))
+        .filter((t) => t.action === "spend" && t.credits < 0)
+        .map((t) => ({ key: claveCobro(t), credits: -t.credits, at: t.at }));
+    } catch {
+      continue; // cuenta desconectada o sin respuesta: se reintenta en el próximo barrido
+    }
+    const usados = new Set(
+      (
+        await db.execute(sql`
+          select credit_tx from generations where hf_account = ${cuenta} and credit_tx is not null
+            and submit_started_at > ${new Date(desde.getTime() - 3_600_000)}`)
+      ).rows.flatMap((r) => (Array.isArray(r.credit_tx) ? (r.credit_tx as string[]) : [])),
+    );
+    const parejas = emparejarCobros(
+      gens.map((g) => ({ id: g.id, desde: new Date(g.inicio.getTime() - ANTES_DEL_ENVIO_MS), hasta: new Date(g.fin.getTime() + DESPUES_DEL_ENVIO_MS) })),
+      cobros,
+      usados,
+    );
+    for (const g of gens) {
+      const par = parejas.get(g.id)!;
+      if (par.claves.length === 0 && ahora.getTime() - g.fin.getTime() < SIN_COBRO_TRAS_MS) continue;
+      await db.execute(sql`
+        update generations set credits_spent = ${par.creditos}, credit_tx = ${JSON.stringify(par.claves)}::jsonb
+        where id = ${g.id} and credits_spent is null`);
+      apuntadas += 1;
+    }
+  }
+  return apuntadas;
 }
