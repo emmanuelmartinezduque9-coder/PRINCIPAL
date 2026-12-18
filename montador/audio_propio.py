@@ -111,6 +111,21 @@ def alinear(x, plan, n, frases):
     return salida, ventanas
 
 
+def continuo(x, plan, n):
+    """La música suena seguida desde el primer fotograma: los recortes de los planos nunca la cortan
+    (vídeo 564, SegensSchein: cada cambio de plano le quitaba entre 0,1 y 0,3 s)."""
+    fps = round(plan['frames'] / plan['duration_s']) if plan.get('duration_s') and plan.get('frames') else 30
+    planos = plan.get('planos') or [dict(in_frame=0)]
+    inicio = round(planos[0]['in_frame'] / fps * RATE)
+    salida = np.zeros((n, 2), np.float32)
+    trozo = x[inicio:inicio+n]
+    salida[:len(trozo)] = trozo
+    if len(x) > inicio + n:
+        cola = min(round(.12 * RATE), n)
+        salida[n-cola:] *= np.linspace(1, 0, cola, dtype=np.float32)[:, None]
+    return salida
+
+
 def puntos(n):
     bloques = np.arange(n // 48)
     return bloques * 48 + (bloques * 17) % 48
@@ -159,15 +174,21 @@ def original(video, plan, salida, referencia, frases):
         clip = np.pad(clip, ((0, n-len(clip)), (0, 0)))
     fuente = doblar.leer(referencia)
     base, ventanas = alinear(fuente, plan, len(clip), frases)
+    if not ventanas:
+        base = continuo(fuente, plan, len(clip))
     zona = np.zeros(len(clip), np.float32)
     mezcla = base.copy()
     nota = ''
     if ventanas:
         try:
-            _, musica, efectos = doblar.pistas_bandit(fuente)
+            voz, musica, efectos = doblar.pistas_bandit(fuente)
             if db(musica) < UMBRAL_SILENCIO_DB:
                 return dict(ok=True, cambiado=False, musica=False, dialogo=ventanas, nota='Sin música en la referencia, queda el audio del clip.')
-            fondo, _ = alinear(musica + efectos, plan, len(clip), [])
+            # La voz y los efectos siguen a la imagen. La música no se corta con los planos.
+            seguida = continuo(musica, plan, len(clip))
+            fondo = seguida + alinear(efectos, plan, len(clip), [])[0]
+            base = fondo + alinear(voz, plan, len(clip), [])[0]
+            mezcla = base.copy()
         except Exception as error:
             nota = f'No se pudo separar la voz ({str(error)[:150]}). Se conserva la referencia entera.'
         else:
