@@ -14,7 +14,7 @@ export function isRateLimited(error: string | null | undefined) {
   return !!error && /\b429\b|too many requests|rate[- ]?limit|please wait a few minutes|try again later/i.test(error);
 }
 export function definitivo(error: string | null) {
-  return !!error && /this content isn['’]t available|no suitable extractor|unsupported url/i.test(error);
+  return !!error && /this content isn['’]t available|no suitable extractor|unsupported url|solo para adultos/i.test(error);
 }
 export function rateLimitDelayMs(retry: number) {
   return Math.min(300_000 * 2 ** Math.max(0, retry), hora);
