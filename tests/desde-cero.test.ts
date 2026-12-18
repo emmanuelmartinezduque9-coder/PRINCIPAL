@@ -173,8 +173,8 @@ describe("Desde cero: apertura antigua y escenas explícitas (05/12/2026)", () =
   it("el desglose escribe un prompt de imagen por escena y un prompt de clip por toma", () => {
     const text = desdeCeroInstructions(briefOf(baseVideo), MARKETS.DE);
     expect(text).toContain("SOLO en la primera toma");
-    expect(text).toContain("una imagen de inicio por escena");
-    expect(text).toContain("sceneIndex: obligatorio por toma");
+    expect(text).toContain("una imagen por escenario");
+    expect(text).toContain("sitio: OBLIGATORIO por toma");
   });
 });
 

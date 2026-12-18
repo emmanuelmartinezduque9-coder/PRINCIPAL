@@ -36,7 +36,7 @@ vi.mock("@/server/videos/mejoras/corrections", () => ({ learnedSuffix: async () 
 vi.mock("@/server/videos/prompt-check", () => ({ checkImagePrompt: () => [], checkVideoPrompt: () => [], PROMPT_BLACKLIST: [], PROMPT_ERROR: "prompt", withoutAddresses: (text: string) => text, withoutBlacklist: (text: string) => text }));
 vi.mock("@/server/products", () => ({ getProductFor: async () => ({ physicalFacts: { lengthCm: null, widthCm: null, heightCm: null, comparisonObject: "Mano adulta: se sostiene entera con una sola mano", mountingPoint: null, source: "prueba" } }) }));
 
-import { buildDesdeCeroRequest, shotVideo } from "@/server/videos/desde-cero";
+import { buildDesdeCeroRequest, shotVideo, toAnalysis } from "@/server/videos/desde-cero";
 const shot = (i: number, sceneIndex?: number, extra: Partial<ShotPlace> = {}): ShotPlace => ({
   startS: i * 2, endS: i * 2 + 2, place: `place ${sceneIndex}`, action: "Draw", keepObjects: [], ownerEnvironment: false,
   sceneIndex, description: `drawing ${i}`, peopleIds: [], productVisible: true, packagingVisible: true,
@@ -61,6 +61,26 @@ describe("Desde cero: imágenes por escena (05/12/2026)", () => {
     expect(sceneShots(shots)).toHaveLength(3);
     expect(shots[1].imagePrompt).toBe("");
     expect(normalizeScenes(shots)).toEqual(shots);
+  });
+  it("una imagen por escenario aunque cambie la acción o se vuelva al sitio (EisWerk 151)", () => {
+    const toma = (i: number, sitio: string) => ({ ...shot(i, i), sitio, startS: i * 2, endS: i * 2 + 2, search: "", speakers: [], keepObjects: [], peopleIds: [], workingVisible: false, productVisible: true, packagingVisible: true, ownerEnvironment: false, description: "d", speech: "" });
+    const answer = { conceptLogic: "idea", shots: ["mcdonalds", "mcdonalds", "casa", "mcdonalds", "casa"].map((s, i) => toma(i, s)), people: [], angleAudience: null, localization: [], editTexts: { main: "a", cta: "b" } };
+    const places = toAnalysis(answer as never, 10000, [2000, 4000, 6000, 8000], undefined, { wan: true }).places as ShotPlace[];
+    expect(places.map(p => p.sceneIndex)).toEqual([0, 0, 1, 0, 1]);
+    expect(sceneShots(places)).toHaveLength(2);
+    expect(places.map(p => !!p.imagePrompt)).toEqual([true, false, true, false, false]);
+    expect(normalizeScenes(places)).toEqual(places);
+  });
+  it("solo la primera toma del escenario arranca de su imagen; las demás la llevan de referencia", async () => {
+    state.result = { places: normalizeScenes([shot(0, 0, { sitio: "a" }), shot(1, 0, { sitio: "a" }), shot(2, 1, { sitio: "b" })]) };
+    state.jobs.push([{ jobId: "escenario" }]);
+    const primera = await buildDesdeCeroRequest(user, video, "clip", {});
+    expect(primera.request.medias).toContainEqual({ role: "start_image", value: "escenario" });
+    state.jobs = [[{ jobId: "escenario" }]];
+    const segunda = await buildDesdeCeroRequest(user, video, "clip:1", {});
+    expect(segunda.request.medias).toContainEqual({ role: "image_references", value: "escenario" });
+    expect(segunda.request.medias.some(m => m.role === "start_image")).toBe(false);
+    expect(segunda.request.prompt).toContain("REFERENCE, not the first frame");
   });
   it("la pareja comparte escena, un clip y una imagen aunque el modelo dé otro índice", () => {
     const shots = normalizeScenes([shot(0, 8), shot(1, 90, { continuesFrom: 0 }), shot(2, 4)]);

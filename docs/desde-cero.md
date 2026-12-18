@@ -393,3 +393,18 @@ El desglose de «Desde cero» recibe la regla `estilo-desde-cero` (editable en R
 reels más vistos de esa cuenta (`reglas/estilo-desde-cero/`). Mandan, por este orden: la idea del dueño, los cortes del vídeo
 de referencia si lo hay y esta regla para lo que quede abierto. Estudio completo: `docs/estilo-desde-cero-bellyjet.md`.
 No cambia modelos ni añade generaciones. Los demás tipos de vídeo no la reciben.
+
+## Una imagen por escenario y solo el concepto — 18/12/2026
+
+Orden de Emmanuel (EisWerk, vídeo 151, lote 177; la app sacó 8 imágenes, una por corte, y copió el jardín y el selfie
+de un anuncio de juguetes para perros). Sustituye al reparto por encuadre del 05/12/2026:
+
+- **Una imagen por escenario, no por acción.** Cada toma lleva `sitio` («mcdonalds», «casa»); las del mismo sitio
+  comparten escena aunque cambie el encuadre o se vuelva más tarde (`escenasPorSitio`, `normalizeScenes`).
+- **Es el primer segundo del escenario:** llegando en coche, la máquina vacía.
+- **Clips:** la primera toma del escenario arranca de esa imagen. Las demás la llevan como referencia del sitio, la luz,
+  las personas y el producto, con su propio encuadre (`SCENARIO_REFERENCE`); nunca como `start_image`.
+- **«Adapta el concepto» = solo la idea.** Después, nuestro producto en su uso real (`desdeCeroInstructions`,
+  `CONCEPTO_SOLO` en `card-plan.ts`).
+
+Los desgloses anteriores, sin `sitio`, se quedan como estaban. Pruebas: `tests/desde-cero-escenas.test.ts`.
