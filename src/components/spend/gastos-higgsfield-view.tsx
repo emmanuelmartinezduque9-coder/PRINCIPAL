@@ -176,48 +176,115 @@ function CobrosDeRecarga({ cuenta, recarga }: { cuenta: string; recarga: string 
   );
 }
 
+/** Círculo verde: lo que queda de la recarga sobre su total. */
+function Anillo({ queda, total }: { queda: number; total: number }) {
+  const r = 52;
+  const c = 2 * Math.PI * r;
+  const parte = total > 0 ? Math.max(0, Math.min(1, queda / total)) : 0;
+  return (
+    <svg viewBox="0 0 128 128" className="size-36 shrink-0" role="img" aria-label={`Quedan ${fmt(queda)} de ${fmt(total)} créditos`}>
+      <circle cx="64" cy="64" r={r} fill="none" strokeWidth="12" className="stroke-foreground/10" />
+      <circle
+        cx="64" cy="64" r={r} fill="none" strokeWidth="12" strokeLinecap="round" stroke="#22c55e"
+        strokeDasharray={`${c * parte} ${c}`} transform="rotate(-90 64 64)"
+      />
+      <text x="64" y="62" textAnchor="middle" className="fill-foreground text-[22px] font-semibold tabular-nums">{fmt(Math.round(queda))}</text>
+      <text x="64" y="82" textAnchor="middle" className="fill-muted-foreground text-[11px]">de {fmt(total)}</text>
+    </svg>
+  );
+}
+
+const neto = (r: RecargaResumen) => Math.round((r.gastado - r.devuelto) * 100) / 100;
+
+function RecargaActiva({ cuenta, r }: { cuenta: string; r: RecargaResumen }) {
+  const cuadra = Math.abs(r.creditos - neto(r) - r.caducado - r.restante) < 1;
+  return (
+    <div className="rounded-lg border border-[#22c55e]/40 bg-[#22c55e]/[0.04] p-3">
+      <div className="flex flex-wrap items-center gap-4">
+        <Anillo queda={r.restante} total={r.creditos} />
+        <div className="flex min-w-0 flex-col gap-1 text-sm">
+          <span className="font-semibold">{r.tipo} · {dia(r.fecha!)}</span>
+          <span>Recargados <b className="tabular-nums">{fmt(r.creditos)}</b> · gastados <b className="tabular-nums">{fmt(neto(r))}</b> · quedan <b className="tabular-nums">{fmt(r.restante)}</b></span>
+          <span className="text-xs text-muted-foreground">
+            {r.cobros} cobros · cobrado {fmt(r.gastado)}{r.devuelto > 0 ? `, devuelto ${fmt(r.devuelto)}` : ""}
+            {r.caducado > 0 ? ` · ${fmt(r.caducado)} caducados` : ""}
+          </span>
+          <span className={cn("text-xs font-medium", cuadra ? "text-[#16a34a]" : "text-destructive")}>
+            {cuadra ? "Cuadra: lo gastado es justo lo que ha bajado." : "No cuadra: revisar esta recarga."}
+          </span>
+          {r.porModelo.length > 0 ? <span className="text-xs text-muted-foreground">{r.porModelo.slice(0, 6).map((m) => `${m.modelo} ${fmt(m.creditos)}`).join(" · ")}</span> : null}
+        </div>
+      </div>
+      <div className="mt-3 border-t pt-2">
+        <CobrosDeRecarga cuenta={cuenta} recarga={r.id} />
+      </div>
+    </div>
+  );
+}
+
 function Recargas({ cuenta }: { cuenta: string }) {
   const [abierta, setAbierta] = useState<string | null>(null);
+  const [historial, setHistorial] = useState(false);
   const query = useQuery({
     queryKey: ["gastos-higgsfield", "recargas", cuenta],
-    queryFn: () => api<{ recargas: RecargaResumen[] }>(`/api/gastos-higgsfield/recargas?cuenta=${encodeURIComponent(cuenta)}`),
+    queryFn: () => api<{ recargas: RecargaResumen[]; saldo: number | null }>(`/api/gastos-higgsfield/recargas?cuenta=${encodeURIComponent(cuenta)}`),
   });
-  if (query.isLoading) return <Skeleton className="mt-2 h-16" />;
+  if (query.isLoading) return <Skeleton className="mt-2 h-36" />;
   if (query.isError || !query.data) return <p className="mt-2 text-xs text-destructive">No se pudo leer el historial de recargas.</p>;
   if (query.data.recargas.length === 0) return <p className="mt-2 text-xs text-muted-foreground">Sin movimientos.</p>;
+  const activas = query.data.recargas.filter((r) => r.tipo !== null && r.restante > 0);
+  const pasadas = query.data.recargas.filter((r) => !activas.includes(r));
+  const queda = activas.reduce((s, r) => s + r.restante, 0);
+  const saldo = query.data.saldo;
   return (
-    <ul className="mt-2 flex flex-col gap-2">
-      {query.data.recargas.map((r) => (
-        <li key={r.id} className="rounded-md border">
-          <button type="button" className="flex w-full flex-col gap-0.5 px-3 py-2 text-left" aria-expanded={abierta === r.id} onClick={() => setAbierta(abierta === r.id ? null : r.id)}>
-            <span className="flex items-baseline justify-between gap-3">
-              <span className="flex items-center gap-1.5 text-sm font-medium">
-                {abierta === r.id ? <ChevronDown className="size-4 shrink-0" aria-hidden /> : <ChevronRight className="size-4 shrink-0" aria-hidden />}
-                {r.tipo ? `${r.tipo} · ${fmt(r.creditos)} créditos · ${dia(r.fecha!)}` : "Antes de la primera recarga del historial"}
-              </span>
-              <span className="text-sm font-semibold tabular-nums">{fmt(Math.round((r.gastado - r.devuelto) * 100) / 100)} gastados</span>
-            </span>
-            <span className="ml-5.5 text-xs text-muted-foreground">
-              {r.cobros} cobros
-              {r.devuelto > 0 ? ` · cobrado ${fmt(r.gastado)}, devuelto ${fmt(r.devuelto)}` : ""}
-              {r.tipo ? ` · quedan ${fmt(r.restante)}` : ""}
-              {r.caducado > 0 ? ` · ${fmt(r.caducado)} caducados al renovar el plan` : ""}
-            </span>
-            {r.porModelo.length > 0 ? <span className="ml-5.5 text-xs text-muted-foreground">{r.porModelo.slice(0, 6).map((m) => `${m.modelo} ${fmt(m.creditos)}`).join(" · ")}</span> : null}
+    <div className="mt-2 flex flex-col gap-3">
+      {activas.length === 0 ? <p className="text-xs text-muted-foreground">Ninguna recarga con saldo ahora mismo.</p> : activas.map((r) => <RecargaActiva key={r.id} cuenta={cuenta} r={r} />)}
+      {saldo !== null ? (
+        <p className={cn("text-xs", Math.abs(saldo - queda) < 1 ? "text-[#16a34a]" : "text-muted-foreground")}>
+          Saldo que dice Higgsfield ahora: <b className="tabular-nums">{fmt(saldo)}</b> · lo que queda de las recargas: <b className="tabular-nums">{fmt(Math.round(queda * 100) / 100)}</b>
+          {Math.abs(saldo - queda) < 1 ? " · cuadra" : ` · diferencia ${fmt(Math.round((saldo - queda) * 100) / 100)}`}
+        </p>
+      ) : null}
+      {pasadas.length > 0 ? (
+        <div>
+          <button type="button" className="flex items-center gap-1.5 text-sm font-semibold" aria-expanded={historial} onClick={() => setHistorial(!historial)}>
+            {historial ? <ChevronDown className="size-4" aria-hidden /> : <ChevronRight className="size-4" aria-hidden />}
+            Historial ({pasadas.length} recargas gastadas)
           </button>
-          {abierta === r.id ? (
-            <div className="border-t px-3 py-2">
-              <CobrosDeRecarga cuenta={cuenta} recarga={r.id} />
-            </div>
+          {historial ? (
+            <ul className="mt-2 flex flex-col gap-2">
+              {pasadas.map((r) => (
+                <li key={r.id} className="rounded-md border">
+                  <button type="button" className="flex w-full flex-col gap-0.5 px-3 py-2 text-left" aria-expanded={abierta === r.id} onClick={() => setAbierta(abierta === r.id ? null : r.id)}>
+                    <span className="flex items-baseline justify-between gap-3">
+                      <span className="flex items-center gap-1.5 text-sm font-medium">
+                        {abierta === r.id ? <ChevronDown className="size-4 shrink-0" aria-hidden /> : <ChevronRight className="size-4 shrink-0" aria-hidden />}
+                        {r.tipo ? `${r.tipo} · ${fmt(r.creditos)} créditos · ${dia(r.fecha!)}` : "Antes de la primera recarga del historial"}
+                      </span>
+                      <span className="text-sm font-semibold tabular-nums">{fmt(neto(r))} gastados</span>
+                    </span>
+                    <span className="ml-5.5 text-xs text-muted-foreground">
+                      {r.cobros} cobros
+                      {r.devuelto > 0 ? ` · cobrado ${fmt(r.gastado)}, devuelto ${fmt(r.devuelto)}` : ""}
+                      {r.caducado > 0 ? ` · ${fmt(r.caducado)} caducados al renovar el plan` : ""}
+                    </span>
+                  </button>
+                  {abierta === r.id ? (
+                    <div className="border-t px-3 py-2">
+                      <CobrosDeRecarga cuenta={cuenta} recarga={r.id} />
+                    </div>
+                  ) : null}
+                </li>
+              ))}
+            </ul>
           ) : null}
-        </li>
-      ))}
-    </ul>
+        </div>
+      ) : null}
+    </div>
   );
 }
 
 function PorCuenta({ params }: { params: string }) {
-  const [abierta, setAbierta] = useState<string | null>(null);
   const query = useQuery({
     queryKey: ["gastos-higgsfield", "cuentas", params],
     queryFn: () => api<{ cuentas: GastoCuenta[] }>(`/api/gastos-higgsfield/cuentas?${params}`),
@@ -251,12 +318,7 @@ function PorCuenta({ params }: { params: string }) {
               {c.porModelo.length > 0 ? (
                 <span className="text-xs text-muted-foreground">{c.porModelo.slice(0, 6).map((m) => `${m.modelo} ${fmt(m.creditos)}`).join(" · ")}</span>
               ) : null}
-              {c.error ? null : (
-                <button type="button" className="w-fit text-xs font-medium text-primary underline underline-offset-2" onClick={() => setAbierta(abierta === c.cuenta ? null : c.cuenta)}>
-                  {abierta === c.cuenta ? "Ocultar recargas" : "Ver por recarga"}
-                </button>
-              )}
-              {abierta === c.cuenta ? <Recargas cuenta={c.cuenta} /> : null}
+              {c.error ? null : <Recargas cuenta={c.cuenta} />}
             </li>
           ))}
         </ul>
