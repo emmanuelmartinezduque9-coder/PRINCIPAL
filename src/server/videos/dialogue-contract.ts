@@ -47,7 +47,8 @@ export function requiredDialogue(plan: unknown, productLanguage?: string): Requi
   // Lo que se dice en la referencia (vídeos 444 y 446 de EisGrinch): se exige como el diálogo de la tarjeta.
   const heard = (plan as { referenceDialogue?: unknown }).referenceDialogue;
   const fromReference: RequiredDialogue[] = Array.isArray(heard)
-    ? heard.map((line: Partial<RequiredDialogue>) => ({ speaker: line.speaker ?? "principal", text: spokenText(line.text), language: productLanguage ? languageCode(productLanguage) : line.language ?? "", startS: Number(line.startS) || 0, endS: Number(line.endS) || 0 })).filter((line) => line.text)
+    // «Traducción» apagada: la voz sale en el idioma de la referencia y el montaje no la exige en el del producto.
+    ? heard.filter((line: Partial<RequiredDialogue>) => !productLanguage || !otherLanguage(line.language, productLanguage)).map((line: Partial<RequiredDialogue>) => ({ speaker: line.speaker ?? "principal", text: spokenText(line.text), language: productLanguage ? languageCode(productLanguage) : line.language ?? "", startS: Number(line.startS) || 0, endS: Number(line.endS) || 0 })).filter((line) => line.text)
     : [];
   if (!Array.isArray(segments)) return fromReference;
   return [...fromReference, ...segments.flatMap((segment) => {

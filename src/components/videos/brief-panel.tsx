@@ -22,7 +22,7 @@ import { appendDictation, DictateButton } from "./dictate-button";
 import type { VideoViewJson } from "./labels";
 import { Segmented } from "./segmented";
 import { ClipModelSelect, clipModelHint } from "./clip-model-picker";
-import { generatesAudio, DESDE_CERO_CLIP_MODELS, resolveVideoClipModel, CLIP_MODEL_LABEL, type ClipModelChoice } from "@/lib/clip-models";
+import { DESDE_CERO_CLIP_MODELS, resolveVideoClipModel, CLIP_MODEL_LABEL, type ClipModelChoice } from "@/lib/clip-models";
 
 type BriefChanges = { kind?: VideoKind; adaptation?: string | null; note?: string | null; hookSeconds?: number; bodyClipIds?: number[]; bodyClipTrims?: Record<string, { fromS: number; toS: number }>; clipModel?: ClipModelChoice };
 
@@ -170,8 +170,8 @@ function SavedHookSeconds({ value, onSave, disabled }: { value: number; onSave: 
 }
 
 /**
- * «Traducción» (solo con «Audio original»): apagada por defecto. Solo se traduce
- * cuando el dueño la marca (orden del 29/11/2026).
+ * «Traducción». En Genjutsu, apagada por defecto (orden del 29/11/2026); en los modelos con voz propia (Muse, Wan,
+ * Seedance), encendida: el clip ya habla en el idioma del producto.
  */
 function DubDialogueSwitch({ view }: { view: VideoViewJson }) {
   const client = useQueryClient();
@@ -239,7 +239,7 @@ export function BriefPanel({ view }: { view: VideoViewJson }) {
             <span className="text-sm text-muted-foreground">{fromScratch ? CLIP_MODEL_LABEL[resolveVideoClipModel(video)] : CLIP_MODEL_LABEL[video.clipModel as ClipModelChoice] ?? view.clipModel}</span>
           )}
         </div>
-        {!generatesAudio(resolveVideoClipModel(video)) && <DubDialogueSwitch view={view} />}
+        {!fromScratch && <DubDialogueSwitch view={view} />}
         {productNotes ? (
           <p className="flex min-w-0 items-start gap-2 text-sm text-muted-foreground" title={productNotes}>
             <Layers className="mt-0.5 size-4 shrink-0" role="img" aria-label="Indicaciones del lote" />

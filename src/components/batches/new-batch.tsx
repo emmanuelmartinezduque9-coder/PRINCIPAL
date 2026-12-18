@@ -49,7 +49,7 @@ import { ReferenceImagesButton, ReferenceImagesField } from "@/components/videos
 import type { ReferenceImage } from "@/lib/reference-images";
 import { DRAFT_STORAGE_KEY, ownClipModel, submittedClipModel, effectiveEditReference, effectiveRefs, newGroup, nextKey, type Group, type Row, type Source } from "./draft";
 import { ClipModelSelect } from "@/components/videos/clip-model-picker";
-import { generatesAudio, DESDE_CERO_CLIP_MODELS, CLIP_MODEL_HINT, DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE } from "@/lib/clip-models";
+import { translationOn, DESDE_CERO_CLIP_MODELS, CLIP_MODEL_HINT, DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE } from "@/lib/clip-models";
 import { PhotoPick } from "@/components/videos/photo-pick";
 import type { Draft } from "./draft";
 import { NewBatchDraftProvider, useNewBatchDraft } from "./draft-provider";
@@ -503,10 +503,10 @@ function RowCard({
             </label> : null}
             {/* Con canción elegida, el diálogo doblado suena encima de ella (PR 35, orden del dueño del 04/12/2026: no se
                 esconde al elegir canción). «Desde cero» no tiene diálogo de la referencia. */}
-            {!row.preserveSourceSong && !porTomas(row.kind) && !generatesAudio(ownClipModel(row)) ? (
+            {!row.preserveSourceSong && !porTomas(row.kind) ? (
               <TranslationSwitch
                 label={`Traducción de ${name}`}
-                checked={row.dubDialogue === true}
+                checked={translationOn(ownClipModel(row), row.dubDialogue)}
                 language={translationLanguage}
                 onChange={(dubDialogue) => onChange({ dubDialogue })}
               />
@@ -623,7 +623,7 @@ function RowCard({
   );
 }
 
-/** «Traducción · al alemán»: dobla el diálogo de la referencia con ElevenLabs desde el primer montaje (29/11/2026). */
+/** «Traducción · al alemán»: el diálogo de la referencia, en el idioma del producto. */
 function TranslationSwitch({ label, checked, language, onChange, disabled }: { label: string; checked: boolean; language: string; onChange: (next: boolean) => void; disabled?: boolean }) {
   const id = useId();
   return (
@@ -861,7 +861,7 @@ export function NewBatch() {
     clipModelExplicit: group.clipModelExplicit ?? false,
     refs: [],
     // La «Traducción» de todo el lote, si está marcada.
-    dubDialogue: draft.dubDialogue === true,
+    dubDialogue: draft.dubDialogue,
     open: false,
     error: null,
   });
@@ -949,6 +949,7 @@ export function NewBatch() {
 
   const rowCount = groups.reduce((sum, group) => sum + group.rows.length, 0);
   const allRows = groups.flatMap((group) => group.rows);
+  const translatable = allRows.filter((row) => !porTomas(row.kind));
   // El idioma de la «Traducción» de todo el lote: el de sus productos (si son de varios idiomas, cada vídeo el suyo).
   const lotLanguages = [...new Set(groups.map((group) => productOf(group.productId)?.language).filter((l): l is string => Boolean(l)))];
   const lotLanguage = lotLanguages.length === 1 ? lotLanguages[0] : "";
@@ -1014,8 +1015,8 @@ export function NewBatch() {
                 songId: row.song?.id ?? null,
                 // El modelo del vídeo: el de la tarjeta o, en «Automático», el de su grupo.
                 clipModel: submittedClipModel(row),
-                // «Traducción»: el diálogo se dobla con ElevenLabs desde el primer montaje.
-                dubDialogue: !generatesAudio(ownClipModel(row)) && row.dubDialogue === true,
+                // «Traducción»: la voz del propio clip (Muse, Wan, Seedance) o ElevenLabs en el montaje (Genjutsu).
+                dubDialogue: translationOn(ownClipModel(row), row.dubDialogue),
                 // Las imágenes de referencia subidas a mano: las de la tarjeta o, si no tiene, las de su grupo.
                 references: effectiveRefs(group, row),
                 // La «Edición de referencia»: la de la tarjeta o, si no tiene, la de su grupo.
@@ -1170,7 +1171,7 @@ export function NewBatch() {
             </div>
             <TranslationSwitch
               label="Traducción de todo el lote"
-              checked={draft.frameCount === undefined && rowCount > 0 ? allRows.every((row) => row.dubDialogue === true) : draft.dubDialogue === true}
+              checked={translatable.length > 0 ? translatable.every((row) => translationOn(ownClipModel(row), row.dubDialogue)) : draft.dubDialogue === true}
               language={lotLanguage}
               disabled={busy}
               onChange={setDubDialogue}
