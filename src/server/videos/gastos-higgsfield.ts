@@ -311,6 +311,8 @@ export interface GeneracionGasto {
   terminada: string | null;
   /** Miniaturas de sus resultados (`/api/resultados/<id>/miniatura`). */
   miniaturas: number[];
+  /** El archivo de cada resultado en Higgsfield y su trabajo, para abrir exactamente lo que costó. */
+  enlaces: Array<{ url: string; jobId: string }>;
 }
 
 /** Cada ronda y cada generación de un vídeo (también las de fuera del periodo), con sus créditos. */
@@ -320,7 +322,8 @@ export async function detalleGastosVideo(user: AuthUser, videoId: number): Promi
   const db = getDb();
   const gens = await db.execute(sql`
     select g.id, g.kind, g.round, g.status, g.credits_spent, g.quoted_credits, g.request->>'model' as model, g.intent_at, g.finished_at,
-      coalesce((select json_agg(r.id order by r.index) from generation_results r where r.generation_id = g.id and r.ok and r.thumb is not null), '[]') as thumbs
+      coalesce((select json_agg(r.id order by r.index) from generation_results r where r.generation_id = g.id and r.ok and r.thumb is not null), '[]') as thumbs,
+      coalesce((select json_agg(json_build_object('url', r.url, 'jobId', r.job_id) order by r.index) from generation_results r where r.generation_id = g.id and r.ok and r.url is not null), '[]') as enlaces
     from generations g where g.video_id = ${videoId} order by g.round, g.id`);
   const dubs = await db.execute(sql`
     select id, status, credits_spent, quoted_credits, language, created_at, updated_at from dubs where video_id = ${videoId} order by id`);
@@ -336,6 +339,7 @@ export async function detalleGastosVideo(user: AuthUser, videoId: number): Promi
       fecha: new Date(r.intent_at as string).toISOString(),
       terminada: r.finished_at ? new Date(r.finished_at as string).toISOString() : null,
       miniaturas: (typeof r.thumbs === "string" ? JSON.parse(r.thumbs) : (r.thumbs as number[])).map(Number),
+      enlaces: (typeof r.enlaces === "string" ? JSON.parse(r.enlaces) : (r.enlaces as Array<{ url: string; jobId: string }>)).filter((e: { url: string }) => /^https:\/\//.test(e.url)),
     })),
     ...dubs.rows.map((r) => ({
       id: `dub-${r.id}`,
@@ -348,6 +352,7 @@ export async function detalleGastosVideo(user: AuthUser, videoId: number): Promi
       fecha: new Date(r.created_at as string).toISOString(),
       terminada: r.status === "done" ? new Date(r.updated_at as string).toISOString() : null,
       miniaturas: [],
+      enlaces: [],
     })),
   ];
 }
