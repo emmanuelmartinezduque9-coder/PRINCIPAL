@@ -148,11 +148,11 @@ function Recargas({ cuenta }: { cuenta: string }) {
                 {abierta === i ? <ChevronDown className="size-4 shrink-0" aria-hidden /> : <ChevronRight className="size-4 shrink-0" aria-hidden />}
                 {r.tipo ? `${r.tipo} · ${fmt(r.creditos)} créditos · ${dia(r.fecha!)}` : "Antes de la primera recarga del historial"}
               </span>
-              <span className="text-sm font-semibold tabular-nums">{fmt(r.gastado)} gastados</span>
+              <span className="text-sm font-semibold tabular-nums">{fmt(Math.round((r.gastado - r.devuelto) * 100) / 100)} gastados</span>
             </span>
             <span className="ml-5.5 text-xs text-muted-foreground">
               {r.cobros} cobros
-              {r.devuelto > 0 ? ` · ${fmt(r.devuelto)} devueltos` : ""}
+              {r.devuelto > 0 ? ` · cobrado ${fmt(r.gastado)}, devuelto ${fmt(r.devuelto)}` : ""}
               {r.tipo ? ` · quedan ${fmt(r.restante)}` : ""}
               {r.caducado > 0 ? ` · ${fmt(r.caducado)} caducados al renovar el plan` : ""}
             </span>
