@@ -409,3 +409,16 @@ de un anuncio de juguetes para perros). Sustituye al reparto por encuadre del 05
   `CONCEPTO_SOLO` en `card-plan.ts`).
 
 Los desgloses anteriores, sin `sitio`, se quedan como estaban. Pruebas: `tests/desde-cero-escenas.test.ts`.
+
+## Una imagen por lugar físico y ritmo con referencia lenta (19/12/2026)
+
+Caso: vídeo 567 de WimpernSchwung. La referencia pasa entera en un salón y salieron tres imágenes: un macro del ojo, un
+tocador que no existe en la referencia y el salón. El desglose ponía un `sitio` por encuadre.
+
+- La verificación de la referencia devuelve ahora `lugar` por toma (el lugar físico).
+- `lugaresCambiados` compara los `sitio` del desglose con esos lugares. Si no cuadran, se pide el desglose una vez más con
+  el fallo concreto y, si sigue igual, `conLugaresDeLaReferencia` impone el lugar de la referencia.
+- Un lugar distinto solo vale con `sitioPedido`, unas palabras literales del dueño. Al pedir solo el concepto, los lugares
+  los pone su idea.
+- `ritmoDeTomas`: con más de 2 s por toma de media, gancho ≤ 3,5 s, tomas ≤ 2 s y última ≤ 2,4 s, sin cortar frases. El
+  clip recibe la misma duración que usará el montaje.
