@@ -1117,7 +1117,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       }
     }
 
-    // 3a. El sonido de los clips de Seedance en sus tramos (orden de Emmanuel, 30/11/2026: «necesitan el puto audio»):
+    // 3a. El sonido nativo de los clips en sus tramos (orden de Emmanuel, 30/11/2026: «necesitan el puto audio»):
     // sin canción lo sustituye; con canción va debajo (`audio-propio.ts`). Después se comprueba que esos tramos suenan.
     let ownAudio: OwnAudioResult | null = null;
     let dialogue = spec.dialogueRequired ?? requiredDialogue(spec.cardPlan);
@@ -1135,13 +1135,13 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         env: safeEnv(numbaCacheOf(dir)),
       });
       ownAudio = await fs.readFile(result, "utf8").then((t) => JSON.parse(t) as OwnAudioResult, () => ({ ok: false, error: "audio_propio.py no respondió" }));
-      if (!ownAudio.ok) notes.push(`No se pudo poner el sonido de los clips de Seedance (${(ownAudio.error ?? "").slice(0, 160)}): queda el audio de antes`);
+      if (!ownAudio.ok) notes.push(`No se pudo poner el sonido nativo de los clips (${(ownAudio.error ?? "").slice(0, 160)}): queda el audio de antes`);
       else if (ownAudio.problemas?.length && !dialogue.length) {
-        await finishFailed(run, montajeFailure(`el sonido de los clips de Seedance no quedó bien (${ownAudio.problemas.join("; ").slice(0, 200)})`), `audio propio: ${ownAudio.problemas.join("; ")}`, nowOf(deps), notes);
+        await finishFailed(run, montajeFailure(`el sonido nativo de los clips no quedó bien (${ownAudio.problemas.join("; ").slice(0, 200)})`), `audio propio: ${ownAudio.problemas.join("; ")}`, nowOf(deps), notes);
         return "failed";
       } else {
         if (ownAudio.cambiado) await fs.rename(withOwn, output);
-        notes.push(`Sonido de los clips de Seedance${ownPlan.mode === "debajo" ? " bajo la canción" : ""}: ${describeOwnAudio(ownAudio, ownPlan.mode)}`);
+        notes.push(`Sonido nativo de los clips${ownPlan.mode === "debajo" ? " bajo la canción" : ""}: ${describeOwnAudio(ownAudio, ownPlan.mode)}`);
       }
     }
     // Lo que pidió el dueño tiene que verse en el render: cada rótulo en su plano o su segundo, y la canción elegida. Si

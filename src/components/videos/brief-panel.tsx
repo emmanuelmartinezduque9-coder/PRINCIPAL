@@ -24,9 +24,9 @@ import { appendDictation, DictateButton } from "./dictate-button";
 import type { VideoViewJson } from "./labels";
 import { Segmented } from "./segmented";
 import { ClipModelSelect, clipModelHint } from "./clip-model-picker";
-import { DESDE_CERO_CLIP_MODELS, resolveVideoClipModel, CLIP_MODEL_LABEL, type ClipModelChoice } from "@/lib/clip-models";
+import { emergencyQuestion, emergencyAnswer, SEEDANCE, DESDE_CERO_CLIP_MODELS, resolveVideoClipModel, CLIP_MODEL_LABEL, type ClipModelChoice } from "@/lib/clip-models";
 
-type BriefChanges = { kind?: VideoKind; adaptation?: string | null; note?: string | null; hookSeconds?: number; bodyClipIds?: number[]; bodyClipTrims?: Record<string, { fromS: number; toS: number }>; clipModel?: ClipModelChoice };
+type BriefChanges = { kind?: VideoKind; adaptation?: string | null; note?: string | null; hookSeconds?: number; bodyClipIds?: number[]; bodyClipTrims?: Record<string, { fromS: number; toS: number }>; seedanceConfirmed?: boolean; clipModel?: ClipModelChoice };
 
 /** Guarda en el vídeo; se ve al instante y, si el servidor no lo acepta, vuelve a como estaba. */
 function useSaveBrief(videoId: number) {
@@ -213,6 +213,8 @@ function DubDialogueSwitch({ view }: { view: VideoViewJson }) {
  */
 export function BriefPanel({ view }: { view: VideoViewJson }) {
   const { video, mine, productNotes } = view;
+  const emergency = mine && video.batchId === null && !video.approvedClipResultId
+    ? emergencyQuestion(video, view.analysis?.result?.cardPlan?.segments) : null;
   const save = useSaveBrief(video.id);
   const saveSong = useSaveSong(video.id);
   const kind = kindOf(video.kind);
@@ -229,7 +231,7 @@ export function BriefPanel({ view }: { view: VideoViewJson }) {
           options={KINDS.map((value) => ({ value, label: KIND_LABELS[value].long, short: KIND_LABELS[value].short, icon: KIND_LABELS[value].icon }))}
           value={kind}
           onChange={(next) => {
-            if (next !== kind) void save({ kind: next, ...(next === "adaptar_referencia" ? { clipModel: "happy_wan_prime" } : {}) });
+            if (next !== kind) void save({ kind: next });
           }}
           disabled={!mine}
           className="shrink-0"
@@ -238,11 +240,15 @@ export function BriefPanel({ view }: { view: VideoViewJson }) {
         <MusicPicker value={view.song} other={fromScratch && video.audioMode === "original" ? null : video.audioMode} fromScratch={fromScratch} onChange={(choice) => void saveSong(choice)} readOnly={!view.songEditable} className="max-w-64 shrink-0" />
         <div className="shrink-0" title={fromScratch ? undefined : clipModelHint(video.clipModel ?? view.clipModel, view.clipModel)}>
           {mine ? (
-            <ClipModelSelect compact fromScratch={fromScratch} allowedChoices={fromScratch ? DESDE_CERO_CLIP_MODELS : undefined} value={fromScratch ? resolveVideoClipModel(video) : video.clipModel ?? view.clipModel} onChange={(clipModel) => clipModel && void save({ clipModel })} />
+            <ClipModelSelect compact fromScratch={fromScratch} allowedChoices={fromScratch ? DESDE_CERO_CLIP_MODELS : undefined} value={fromScratch ? resolveVideoClipModel(video) : video.clipModel ?? view.clipModel} onChange={(clipModel) => clipModel && void save({ clipModel, seedanceConfirmed: clipModel === SEEDANCE ? true : undefined })} />
           ) : (
             <span className="text-sm text-muted-foreground">{fromScratch ? CLIP_MODEL_LABEL[resolveVideoClipModel(video)] : CLIP_MODEL_LABEL[video.clipModel as ClipModelChoice] ?? view.clipModel}</span>
           )}
         </div>
+        {emergency && <div className="flex flex-wrap items-center gap-2 text-sm">
+          <span>{emergency.text}</span>
+          {emergency.options.map(option => <button key={option.value} type="button" className="rounded-md border px-3 py-1" onClick={() => void save(emergencyAnswer(option.value)!)}>{option.label}</button>)}
+        </div>}
         {!fromScratch && <DubDialogueSwitch view={view} />}
         {productNotes ? (
           <p className="flex min-w-0 items-start gap-2 text-sm text-muted-foreground" title={productNotes}>

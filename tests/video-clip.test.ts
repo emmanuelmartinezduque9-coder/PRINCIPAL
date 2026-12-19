@@ -153,7 +153,7 @@ beforeEach(async () => {
   luis = await makeUser("colaborador");
   producto = await makeProduct(ana, { name: "BrilloMax Ñandú" });
   // Estas pruebas son de Seedance; las de Genjutsu y Wan van en «modelo del clip».
-  v = await createVideo(ana, producto.id, { clipModel: "seedance_2_5" });
+  v = await createVideo(ana, producto.id, { clipModel: "seedance_2_5", seedanceConfirmed: true });
 });
 
 // ───────────────────────── Ayudas ─────────────────────────
@@ -264,14 +264,14 @@ describe("modelo del clip: las opciones de Codex", () => {
     await expect(buildClipRequest(ana, await fresh(), deps)).rejects.toMatchObject({ code: "prompt", message: expect.stringContaining("conserva el montaje de la referencia") });
   });
 
-  it("por defecto Genjutsu Motion Transfer (regla fija); con un tramo de menos de 3 s, Seedance; sin elección (antes), Seedance", () => {
-    expect(DEFAULT_CLIP_MODEL_CHOICE).toBe("hf_mult_motion_control");
-    expect(resolveClipModel("hf_mult_motion_control", 2_500)).toBe("seedance_2_5");
+  it("Muse por defecto y como respaldo para Motion Transfer por debajo de 3 s", () => {
+    expect(DEFAULT_CLIP_MODEL_CHOICE).toBe("muse_video_2_0");
+    expect(resolveClipModel("hf_mult_motion_control", 2_500)).toBe("muse_video_2_0");
     expect([...CLIP_MODEL_OPTIONS]).toEqual(["hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime", "happy_wan_prime", "muse_video_2_0", "seedance_2_5"]);
-    expect(resolveClipModel("auto", 6_000)).toBe("hf_mult_motion_control");
-    expect(resolveClipModel("auto", 2_500)).toBe("seedance_2_5");
-    expect(resolveClipModel("auto", null)).toBe("hf_mult_motion_control");
-    expect(resolveClipModel(null, 6_000)).toBe("seedance_2_5");
+    expect(resolveClipModel("auto", 6_000)).toBe("muse_video_2_0");
+    expect(resolveClipModel("auto", 2_500)).toBe("muse_video_2_0");
+    expect(resolveClipModel("auto", null)).toBe("muse_video_2_0");
+    expect(resolveClipModel(null, 6_000)).toBe("muse_video_2_0");
     expect(resolveClipModel("hf_mult_replace_object", 2_000)).toBe("hf_mult_replace_object");
     // Solo las que usó Emmanuel en sus últimos lotes de Codex.
     expect([...CLIP_MODEL_CHOICES]).toEqual(["auto", "hf_mult_motion_control", "hf_mult_replace_object", "wan3_0_prime", "happy_wan_prime", "muse_video_2_0", "seedance_2_5"]);
@@ -289,7 +289,7 @@ describe("modelo del clip: las opciones de Codex", () => {
 
   it("Motion Transfer: el vídeo fuente entero y las imágenes (la aprobada la primera), sin duración ni audio que fijar", async () => {
     const approvedJobId = await readyForClip();
-    await withModel("auto", "hf_mult_motion_control", GENJUTSU_PROMPT);
+    await withModel("hf_mult_motion_control", "hf_mult_motion_control", GENJUTSU_PROMPT);
     const { request } = await buildClipRequest(ana, await fresh(), deps);
     expect(core(request.prompt)).toBe(GENJUTSU_PROMPT);
     expect(request.prompt).toContain("The source video is the WHOLE reference");
@@ -383,7 +383,7 @@ describe("modelo del clip: las opciones de Codex", () => {
 
   it("con Genjutsu, un prompt que cita al estilo de Seedance (@Image2) se pasa a image [N] y vale", async () => {
     await readyForClip();
-    await withModel("auto", "hf_mult_motion_control", PROMPT);
+    await withModel("hf_mult_motion_control", "hf_mult_motion_control", PROMPT);
     const { request } = await buildClipRequest(ana, await fresh(), deps);
     expect(request.prompt).toContain("the source video gives only the camera movement");
     expect(request.prompt).toContain("The woman is image [2]. The bottle is image [3].");
@@ -396,7 +396,7 @@ describe("modelo del clip: las opciones de Codex", () => {
     const sinCaja =
       "Use the source video as the authority for every action, cut and timing. Use image [1] as the human-approved clean opening frame. " +
       "Replace the woman with the person in image [2]. The bottle is the exact product in image [3]. No text overlays, no captions.";
-    await withModel("auto", "hf_mult_motion_control", sinCaja);
+    await withModel("hf_mult_motion_control", "hf_mult_motion_control", sinCaja);
     const { request } = await buildClipRequest(ana, await fresh(), deps);
     expect(request.medias).toHaveLength(5);
     expect(core(request.prompt)).toBe(
@@ -411,7 +411,7 @@ describe("modelo del clip: las opciones de Codex", () => {
 
   it("cambiar el modelo deja el desglose por repetir (el prompt del clip se escribe para el modelo)", async () => {
     await readyForClip();
-    await withModel("auto", "hf_mult_motion_control", GENJUTSU_PROMPT);
+    await withModel("hf_mult_motion_control", "hf_mult_motion_control", GENJUTSU_PROMPT);
     expect((await latestDoneAnalysis(await fresh()))?.staleReason).toBeNull();
     await updateVideoChoices(ana, v.id, { clipModel: "wan3_0_prime" });
     expect((await latestDoneAnalysis(await fresh()))?.staleReason).toBe("brief");
@@ -424,7 +424,7 @@ describe("modelo del clip: las opciones de Codex", () => {
 describe("petición del clip", () => {
   it("la duración es la del tramo redondeada a segundos, entre 4 y 30", () => {
     expect([2_400, 9_600, 14_400, 30_000, 45_000].map(clipDurationSeconds)).toEqual([4, 10, 14, 30, 30]);
-    expect(CLIP_MODEL).toBe("seedance_2_5");
+    expect(CLIP_MODEL).toBe("muse_video_2_0");
     expect(CLIP_RESOLUTIONS).toEqual(["480p", "720p", "1080p"]);
     expect(DEFAULT_CLIP_RESOLUTION).toBe("480p");
   });

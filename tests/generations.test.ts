@@ -156,7 +156,7 @@ beforeEach(async () => {
   ana = await makeUser("colaborador");
   luis = await makeUser("colaborador");
   producto = await makeProduct(ana, { name: "BrilloMax" });
-  v = await createVideo(ana, producto.id);
+  v = await createVideo(ana, producto.id, { clipModel: "seedance_2_5", seedanceConfirmed: true });
 });
 
 // ───────────────────────── Ayudas ─────────────────────────

@@ -44,11 +44,11 @@ const shot = (startS: number, extra: Record<string, unknown> = {}) => ({
 });
 
 describe("Desde cero: el tipo", () => {
-  it("es un tipo de vídeo, usa «Tu idea» (adaptation) y siempre Seedance 2.5", () => {
+  it("es un tipo de vídeo, usa «Tu idea» (adaptation) y Muse por defecto", () => {
     expect(isVideoKind("desde_cero")).toBe(true);
     const brief = briefOf(baseVideo);
     expect(brief.adaptation).toBe(baseVideo.adaptation);
-    expect(brief.clipModel).toBe(SEEDANCE);
+    expect(brief.clipModel).toBe("muse_video_2_0");
     expect(checkKindInput({ kind: "desde_cero", adaptation: "Mi idea" })).toEqual({ kind: "desde_cero", adaptation: "Mi idea" });
   });
 });
@@ -205,7 +205,7 @@ describe("Solo gancho con el resto generado (orden de Emmanuel, 29/11/2026, víd
     const text = analysisInstructions(briefOf({ ...baseVideo, kind: "solo_gancho", adaptation: null, clipModel: "hf_mult_motion_control", segmentDurationMs: 4_000 }));
     expect(text).toContain(GENERATED_BODY);
     expect(GENERATED_BODY).toContain("amarillo, luego azul y luego rojo");
-    expect(GENERATED_BODY).toContain("UN SOLO clip de Seedance 2.5 con varias escenas dentro");
+    expect(GENERATED_BODY).toContain("UN SOLO clip de Muse Video 2.0 por defecto con varias escenas dentro");
     expect(analysisInstructions(briefOf({ ...baseVideo, kind: "replicar", adaptation: null }))).toContain(GENERATED_BODY);
   });
 });

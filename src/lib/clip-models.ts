@@ -9,10 +9,7 @@
  *   7 al 21/11/2026): Motion Transfer (casi todos), Object Swap y Wan 3.0 Prime, más Seedance (los
  *   clips de imagen inicial). Genjutsu Lite (último uso 25/10) y Wan 3.0 sin Prime (último uso
  *   11/10) no se ponen.
- * - Por defecto, Genjutsu Motion Transfer (regla fija de Emmanuel, 24/11/2026; era el
- *   `DEFAULT_NEW_MODEL` de Codex, orden del 29/10/2026), salvo que el tramo no llegue a lo que
- *   admite Genjutsu (3 s): entonces Seedance. Ya no hay «Automático» en los selectores.
- *
+ * - Muse Video 2.0 por defecto. Seedance requiere confirmación por vídeo.
  * Sin dependencias de servidor: lo usan también las pantallas.
  */
 
@@ -27,49 +24,39 @@ export const HAPPY_WAN = "happy_wan_prime";
  * imágenes en «desde cero»), sin `start_image`, de 4 a 30 s, 720p y en 9:16 (prueba del 17/12/2026, GrummelBall).
  */
 export const MUSE_VIDEO = "muse_video_2_0";
-export const DESDE_CERO_CLIP_MODELS = [SEEDANCE, WAN_PRIME, HAPPY_WAN, MUSE_VIDEO] as const;
+export const DESDE_CERO_CLIP_MODELS = [MUSE_VIDEO, WAN_PRIME, HAPPY_WAN, SEEDANCE] as const;
 
 /** Un modelo real del proveedor. */
-export const CLIP_MODELS = [SEEDANCE, MOTION_TRANSFER, OBJECT_SWAP, WAN_PRIME, HAPPY_WAN, MUSE_VIDEO] as const;
+export const CLIP_MODELS = [MUSE_VIDEO, MOTION_TRANSFER, OBJECT_SWAP, WAN_PRIME, HAPPY_WAN, SEEDANCE] as const;
 export type ClipModel = (typeof CLIP_MODELS)[number];
 
-/**
- * Valores guardados: un modelo o `auto` (vídeos de antes del 24/11/2026; resuelve igual que Motion
- * Transfer). En los selectores solo salen los modelos (`CLIP_MODEL_OPTIONS`).
- */
 export const CLIP_MODEL_CHOICES = ["auto", MOTION_TRANSFER, OBJECT_SWAP, WAN_PRIME, HAPPY_WAN, MUSE_VIDEO, SEEDANCE] as const;
 export type ClipModelChoice = (typeof CLIP_MODEL_CHOICES)[number];
 
 /** Lo que se elige en la tarjeta y en el grupo (orden de Emmanuel, 24/11/2026: sin «Automático»). */
 export const CLIP_MODEL_OPTIONS = [MOTION_TRANSFER, OBJECT_SWAP, WAN_PRIME, HAPPY_WAN, MUSE_VIDEO, SEEDANCE] as const;
 
-/**
- * Regla fija de Emmanuel (24/11/2026): por defecto la réplica se hace con Genjutsu Motion Transfer;
- * si él elige otro modelo en la tarjeta o en el grupo, se usa ese.
- */
-export const DEFAULT_CLIP_MODEL_CHOICE: ClipModelChoice = MOTION_TRANSFER;
-
-/** Lo que resolvía Codex sin selección expresa (`DEFAULT_NEW_MODEL`). */
-export const AUTO_DEFAULT_MODEL: ClipModel = MOTION_TRANSFER;
+export const DEFAULT_CLIP_MODEL_CHOICE: ClipModelChoice = MUSE_VIDEO;
+export const AUTO_DEFAULT_MODEL: ClipModel = MUSE_VIDEO;
 
 export const isClipModel = (value: unknown): value is ClipModel => CLIP_MODELS.includes(value as ClipModel);
 export const isClipModelChoice = (value: unknown): value is ClipModelChoice => CLIP_MODEL_CHOICES.includes(value as ClipModelChoice);
 
 /** Etiquetas del selector, como en el panel de Codex. */
 export const CLIP_MODEL_LABEL: Record<ClipModelChoice, string> = {
-  auto: "Genjutsu · Motion Transfer",
+  auto: "Muse Video 2.0",
   [MOTION_TRANSFER]: "Genjutsu · Motion Transfer",
   [OBJECT_SWAP]: "Genjutsu · Object Swap",
   [WAN_PRIME]: "Wan 3.0 Prime",
   [HAPPY_WAN]: "Happy Wan Prime",
   [MUSE_VIDEO]: "Muse Video 2.0",
-  [SEEDANCE]: "Seedance",
+  [SEEDANCE]: "Seedance 2.5 · solo emergencias",
 };
 
 /** Una línea bajo el selector (textos del panel de Codex). */
 export const CLIP_MODEL_HINT: Record<ClipModelChoice, string> = {
-  auto: "Recrea la escena usando el movimiento del original (Seedance si el tramo dura menos de 3 s).",
-  [MOTION_TRANSFER]: "Por defecto. Recrea la escena usando el movimiento del original (Seedance si el tramo dura menos de 3 s).",
+  auto: "Muse Video 2.0 por defecto.",
+  [MOTION_TRANSFER]: "Recrea la escena usando el movimiento del original (Muse si el tramo dura menos de 3 s).",
   [OBJECT_SWAP]: "Adapta producto, avatar y entorno sobre el vídeo original.",
   [WAN_PRIME]: "Wan 3.0 Prime usa el vídeo original y la imagen aprobada como referencias, con audio propio.",
   [HAPPY_WAN]: "Happy Wan Prime: como Wan 3.0 Prime (vídeo original e imagen aprobada como referencias, audio propio), más fiel al producto y hasta 45 s.",
@@ -101,21 +88,10 @@ export const SOURCE_LIMITS: Record<ClipModel, { min: number; max: number }> = {
   [MUSE_VIDEO]: { min: 4, max: 30 },
 };
 
-/**
- * El modelo con el que se genera de verdad: el elegido (Motion Transfer por defecto). `null` o
- * `undefined` es un vídeo o un desglose de antes de poder elegir (siempre Seedance): no se
- * reinterpreta lo ya hecho.
- */
+/** Solo para nuevas peticiones. Los trabajos hechos conservan request.model. */
 export function resolveClipModel(choice: string | null | undefined, segmentDurationMs: number | null | undefined): ClipModel {
-  if (choice === null || choice === undefined) return SEEDANCE;
-  // Motion Transfer (el de por defecto, o `auto` de antes): si el tramo no llega a lo que admite
-  // Genjutsu (3 s), Seedance, como siempre.
-  if (choice === "auto" || choice === MOTION_TRANSFER) {
-    if (segmentDurationMs !== null && segmentDurationMs !== undefined && segmentDurationMs < SOURCE_LIMITS[MOTION_TRANSFER].min * 1000) return SEEDANCE;
-    return MOTION_TRANSFER;
-  }
-  if (isClipModel(choice)) return choice;
-  return AUTO_DEFAULT_MODEL;
+  if (choice === MOTION_TRANSFER && segmentDurationMs != null && segmentDurationMs < 3000) return MUSE_VIDEO;
+  return isClipModel(choice) ? choice : MUSE_VIDEO;
 }
 
 /**
@@ -129,8 +105,8 @@ export function replicaLimitMs(limitS: unknown, video: { clipModel: string | nul
   const segment = video.segmentDurationMs ?? 0;
   if (!Number.isFinite(limit) || limit <= 0 || segment <= 0) return null;
   const ms = Math.min(segment, Math.round(limit * 1000));
-  const choice = video.clipModel === "auto" ? MOTION_TRANSFER : video.clipModel;
-  if (!choice || !isClipModel(choice) || choice === SEEDANCE) return ms;
+  const choice = resolveClipModel(video.clipModel, segment);
+  if (!choice || !isClipModel(choice) || choice === SEEDANCE || choice === MUSE_VIDEO) return ms;
   const min = SOURCE_LIMITS[choice].min * 1000;
   if (ms >= min || segment < min) return ms;
   const cut = [...(video.cutsMs ?? [])].sort((a, b) => a - b).find((c) => c >= min && c <= min + 1000 && c <= segment);
@@ -152,9 +128,15 @@ export function wanDurationSeconds(segmentDurationMs: number, model: WanFamily =
   return Math.max(SOURCE_LIMITS[model].min, Math.min(max, Math.ceil(Math.round(segmentDurationMs) / 1000)));
 }
 
+/** Solo se alarga el archivo fuente, nunca la ventana del montaje. */
+export function musePadding(model: ClipModel, durationMs: number) {
+  return model === MUSE_VIDEO && durationMs < 4000 ? 4200 : undefined;
+}
+
 /** Por qué el tramo no sirve para el modelo elegido (una pregunta para el dueño), o `null`. */
 export function sourceProblem(model: ClipModel, segmentDurationMs: number): string | null {
   const { min, max } = SOURCE_LIMITS[model];
+  if (model === MUSE_VIDEO && segmentDurationMs > 0 && segmentDurationMs < 4000) return null;
   const seconds = segmentDurationMs / 1000;
   if (seconds + 1e-9 >= min && seconds <= max + 0.5) return null;
   const shown = (Math.round(seconds * 10) / 10).toString().replace(".", ",");
@@ -163,13 +145,10 @@ export function sourceProblem(model: ClipModel, segmentDurationMs: number): stri
 
 /** La ausencia de elección se conserva en DB; el tipo decide solo el valor implícito. */
 export function resolveVideoClipModel(video: { kind?: string; clipModel?: string | null; segmentDurationMs?: number | null }): ClipModel {
-  if (video.kind === "adaptar_referencia") return isWan(video.clipModel) || video.clipModel === SEEDANCE ? video.clipModel : HAPPY_WAN;
-  if (video.kind === "desde_cero") return isWan(video.clipModel) ? video.clipModel : SEEDANCE;
-  if (video.clipModel === undefined) return SEEDANCE;
-  const choice = video.kind === "adaptacion_concepto" && (video.clipModel == null || video.clipModel === "auto")
-    ? SEEDANCE
-    : video.clipModel;
-  return resolveClipModel(choice, video.segmentDurationMs);
+  if (video.kind === "adaptar_referencia" || video.kind === "desde_cero") {
+    return isWan(video.clipModel) || video.clipModel === SEEDANCE ? video.clipModel : MUSE_VIDEO;
+  }
+  return resolveClipModel(video.clipModel, video.segmentDurationMs);
 }
 
 /** Higgsfield no admite generateAudio en Genjutsu (Motion Transfer ni Object Swap). */
@@ -183,4 +162,22 @@ export function generatesAudio(model: unknown): boolean {
  */
 export function translationOn(model: unknown, value: boolean | null | undefined): boolean {
   return generatesAudio(model) ? value !== false : value === true;
+}
+
+export const SEEDANCE_QUESTION = "¿Uso Seedance 2.5 en este vídeo o lo hago con Muse Video 2.0?";
+
+export function emergencyQuestion(video: { clipModel: string | null; seedanceConfirmed?: boolean | null; note?: string | null; adaptation?: string | null }, segments: { requestedModel?: string | null; effectiveModel?: string }[] = []) {
+  if (video.seedanceConfirmed === true || (video.seedanceConfirmed === false && video.clipModel !== SEEDANCE)) return null;
+  if (video.clipModel !== SEEDANCE && !/\bseedance\b/i.test([video.note, video.adaptation].join(" ")) &&
+      !segments.some(s => (s.requestedModel ?? s.effectiveModel) === SEEDANCE)) return null;
+  return {
+    key: "sys:seedance", kind: "cumplimiento" as const, text: SEEDANCE_QUESTION,
+    options: ([MUSE_VIDEO, SEEDANCE] as const).map(value => ({ value, label: CLIP_MODEL_LABEL[value] })),
+    freeText: false, href: null,
+  };
+}
+
+export function emergencyAnswer(value: string) {
+  if (value !== SEEDANCE && value !== MUSE_VIDEO) return null;
+  return { clipModel: value, seedanceConfirmed: value === SEEDANCE } as const;
 }

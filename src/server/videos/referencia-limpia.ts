@@ -1,3 +1,4 @@
+import { submitForVideo } from "./seedance";
 import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -139,7 +140,7 @@ export async function cleanReferenceForWan(video: Clean, deps: CleanDeps): Promi
       await remember({ state: "sin_rotulos" });
       return null;
     }
-    const sent = await port.submitVideo(video.createdBy, cleanRequest(account?.changed ? await account.reference() : video.referenceMediaId));
+    const sent = await submitForVideo(port, video.id, video.createdBy, cleanRequest(account?.changed ? await account.reference() : video.referenceMediaId));
     const jobId = sent.jobIds[0];
     // Sin saldo no es un fallo de la limpieza: no se apunta, y el clip (que se rechazará igual) cambia de cuenta.
     if (!jobId && isCreditRejection(sent.rejected.join(" · "))) return null;

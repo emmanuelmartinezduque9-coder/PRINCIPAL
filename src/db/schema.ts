@@ -646,10 +646,11 @@ export const videos = pgTable(
     /** Resolución del clip: `480p` (por defecto), `720p` o `1080p`. */
     clipResolution: text("clip_resolution").notNull().default("480p"),
     /**
-     * Modelo elegido expresamente, o null sin elección. Adaptación sin elección usa Seedance;
-     * réplica/gancho conservan Motion Transfer implícito. Los valores históricos se conservan.
+     * Sin elección (null o auto) se genera con Muse Video 2.0. Los trabajos conservan su modelo.
      */
-    clipModel: text("clip_model").default("hf_mult_motion_control"),
+    clipModel: text("clip_model").default("muse_video_2_0"),
+    /** null: sin respuesta. false: eligió Muse. true: confirmó la emergencia para este vídeo. */
+    seedanceConfirmed: boolean("seedance_confirmed"),
     /** La imagen inicial aprobada (un resultado de una generación `frame` de este vídeo). */
     approvedFrameResultId: bigint("approved_frame_result_id", { mode: "number" }).references(
       (): AnyPgColumn => generationResults.id,

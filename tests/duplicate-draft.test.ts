@@ -23,7 +23,7 @@ describe("Tarjetas desde un lote", () => {
     ]);
     expect(draft).toMatchObject({ ...batch, name: "Diciembre · copia", batchId: null });
     expect(draft.groups.map(g => g.rows.length)).toEqual([2, 1]);
-    expect(draft.groups[0]).toMatchObject({ notes: "Navidad", clipModel: "seedance_2_5" });
+    expect(draft.groups[0]).toMatchObject({ notes: "Navidad", clipModel: "muse_video_2_0" });
     const [a,b] = draft.groups[0].rows;
     expect(a).toMatchObject({ source: { type: "video", videoId: 8, playable: true }, avatar: "bib-9", variant: 2, song, refs,
       clipModel: "wan3_0_prime", clipModelExplicit: true, hookSeconds: 6, bodies: [5], bodyClipTrims: video.bodyClipTrims,

@@ -19,7 +19,7 @@ import { recheckDubbedEdits, reclassifyDubbedEdits, redubTodaysEdits, remountDub
 import { createBatch } from "@/server/videos/batches";
 import { claimRun, runEdit, type MontajeDeps } from "@/server/videos/montaje-nube";
 import { createVideo, getVideoFor, updateVideoChoices, videoView, type Video } from "@/server/videos/videos";
-import { makeProduct, makeUser } from "./helpers/fixtures";
+import { makeProduct, makeUser, motionTransferByDefault } from "./helpers/fixtures";
 import { truncateAll } from "./helpers/global-setup";
 import { makeSampleAudio } from "./helpers/sample-audio";
 import { makeSampleVideo } from "./helpers/sample-video";
@@ -198,6 +198,8 @@ let hf: FakeHiggsfield;
 let el: FakeElevenLabs;
 
 const fakeFetch: typeof fetch = async () => new Response(new Uint8Array(mp4));
+
+motionTransferByDefault();
 
 beforeAll(async () => {
   sampleDir = fs.mkdtempSync(path.join(os.tmpdir(), "prueba-doblaje-"));

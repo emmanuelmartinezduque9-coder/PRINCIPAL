@@ -14,6 +14,7 @@ import { briefOf } from "@/server/videos/brief";
 // Registra los constructores de la imagen (`frame`) y del clip en las generaciones.
 import "@/server/videos/frame";
 import "@/server/videos/clip";
+import { emergencyQuestion } from "@/lib/clip-models";
 import { BLOCKED, NO_CREDITS, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
 import { kickBatchOfVideo, retryable, stageOf, type Stage } from "@/server/videos/lote";
 import { getVideoFor, latestDoneAnalysis, referenceOutdated, requireVideoOwner, withProductNotes, type Video } from "@/server/videos/videos";
@@ -236,6 +237,7 @@ export async function advanceVideo(videoId: number, deps: GenDeps = {}): Promise
   for (const place of places) {
     const clip = clipStageOf(place.clips);
     if (clip === "need") {
+      if (emergencyQuestion(video, (done.result as import("./analysis").Analysis | null)?.cardPlan?.segments)) return;
       if (!porTomas(video.kind)) return busy ? undefined : requestAuto(user, video, kindAt("clip", place.index), deps);
       await requestAuto(user, video, kindAt("clip", place.index), deps);
       continue;

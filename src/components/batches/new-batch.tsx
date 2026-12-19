@@ -513,7 +513,7 @@ function RowCard({
               />
             ) : null}
             <span title={porTomas(row.kind) ? undefined : CLIP_MODEL_HINT[ownClipModel(row)]}>
-              <ClipModelSelect compact fromScratch={porTomas(row.kind)} allowedChoices={porTomas(row.kind) ? DESDE_CERO_CLIP_MODELS : row.source.type === "library" ? [SEEDANCE] : undefined} label={`Modelo de ${name}`} value={ownClipModel(row)} onChange={(clipModel) => clipModel && onChange({ clipModel, clipModelExplicit: true })} />
+              <ClipModelSelect compact fromScratch={porTomas(row.kind)} allowedChoices={porTomas(row.kind) ? DESDE_CERO_CLIP_MODELS : row.source.type === "library" ? [DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE] : undefined} label={`Modelo de ${name}`} value={ownClipModel(row)} onChange={(clipModel) => clipModel && onChange({ clipModel, clipModelExplicit: true, seedanceConfirmed: clipModel === SEEDANCE })} />
             </span>
             <span className="mx-1 h-5 w-px bg-border" aria-hidden />
             <ReferenceImagesButton count={row.refs?.length ?? 0} inherited={groupRefs.length} open={imagesOpen} onOpenChange={setImagesOpen} />
@@ -542,7 +542,7 @@ function RowCard({
               <option value="auto">{inferredOperation ? ADAPTATION_OPERATION_LABELS[inferredOperation] : "Según el destino"} · automático</option>
               {ADAPTATION_OPERATIONS.map((value) => <option key={value} value={value}>{ADAPTATION_OPERATION_LABELS[value]}</option>)}
             </select>
-          ) : row.source.type === "scratch" ? <span className="text-sm font-medium">Desde cero</span> : <KindSegmented value={row.kind} onChange={(kind) => onChange({ kind, ...(kind === "adaptar_referencia" ? { clipModel: "happy_wan_prime", clipModelExplicit: true } : {}) })} className="max-w-full overflow-x-auto" />}
+          ) : row.source.type === "scratch" ? <span className="text-sm font-medium">Desde cero</span> : <KindSegmented value={row.kind} onChange={(kind) => onChange({ kind })} className="max-w-full overflow-x-auto" />}
           <div className="relative min-w-60 flex-1">
             <Textarea
               aria-label="Cambios específicos"
@@ -580,9 +580,9 @@ function RowCard({
         {row.kind === "solo_gancho" && productId !== null ? <div className="flex flex-wrap items-center gap-2">
           <input ref={referenceInput} type="file" accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm" className="hidden" aria-label="Vídeo de referencia del gancho" onChange={(event) => { const file = event.target.files?.[0]; if (file) onRedrop(file); event.target.value = ""; }} />
           <Button type="button" variant={row.source.type === "library" ? "ghost" : "secondary"} className="h-9" disabled={busy} onClick={() => { if (row.source.type === "library" && row.referenceSource) onChange({ source: row.referenceSource }); else referenceInput.current?.click(); }}>Desde referencia</Button>
-          <ConceptPicker productId={productId} products={product ? [product] : []} disabled={busy} hookOnly initialVariant={row.variant} onPick={(choice) => onChange({ ...(row.source.type !== "library" ? { referenceSource: row.source } : {}), source: { type: "library", snapshot: choice.snapshot, scope: "solo_gancho" }, kind: "solo_gancho", variant: choice.variantId, hookSeconds: choice.snapshot.family === "1,2,3" ? 6 : row.hookSeconds, clipModel: SEEDANCE, clipModelExplicit: true })} />
+          <ConceptPicker productId={productId} products={product ? [product] : []} disabled={busy} hookOnly initialVariant={row.variant} onPick={(choice) => onChange({ ...(row.source.type !== "library" ? { referenceSource: row.source } : {}), source: { type: "library", snapshot: choice.snapshot, scope: "solo_gancho" }, kind: "solo_gancho", variant: choice.variantId, hookSeconds: choice.snapshot.family === "1,2,3" ? 6 : row.hookSeconds, clipModel: DEFAULT_CLIP_MODEL_CHOICE, clipModelExplicit: false })} />
         </div> : null}
-        {row.source.type === "library" ? <div className="space-y-1 text-xs text-muted-foreground"><p>{row.source.snapshot.fixedMechanic.description} · Adaptación nueva pendiente de aprobación.</p><p>Seedance disponible. Genjutsu y Wan requieren un vídeo fuente reproducible, que esta versión histórica no tiene adjunto.</p></div> : null}
+        {row.source.type === "library" ? <div className="space-y-1 text-xs text-muted-foreground"><p>{row.source.snapshot.fixedMechanic.description} · Adaptación nueva pendiente de aprobación.</p><p>Muse Video 2.0 por defecto. Genjutsu y Wan requieren un vídeo fuente reproducible, que esta versión histórica no tiene adjunto.</p></div> : null}
         {summary ? <div className="flex flex-col gap-1 text-xs text-muted-foreground"><p>Se conserva: {summary.preserved}.</p><p>Se adapta: {summary.adapted}.</p></div> : null}
         {row.source.type === "missing" ? <RedropZone name={name} onFile={onRedrop} disabled={busy} /> : null}
         {(row.kind === "adaptacion_concepto" || porTomas(row.kind)) ? (
@@ -907,7 +907,7 @@ export function NewBatch() {
     updateGroup(groupKey, (group) => {
       group = groupWithProduct(group, choice.productId);
       const row = newRow({ type: "library", snapshot: choice.snapshot, scope: choice.scope }, group);
-      return { ...group, rows: [...group.rows, { ...row, kind: choice.scope === "solo_gancho" ? "solo_gancho" : "adaptacion_concepto", variant: choice.variantId, hookSeconds: choice.snapshot.family === "1,2,3" ? 6 : row.hookSeconds, clipModel: SEEDANCE, clipModelExplicit: true, open: true }] };
+      return { ...group, rows: [...group.rows, { ...row, kind: choice.scope === "solo_gancho" ? "solo_gancho" : "adaptacion_concepto", variant: choice.variantId, hookSeconds: choice.snapshot.family === "1,2,3" ? 6 : row.hookSeconds, clipModel: DEFAULT_CLIP_MODEL_CHOICE, clipModelExplicit: false, open: true }] };
     });
   }
 
@@ -923,7 +923,7 @@ export function NewBatch() {
     updateGroup(groupKey, (group) => {
       const at = group.rows.findIndex((r) => r.key === row.key);
       const source: Source = row.source.type === "file" ? { ...row.source, preview: preview(row.source.file) } : row.source;
-      const copy: Row = { ...row, key: nextKey("fila"), source, ...(row.referenceSource?.type === "file" ? { referenceSource: { ...row.referenceSource, preview: preview(row.referenceSource.file) } } : {}), error: tooBig(row) ? row.error : null };
+      const copy: Row = { ...row, seedanceConfirmed: false, key: nextKey("fila"), source, ...(row.referenceSource?.type === "file" ? { referenceSource: { ...row.referenceSource, preview: preview(row.referenceSource.file) } } : {}), error: tooBig(row) ? row.error : null };
       return { ...group, rows: [...group.rows.slice(0, at + 1), copy, ...group.rows.slice(at + 1)] };
     });
   }
@@ -1016,6 +1016,7 @@ export function NewBatch() {
                 songId: row.song?.id ?? (row.noSong && porTomas(row.kind) ? NO_SONG : null),
                 // El modelo del vídeo: el de la tarjeta o, en «Automático», el de su grupo.
                 clipModel: submittedClipModel(row),
+                seedanceConfirmed: row.seedanceConfirmed === true,
                 // «Traducción»: la voz del propio clip (Muse, Wan, Seedance) o ElevenLabs en el montaje (Genjutsu).
                 dubDialogue: translationOn(ownClipModel(row), row.dubDialogue),
                 // Las imágenes de referencia subidas a mano: las de la tarjeta o, si no tiene, las de su grupo.
