@@ -56,9 +56,9 @@ function QuestionItem({ batchId, question, row }: { batchId: number; question: B
   const choices = searchable ? matching.slice(0, words.length ? 24 : SEARCH_FROM) : allChoices;
   const skip = question.options.find((option) => option.value === SKIP);
   return (
-    <li className="panel grid grid-cols-[4.5rem_minmax(0,1fr)] gap-5 p-5 transition-shadow duration-200 hover:shadow-raised">
+    <li className={cn("panel grid grid-cols-[4.5rem_minmax(0,1fr)] gap-5 p-5 transition-shadow duration-200 hover:shadow-raised", isSong && "max-sm:grid-cols-1")}>
       {row ? (
-        <Link href={videoHref(row)} tabIndex={-1} aria-hidden>
+        <Link href={videoHref(row)} tabIndex={-1} aria-hidden className={cn(isSong && "max-sm:hidden")}>
           <RowThumb row={row} className="h-32 w-[4.5rem] rounded-lg shadow-card" />
         </Link>
       ) : (

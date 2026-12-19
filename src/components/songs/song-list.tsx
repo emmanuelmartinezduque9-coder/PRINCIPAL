@@ -71,7 +71,7 @@ export function SongList({
         />
       </div>
       {sections.length > 1 ? (
-        <div role="group" aria-label="Secciones" className="flex gap-1.5 overflow-x-auto pb-1">
+        <div role="group" aria-label="Secciones" className="flex gap-1.5 overflow-x-auto [scrollbar-width:none]">
           {[null, ...sections].map((name) => (
             <button
               key={name ?? "todas"}
@@ -114,28 +114,39 @@ export function SongList({
           shown.map((group) => (
             <section key={group.section} aria-label={group.section}>
               <h3 className="sticky top-0 z-10 bg-popover px-2 py-1.5 text-xs font-semibold text-muted-foreground">{group.section}</h3>
-              <ul className="flex flex-col">
+              <ul className="flex flex-col gap-1">
                 {group.songs.map((song) => {
                   const playing = player.playing && player.songId === song.id;
                   return (
                     <li key={song.id} className={cn("flex items-center gap-1 rounded-lg", playing && "bg-muted/60")}>
-                      <Button
+                      {/* Tocar la fila la reproduce; solo «Elegir» la escoge. */}
+                      <button
                         type="button"
-                        variant={playing ? "default" : "ghost"}
-                        size="icon"
-                        className="size-9 shrink-0 rounded-full"
+                        className={cn(row, "gap-2 px-1")}
                         aria-label={playing ? `Pausar ${song.title}` : `Escuchar ${song.title}`}
                         onClick={() => player.toggle(song.id, song.dropMs ?? song.startMs)}
                       >
-                        {playing ? <Pause /> : <Play />}
-                      </Button>
-                      <button type="button" disabled={disabled} className={row} onClick={() => onPick(song)} aria-label={`Elegir ${song.number ?? ""} ${song.title}`}>
-                        <span className="w-7 shrink-0 text-right font-semibold tabular-nums">{song.number ?? ""}</span>
-                        <span className="min-w-0 flex-1 truncate" title={song.title}>{song.title}</span>
+                        <span className={cn("grid size-8 shrink-0 place-items-center rounded-full bg-muted", playing && "bg-primary text-primary-foreground")}>
+                          {playing ? <Pause className="size-4" aria-hidden /> : <Play className="size-4" aria-hidden />}
+                        </span>
+                        <span className="line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere]">
+                          {song.number !== null ? <span className="mr-1.5 font-semibold tabular-nums">{song.number}</span> : null}
+                          {song.title}
+                        </span>
                         <MiniTimeline durationMs={song.durationMs} dropMs={song.dropMs} startMs={song.startMs} className="w-16 shrink-0 max-sm:hidden" />
-                        <span className="w-9 shrink-0 text-right text-xs text-muted-foreground tabular-nums">{formatTime(song.durationMs, false)}</span>
-                        <span className="grid w-4 shrink-0 place-items-center">{selected === song.id ? <Check className="size-4" aria-label="Elegida" /> : null}</span>
+                        <span className="w-9 shrink-0 text-right text-xs text-muted-foreground tabular-nums max-sm:hidden">{formatTime(song.durationMs, false)}</span>
                       </button>
+                      <Button
+                        type="button"
+                        variant={selected === song.id ? "default" : "outline"}
+                        size="sm"
+                        className="shrink-0"
+                        disabled={disabled}
+                        aria-label={`Elegir ${song.title}`}
+                        onClick={() => onPick(song)}
+                      >
+                        {selected === song.id ? "Elegida" : "Elegir"}
+                      </Button>
                     </li>
                   );
                 })}
