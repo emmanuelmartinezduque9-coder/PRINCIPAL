@@ -106,13 +106,13 @@ describe("borrador de «Nuevo lote»", () => {
 });
 
 describe("modelo por tarjeta (orden de Emmanuel, 24/11/2026)", () => {
-  it("una tarjeta que heredaba del grupo («auto») vuelve a Motion Transfer; las elegidas una a una se quedan", () => {
+  it("una tarjeta que heredaba del grupo («auto») vuelve a Muse; las elegidas una a una se quedan", () => {
     const saved = serializeDraft({
       ...emptyDraft(),
       groups: [{ ...newGroup(1), clipModel: "hf_mult_replace_object", rows: [row({ key: "a", clipModel: "auto" }), row({ key: "b", clipModel: "wan3_0_prime" })] }],
     });
     const parsed = parseDraft(JSON.parse(JSON.stringify(saved)))!;
-    expect(parsed.groups[0].rows.map((r) => r.clipModel)).toEqual(["hf_mult_motion_control", "wan3_0_prime"]);
+    expect(parsed.groups[0].rows.map((r) => r.clipModel)).toEqual(["muse_video_2_0", "wan3_0_prime"]);
   });
 });
 

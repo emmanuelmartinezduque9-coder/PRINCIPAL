@@ -42,7 +42,7 @@ const shot = (i: number, sceneIndex?: number, extra: Partial<ShotPlace> = {}): S
   sceneIndex, description: `drawing ${i}`, peopleIds: [], productVisible: true, packagingVisible: true,
   imagePrompt: "Product {ARTICLE}. Box {PACKAGING}. Place {PLACE}.", videoPrompt: "{START} then draw with {ARTICLE}.", speech: "", ...extra,
 });
-const video = { id: 9, createdBy: 1, productId: 2, kind: "desde_cero", segmentDurationMs: 8000, approvedFrameResultId: 100,
+const video = { id: 9, clipModel: "seedance_2_5", createdBy: 1, productId: 2, kind: "desde_cero", segmentDurationMs: 8000, approvedFrameResultId: 100,
   tramoApprovals: { "frame:1": 101 }, avatarMode: "ninguno", environmentPhotoId: null, clipResolution: "720p" } as unknown as Video;
 const user = { id: 1 } as AuthUser;
 

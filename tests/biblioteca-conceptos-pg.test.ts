@@ -51,7 +51,7 @@ describe("biblioteca: PostgreSQL", () => {
     const batch = await createBatch(owner, "Biblioteca");
     const original = catalog.versions.find((v) => v.family === "1,2,3" && v.sourceAccount === null)!;
     const video = await addVideoToBatch(owner, batch.id, { productId: product.id, avatarPhotoId: null, avatarMode: "nadie", kind: "adaptacion_concepto", conceptVersion: original.version, conceptScope: "completo", note: "Una persona en casa.\nConservar variante exacta." });
-    expect(video).toMatchObject({ referenceStatus: "not_required", clipModel: "seedance_2_5", note: "Una persona en casa.\nConservar variante exacta.", conceptSnapshot: { template: original, scope: "completo" } });
+    expect(video).toMatchObject({ referenceStatus: "not_required", clipModel: "muse_video_2_0", note: "Una persona en casa.\nConservar variante exacta.", conceptSnapshot: { template: original, scope: "completo" } });
     const hook = await addVideoToBatch(owner, batch.id, { productId: product.id, avatarPhotoId: null, avatarMode: "nadie", kind: "solo_gancho", hookSeconds: 6, conceptVersion: original.version, conceptScope: "solo_gancho" });
     expect(hook.kind).toBe("solo_gancho");
     expect(hook.conceptSnapshot?.scope).toBe("solo_gancho");

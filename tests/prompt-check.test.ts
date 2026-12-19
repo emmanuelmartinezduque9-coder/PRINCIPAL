@@ -5,7 +5,7 @@ import { checkImagePrompt, checkVideoPrompt, PROMPT_BLACKLIST } from "@/server/v
 import type { Video } from "@/server/videos/videos";
 
 const photo = (id: number, role: PhotoRole): PhotoInfo => ({ id, role, mime: "image/jpeg", size: 100 });
-const video = { id: 1, avatarPhotoId: 10, environmentPhotoId: 40, avatarMode: "elegido" } as Video;
+const video = { id: 1, clipModel: "seedance_2_5", avatarPhotoId: 10, environmentPhotoId: 40, avatarMode: "elegido" } as Video;
 
 /** image 1 composición, 2 avatar, 3 y 4 artículo, 5 embalaje, 6 entorno. */
 const manifest = imageManifest(video, [photo(10, "avatar"), photo(20, "articulo"), photo(21, "articulo"), photo(30, "embalaje"), photo(40, "entorno")]);

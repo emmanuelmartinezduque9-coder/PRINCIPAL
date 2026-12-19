@@ -2,7 +2,7 @@ import { NO_SONG, type SongChoice } from "@/lib/sin-cancion";
 import { porTomas } from "@/lib/video-por-tomas";
 import { releaseStopPatch } from "./paradas";
 import { captureVideoSignals } from "@/server/videos/aprendizaje/senales";
-import { generatesAudio, isClipModelChoice, resolveVideoClipModel, SEEDANCE, sourceProblem, translationOn, type ClipModel, type ClipModelChoice } from "@/lib/clip-models";
+import { MUSE_VIDEO, generatesAudio, isClipModelChoice, resolveVideoClipModel, SEEDANCE, sourceProblem, translationOn, type ClipModel, type ClipModelChoice } from "@/lib/clip-models";
 import { and, asc, count, desc, eq, sql, lte } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { linkStateOf, type LinkState } from "@/server/agent-tasks";
@@ -96,7 +96,7 @@ export interface HookTiming {
 /**
  * Los tiempos reales de un «Solo gancho» (`null` con otro tipo): el gancho dura lo que el tramo
  * de la referencia (o, si aún no hay referencia, `hookSeconds`) y el clip, ese tramo redondeado
- * con el mínimo de 4 s de Seedance.
+ * con el mínimo de 4 s de Muse.
  */
 export function hookTiming(video: Pick<Video, "kind" | "hookSeconds" | "segmentDurationMs">): HookTiming | null {
   if (video.kind !== "solo_gancho") return null;
@@ -141,6 +141,7 @@ export interface NewVideoExtras {
   bodyClipTrims?: Record<string, { fromS: number; toS: number }>;
   /** Cómo se genera la réplica (ya comprobado con `checkClipModel`); sin él, «Automático». */
   clipModel?: ClipModelChoice | null;
+  seedanceConfirmed?: boolean | null;
   /** Ya comprobada (`checkSongChoice`), con su modo (`audioColumns`). */
   songId?: number | null;
   audioMode?: "cancion" | "original" | "sin_cancion";
@@ -377,6 +378,7 @@ export interface VideoChoicesInput {
   clipResolution?: string;
   /** Cómo se genera la réplica: `auto` o un modelo (`CLIP_MODEL_CHOICES`). */
   clipModel?: unknown;
+  seedanceConfirmed?: unknown;
   kind?: unknown;
   adaptation?: unknown;
   hookSeconds?: unknown;
@@ -413,7 +415,11 @@ export async function updateVideoChoices(user: AuthUser, videoId: number, input:
     changes.clipResolution = input.clipResolution;
   }
   // El modelo del clip llega al desglose: el prompt del clip se escribe para él.
-  if (input.clipModel !== undefined) changes.clipModel = input.clipModel === null ? null : checkClipModel(input.clipModel);
+  if (input.clipModel !== undefined) {
+    changes.clipModel = input.clipModel === null ? null : checkClipModel(input.clipModel);
+    changes.seedanceConfirmed = changes.clipModel === SEEDANCE && input.seedanceConfirmed === true ? true
+      : changes.clipModel === MUSE_VIDEO && input.seedanceConfirmed === false ? false : null;
+  }
 
   if (input.title !== undefined) {
     const title = input.title.trim();
@@ -579,7 +585,7 @@ export interface VideoView {
    * es más largo, lo que sobra se recorta al montar. `null` con los otros tipos.
    */
   hook: HookTiming | null;
-  /** El modelo con el que sale el clip (`video.clipModel` resuelto: «Automático» = Motion Transfer). */
+  /** El modelo con el que sale el clip (`video.clipModel` resuelto: «Automático» = Muse Video 2.0). */
   clipModel: ClipModel;
   /** Por qué el tramo no sirve para ese modelo (una pregunta), o `null`. */
   clipModelProblem: string | null;

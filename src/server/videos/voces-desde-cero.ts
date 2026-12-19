@@ -46,7 +46,7 @@ export async function buildVoiceTrack(input: {
     const own = await nativeVoice(part, i, input);
     if (own) {
       voices.push({ file: own, offsetMs: part.offsetMs });
-      input.notes.push(`Desde cero: «${part.speech.text}» con la voz de Seedance`);
+      input.notes.push(`Desde cero: «${part.speech.text}» con la voz del clip`);
       continue;
     }
     // «Adaptar referencia»: la voz va SOLO dentro del clip, nunca ElevenLabs encima (orden del 17/12/2026).
@@ -64,7 +64,7 @@ export async function buildVoiceTrack(input: {
       const mp3 = path.join(input.dir, `voz-${i}.mp3`);
       await fs.writeFile(mp3, await (input.elevenlabs ?? getElevenLabs()).speech(input.userId, { ...part.speech, text: words, languageCode: input.language }));
       voices.push({ file: mp3, offsetMs: part.offsetMs + 200 });
-      input.notes.push(`Desde cero: «${part.speech.text}» con ElevenLabs (la voz de Seedance no salió clara)`);
+      input.notes.push(`Desde cero: «${part.speech.text}» con ElevenLabs (la voz del clip no salió clara)`);
     } catch (error) {
       input.notes.push(`Desde cero: no se pudo decir «${part.speech.text}» (${error instanceof Error ? error.message : "ElevenLabs"})`);
     }

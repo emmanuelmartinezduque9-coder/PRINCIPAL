@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { readFileSync } from "node:fs";
 import type { LlmGateway } from "@/llm/gateway";
-import { MOTION_TRANSFER, SEEDANCE, WAN_PRIME } from "@/lib/clip-models";
+import { MUSE_VIDEO, MOTION_TRANSFER, SEEDANCE, WAN_PRIME } from "@/lib/clip-models";
 import { briefOf } from "@/server/videos/brief";
 import { modelForPart, resolveSegments, segmentAudioProblem, segmentModel, segmentPrompt, type NarrativeSegment } from "@/server/videos/segment-plan";
 vi.mock("@/jobs/steps", () => ({ runStep: async (_ctx: unknown, _key: string, fn: () => Promise<unknown>) => fn() }));
@@ -15,15 +15,15 @@ const segment = (overrides: Partial<NarrativeSegment> = {}): NarrativeSegment =>
 });
 const base = { kind: "adaptacion_concepto", choice: null, bodySource: "generated" };
 describe("adaptación: modelos, requisitos y audio antes de gastar", () => {
-  it("1: adaptación descrita sin elección usa Seedance en todo el vídeo", () => {
+  it("1: adaptación descrita sin elección usa Muse en todo el vídeo", () => {
     const plan = resolveSegments([segment(), segment({ id: "cuerpo", part: "body" })], base);
-    expect(plan.map(s => s.effectiveModel)).toEqual([SEEDANCE, SEEDANCE]);
-    expect(modelForPart(plan, "opening", MOTION_TRANSFER)).toBe(SEEDANCE);
+    expect(plan.map(s => s.effectiveModel)).toEqual([MUSE_VIDEO, MUSE_VIDEO]);
+    expect(modelForPart(plan, "opening", MOTION_TRANSFER)).toBe(MUSE_VIDEO);
   });
   it("2–3: solo gancho Genjutsu no impone modelo al cuerpo descrito ni al pedido con Seedance", () => {
     const input = { kind: "solo_gancho", choice: MOTION_TRANSFER, bodySource: "generated" };
     expect(segmentModel({ ...input, part: "opening" }).model).toBe(MOTION_TRANSFER);
-    expect(segmentModel({ ...input, part: "body" }).model).toBe(SEEDANCE);
+    expect(segmentModel({ ...input, part: "body" }).model).toBe(MUSE_VIDEO);
     expect(segmentModel({ ...input, part: "body", requestedModel: SEEDANCE }).model).toBe(SEEDANCE);
   });
   it("4: el cuerpo manual se reutiliza incluso si el plan propone generarlo", () => {
@@ -58,7 +58,7 @@ describe("adaptación: modelos, requisitos y audio antes de gastar", () => {
     expect(plan.orders[0].text).toBe(text);
     expect(plan.segments?.slice(-3).map(s => s.visibleResult)).toEqual(["verde, carretera rural", "rojo, calle urbana", "amarillo, carretera de bosque"]);
     expect(plan.segments?.[0].visibleResult).not.toMatch(/verde|rojo|amarillo/);
-    expect(plan.segments?.every(s => s.effectiveModel === SEEDANCE)).toBe(true);
+    expect(plan.segments?.every(s => s.effectiveModel === MUSE_VIDEO)).toBe(true);
     expect(JSON.stringify(call.mock.calls[0][0])).toContain("desembalaje ANTES de instalación");
   });
   it("no acepta adaptación nueva sin contrato por segmento", async () => {

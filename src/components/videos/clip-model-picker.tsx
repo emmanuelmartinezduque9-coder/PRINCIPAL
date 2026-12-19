@@ -38,9 +38,13 @@ export function ClipModelSelect({
   /** Modelos compatibles con los adjuntos disponibles de esta tarjeta. */
   allowedChoices?: readonly ClipModelChoice[];
 }) {
-  // `auto` (de antes) se enseña como el de por defecto, Motion Transfer.
+  // `auto` (de antes) se enseña como el de por defecto, Muse Video 2.0.
   const fromGroup = value === "auto" && inherited !== undefined && inherited !== "auto";
   const shown = value === "auto" && !fromGroup ? DEFAULT_CLIP_MODEL_CHOICE : value;
+  function choose(choice: ClipModelChoice) {
+    if (choice === "seedance_2_5" && !window.confirm("Seedance 2.5 es solo para emergencias. ¿Confirmas que quieres usarlo en esta selección?")) return;
+    onChange(choice);
+  }
   return (
     <Select
       value={shown}
@@ -48,7 +52,7 @@ export function ClipModelSelect({
       onValueChange={(next) => {
         if (next === shown) return;
         if (allowNone && next === NO_GROUP_CHOICE) onChange(null);
-        else if (isClipModelChoice(next) && (!allowedChoices || allowedChoices.includes(next))) onChange(next);
+        else if (isClipModelChoice(next) && (!allowedChoices || allowedChoices.includes(next))) choose(next);
       }}
     >
       <SelectTrigger id={id} aria-label={label} className={cn(compact
@@ -66,10 +70,10 @@ export function ClipModelSelect({
         {allowNone ? <SelectItem value={NO_GROUP_CHOICE}>Modelo: sin elegir</SelectItem> : null}
         {(fromScratch ? allowedChoices ?? CLIP_MODEL_OPTIONS : CLIP_MODEL_OPTIONS).map((choice) => (
           <SelectItem key={choice} value={choice} disabled={allowedChoices !== undefined && !allowedChoices.includes(choice)}
-            onPointerUp={() => { if (choice === shown) onChange(choice); }}
-            onKeyDown={(event) => { if (choice === shown && (event.key === "Enter" || event.key === " ")) onChange(choice); }}
+            onPointerUp={() => { if (choice === shown) choose(choice); }}
+            onKeyDown={(event) => { if (choice === shown && (event.key === "Enter" || event.key === " ")) choose(choice); }}
           >
-            {fromScratch && choice === "seedance_2_5" ? "Seedance 2.5" : compact && !allowNone ? CLIP_MODEL_LABEL[choice] : allowNone ? `Modelo: ${CLIP_MODEL_LABEL[choice]}` : CLIP_MODEL_LABEL[choice]}
+            {compact && !allowNone ? CLIP_MODEL_LABEL[choice] : allowNone ? `Modelo: ${CLIP_MODEL_LABEL[choice]}` : CLIP_MODEL_LABEL[choice]}
           </SelectItem>
         ))}
       </SelectContent>

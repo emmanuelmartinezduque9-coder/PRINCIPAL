@@ -18,7 +18,8 @@ import { z } from "zod";
 import type { HfMediaRef, HfUpscaleRequest, HfVideoRequest } from "@/connectors/higgsfield";
 import { getDb, schema } from "@/db/client";
 import { imagePart, textPart, type LlmContent } from "@/llm/content";
-import { CLIP_MODEL_LABEL, MOTION_TRANSFER, MUSE_VIDEO, OBJECT_SWAP, SEEDANCE, SOURCE_LIMITS, WAN_PRIME, isWan, resolveVideoClipModel } from "@/lib/clip-models";
+import { generatedModel } from "./tomas";
+import { wanDurationSeconds, musePadding, CLIP_MODEL_LABEL, MOTION_TRANSFER, MUSE_VIDEO, OBJECT_SWAP, SEEDANCE, SOURCE_LIMITS, WAN_PRIME, isWan, resolveVideoClipModel } from "@/lib/clip-models";
 import type { AutoPersonAvatar, ReferencePerson } from "@/lib/video-people";
 import type { AuthUser } from "@/server/auth";
 import { readAvatarImage } from "@/server/avatars";
@@ -96,7 +97,7 @@ const shotSchema = z.object({
   speech: z.string().describe("La frase que dicen en voz alta en esta toma, traducida al idioma del anuncio; vacío si nadie habla."),
   speakers: z.array(z.string()).describe("Ids de people que dicen la frase (todos a la vez si la dicen juntos); vacío si nadie habla o habla quien graba."),
   imagePrompt: z.string().describe("Un prompt Nano Banana por escena con los marcadores {…}; solo en su primera toma, vacío en las demás."),
-  videoPrompt: filled.describe("Prompt del clip de esta toma para Seedance 2.5, en inglés, con los marcadores {…}."),
+  videoPrompt: filled.describe("Prompt del clip de esta toma, en inglés, con los marcadores {…}."),
 });
 
 /** Las tomas que se apartaban del lugar de la referencia, devueltas a él, también en lo que leen Pinterest y el clip. */
@@ -354,7 +355,7 @@ Devuelve, con la forma pedida:
    - imagePrompt: SOLO en la primera toma de cada escenario (en las demás, vacío): una imagen por escenario, y es su PRIMER SEGUNDO, antes de que pase nada: llegando en coche al McDonald's, no con la caja ya en la mano; la máquina vacía al empezar, no con el helado hecho. Es el prompt de esa imagen (Nano Banana), en inglés, en prosa y párrafos corridos, de 2.500 a 4.500 caracteres. Es una foto vertical real de iPhone 17 Pro Max (cámara principal a 1x, balance de blancos neutro, colores vivos y fieles, HDR limpio, nítida, piel real con poros; nunca amarillenta, apagada ni con aspecto de IA). El sitio ES el de las fotos de Pinterest ({PLACE}): mismo estilo, materiales, colores y orden, igual de bonito; no inventes otro. Describe la escena completa en su estado inicial: el encuadre y el ángulo (primera persona si la toma lo es), quién está y dónde, qué hace con las manos, la ropa (según el público del producto: deportistas con ropa técnica, etc.), el producto exacto ({ARTICLE}/{ARTICLES}) con su forma, color, piezas y escala reales en la mano, la caja ({PACKAGING}) solo si se ve, el producto funcionando ({WORKING}) si se ve, y el sitio a partir de {PLACE} localizado a ${market.countryEs}. Si la toma pide muchas unidades (p. ej. «muchas cajas del producto»), di cuántas y cómo están colocadas: todas son la caja exacta de {PACKAGING}. Si algo está tapado (una manta encima de las cajas), en la imagen sigue TAPADO: la imagen es el primer fotograma, antes de la acción. Cada persona se cita por su marcador {PERSON:id}, con su cara exacta de esa foto. Sin texto sobreimpreso; ningún cuadro ni póster con caras;
    - continuesFrom: índice BASE CERO de la toma inmediatamente anterior SOLO si ambas son la misma escena (mismo sitio, mismas personas/manos y objeto) y la segunda muestra el resultado de la primera tras un corte, por ejemplo terminar de colorear → corte → secador hincha pintura. No marques cambios de sitio ni acciones independientes. No encadenes parejas; suma máxima 15 s. Se generan juntas con exactamente dos planos y un corte visible, cada una conserva su duración de montaje.
    - speech y speakers: lo que la idea dice que las personas dicen en voz alta en esa toma (p. ej. «1, 2, 3, vamos a ver cómo sale»), TRADUCIDO al idioma del anuncio con naturalidad (alemán: «Eins, zwei, drei – mal sehen, wie es aussieht!»), corto para que quepa en la toma, y quién lo dice; si nadie habla, speech vacío. No inventes frases que la idea no pida;
-   - videoPrompt: el prompt del clip de la toma para Seedance 2.5, en inglés, en párrafos (nunca títulos en mayúsculas), de menos de 2.500 caracteres. {START} es la imagen aprobada de su escenario, compartida por todas sus tomas: en la PRIMERA toma del escenario es el primer fotograma; en las demás solo fija el sitio, la luz, las personas y el producto, y el prompt describe el encuadre y la acción propios de la toma desde su primer fotograma. No cambies las manos, mesa, personas ni producto de esa imagen; describe la acción física completa y su resultado visible, el movimiento de cámara (uno) y el estado final. ${ENERGY_RULE} Si la toma dura menos de 4 s, el clip dura 4 s pero solo se usan sus primeros segundos: la acción entera ocurre en esos segundos, empieza ya en marcha, y el resto solo mantiene el final. Una acción por toma; si hay una cuenta atrás o un gesto coordinado (p. ej. «1, 2, 3» y quitan la manta), escríbelo con sus tiempos. Cita al producto ({ARTICLE}), la caja ({PACKAGING}) y a cada persona ({PERSON:id}) con sus marcadores. Si la toma tiene speech, escribe que esas personas dicen EXACTAMENTE esa frase en voz alta, en ese idioma, con la boca sincronizada y en qué momento; si no, nadie habla. Nunca música, subtítulos ni texto en pantalla (la canción se pone después en el montaje).
+   - videoPrompt: el prompt del clip de la toma para el modelo elegido (Muse Video 2.0 por defecto), en inglés, en párrafos (nunca títulos en mayúsculas), de menos de 2.500 caracteres. {START} es la imagen aprobada de su escenario, compartida por todas sus tomas: en la PRIMERA toma del escenario es el primer fotograma; en las demás solo fija el sitio, la luz, las personas y el producto, y el prompt describe el encuadre y la acción propios de la toma desde su primer fotograma. No cambies las manos, mesa, personas ni producto de esa imagen; describe la acción física completa y su resultado visible, el movimiento de cámara (uno) y el estado final. ${ENERGY_RULE} Si la toma dura menos de 4 s, el clip dura 4 s pero solo se usan sus primeros segundos: la acción entera ocurre en esos segundos, empieza ya en marcha, y el resto solo mantiene el final. Una acción por toma; si hay una cuenta atrás o un gesto coordinado (p. ej. «1, 2, 3» y quitan la manta), escríbelo con sus tiempos. Cita al producto ({ARTICLE}), la caja ({PACKAGING}) y a cada persona ({PERSON:id}) con sus marcadores. Si la toma tiene speech, escribe que esas personas dicen EXACTAMENTE esa frase en voz alta, en ese idioma, con la boca sincronizada y en qué momento; si no, nadie habla. Nunca música, subtítulos ni texto en pantalla (la canción se pone después en el montaje).
 3. people: las personas distintas que salen con cara, con id, gender (mujer u hombre), approxAge y notes (cómo son y qué ropa llevan). Elígelas según el público del producto y lo que pide la idea (p. ej. ciclistas → personas atléticas con ropa de ciclismo). La aplicación pone una persona REAL para cada una (nunca una cara inventada); tú no describes su cara, solo su complexión, su ropa y su papel. En las tomas en primera persona no hace falta persona.
 4. angleAudience: el público que pide la idea, si pide uno; si no, null.
 5. localization: lo que haya que adaptar al país (lugar, tienda, moneda, carteles, matrículas…), como {kind, original, target}; lista vacía si no hay nada.
@@ -482,7 +483,7 @@ async function shotsNow(video: Video): Promise<{ shots: ShotPlace[]; result: Rec
 }
 
 /** Las tomas del último desglose hecho del vídeo, o `null` (sin desglose, o de otro tipo). */
-export async function currentShots(video: Pick<Video, "id" | "kind" | "segmentDurationMs"> & Partial<Pick<Video, "clipModel" | "cutsMs">>): Promise<ShotPlace[] | null> {
+export async function currentShots(video: Pick<Video, "id" | "kind" | "segmentDurationMs"> & Partial<Pick<Video, "clipModel" | "cutsMs" | "seedanceConfirmed">>): Promise<ShotPlace[] | null> {
   // Cualquier tipo puede llevar tomas generadas aparte (`multiShotsOf`).
   const [done] = await getDb()
     .select({ result: schema.videoAnalyses.result })
@@ -490,7 +491,7 @@ export async function currentShots(video: Pick<Video, "id" | "kind" | "segmentDu
     .where(and(eq(schema.videoAnalyses.videoId, video.id), eq(schema.videoAnalyses.status, "done")))
     .orderBy(desc(schema.videoAnalyses.version))
     .limit(1);
-  return multiShotsOf(video.kind, (done?.result as Record<string, unknown> | null) ?? null, video.segmentDurationMs, video.clipModel !== undefined ? { clipModel: video.clipModel, cutsMs: video.cutsMs } : undefined);
+  return multiShotsOf(video.kind, (done?.result as Record<string, unknown> | null) ?? null, video.segmentDurationMs, video.clipModel !== undefined ? { clipModel: video.clipModel, cutsMs: video.cutsMs, seedanceConfirmed: video.seedanceConfirmed } : undefined);
 }
 
 // ───────────────────────── Referencias de cada toma ─────────────────────────
@@ -876,9 +877,11 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const shotIndex = base === "frame" ? sceneStartIndex(shots, index) : index;
   const seen = shotVideo(video, shots, shotIndex);
   const originalShot = seen.shot!;
-  const wanCero = isDesdeCero(video) && isWan(resolveVideoClipModel(video));
+  const model = isDesdeCero(video) ? resolveVideoClipModel(video) : generatedModel(video.clipModel, cardPlanOf(result, video.seedanceConfirmed)?.segments ?? []);
+  if (model !== SEEDANCE && !isWan(model)) throw new HttpError(409, "Este modelo necesita vídeo fuente.");
+  const wan = isWan(model);
   // Con Wan nunca hay parejas (vídeo 297): cada toma, un plano continuo con su propio clip.
-  const pair = isDesdeCero(video) && base !== "frame" && !isolated && !wanCero ? pairAt(shots, index) : undefined;
+  const pair = isDesdeCero(video) && base !== "frame" && !isolated && !wan ? pairAt(shots, index) : undefined;
   const shot = pair ? { ...originalShot, productVisible: originalShot.productVisible || pair.productVisible, packagingVisible: originalShot.packagingVisible || pair.packagingVisible, workingVisible: true } : originalShot;
   const { manifestRefsFor } = await import("@/server/videos/videos");
   const refs = await manifestRefsFor(user, video);
@@ -910,7 +913,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     const manualEnvironment = shot.ownerEnvironment && video.environmentPhotoId !== null;
     if (!manualEnvironment) await requirePinterestRefs(video.id, index);
     const pinterest = manualEnvironment ? [] : await readyPinterestRefs(video.id, index);
-    const list = shotRefs(wanCero ? withProductBoxes(shot) : shot, refs, video, pinterest, false);
+    const list = shotRefs(wan ? withProductBoxes(shot) : shot, refs, video, pinterest, false);
     if (manualEnvironment) list.push({ source: { kind: "photo", photoId: video.environmentPhotoId! }, role: "pinterest" });
     const manifest: ManifestItem[] = list.map((ref, i) => ({ index: i + 1, tag: `image ${i + 1}`, source: ref.source, role: ref.role, ...(ref.personId ? { person: cast.find((p) => p.id === ref.personId) } : {}) }) as ManifestItem);
     if (manifest.some((m) => m.source.kind === "avatar_pending")) throw new HttpError(409, "Aún no está elegida la persona real de esta toma.");
@@ -980,13 +983,12 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const pins = opening ? [] : scenes
     ? [...new Set((await Promise.all(scenes.map((_, i) => shotPinterest(video, i + 1)))).map((refs) => refs[0]).filter(Boolean))].slice(0, MAX_SCENE_PLACES)
     : await shotPinterest(video, index);
-  const list = [...shotRefs(wanCero ? withProductBoxes(shot) : shot, refs, video, [], true), ...pins.map((sha256): Ref => ({ source: { kind: "pinterest", sha256 }, role: "pinterest" }))];
+  const list = [...shotRefs(wan ? withProductBoxes(shot) : shot, refs, video, [], true), ...pins.map((sha256): Ref => ({ source: { kind: "pinterest", sha256 }, role: "pinterest" }))];
   const openingRefs = shotOpeningReference(shots[0], shot, sceneMode ? 0 : isDesdeCero(video) ? index : 0).map((item) => ({ ...item, role: opening ? "imagen_aprobada" as const : "referencia" as const }));
   const manifest: ManifestItem[] = [
     ...openingRefs,
     ...list.map((ref, i) => ({ index: i + 1 + openingRefs.length, tag: `@Image${i + 1 + openingRefs.length}`, source: ref.source, role: ref.role, ...(ref.personId ? { person: cast.find((p) => p.id === ref.personId) } : {}) }) as ManifestItem),
   ];
-  const model = shot.papel === "gancho" && shot.cuentaAtrasConManta ? SEEDANCE : isDesdeCero(video) ? resolveVideoClipModel(video) : SEEDANCE;
   // Wan necesita la imagen aprobada como @Image1 incluso en análisis antiguos.
   if (isWan(model) && !openingRefs.length) {
     manifest.unshift({ index: 1, tag: "@Image1", source: { kind: "approved_frame" }, role: "imagen_aprobada" });
@@ -1013,9 +1015,8 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const durationMs = pair ? Math.round((pair.endS - shot.startS) * 1000) : scenes ? Math.round(scenes.at(-1)!.endS * 1000) : isDesdeCero(video) ? ritmoDelVideo(video, shots, (result as { referenceTakes?: import("./tomas").ReferenceTake[] }).referenceTakes)[index] ?? seen.segmentDurationMs! : seen.segmentDurationMs!;
   const clipSeconds = shotClipSeconds(durationMs);
   const used = durationMs / 1000;
-  const wan = isWan(model) && isDesdeCero(video);
   // Los segundos que se piden a Wan y que dice el prompt; Muse Video 2.0 pide 4 s como mínimo.
-  const wanSeconds = wanClipSeconds(durationMs, model === MUSE_VIDEO ? { minS: SOURCE_LIMITS[MUSE_VIDEO].min } : undefined);
+  const wanSeconds = model === MUSE_VIDEO ? wanDurationSeconds(durationMs, model) : wanClipSeconds(durationMs);
   const timing = !wan && !scenes && clipSeconds * 1000 > durationMs + 400
     ? ` Only the first ${used.toFixed(1)} s of this clip are used in the edit: the whole action happens within those ${used.toFixed(1)} seconds, starting already in motion; after that the shot only holds the final state.`
     : "";
@@ -1053,7 +1054,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     : "";
   const openingRole = !isWan(model) && !opening && openingRefs.length
     ? "@Image1 is an identity reference only; do not show this place, these people or this framing unless listed in this shot. Use only the identities explicitly listed for this shot; never recreate the opening scene. " : "";
-  const cardPlan = cardPlanOf(result);
+  const cardPlan = cardPlanOf(result, video.seedanceConfirmed);
   const generatedPart = !isDesdeCero(video) && (cardPlan?.segments ?? []).some(s => s.part === "tail" && s.startS < shot.endS && s.endS > shot.startS) ? "tail" : "body";
   const segments = (cardPlan?.segments ?? []).filter((segment) => !segment.reuse && (isDesdeCero(video) ? segment.startS < shot.endS && segment.endS > shot.startS : segment.part === generatedPart || segment.part === "whole"));
   const audioProblem = segmentAudioProblem(isDesdeCero(video) ? segments.map((segment) => ({ ...segment, effectiveModel: model })) : segments);
@@ -1101,7 +1102,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   // acción suele ser más corto.
   const guia = await referenciaGancho(shot, async range => {
     const { referenceWithoutCaptions } = await import("./referencia-sin-rotulos");
-    return referenceWithoutCaptions(video, deps, { range, takes, silent: true });
+    return referenceWithoutCaptions(video, deps, { range, takes, silent: true, padToMs: musePadding(model, range.endMs - range.startMs) });
   });
   const actionVideo = shot.papel ? guia?.value : wan && model !== MUSE_VIDEO ? await wanActionReference(video, deps, shot, index, takes) : null;
   const actionWindow = actionVideo && !shot.papel ? wanActionRange(shot, video.cutsMs ?? [], video.segmentDurationMs ?? null)?.action ?? null : null;
@@ -1124,11 +1125,11 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   else if (actionVideo) medias.push({ role: "video_references", value: actionVideo });
   const request: HfVideoRequest = isWan(model) ? {
     // Wan admite 20 000 caracteres: con más, 422 y el vídeo parado (ya hubo uno de 25 523 en «Desde cero»).
-    model, prompt: fitPrompt(prompt), resolution: video.clipResolution as HfVideoRequest["resolution"],
-    duration: wan ? wanSeconds : Math.max(model === MUSE_VIDEO ? SOURCE_LIMITS[MUSE_VIDEO].min : 2, Math.min(30, Math.round(clipSeconds))),
+    model, prompt: fitPrompt(prompt), resolution: model === MUSE_VIDEO ? "720p" : video.clipResolution as HfVideoRequest["resolution"],
+    duration: wanSeconds,
     aspectRatio: "9:16", generateAudio: true, enableThinking: false, medias,
   } : {
-    model: SEEDANCE,
+    model,
     mode: "omni_reference",
     prompt,
     aspectRatio: "9:16",

@@ -43,7 +43,7 @@ export function seedanceJobsFromRequests(ids: string[], rows: Array<{ jobId: str
     if (visited.has(jobId)) return false;
     visited.add(jobId);
     const request = requests.get(jobId);
-    return request?.model === SEEDANCE_MODEL || (request?.model === "topaz_video" && (request.medias ?? []).some((m) => isSeedance(m.value, visited)));
+    return request?.model === SEEDANCE_MODEL || request?.model === "muse_video_2_0" || (request?.model === "topaz_video" && (request.medias ?? []).some((m) => isSeedance(m.value, visited)));
   };
   return new Set(ids.filter((id) => isSeedance(id)));
 }

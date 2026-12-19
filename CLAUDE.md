@@ -160,6 +160,8 @@ de Higgsfield (198 créditos por 21 s) porque la comprobación final reintentaba
 
 ## Regla fija del dueño: desde cero con referencia (Emmanuel, 04/12/2026)
 
+Nota del 19/12/2026. El modelo por defecto ahora es Muse Video 2.0. Se conserva el método escena por escena.
+
 «cada vez que elija este tipo de vídeos desde cero con vídeo de referencia: solo tiene que desglosar el vídeo de referencia toma por toma con la duración de cada una SIEMPRE, y simplemente en base a lo que yo pida ajustar los mismos segundos y darle un prompt a Seedance con la skill de Seedance, que son los prompts escena por escena, describiendo y adaptándolo a la petición que yo haya pedido. Tiene que funcionar para cualquier persona que use la app.»
 
 Aplicación: `src/server/videos/analysis.ts`, `desde-cero.ts`, `tomas.ts`, `src/server/media/ffmpeg.ts`.
@@ -193,3 +195,12 @@ nueva cuenta.» Materiales que toda cuenta recibe sola, sin copiar nada a mano y
 
 Un identificador de Higgsfield guardado de otra cuenta nunca se cita tal cual. Al quedarse sin saldo, el lote sigue solo con
 la cuenta que tenga créditos; solo se para si ninguna tiene. Pruebas: `tests/materiales-cuenta-nueva.test.ts`.
+
+## Regla fija del dueño: Muse Video 2.0 por defecto y Seedance 2.5 en el baúl (Emmanuel, 19/12/2026)
+
+«usa por defecto Muse 2.0 y añade esta nueva regla. Cada vez que se vaya a usar Seedance 2.5, primero me lo tienes que preguntar siempre. Como si Seedance 2.5 estuviera metido en un baúl. Solamente en casos de emergencia. Nunca se utiliza Seedance 2.5 en ninguna automatización. Pon por defecto Muse 2.0.»
+
+Se aplica a todos los tipos, la biblioteca y las copias en `src/lib/clip-models.ts`, `src/server/videos/batches.ts`,
+`batch-draft.ts`, `clip.ts`, `desde-cero.ts` y `segment-plan.ts`. El selector pide confirmación y `lote.ts`
+reserva la pregunta al dueño. La puerta de envío de `src/server/videos/seedance.ts` comprueba la decisión de ese
+vídeo, incluida la limpieza. Ver `docs/muse-por-defecto.md` y `tests/muse-por-defecto.test.ts`.

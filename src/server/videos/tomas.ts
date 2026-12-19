@@ -1,7 +1,7 @@
 import { porTomas } from "@/lib/video-por-tomas";
 import { cardPlanOf } from "./card-plan";
 import { replicaRange, replicaOpeningPlan } from "./segment-plan";
-import { isWan, replicaLimitMs, resolveVideoClipModel, SEEDANCE, type WanFamily } from "@/lib/clip-models";
+import { MUSE_VIDEO, isWan, replicaLimitMs, resolveVideoClipModel, SEEDANCE, type WanFamily } from "@/lib/clip-models";
 import type { AnalysisPlace } from "@/server/videos/analysis";
 
 /**
@@ -282,6 +282,13 @@ export const BODY_SHOT_MIN_S = 1.5;
 export const BODY_SHOT_MAX_S = 8;
 
 /** Lo más que dura una generación de Seedance 2.5 (todas las escenas del resto van en ella). */
+export function generatedModel(choice: string | null | undefined, segments: { part: string; requestedModel?: string | null }[]): typeof SEEDANCE | WanFamily {
+  const part = segments.some(s => s.part === "tail") ? "tail" : "body";
+  const requested = segments.find(s => s.part === part && s.requestedModel)?.requestedModel;
+  const model = requested ?? choice;
+  return isWan(model) || model === SEEDANCE ? model : MUSE_VIDEO;
+}
+
 export const SEEDANCE_MAX_S = SEEDANCE_MAX_S_INTERNAL;
 
 /** Una escena del clip de Seedance: sus segundos dentro del clip y lo que pide. */
@@ -344,16 +351,16 @@ export function bodyShotsOf(result: Record<string, unknown> | null | undefined, 
  * (orden de Emmanuel, 29/11/2026, vídeos 125, 143 y 144). En ese caso la toma 0 es la parte replicada o adaptada: hasta
  * `replicarHastaS` si la tarjeta limita la réplica («los dos primeros clips»), o el tramo entero.
  */
-export function multiShotsOf(kind: string, result: Record<string, unknown> | null | undefined, segmentMs: number | null, video?: { clipModel: string | null; cutsMs?: number[] | null }): ShotPlace[] | null {
+export function multiShotsOf(kind: string, result: Record<string, unknown> | null | undefined, segmentMs: number | null, video?: { clipModel: string | null; seedanceConfirmed?: boolean | null; cutsMs?: number[] | null }): ShotPlace[] | null {
   if (porTomas(kind)) {
     const shots = shotsOf(result, segmentMs);
     // Método Wan (07/12/2026): una toma = un clip = un plano continuo; nunca parejas antes/después (vídeo 297).
     return shots && video && isWan(resolveVideoClipModel({ kind, clipModel: video.clipModel })) ? withoutPairs(shots) : shots;
   }
-  const segments = cardPlanOf(result)?.segments ?? [];
+  const segments = cardPlanOf(result, video?.seedanceConfirmed)?.segments ?? [];
   const fallback = resolveVideoClipModel({ kind, clipModel: video?.clipModel });
   const opening = replicaOpeningPlan(kind, segments, fallback);
-  const range = replicaRange(kind, segments, fallback, segmentMs ?? 0, replicaLimitMs(result?.replicarHastaS, { clipModel: video?.clipModel ?? SEEDANCE, cutsMs: video?.cutsMs, segmentDurationMs: segmentMs }) ?? segmentMs ?? 0);
+  const range = replicaRange(kind, segments, fallback, segmentMs ?? 0, replicaLimitMs(result?.replicarHastaS, { clipModel: video?.clipModel ?? MUSE_VIDEO, cutsMs: video?.cutsMs, segmentDurationMs: segmentMs }) ?? segmentMs ?? 0);
   // Gancho de la propia referencia con otro modelo y sin concepto ni cierre («el gancho con Seedance 2.5 y el resto con
   // Wan 3.0 Prime», vídeo 10 de BecherWacht): no hay cuerpo generado; el tramo replicado y la apertura bastan.
   const plainOpening = !!opening && !segments.some(s => s.part === "tail") && !bodyScenesOf(result);
@@ -442,7 +449,7 @@ export function productionPlanOf(
   const body = bodyScenesOf(result);
   const generated = body
     ? [{
-        index: 1, model: "seedance_2_5" as const, durationS: body.totalS, clipSeconds: shotClipSeconds(Math.round(body.totalS * 1000)),
+        index: 1, model: generatedModel(video.clipModel, cardPlanOf(result)?.segments ?? []), durationS: body.totalS, clipSeconds: shotClipSeconds(Math.round(body.totalS * 1000)),
         description: body.scenes.map((scene, i) => `${i + 1}) ${scene.description}`).join(" "), speech: body.scenes.map((scene) => scene.speech).filter(Boolean).join(" "),
         covers: body.scenes.flatMap((_, i) => coversOf(i + 1)),
         scenes: body.scenes.map((scene, i) => ({ scene: i + 1, startS: scene.startS, endS: scene.endS, description: scene.description, speech: scene.speech ?? "", covers: coversOf(i + 1) })),

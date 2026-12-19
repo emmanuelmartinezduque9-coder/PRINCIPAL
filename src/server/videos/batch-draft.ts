@@ -4,7 +4,7 @@ import { getDb, schema } from "@/db/client";
 import type { AuthUser } from "@/server/auth";
 import { listProductsFor } from "@/server/products";
 import { listSongs } from "@/server/songs";
-import { isClipModelChoice } from "@/lib/clip-models";
+import { MUSE_VIDEO, SEEDANCE, isClipModelChoice } from "@/lib/clip-models";
 import type { ReferenceImage } from "@/lib/reference-images";
 import type { SongJson } from "@/components/songs/labels";
 import { newGroup, nextKey, type Draft, type Group, type Row, type Source } from "@/components/batches/draft";
@@ -46,7 +46,7 @@ export function buildBatchDraft(batch: Pick<Batch, "name" | "frameCount" | "auto
       const saved = settings.find(s => s.productId === v.productId);
       group.notes = saved?.notes ?? "";
       group.editReference = saved?.editReferenceUrl ?? "";
-      if (isClipModelChoice(saved?.clipModel)) {
+      if (isClipModelChoice(saved?.clipModel) && saved.clipModel !== SEEDANCE && saved.clipModel !== "auto") {
         group.clipModel = saved.clipModel;
         group.clipModelExplicit = true;
       }
@@ -62,7 +62,7 @@ export function buildBatchDraft(batch: Pick<Batch, "name" | "frameCount" | "auto
       note: v.note ?? "", editReference: v.editReferenceUrl === group.editReference ? "" : v.editReferenceUrl ?? "",
       song, ...(v.audioMode === NO_SONG ? { noSong: true } : {}), refs, dubDialogue: v.dubDialogue ?? undefined, environmentPhotoId: v.environmentPhotoId,
       frameCount: v.frameCount, clipResolution: v.clipResolution, editMainText: manualText(v, "main"), editCtaText: manualText(v, "cta"),
-      clipModel: isClipModelChoice(v.clipModel) ? v.clipModel : group.clipModel,
+      clipModel: isClipModelChoice(v.clipModel) && v.clipModel !== SEEDANCE && v.clipModel !== "auto" ? v.clipModel : MUSE_VIDEO,
       clipModelExplicit: isClipModelChoice(v.clipModel), open: false, error: null,
     });
   }

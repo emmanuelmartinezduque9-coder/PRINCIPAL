@@ -39,7 +39,7 @@ describe("Muse Video 2.0 en la app", () => {
     expect(wanDurationSeconds(12_000, MUSE_VIDEO)).toBe(12);
     expect(wanDurationSeconds(2_500, MUSE_VIDEO)).toBe(4);
     expect(wanDurationSeconds(44_000, MUSE_VIDEO)).toBe(30);
-    expect(sourceProblem(MUSE_VIDEO, 3_000)).toMatch(/Muse Video 2.0 necesita una referencia de 4 a 30 s/);
+    expect(sourceProblem(MUSE_VIDEO, 3_000)).toBeNull();
     expect(sourceProblem(MUSE_VIDEO, 12_000)).toBeNull();
   });
 

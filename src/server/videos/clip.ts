@@ -30,7 +30,7 @@ import { HttpError } from "@/server/http";
 import { readAvatarImage } from "@/server/avatars";
 import { readProductPhoto } from "@/server/photos";
 import { christmasTvSeen, correctionsPrompt, OWNER_CORRECTION_PREFIX, ownerCorrections, readPinterestImage, readyPinterestRefs, requirePinterestRefs, storeIdentityForVideo, ownerEnvironmentParagraph } from "@/server/videos/pinterest";
-import { isWan, MUSE_VIDEO, resolveVideoClipModel, SEEDANCE, SOURCE_LIMITS, sourceProblem, wanDurationSeconds, type ClipModel, replicaLimitMs } from "@/lib/clip-models";
+import { musePadding, isWan, MUSE_VIDEO, resolveVideoClipModel, SEEDANCE, SOURCE_LIMITS, sourceProblem, wanDurationSeconds, type ClipModel, replicaLimitMs } from "@/lib/clip-models";
 import { getProductFor } from "@/server/products";
 import { listReferences } from "@/server/videos/referencias";
 import { fileSlug } from "@/server/videos/filename";
@@ -62,7 +62,7 @@ export { CLIP_RESOLUTIONS, clipDurationSeconds, DEFAULT_CLIP_RESOLUTION, type Cl
 
 /**
  * El clip, con el modelo que resuelve el vídeo (`resolveClipModel`: el elegido en la tarjeta o en el
- * grupo del lote, o «Automático» = Genjutsu Motion Transfer, como en Codex):
+ * grupo del lote, o «Automático» = Muse Video 2.0):
  *
  * - Seedance 2.5 en modo `omni_reference`. `@Video1` es la referencia (solo estructura: cámara,
  *   ritmo y acción; lo dice el prompt), `@Image1` la imagen inicial aprobada (como primer fotograma
@@ -82,8 +82,7 @@ export { CLIP_RESOLUTIONS, clipDurationSeconds, DEFAULT_CLIP_RESOLUTION, type Cl
  * rutas que piden precio o generan.
  */
 
-/** El modelo de Seedance (el de los vídeos de antes de poder elegir). */
-export const CLIP_MODEL = "seedance_2_5";
+export const CLIP_MODEL = MUSE_VIDEO;
 
 const NO_FRAME = "Aprueba primero la imagen inicial.";
 const NO_REFERENCE = "Sube primero el vídeo de referencia.";
@@ -139,6 +138,7 @@ const CLIP_SNAPSHOT = [
   "hookSeconds",
   "note",
   "clipModel",
+  "seedanceConfirmed",
   "environmentPhotoId",
 ] as const satisfies ReadonlyArray<keyof Video>;
 
@@ -216,10 +216,10 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   if (!analysis) throw new HttpError(409, NO_ANALYSIS);
   if (analysis.staleReason === "reference") throw new HttpError(409, REFERENCE_CHANGED);
   if (analysis.staleReason === "brief") throw new HttpError(409, BRIEF_CHANGED);
-  if (video.adaptedFrom && (analysis.result as import("@/server/videos/analysis").Analysis | null)?.mecanica?.movimientoCompatible === false && ["hf_mult_motion_control", "auto"].includes(video.clipModel ?? "")) throw new HttpError(409, "Los movimientos del origen no sirven al producto de destino. Elige el modelo para reconstruir la demostración.");
+  if (video.adaptedFrom && (analysis.result as import("@/server/videos/analysis").Analysis | null)?.mecanica?.movimientoCompatible === false && video.clipModel === "hf_mult_motion_control") throw new HttpError(409, "Los movimientos del origen no sirven al producto de destino. Elige el modelo para reconstruir la demostración.");
   const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(video);
   if (!functional.ready) throw new HttpError(409, `Esperando evidencia funcional: ${functional.missing.join(", ")}`, "FUNCTIONAL_EVIDENCE_PENDING");
-  const segments = cardPlanOf(analysis.result)?.segments ?? [];
+  const segments = cardPlanOf(analysis.result, video.seedanceConfirmed)?.segments ?? [];
   if (video.kind === "adaptacion_concepto" && !segments.length) throw new HttpError(409, "Repite el desglose: falta el contrato de segmentos y audio de esta adaptación.", PROMPT_ERROR);
   const audioProblem = segmentAudioProblem(segments);
   if (audioProblem) throw new HttpError(409, audioProblem, "SEGMENT_AUDIO_CONFLICT");
@@ -281,7 +281,7 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   // entorno: esas llevan su propio párrafo con sus tiempos (nunca «sustituye todo el sitio»).
   // Sin escena de concepto (el gancho es el de la referencia, vídeo 10 de BecherWacht) se usa el prompt de la réplica
   // con sus segmentos de apertura, como con un cierre.
-  const conceptOpening = openingOnly && !segments.some(s => s.part === "tail")
+  const conceptOpening = model === SEEDANCE && openingOnly && !segments.some(s => s.part === "tail")
     && !!(analysis.result as { generatedBody?: { videoPrompt?: string }[] } | null)?.generatedBody?.[0]?.videoPrompt?.trim();
   let basePrompt: string;
   if (conceptOpening) {
@@ -399,7 +399,7 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
     blockedBefore: await lastWasBlocked(video.id, generationKind),
     seen: await christmasTvSeen(video.id),
   });
-  const ownerOrders = `${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}${phaseOrders(cardPlanOf(analysis.result), "clip", openingPlan ? (openingOnly ? "opening" : "body") : limit == null ? undefined : "opening")}`;
+  const ownerOrders = `${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}${phaseOrders(cardPlanOf(analysis.result, video.seedanceConfirmed), "clip", openingPlan ? (openingOnly ? "opening" : "body") : limit == null ? undefined : "opening")}`;
   const language = model === SEEDANCE || video.adaptedFrom ? await getProductFor(user, video.productId).then((p) => p.language, () => "") : "";
   const sound = model === SEEDANCE ? `\n\n${seedanceSound(language)}` : "";
   const countdown = isCountdownTemplate(video.conceptSnapshot) ? countdownClipConstraint(language, revealCorrection([video.note, video.adaptation].filter(Boolean).join("\n"))) : video.adaptedFrom ? await (await import("@/server/videos/adaptation-context")).adaptationCountdownRule(video, "clip", language) : "";
@@ -443,10 +443,10 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
     ? Math.min(openingPlan.endMs, ...(video.cutsMs ?? []).filter(c => c > openingPlan.startMs && c < openingPlan.endMs))
     : openingPlan?.endMs;
   for (const item of manifest) {
-    const cropRange = splice ?? (openingPlan ? (openingOnly ? { startMs: openingPlan.startMs, endMs: openingReferenceEndMs! } : range) : undefined);
-    medias.push(item.source.kind === "reference_video" && (limit != null || splice || openingPlan)
-      ? { role: "video_references", value: await referenceWithoutCaptions(video, deps, cropRange ? { range: cropRange, padToMs: correctionSourceMs ?? undefined, takes: openingPlan ? (analysis.result as { referenceTakes?: import("./tomas").ReferenceTake[] } | null)?.referenceTakes : undefined } : { prefix: true }) }
-      : openingOnly && item.source.kind === "approved_frame" ? { role: "start_image", value: approvedJobId } : await mediaRef(user, video, item, model, approvedJobId, deps));
+    const cropRange = splice ?? (openingPlan ? (openingOnly ? { startMs: openingPlan.startMs, endMs: openingReferenceEndMs! } : range) : model === MUSE_VIDEO && video.segmentDurationMs! < 4000 ? { startMs: 0, endMs: video.segmentDurationMs! } : undefined);
+    medias.push(item.source.kind === "reference_video" && (limit != null || cropRange)
+      ? { role: "video_references", value: await referenceWithoutCaptions(video, deps, cropRange ? { range: cropRange, padToMs: musePadding(model, cropRange.endMs - cropRange.startMs) ?? correctionSourceMs ?? undefined, takes: openingPlan ? (analysis.result as { referenceTakes?: import("./tomas").ReferenceTake[] } | null)?.referenceTakes : undefined } : { prefix: true }) }
+      : openingOnly && model === SEEDANCE && item.source.kind === "approved_frame" ? { role: "start_image", value: approvedJobId } : await mediaRef(user, video, item, model, approvedJobId, deps));
   }
 
   // Solo en réplicas enteras: un plano corregido se empalma con el clip ya hecho y tiene que seguir casando con él.
@@ -539,7 +539,7 @@ export function wanPrompt(prompt: string, extra = ""): string {
 
 /** La petición del modelo, con los parámetros que enviaba Codex para cada uno. */
 function clipRequest(model: ClipModel, video: Video, prompt: string, medias: HfMediaRef[], newDesign = ""): HfVideoRequest {
-  const resolution = video.clipResolution as HfVideoRequest["resolution"];
+  const resolution = model === MUSE_VIDEO ? "720p" : video.clipResolution as HfVideoRequest["resolution"];
   if (isWan(model)) {
     // Muse Video 2.0 no admite `auto`: los reels son verticales (9:16); sale a 720p (lo fija `videoParams`).
     const aspectRatio = model === MUSE_VIDEO ? "9:16" : "auto";
@@ -547,7 +547,7 @@ function clipRequest(model: ClipModel, video: Video, prompt: string, medias: HfM
   }
   if (model === "hf_mult_motion_control" || model === "hf_mult_replace_object") return { model, prompt, resolution, medias };
   return {
-    model: CLIP_MODEL,
+    model,
     mode: "omni_reference",
     prompt,
     aspectRatio: "9:16",
