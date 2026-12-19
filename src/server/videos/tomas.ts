@@ -108,6 +108,56 @@ export interface ReferenceTake {
   camara: string;
   /** Franjas (0 arriba, 1 abajo) con rótulos superpuestos en esta toma: se difuminan antes de dar el tramo a Wan. */
   rotulos?: Array<{ top: number; bottom: number }>;
+  /** Id del lugar FÍSICO donde pasa esta toma en la referencia (un primer plano no es otro lugar). */
+  lugar?: string;
+}
+
+/**
+ * Una imagen por lugar físico (Emmanuel, 19/12/2026, vídeo 567 de WimpernSchwung: tres imágenes, una de un tocador que
+ * no sale en la referencia, en un vídeo que pasa entero en el mismo salón). Si la tarjeta pide el vídeo de la
+ * referencia, los lugares son los de la referencia; un lugar distinto solo vale si el dueño lo escribió
+ * (`sitioPedido`, copiado literal de su texto). Si pide adaptar solo el concepto, los lugares los pone su idea.
+ * Devuelve las tomas que se apartan, con el id que les toca.
+ */
+export function lugaresCambiados(
+  shots: Array<{ sitio?: string; sitioPedido?: string }>, takes: ReferenceTake[] | undefined, ownerText: string,
+): Array<{ index: number; debeSer: string; comoToma: number }> {
+  if (!takes?.length || takes.some((t) => !t.lugar) || soloConcepto(ownerText)) return [];
+  const plain = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+  const asked = plain(ownerText);
+  const ids = new Map<string, { sitio: string; toma: number }>();
+  const out: Array<{ index: number; debeSer: string; comoToma: number }> = [];
+  shots.forEach((shot, i) => {
+    const quote = plain(shot.sitioPedido ?? "");
+    if (quote.length >= 4 && asked.includes(quote)) return;
+    const take = takes[Math.min(takes.length - 1, shots.length === takes.length ? i : Math.floor(i * takes.length / shots.length))];
+    const own = shot.sitio?.trim() || take.lugar!;
+    const first = ids.get(take.lugar!);
+    if (!first) ids.set(take.lugar!, { sitio: own, toma: i });
+    else if (first.sitio.toLowerCase() !== own.toLowerCase()) out.push({ index: i, debeSer: first.sitio, comoToma: first.toma });
+  });
+  return out;
+}
+
+/** La tarjeta pide solo la idea, no las tomas de la referencia. */
+export const soloConcepto = (text: string): boolean => /\bconcepto\b|\bsolo la idea\b/i.test(text);
+
+/** Media por toma a partir de la cual la referencia es más lenta que la cuenta de la que aprende «Desde cero». */
+export const REFERENCIA_LENTA_MS = 2000;
+const GANCHO_MAX_MS = 3500, TOMA_MAX_MS = 2000, FINAL_MAX_MS = 2400;
+/**
+ * Lo que dura cada toma en el montaje. Una referencia rápida conserva sus duraciones exactas. Una lenta (vídeo 567:
+ * 32 s en 8 tomas, una de 7 s) se monta al ritmo de la cuenta de estilo: mismas tomas y mismo orden, sin tiempo
+ * muerto. Una toma hablada nunca baja de lo que se tarda en decir su frase.
+ */
+export function ritmoDeTomas(shots: Array<{ startS: number; endS: number; speech?: string }>, conservar = false): number[] {
+  const ms = shots.map((s) => Math.round((s.endS - s.startS) * 1000));
+  if (conservar || !ms.length || ms.reduce((a, b) => a + b, 0) / ms.length <= REFERENCIA_LENTA_MS) return ms;
+  return ms.map((own, i) => {
+    const cap = i === 0 ? GANCHO_MAX_MS : i === ms.length - 1 ? FINAL_MAX_MS : TOMA_MAX_MS;
+    const words = shots[i].speech?.trim().split(/\s+/).filter(Boolean).length ?? 0;
+    return Math.min(own, Math.max(cap, words ? Math.round(words / 2.6 * 1000) + 300 : 0));
+  });
 }
 
 /** Cuánto cambia cada fotograma respecto al anterior (`scene` de ffmpeg), para colocar los cortes en su fotograma. */
@@ -159,7 +209,7 @@ export function referenceTimeline(takes: Array<Omit<ReferenceTake, "rotulos"> & 
     const anchor = i === 0 ? 0 : raw[i - 1] ?? ms;
     const source = ordered.reduce((best, t) => Math.abs(t.desdeS * 1000 - anchor) < Math.abs(best.desdeS * 1000 - anchor) ? t : best, ordered[0]);
     const bands = (source.rotulos ?? []).map((b) => ({ top: Math.max(0, Math.min(1, b.top)), bottom: Math.max(0, Math.min(1, b.bottom)) })).filter((b) => b.bottom > b.top);
-    return { desdeS: ms / 1000, hastaS: end / 1000, duracionS: (end - ms) / 1000, queSeVe: source.queSeVe, camara: source.camara, ...(bands.length ? { rotulos: bands } : {}) };
+    return { desdeS: ms / 1000, hastaS: end / 1000, duracionS: (end - ms) / 1000, queSeVe: source.queSeVe, camara: source.camara, ...(source.lugar?.trim() ? { lugar: source.lugar.trim() } : {}), ...(bands.length ? { rotulos: bands } : {}) };
   });
   return conservarCortes ? timeline : withoutMicroTakes(timeline);
 }
@@ -177,7 +227,7 @@ export function withoutMicroTakes(takes: ReferenceTake[]): ReferenceTake[] {
     const [a, b] = i === 0 ? [0, 1] : [i - 1, i];
     const longer = ms(out[a]) >= ms(out[b]) ? out[a] : out[b];
     const bands = [...(out[a].rotulos ?? []), ...(out[b].rotulos ?? [])].filter((band, k, all) => all.findIndex((o) => o.top === band.top && o.bottom === band.bottom) === k);
-    const merged: ReferenceTake = { desdeS: out[a].desdeS, hastaS: out[b].hastaS, duracionS: Math.round((out[b].hastaS - out[a].desdeS) * 1000) / 1000, queSeVe: longer.queSeVe, camara: longer.camara, ...(bands.length ? { rotulos: bands } : {}) };
+    const merged: ReferenceTake = { desdeS: out[a].desdeS, hastaS: out[b].hastaS, duracionS: Math.round((out[b].hastaS - out[a].desdeS) * 1000) / 1000, queSeVe: longer.queSeVe, camara: longer.camara, ...(longer.lugar ? { lugar: longer.lugar } : {}), ...(bands.length ? { rotulos: bands } : {}) };
     out.splice(a, 2, merged);
   }
   return out;

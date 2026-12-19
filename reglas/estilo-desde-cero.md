@@ -4,13 +4,13 @@ Orden de Emmanuel (18/12/2026): los vídeos «Desde cero» aprenden la imagen, e
 
 ## Quién manda
 1. La idea del dueño y sus cambios, tal cual. Si fija tomas, sitios, duraciones, textos o un final, se cumplen aunque contradigan esta regla.
-2. El vídeo de referencia, si lo hay: sus cortes y sus duraciones mandan. De esta regla se usan entonces solo la imagen, la forma de las acciones y cómo acaba cada toma.
+2. El vídeo de referencia, si lo hay: mandan sus tomas, su orden y sus lugares. Si es rápido (2 s por toma de media o menos), también sus duraciones exactas. Si es más lento, se monta al ritmo de esta regla, con las mismas tomas (orden del 19/12/2026, vídeo 567).
 3. Esta regla, para todo lo que la idea deja abierto.
 
 Se copia la forma de contarlo, nunca el producto, las marcas, las personas ni las frases de esa cuenta. El producto hace solo lo que hace de verdad según su ficha: si no tiene botón, segundo uso o cambio visible, esa toma se sustituye por otra demostración real suya.
 
 ## Ritmo
-- Solo para lo que la idea deja abierto. Con referencia mandan sus cortes y duraciones.
+- Con una referencia rápida mandan sus duraciones. Con una lenta: gancho de 3,5 s como mucho, tomas de 2 s como mucho y la última de 2,4 s como mucho; una toma hablada dura lo que su frase, así que las frases son cortas.
 - Ninguna toma del cuerpo supera los 2 s salvo la transformación final (2–2,4 s) o petición del dueño.
 - El montaje acelera a 1,3x las tomas sin diálogo si hay metraje suficiente. Con diálogo o si se pide lentitud, mantiene 1x.
 - Duración total de 12 a 14 s, con 7 a 9 tomas.
@@ -35,6 +35,7 @@ Ganchos que más vistas tuvieron (hipótesis: son pocos vídeos): una solución 
 ## Imagen
 - Parece grabado con un móvil por la persona que está allí: vertical, a la distancia de un brazo, algo recortado, manos que entran por los bordes.
 - Cuatro encuadres, de lejos a cerca: plano medio con persona, manos y sitio (gancho); picado o primera persona (abrir y manipular); primer plano frontal con el producto ocupando de la mitad a tres cuartos del ancho (uso); detalle extremo (botón, acabado, resultado).
+- Un lugar físico, una imagen. Un primer plano o un macro no es otro lugar, y con referencia nunca se añade un lugar que no salga en ella.
 - Sitios cotidianos y reconocibles, localizados al país y con sentido para el producto, llenos de objetos reales: estanterías, cestas, guirnaldas, una tienda al otro lado del cristal. El cuerpo puede seguir en el sitio del gancho.
 - Luz del lugar: cálida en casa y cafetería, blanca de techo en la tienda, fría de ventana en el coche. Fondo oscuro para que se vean el vapor o la luz.
 - El color del producto destaca sobre el fondo, y el resultado cambia de color o de aspecto para entenderse sin sonido.

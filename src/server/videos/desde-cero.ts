@@ -38,7 +38,7 @@ import { correctionsPrompt, ownerCorrections, PHONE_LOOK, PLACE_IS_REFERENCE, re
 import { fitPrompt } from "@/server/videos/prompt-limit";
 import { checkImagePrompt, checkVideoPrompt, PROMPT_BLACKLIST, PROMPT_ERROR, withoutAddresses, withoutBlacklist } from "@/server/videos/prompt-check";
 import type { Video } from "@/server/videos/videos";
-import { ISOLATED_SHOT_BASE, normalizeScenes, sceneIndexOf, sceneStartIndex, MAX_SHOTS, pairAt, shotSourceIndex, ideaTimeline, multiShotsOf, normalizeShots, shotClipSeconds, type BodyScene, type ShotPlace } from "@/server/videos/tomas";
+import { ISOLATED_SHOT_BASE, normalizeScenes, sceneIndexOf, sceneStartIndex, MAX_SHOTS, pairAt, shotSourceIndex, ideaTimeline, multiShotsOf, normalizeShots, ritmoDeTomas, shotClipSeconds, type lugaresCambiados, type BodyScene, type ShotPlace } from "@/server/videos/tomas";
 
 export { MAX_SHOTS, MIN_SHOT_MS, normalizeShots, shotClipSeconds, shotsOf, type ShotPlace } from "@/server/videos/tomas";
 
@@ -79,6 +79,7 @@ const shotSchema = z.object({
   ownerEnvironment: z.boolean().optional().describe("La referencia de entorno del dueño cubre el tipo de sitio de ESTA escena."),
   sceneIndex: z.number().int().nonnegative().optional().describe("Número del escenario, base cero: el mismo en todas las tomas con el mismo sitio. Una pareja siempre lo comparte."),
   sitio: z.string().optional().describe("OBLIGATORIO. Id corto del ESCENARIO («mcdonalds», «casa»). El MISMO en todas las tomas que pasan en ese escenario aunque cambien el plano, el encuadre, la acción, el objeto o el rincón: la cola, la ventanilla y abrir la caja dentro del coche son «mcdonalds»; el sofá, la mesa y la cocina de la misma casa son «casa»."),
+  sitioPedido: z.string().optional().describe("Solo si el dueño pide con sus palabras un lugar distinto al de la referencia para esta toma: copia LITERAL esas palabras suyas. Si no, vacío."),
   continuesFrom: z.number().int().nonnegative().optional().describe("Índice base cero de la toma anterior si es el resultado tras un corte en la misma escena, mismas personas/manos y objeto."),
   actionFromReference: z.boolean().optional().describe("Solo con Wan: la acción de esta toma copia un gesto concreto de SU toma de la referencia."),
   startS: seconds.describe("Inicio de la toma en el vídeo, en segundos."),
@@ -97,6 +98,17 @@ const shotSchema = z.object({
   imagePrompt: z.string().describe("Un prompt Nano Banana por escena con los marcadores {…}; solo en su primera toma, vacío en las demás."),
   videoPrompt: filled.describe("Prompt del clip de esta toma para Seedance 2.5, en inglés, con los marcadores {…}."),
 });
+
+/** Las tomas que se apartaban del lugar de la referencia, devueltas a él, también en lo que leen Pinterest y el clip. */
+export function conLugaresDeLaReferencia<T extends z.infer<typeof shotSchema>>(shots: T[], cambiados: ReturnType<typeof lugaresCambiados>): T[] {
+  return shots.map((shot, i) => {
+    const cambio = cambiados.find((c) => c.index === i);
+    if (!cambio) return shot;
+    const base = shots[cambio.comoToma];
+    return { ...shot, sitio: cambio.debeSer, sceneIndex: base.sceneIndex, place: base.place, search: base.search, ownerEnvironment: base.ownerEnvironment, imagePrompt: "",
+      videoPrompt: `This shot happens in the SAME place as shot ${cambio.comoToma + 1} (${base.place}), with the same background and light; ignore any other room, table or furniture named below. ${shot.videoPrompt}` };
+  });
+}
 
 export const tomaAdaptada = shotSchema.extend({
   sitio: z.string().min(1).describe("Id corto del sitio físico («salon-sofa», «cocina-congelador», «aldi-pasillo»). El MISMO id en todas las tomas que pasan en el mismo sitio aunque cambien el plano, el encuadre, la acción o haya un corte; un id nuevo solo si de verdad cambia el sitio."),
@@ -338,7 +350,7 @@ Devuelve, con la forma pedida:
    - productVisible / packagingVisible / workingVisible: si se ve el producto, su caja o el producto funcionando;
    - ownerEnvironment: true únicamente si la referencia de entorno del dueño cubre el tipo de sitio de ESTA escena; en los otros sitios, false y Pinterest propio.
    - search: qué foto real buscar en Pinterest para el SITIO de esa toma (p. ej. «interior de una tienda de bicicletas en Alemania, iluminación de tienda, cajas en estanterías»; «carretera comarcal alemana de noche»; «sendero de bosque alemán de noche»; «calle de una ciudad alemana de noche con farolas»). Solo el sitio: nunca personas;
-   - sitio: OBLIGATORIO por toma. El escenario, con un id corto. UNA IMAGEN POR ESCENARIO, nunca una por acción (orden del dueño): todo lo que pasa en el McDonald's (la cola, la ventanilla, abrir la caja en el coche) es UN escenario; todo lo que pasa en la casa es OTRO. Cambiar de plano, encuadre, objeto, acción o rincón NO cambia el sitio. Lo normal son 1–3 escenarios por vídeo. sceneIndex: el número de ese escenario, desde cero. continuesFrom siempre comparte sitio.
+   - sitio: OBLIGATORIO por toma. El escenario, con un id corto. UNA IMAGEN POR ESCENARIO, nunca una por acción (orden del dueño): todo lo que pasa en el McDonald's (la cola, la ventanilla, abrir la caja en el coche) es UN escenario; todo lo que pasa en la casa es OTRO. Cambiar de plano, encuadre, objeto, acción o rincón NO cambia el sitio. Un primer plano, un macro del ojo o de la mano, un plano cenital o una mesa de la misma casa NO es otro sitio. Con vídeo de referencia, los sitios son los de referenceTakes[].lugar: si toda la referencia pasa en un lugar, hay UN sitio y UNA imagen, y nunca se añade un lugar que no salga en ella, salvo que el dueño lo pida con sus palabras (cópialas literales en sitioPedido) o pida adaptar solo el concepto. Lo normal son 1–3 escenarios por vídeo. sceneIndex: el número de ese escenario, desde cero. continuesFrom siempre comparte sitio.
    - imagePrompt: SOLO en la primera toma de cada escenario (en las demás, vacío): una imagen por escenario, y es su PRIMER SEGUNDO, antes de que pase nada: llegando en coche al McDonald's, no con la caja ya en la mano; la máquina vacía al empezar, no con el helado hecho. Es el prompt de esa imagen (Nano Banana), en inglés, en prosa y párrafos corridos, de 2.500 a 4.500 caracteres. Es una foto vertical real de iPhone 17 Pro Max (cámara principal a 1x, balance de blancos neutro, colores vivos y fieles, HDR limpio, nítida, piel real con poros; nunca amarillenta, apagada ni con aspecto de IA). El sitio ES el de las fotos de Pinterest ({PLACE}): mismo estilo, materiales, colores y orden, igual de bonito; no inventes otro. Describe la escena completa en su estado inicial: el encuadre y el ángulo (primera persona si la toma lo es), quién está y dónde, qué hace con las manos, la ropa (según el público del producto: deportistas con ropa técnica, etc.), el producto exacto ({ARTICLE}/{ARTICLES}) con su forma, color, piezas y escala reales en la mano, la caja ({PACKAGING}) solo si se ve, el producto funcionando ({WORKING}) si se ve, y el sitio a partir de {PLACE} localizado a ${market.countryEs}. Si la toma pide muchas unidades (p. ej. «muchas cajas del producto»), di cuántas y cómo están colocadas: todas son la caja exacta de {PACKAGING}. Si algo está tapado (una manta encima de las cajas), en la imagen sigue TAPADO: la imagen es el primer fotograma, antes de la acción. Cada persona se cita por su marcador {PERSON:id}, con su cara exacta de esa foto. Sin texto sobreimpreso; ningún cuadro ni póster con caras;
    - continuesFrom: índice BASE CERO de la toma inmediatamente anterior SOLO si ambas son la misma escena (mismo sitio, mismas personas/manos y objeto) y la segunda muestra el resultado de la primera tras un corte, por ejemplo terminar de colorear → corte → secador hincha pintura. No marques cambios de sitio ni acciones independientes. No encadenes parejas; suma máxima 15 s. Se generan juntas con exactamente dos planos y un corte visible, cada una conserva su duración de montaje.
    - speech y speakers: lo que la idea dice que las personas dicen en voz alta en esa toma (p. ej. «1, 2, 3, vamos a ver cómo sale»), TRADUCIDO al idioma del anuncio con naturalidad (alemán: «Eins, zwei, drei – mal sehen, wie es aussieht!»), corto para que quepa en la toma, y quién lo dice; si nadie habla, speech vacío. No inventes frases que la idea no pida;
@@ -998,7 +1010,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   }
   if (manifest.some((m) => m.source.kind === "avatar_pending")) throw new HttpError(409, "Aún no está elegida la persona real de esta toma.");
   const personTag = new Map(manifest.filter((m) => m.person).map((m) => [m.person!.id, m.tag]));
-  const durationMs = pair ? Math.round((pair.endS - shot.startS) * 1000) : scenes ? Math.round(scenes.at(-1)!.endS * 1000) : seen.segmentDurationMs!;
+  const durationMs = pair ? Math.round((pair.endS - shot.startS) * 1000) : scenes ? Math.round(scenes.at(-1)!.endS * 1000) : isDesdeCero(video) ? ritmoDelVideo(video, shots, (result as { referenceTakes?: import("./tomas").ReferenceTake[] }).referenceTakes)[index] ?? seen.segmentDurationMs! : seen.segmentDurationMs!;
   const clipSeconds = shotClipSeconds(durationMs);
   const used = durationMs / 1000;
   const wan = isWan(model) && isDesdeCero(video);
@@ -1193,6 +1205,13 @@ export async function finishedShotClip(video: Video, index: number): Promise<{ j
   return rows.find((row) => row.id === approved) ?? rows[0] ?? null;
 }
 
+/** Lo que dura cada toma en el clip y en el montaje: el ritmo de la cuenta de estilo si la referencia es lenta. */
+export function ritmoDelVideo(video: Pick<Video, "kind" | "adaptation" | "note">, shots: ShotPlace[], takes: import("./tomas").ReferenceTake[] | undefined): number[] {
+  const lento = slowRequested(video.adaptation, video.note) || /\b\d+([.,]\d+)?\s*(s|seg|segundos)\b/i.test([video.adaptation, video.note].join(" "));
+  // Las parejas comparten clip: conservan su duración.
+  return ritmoDeTomas(shots, video.kind !== "desde_cero" || !takes?.length || lento || shots.some((s) => s.continuesFrom !== undefined));
+}
+
 /** Para el montaje: cada toma con lo que dura (el clip de cada una se corta a eso al empalmar). */
 export async function splicePlan(video: Video): Promise<Array<{ index: number; sourceIndex?: number; startMs?: number; speed?: number; slow?: boolean; description?: string; context?: string; durationMs: number; speech?: { text: string; gender: "hombre" | "mujer" } }> | null> {
   const shots = await currentShots(video);
@@ -1201,6 +1220,7 @@ export async function splicePlan(video: Video): Promise<Array<{ index: number; s
   const analysis = (await latestDoneAnalysis(video))?.result as { people?: ReferencePerson[]; referenceTakes?: import("./tomas").ReferenceTake[] } | null;
   const cast = analysis?.people ?? [];
   const { shotSpeed } = await import("./shot-window");
+  const duraciones = ritmoDelVideo(video, shots, analysis?.referenceTakes);
   return Promise.all(shots.map(async (shot, index) => {
     const speaker = cast.find((p) => p.id === shot.speakers?.[0]);
     const text = shot.speech?.trim();
@@ -1212,7 +1232,7 @@ export async function splicePlan(video: Video): Promise<Array<{ index: number; s
       .orderBy(desc(schema.generations.id)).limit(1) : [];
     const sourceIndex = latest?.kind === shotKind("clip", auxiliary) ? auxiliary : normalSource;
     const context = sourceIndex >= ISOLATED_SHOT_BASE ? undefined : shot.continuesFrom !== undefined ? "Segundo plano de pareja: resultado después del corte" : pairAt(shots, index) ? "Primer plano de pareja: antes del corte" : undefined;
-    const durationMs = Math.round((shot.endS - shot.startS) * 1000);
+    const durationMs = duraciones[index];
     let window = { startMs: 0, speed: 1 };
     if (isDesdeCero(video)) {
       try {

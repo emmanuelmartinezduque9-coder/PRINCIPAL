@@ -967,7 +967,7 @@ describe("desglose desde cero sin referencia", () => {
 });
 
 describe("Desde cero con referencia: persistencia del desglose obligatorio", () => {
-  it("guarda cortes verificados y el montaje recorta con las cinco duraciones", async () => {
+  it("guarda cortes verificados y el montaje recorta las cinco tomas al ritmo de la cuenta de estilo", async () => {
     const ffmpeg = await import("@/server/media/ffmpeg");
     const { getObjectStore } = await import("@/lib/object-store");
     const store = getObjectStore()!;
@@ -994,7 +994,7 @@ describe("Desde cero con referencia: persistencia del desglose obligatorio", () 
       expect(saved.result.referenceTakes.map((t: { desdeS: number }) => t.desdeS)).toEqual(edges.slice(0,-1));
       expect((await getVideoFor(ana,v.id)).cutsMs).toEqual([2680,6450,10820,13320]);
       const { splicePlan } = await import("@/server/videos/desde-cero");
-      expect((await splicePlan(await getVideoFor(ana,v.id)))?.map(p => p.durationMs)).toEqual([2680,3770,4370,2500,2730]);
+      expect((await splicePlan(await getVideoFor(ana,v.id)))?.map(p => p.durationMs)).toEqual([2680,2000,2000,2000,2400] /* referencia lenta (3,2 s por toma): ritmo de la cuenta de estilo, 19/12/2026 */);
       const vision = fake.calls.find(call => systemText(call).includes("Desglosa SOLO la referencia"))!;
       expect(texts(vision).join("\n")).toContain("Fotograma 0.5 s");
     } finally {

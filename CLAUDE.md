@@ -164,6 +164,12 @@ de Higgsfield (198 créditos por 21 s) porque la comprobación final reintentaba
 
 Aplicación: `src/server/videos/analysis.ts`, `desde-cero.ts`, `tomas.ts`, `src/server/media/ffmpeg.ts`.
 Prompts: `reglas/video-seedance.md`. Flujo y contrato: `docs/desde-cero.md`. Pruebas: `tests/desde-cero.test.ts`.
+Precisión del 19/12/2026 (vídeo 567 de WimpernSchwung: «todo el video completo es con el mismo escenario y generó 3
+imágenes», «que tenga el ritmo y edición de la cuenta de referencia»): una imagen por **lugar físico**. Un primer plano o
+un macro no es otro lugar y, con referencia, nunca se añade un lugar que no salga en ella salvo que él lo escriba
+(`lugaresCambiados` en `tomas.ts`). Si la referencia es lenta (más de 2 s por toma de media), se conservan sus tomas y su
+orden, pero se montan al ritmo de `reglas/estilo-desde-cero.md` (`ritmoDeTomas`); si es rápida, o él fija segundos, sus
+duraciones exactas. Pruebas: `tests/lugares-y-ritmo.test.ts`.
 Verificación visual previa obligatoria, duraciones deterministas y cortes guardados; sin referencia no cambia el flujo.
 
 ## Regla fija del dueño: mismos assets en toda cuenta de Higgsfield (Emmanuel, 16/12/2026)
