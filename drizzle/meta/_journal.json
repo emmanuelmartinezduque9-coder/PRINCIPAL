@@ -687,6 +687,13 @@
       "when": 1797580000000,
       "tag": "0099_sin_cancion",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1797590000000,
+      "tag": "0100_muse_por_defecto",
+      "breakpoints": true
     }
   ]
 }

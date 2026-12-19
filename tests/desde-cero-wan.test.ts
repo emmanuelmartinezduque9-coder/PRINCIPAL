@@ -69,14 +69,14 @@ import { productionPlanOf } from "@/server/videos/tomas";
 import { ownClipModel, submittedClipModel } from "@/components/batches/draft";
 
 describe("Desde cero con Wan Prime", () => {
-  it("resuelve Wan solo si está elegido, y conserva Seedance por defecto", () => {
-    expect(DESDE_CERO_CLIP_MODELS).toEqual([SEEDANCE, WAN_PRIME, "happy_wan_prime", "muse_video_2_0"]);
+  it("resuelve Wan solo si está elegido, y usa Muse por defecto", () => {
+    expect(DESDE_CERO_CLIP_MODELS).toEqual(["muse_video_2_0", WAN_PRIME, "happy_wan_prime", SEEDANCE]);
     for (const clipModel of [null, undefined, "auto", "hf_mult_motion_control", "otro", SEEDANCE, WAN_PRIME, "happy_wan_prime", "muse_video_2_0"]) {
-      const expected = clipModel === WAN_PRIME || clipModel === "happy_wan_prime" || clipModel === "muse_video_2_0" ? clipModel : SEEDANCE;
+      const expected = clipModel === WAN_PRIME || clipModel === "happy_wan_prime" || clipModel === SEEDANCE ? clipModel : "muse_video_2_0";
       expect(resolveVideoClipModel({ kind: "desde_cero", clipModel })).toBe(expected);
       expect(briefOf({ ...video, clipModel, productNotes: null, answers: null }).clipModel).toBe(expected);
     }
-    expect(ownClipModel({ kind: "desde_cero", clipModel: "hf_mult_motion_control" })).toBe(SEEDANCE);
+    expect(ownClipModel({ kind: "desde_cero", clipModel: "hf_mult_motion_control" })).toBe("muse_video_2_0");
     expect(ownClipModel({ kind: "desde_cero", clipModel: WAN_PRIME, clipModelExplicit: true })).toBe(WAN_PRIME);
     expect(submittedClipModel({ clipModel: WAN_PRIME, clipModelExplicit: true })).toBe(WAN_PRIME);
     expect(clipModelProblem({ ...video, clipModel: WAN_PRIME, segmentDurationMs: 1000 })).toBeNull();

@@ -1,3 +1,4 @@
+import { submitForVideo } from "./seedance";
 import { porTomas } from "@/lib/video-por-tomas";
 import { ACCOUNT_SWITCHED, isCreditRejection, LOOKING_FOR_CREDITS } from "@/server/videos/credit-rejection";
 export { isCreditRejection };
@@ -689,10 +690,8 @@ export async function submitGeneration(generationId: number, deps: GenDeps = {})
     await moveFrom(row.id, "submitting", { status: "intent", submitStartedAt: null });
     return;
   }
-  const sending =
-    baseKindOf(row.kind) === "frame"
-      ? port.submitImages(row.userId, row.request as HfImageRequest, row.count)
-      : port.submitVideo(row.userId, row.request as HfVideoRequest);
+  const sending = submitForVideo(port, row.videoId, row.userId, row.request as HfImageRequest | HfVideoRequest,
+    baseKindOf(row.kind) === "frame" ? row.count : undefined);
   const outcome = await within(sending, deadline - Date.now());
   if (outcome === "timeout") {
     await retryWrite(() => moveFrom(row.id, "submitting", { status: "unknown", error: UNKNOWN_OUTCOME }));

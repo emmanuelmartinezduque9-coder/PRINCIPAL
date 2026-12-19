@@ -39,10 +39,10 @@ export async function makeProduct(
 export function seedanceByDefault(): void {
   beforeAll(async () => {
     const { getPool } = await import("@/db/client");
-    await getPool().query("alter table videos alter column clip_model set default 'seedance_2_5'");
+    await getPool().query("alter table videos alter column clip_model set default 'seedance_2_5', alter column seedance_confirmed set default true");
   });
   afterAll(async () => {
     const { getPool } = await import("@/db/client");
-    await getPool().query("alter table videos alter column clip_model set default 'hf_mult_motion_control'");
+    await getPool().query("alter table videos alter column clip_model set default 'muse_video_2_0', alter column seedance_confirmed drop default");
   });
 }

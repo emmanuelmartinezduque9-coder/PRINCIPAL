@@ -29,7 +29,7 @@ export async function currentCardPlan(video: Video, gateway?: LlmGateway): Promi
   if (!row) return null;
   const withNotes = await withProductNotes(video);
   const stale = analysisStaleness(row, withNotes);
-  const stored = cardPlanOf(row.result);
+  const stored = cardPlanOf(row.result, video.seedanceConfirmed);
   const used = briefOf(row);
   const now = briefOf(withNotes);
   const sameInputs = planInputs(used) === planInputs(now);

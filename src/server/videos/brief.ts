@@ -68,10 +68,10 @@ export interface BriefSource {
   answers: string | null;
   /**
    * Cómo se genera el clip: en un vídeo, su elección (`auto` o un modelo); en un desglose, el modelo
-   * ya resuelto para el que se escribió. Sin él (un desglose de antes), Seedance.
+   * ya resuelto para el que se escribió. Sin elección se usa Muse Video 2.0.
    */
   clipModel?: string | null;
-  /** El tramo de la referencia (con «Automático», un tramo de menos de 3 s va con Seedance). */
+  /** El tramo de la referencia (si Motion Transfer no llega a 3 s, se usa Muse). */
   segmentDurationMs?: number | null;
   /** «Traducción» del vídeo; en un desglose no existe y vale `result.originalDialogue`. */
   dubDialogue?: boolean | null;

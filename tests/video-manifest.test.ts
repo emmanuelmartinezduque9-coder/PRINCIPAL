@@ -6,7 +6,7 @@ import type { Video } from "@/server/videos/videos";
 const photo = (id: number, role: PhotoRole): PhotoInfo => ({ id, role, mime: "image/jpeg", size: 100 });
 
 const videoWith = (over: Partial<Video>): Video =>
-  ({ id: 1, avatarPhotoId: null, environmentPhotoId: null, avatarMode: "elegido", frameUse: "start_image", ...over }) as Video;
+  ({ id: 1, clipModel: "seedance_2_5", avatarPhotoId: null, environmentPhotoId: null, avatarMode: "elegido", frameUse: "start_image", ...over }) as Video;
 
 const photos = [
   photo(20, "articulo"),

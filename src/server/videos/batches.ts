@@ -15,7 +15,7 @@ import { adaptationSource, adaptationProvenance, operacionDeAdaptacion, resolveA
 import { captureBatchSignals, captureVideoSignals } from "@/server/videos/aprendizaje/senales";
 import { pinterestView, type PinterestView } from "@/server/videos/pinterest";
 import { checkReferences, listReferences, writeReferences } from "@/server/videos/referencias";
-import { generatesAudio, resolveVideoClipModel, translationOn, type ClipModel } from "@/lib/clip-models";
+import { MUSE_VIDEO, SEEDANCE, generatesAudio, resolveVideoClipModel, translationOn, type ClipModel } from "@/lib/clip-models";
 import { and, asc, count, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { createVideoFromLink } from "@/server/agent";
@@ -397,6 +397,7 @@ export async function addVideoToBatch(
     editReferenceUrl?: unknown;
     /** Cómo se genera la réplica: `auto` (por defecto) o un modelo. */
     clipModel?: unknown;
+    seedanceConfirmed?: unknown;
     /** «Traducción» (29/11/2026): `true` dobla el diálogo al idioma del producto desde el primer montaje; sin enviar, apagada. */
     dubDialogue?: unknown;
     /** Referencias de imagen subidas a mano (`{ sha256, role }[]`, ya subidas con `/api/referencias`). */
@@ -446,10 +447,10 @@ export async function addVideoToBatch(
   const [groupModel] = await getDb().select({ clipModel: schema.batchProducts.clipModel }).from(schema.batchProducts)
     .where(and(eq(schema.batchProducts.batchId, batch.id), eq(schema.batchProducts.productId, input.productId)));
   const clipModel = typeof input.kind === "string" && porTomas(input.kind) ? resolveVideoClipModel({ kind: input.kind, clipModel: input.clipModel == null ? null : checkClipModel(input.clipModel) }) : input.clipModel === undefined || input.clipModel === null
-    ? concept ? "seedance_2_5" : (snapshot || input.kind === "adaptacion_concepto") && groupModel?.clipModel != null ? checkClipModel(groupModel.clipModel) : null
+    ? concept ? MUSE_VIDEO : (snapshot || input.kind === "adaptacion_concepto") && groupModel?.clipModel != null ? checkClipModel(groupModel.clipModel) : null
     : checkClipModel(input.clipModel);
-  if (concept && clipModel !== "seedance_2_5") throw new HttpError(400, "Esta plantilla no tiene un vídeo de movimiento accesible: elige Seedance. Genjutsu y Wan necesitan una referencia real.");
-  if (selectedOnly && snapshot && resolveVideoClipModel({ kind: "adaptacion_concepto", clipModel, segmentDurationMs: snapshot.sourceVideo.segmentDurationMs }) !== "seedance_2_5") throw new HttpError(409, "Para adaptar solo algunos tramos elige Seedance. Este modelo usa el vídeo fuente entero y aún no hay un recorte seguro de su referencia, audio y montaje; no se enviarán tomas que no has elegido.");
+  if (concept && clipModel !== MUSE_VIDEO && clipModel !== SEEDANCE) throw new HttpError(400, "Esta plantilla no tiene un vídeo de movimiento accesible: elige Muse Video 2.0. Genjutsu y Wan necesitan una referencia real.");
+  if (selectedOnly && snapshot && clipModel != null && !["auto", MUSE_VIDEO, SEEDANCE].includes(clipModel)) throw new HttpError(409, "Para adaptar solo algunos tramos elige Muse Video 2.0. Este modelo usa el vídeo fuente entero y aún no hay un recorte seguro de su referencia, audio y montaje; no se enviarán tomas que no has elegido.");
   const references = await checkReferences(input.references);
   if (input.dubDialogue !== undefined && input.dubDialogue !== null && typeof input.dubDialogue !== "boolean") throw new HttpError(400, "Elige si se traduce el diálogo.");
   const { kind, adaptation, hookSeconds } = checkKindInput(concept?.scope === "completo" ? { ...input, adaptation: input.adaptation || "Adaptar el prompt literal seleccionado conservando su mecánica al producto, variante y mercado de destino." } : snapshot ? { ...input, kind: "adaptacion_concepto", adaptation: input.adaptation || input.note || "Adaptar la mecánica del vídeo de origen al producto, variante y mercado de destino." } : input);
@@ -521,6 +522,7 @@ export async function addVideoToBatch(
     // «Sin canción» solo existe en los vídeos por tomas; en los demás, el audio original.
     ...audioColumns(songId === NO_SONG && !porTomas(input.kind) ? null : songId),
     editReferenceUrl,
+    ...(input.clipModel === SEEDANCE && input.seedanceConfirmed === true ? { seedanceConfirmed: true } : {}),
     ...(clipModel !== null || kind === "adaptacion_concepto" ? { clipModel } : {}),
     // `false` solo se guarda con un modelo con voz propia: ahí es una elección suya (por defecto sale traducido).
     ...(input.dubDialogue === true || (input.dubDialogue === false && generatesAudio(resolveVideoClipModel({ kind, clipModel, segmentDurationMs: null }))) ? { dubDialogue: input.dubDialogue } : {}),
@@ -971,7 +973,7 @@ export async function duplicateBatch(user: AuthUser, batchId: number, input: { n
     const settings = await tx.select().from(groups).where(and(eq(groups.batchId, batchId), inArray(groups.productId, productIds)));
     if (settings.length) {
       await tx.insert(groups).values(settings.map(({ productId, notes, clipModel, editReferenceUrl }) =>
-        ({ batchId: batch.id, productId, notes, clipModel, editReferenceUrl })));
+        ({ batchId: batch.id, productId, notes, clipModel: clipModel === SEEDANCE ? MUSE_VIDEO : clipModel, editReferenceUrl })));
     }
     const notes = new Map(settings.map(group => [group.productId, group.notes]));
     // Orden estable para tomar los cerrojos de título de cada producto.
@@ -1018,7 +1020,7 @@ async function copyBatchVideo(
     bodyClipTrims: video.bodyClipTrims,
     environmentPhotoId: video.environmentPhotoId,
     clipResolution: video.clipResolution,
-    clipModel: video.clipModel,
+    clipModel: !video.clipModel || video.clipModel === "auto" || video.clipModel === SEEDANCE ? MUSE_VIDEO : video.clipModel,
     songId: video.songId,
     audioMode: video.audioMode,
     dubDialogue: video.dubDialogue,

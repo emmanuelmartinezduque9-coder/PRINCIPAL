@@ -79,7 +79,7 @@ export async function applyModeChange(user: AuthUser, video: Video, change: Mode
   if (stale.length) await db.update(schema.generations).set({ rejectReason: reason }).where(inArray(schema.generations.id, stale));
   await db.update(schema.editRuns).set({ status: "failed", error: "Sustituido por el cambio de modo pedido por el dueño.", finishedAt: new Date() })
     .where(and(eq(schema.editRuns.videoId, video.id), inArray(schema.editRuns.status, ["queued", "running"])));
-  await updateVideoChoices(user, video.id, { ...(change.kind ? { kind: change.kind } : {}), ...(change.clipModel ? { clipModel: change.clipModel } : {}) });
+  await updateVideoChoices(user, video.id, { ...(change.kind ? { kind: change.kind } : {}), ...(change.clipModel ? { clipModel: change.clipModel } : change.kind && video.clipModel === SEEDANCE ? { clipModel: MUSE_VIDEO } : {}) });
   // Se queda solo la primera imagen aprobada; las aprobaciones por toma o escena eran del modo anterior.
   // La revisión del vídeo anterior («No cumple») ya no vale: con ella puesta el lote no pide nada (vídeo 80, 08/12).
   await db.update(schema.videos).set({ ...replacedRedoPatch(), review: null, tramoApprovals: {}, approvedClipResultId: null, editStatus: null, editRunId: null, autoSkipped: false, updatedAt: new Date() })

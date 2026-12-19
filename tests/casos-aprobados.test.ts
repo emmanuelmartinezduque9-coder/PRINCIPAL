@@ -84,9 +84,9 @@ const verificar: Record<Tipo, (c: Comprobacion, caso: Caso) => Promise<void> | v
     const result = normalizeReplicaLimit({ replicarHastaS: c.limiteVisualS ?? null, generatedBody: body } as unknown as Analysis, { cutsMs: v.cortesMs, segmentDurationMs: v.duracionMs }, brief);
     const plan = productionPlanOf({ kind: v.tipo, clipModel: c.modelo, segmentDurationMs: v.duracionMs, cutsMs: v.cortesMs }, result as unknown as Record<string, unknown>, c.modelo);
     expect(plan.replicated).toEqual(c.esperado.replicado);
-    // Un clip por modelo y vídeo (orden de Emmanuel, 29/11/2026): UN clip de Seedance con todas las escenas dentro.
+    // Un clip por modelo y vídeo (orden de Emmanuel, 29/11/2026): UN clip de Muse por defecto con todas las escenas dentro.
     expect(plan.generated).toHaveLength(1);
-    expect(plan.generated[0].model).toBe("seedance_2_5");
+    expect(plan.generated[0].model).toBe("muse_video_2_0");
     expect(plan.generated[0].scenes!.map((scene) => scene.description)).toEqual(c.esperado.tomas);
     expect(plan.generated[0].clipSeconds).toBeLessThanOrEqual(15);
     // Trazabilidad: qué frase de la tarjeta cubre cada escena (y ninguna de la parte de después cae en la réplica).

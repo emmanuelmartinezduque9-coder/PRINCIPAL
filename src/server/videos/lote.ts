@@ -31,7 +31,7 @@ import { tramoKind } from "@/server/videos/tramos";
 import { sceneIndexOf, shotSourceIndex, multiShotsOf } from "@/server/videos/tomas";
 import { baseKindOf, type BaseGenerationKind, BLOCKED, JOB_NOT_FOUND, MAX_REGENERATIONS, NEVER_ARRIVED, NO_CREDITS, TIMED_OUT, rejectRound, SYSTEM_REJECT_PREFIX, requestGeneration, type GenDeps, type GenerationKind } from "@/server/videos/generations";
 import { BRIEF_CHANGED, clipModelProblem, getVideoFor, NO_AUTO_AVATAR, setVideoSong, referenceOutdated, REFERENCE_OUTDATED, staleness, updateVideoChoices, withProductNotes, type Video } from "@/server/videos/videos";
-import { CLIP_MODEL_LABEL, CLIP_MODELS, resolveVideoClipModel, SEEDANCE, sourceProblem } from "@/lib/clip-models";
+import { emergencyAnswer, emergencyQuestion, MUSE_VIDEO, CLIP_MODEL_LABEL, CLIP_MODELS, resolveVideoClipModel, SEEDANCE, sourceProblem } from "@/lib/clip-models";
 import { isPromptProblem, PROMPT_ERROR } from "@/server/videos/prompt-check";
 
 /**
@@ -312,14 +312,14 @@ const upscaleSettled = (row: Row, batch: Batch) => ["done", "given_up"].includes
 
 /** Clips que Higgsfield bloqueó por su filtro de contenido o de marcas (los devuelve: no cobra). */
 /** El modelo con el que se pidió una generación (su petición guardada). */
-const modelOf = (g: Generation) => (g.request as { model?: string } | null)?.model ?? SEEDANCE;
+const modelOf = (g: Generation) => (g.request as { model?: string } | null)?.model ?? MUSE_VIDEO;
 
 /**
  * Clips bloqueados por el filtro de Higgsfield (los devuelve: no cobra) con el modelo que el vídeo
  * usa ahora: los de un modelo anterior no cuentan para sus reintentos.
  */
 const blockedClips = (row: Row) => {
-  const current = !porTomas(row.video.kind) && (row.tramo ?? 0) > 0 ? SEEDANCE : resolveVideoClipModel(row.video);
+  const current = !porTomas(row.video.kind) && (row.tramo ?? 0) > 0 ? MUSE_VIDEO : resolveVideoClipModel(row.video);
   // Al volver a incluir el vídeo, los bloqueos de antes ya no cuentan (`sys:bloqueos-desde`: el último clip de entonces).
   const since = Number(row.video.ownerAnswers.find((answer) => answer.key === BLOCKS_SINCE)?.answer ?? 0);
   return row.clips.filter((g) => g.id > since && g.status === "failed" && g.error === BLOCKED && modelOf(g) === current).length;
@@ -580,10 +580,18 @@ export function openClaudeQuestions(video: Video, analysis: AnalysisRow, context
  * enlace o desglose en marcha), con preguntas, o con el desglose por pedir (nada falta y no hay
  * uno que valga). Las preguntas de la aplicación salen de lo mismo que comprueba el desglose.
  */
+function pendingEmergency(row: Row) {
+  if (partsOf(row).length && partsOf(row).every(part => part.clips.at(-1)?.status === "done" && !part.clips.at(-1)?.rejectReason)) return null;
+  const result = row.analyses.find(a => a.status === "done")?.result as Analysis | null;
+  return emergencyQuestion(row.video, result?.cardPlan?.segments);
+}
+
 async function askRow(user: AuthUser, row: Row, photos: PhotoInfo[], linkFailed: string | null, linkPending: boolean, context: AskContext): Promise<RowAsk> {
   const { video } = row;
   const ask = (q: Omit<BatchQuestion, "videoId">[]): RowAsk => ({ state: "questions", questions: q.map((x) => ({ ...x, videoId: video.id })) });
 
+  const emergency = pendingEmergency(row);
+  if (emergency) return ask([emergency]);
   const stopped = readStop(video.autoStop);
   if (stopped?.text.startsWith(ERROR_ADAPTACION)) return { state: "waiting" };
   if (stopped) return ask([stopQuestion(stopped)]);
@@ -655,7 +663,7 @@ async function askRow(user: AuthUser, row: Row, photos: PhotoInfo[], linkFailed:
   // (Codex: «no sustituirlo; dejar pendiente y consultar»), se pregunta con qué modelo se hace.
   const modelProblem = clipModelProblem(video);
   if (modelProblem) {
-    const fits = CLIP_MODELS.filter((model) => model === SEEDANCE || sourceProblem(model, video.segmentDurationMs ?? 0) === null);
+    const fits = CLIP_MODELS.filter((model) => model !== SEEDANCE && sourceProblem(model, video.segmentDurationMs ?? 0) === null);
     questions.push({
       key: "sys:modelo",
       kind: "modelo",
@@ -787,7 +795,18 @@ export async function answerQuestion(user: AuthUser, batchId: number, input: { v
   if (batch.status !== "preguntas" && !pendsOnOwner(question) && (row?.frames.length ?? 0) > 0) throw new HttpError(409, NOT_ASKING);
   const value = cleanAnswer(input.value);
 
-  if (value === SKIP) {
+  if (question.key === "sys:seedance") {
+    const decision = emergencyAnswer(value);
+    if (!decision) throw new HttpError(400, BAD_ANSWER);
+    const result = row.analyses.find(a => a.status === "done")?.result as Analysis | null;
+    const mixed = result?.cardPlan?.segments?.some(s => s.requestedModel === SEEDANCE && s.part !== "whole")
+      && result.cardPlan.segments.some(s => s.requestedModel && s.requestedModel !== SEEDANCE);
+    const clipModel = mixed && video.clipModel !== SEEDANCE ? video.clipModel : decision.clipModel;
+    await getDb().update(schema.videos).set({ ...decision, clipModel, updatedAt: new Date() }).where(eq(schema.videos.id, video.id));
+    if (row.frames.length && clipModel !== video.clipModel && !ACTIVE_ANALYSIS.includes(row.analyses[0]?.status)) {
+      await requestAnalysis(user, video.id);
+    }
+  } else if (value === SKIP) {
     if (!question.options.some((o) => o.value === SKIP)) throw new HttpError(400, BAD_ANSWER);
     await getDb().update(schema.videos).set({ ...stopPatch("salto_dueno", "Saltar este vídeo") }).where(eq(schema.videos.id, video.id));
   } else if (question.key === "clip:personas-principales") {
@@ -939,7 +958,7 @@ export async function sendBatch(user: AuthUser, batchId: number): Promise<Batch>
     const notes = await withProductNotes(row.video);
     if (done && staleness(done, notes).staleReason === null) continue;
     if ((await missingForAnalysis(user, row.video, briefOf(notes))) !== null) continue;
-    // Adaptación con Seedance: antes del desglose, el análisis de la competencia del producto (obligatorio, una sola vez).
+    // Adaptación: antes del desglose, el análisis de la competencia del producto (obligatorio, una sola vez).
     if ((row.video.kind === "adaptacion_concepto" || row.video.kind === "desde_cero")
       && !(await (await import("@/server/videos/estilo-competencia")).competitorStyleReady({ jobName: "video.desglose", userId: user.id, productId: row.video.productId }, { variantId: row.video.variantId }))) continue;
     try {
@@ -1402,7 +1421,7 @@ export async function autoAnswer(user: AuthUser, batch: Batch, rows: Row[], asks
     const ask = asks.get(row.video.id);
     if (ask?.state !== "questions") continue;
     for (const question of ask.questions) {
-      if (question.kind === "persona") continue;
+      if (question.kind === "persona" || question.key === "sys:seedance") continue;
       const values = question.options.map((o) => o.value);
       let value: string | null = null;
       if (question.kind === "referencia") {
@@ -1479,7 +1498,7 @@ async function requestMissingAnalyses(user: AuthUser, rows: Row[], asks: Awaited
     if (!functional.ready) continue;
     const notes = await withProductNotes(row.video);
     if ((await missingForAnalysis(user, row.video, briefOf(notes))) !== null) continue;
-    // Adaptación con Seedance: antes del desglose, el análisis de la competencia del producto (obligatorio, una sola vez).
+    // Adaptación: antes del desglose, el análisis de la competencia del producto (obligatorio, una sola vez).
     if ((row.video.kind === "adaptacion_concepto" || row.video.kind === "desde_cero")
       && !(await (await import("@/server/videos/estilo-competencia")).competitorStyleReady({ jobName: "video.desglose", userId: user.id, productId: row.video.productId }, { variantId: row.video.variantId }))) continue;
     try {
@@ -1580,6 +1599,7 @@ async function advanceGenerations(user: AuthUser, start: Batch, deps: GenDeps): 
   }
   if (rows.some((r) => r.video.autoStop && !readStop(r.video.autoStop))) rows = await rowsOf(user, batch);
   for (const row of rows) {
+    if (pendingEmergency(row)) { waitingAnalysis.add(row.video.id); continue; }
     if (row.video.review && ["reparando", "no_cumple"].includes(row.video.review.status)) { waitingAnalysis.add(row.video.id); continue; }
     const functional = await (await import("@/server/videos/functional-dependency")).ensureVideoFunctionalKnowledge(row.video);
     if (!functional.ready) { waitingAnalysis.add(row.video.id); continue; }

@@ -147,13 +147,12 @@ describe("adaptador de Higgsfield", () => {
         name: "estimate_video_cost",
         args: {
           params: expect.objectContaining({
-            model: "seedance_2_5",
-            mode: "omni_reference",
+            model: "muse_video_2_0",
+            mode: "generate",
             aspect_ratio: "9:16",
             duration: 10,
-            resolution: "480p",
-            generate_audio: false,
-            bitrate_mode: "high",
+            resolution: "720p",
+            generate_audio: true,
             use_unlim: false,
           }),
         },
