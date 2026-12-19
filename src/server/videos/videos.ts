@@ -248,6 +248,7 @@ export async function listVideosFor(
       referenceStatus: schema.videos.referenceStatus,
       kind: schema.videos.kind,
       hookSeconds: schema.videos.hookSeconds,
+      audioMode: schema.videos.audioMode,
       editStatus: schema.videos.editStatus,
       createdAt: schema.videos.createdAt,
       updatedAt: schema.videos.updatedAt,
@@ -456,6 +457,9 @@ export async function updateVideoChoices(user: AuthUser, videoId: number, input:
       changes.skipAutoAnalysis = false;
     }
   }
+
+  // «Sin canción» solo existe en los vídeos por tomas: al pasar a otro tipo vuelve el audio original.
+  if (changes.kind !== undefined && !porTomas(changes.kind) && video.audioMode === NO_SONG) changes.audioMode = "original";
 
   if (Object.keys(changes).length === 0) return video;
   const [updated] = await getDb()

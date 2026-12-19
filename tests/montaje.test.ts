@@ -929,5 +929,10 @@ it("desde cero «Sin canción» (19/12/2026): monta sin preguntar, sin música y
     expect(spec).toMatchObject({ song: null, noSong: true, nativeAudio: true, referenceAudio: null });
     const replica = await videoWithClip(dueno, { kind: "replicar" });
     await expect(setVideoSong(dueno, replica.id, "sin_cancion")).rejects.toMatchObject({ status: 400 });
+    // Al pasar a «Replicar» vuelve el audio original: el montaje no se queda esperando.
+    const { updateVideoChoices } = await import("@/server/videos/videos");
+    const adaptar = await videoWithClip(dueno, { kind: "adaptar_referencia" });
+    await setVideoSong(dueno, adaptar.id, "sin_cancion");
+    expect(await updateVideoChoices(dueno, adaptar.id, { kind: "replicar" })).toMatchObject({ audioMode: "original", songId: null });
   } finally { splice.mockRestore(); }
 });

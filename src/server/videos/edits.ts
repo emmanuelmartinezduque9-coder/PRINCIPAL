@@ -421,7 +421,7 @@ async function buildSpec(video: Video, product: Product, alMontar = false): Prom
   const active = await Promise.all([...new Set(done.map(row => row.kind).filter(kind => /^clip(?::\d+)?$/.test(kind) && !generated?.[Number(kind.split(":")[1] ?? 0)]?.disabled))].map(async kind => ({ kind, clip: await downloadableClip(video, kind === "clip" ? 0 : Number(kind.split(":")[1])) })));
   if (active.some(row => !row.clip)) throw new HttpError(409, "Hay un clip terminado fuera del montaje que no se puede descargar.", "CLIP_OUTSIDE_SPEC");
   assertClipCoverage(clips, active.filter((row): row is { kind: string; clip: { jobId: string; url: string } } => !!row.clip));
-  const personalized = product.kind === "cancion";
+  const personalized = product.kind === "cancion" && video.audioMode !== NO_SONG;
   if (personalized && video.songId === null) {
     const songId = await ensurePersonalizedSong(video.id);
     if (songId === null) throw new HttpError(409, "La canción personalizada aún no está lista.");

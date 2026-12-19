@@ -899,7 +899,7 @@ export function NewBatch() {
     updateGroup(groupKey, (group) => {
       group = groupWithProduct(group, choice.productId);
       const row = newRow({ type: "video", videoId: choice.videoId, title: choice.title, version: choice.version }, group);
-      return { ...group, rows: [...group.rows, { ...row, kind: choice.kind, hookSeconds: choice.hookSeconds }] };
+      return { ...group, rows: [...group.rows, { ...row, kind: choice.kind, hookSeconds: choice.hookSeconds, ...(choice.noSong ? { noSong: true } : {}) }] };
     });
   }
 
