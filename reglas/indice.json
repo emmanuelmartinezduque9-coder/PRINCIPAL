@@ -67,9 +67,10 @@
       "841072d483c12bae4a6a1652bbe311393e9f9a4da8aedab7efedf7009634af0c",
       "fd4fabe35ec3235b100159da35ecbae212b20c2d0e00081e7abb29a19308e841",
       "f3e32c39694e164868fe185d8970dfbe2488b272e6a287debce0c04d0c8bda28",
-      "1163717d63d7f21ff82d7e5fdd3e0bc3bf06c74145da670000bcb77c2fdd8525"
+      "1163717d63d7f21ff82d7e5fdd3e0bc3bf06c74145da670000bcb77c2fdd8525",
+      "9bcf80075da7b5a8b8fd793082ddeb0dc6195099655096a009633692693f0438"
     ],
-    "updateNote": "La imagen empieza igual que el fotograma (24/11): mano con el producto real, fondo del tipo de producto, motivo del rechazo aplicado"
+    "updateNote": "Nano Banana 3 a 2K, 9:16 y pensamiento alto por defecto (orden de Emmanuel, 18/12/2026)."
   },
   {
     "slug": "video-seedance",
@@ -202,6 +203,18 @@
     "sources": [
       "docs/adaptar-referencia-proceso-manual.md",
       "docs/adaptar-referencia.md"
+    ]
+  },
+  {
+    "slug": "estilo-desde-cero",
+    "title": "Estilo de «Desde cero»",
+    "description": "Ritmo, orden, imagen, texto y sonido aprendidos de bellyjet_com. Se aplica a todo lo que la idea deja abierto.",
+    "file": "estilo-desde-cero.md",
+    "replacesSha256": ["7a13d25df31d2994260703a6dded59406ef38365f59bfa601446e8a8a2702ab2"],
+    "updateNote": "Ritmo de Desde cero: cuerpo de hasta 2 s y empalme a 1,3x sin diálogo.",
+    "source": "docs/estilo-desde-cero-bellyjet.md",
+    "sources": [
+      "docs/estilo-desde-cero-bellyjet.md"
     ]
   }
 ]

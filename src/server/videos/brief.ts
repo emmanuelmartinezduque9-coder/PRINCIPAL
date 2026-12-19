@@ -1,5 +1,5 @@
 import { porTomas } from "@/lib/video-por-tomas";
-import { resolveVideoClipModel, type ClipModel } from "@/lib/clip-models";
+import { generatesAudio, resolveVideoClipModel, type ClipModel } from "@/lib/clip-models";
 import { HttpError } from "@/server/http";
 
 /**
@@ -73,6 +73,9 @@ export interface BriefSource {
   clipModel?: string | null;
   /** El tramo de la referencia (con «Automático», un tramo de menos de 3 s va con Seedance). */
   segmentDurationMs?: number | null;
+  /** «Traducción» del vídeo; en un desglose no existe y vale `result.originalDialogue`. */
+  dubDialogue?: boolean | null;
+  originalDialogue?: boolean;
 }
 
 /**
@@ -95,6 +98,14 @@ export interface Brief {
   answers: string | null;
   /** El modelo del clip, ya resuelto: el prompt del clip se escribe para él. */
   clipModel: ClipModel;
+  /** «Traducción» apagada en un modelo con voz propia: el clip dice el diálogo en el idioma de la referencia. */
+  originalDialogue?: true;
+}
+
+function keepsOriginalDialogue(video: BriefSource): boolean {
+  if (porTomas(video.kind) || !generatesAudio(resolveVideoClipModel(video))) return false;
+  if (video.originalDialogue) return true;
+  return video.dubDialogue !== undefined ? video.dubDialogue === false : (video.result as { originalDialogue?: boolean } | null | undefined)?.originalDialogue === true;
 }
 
 export function briefOf(video: BriefSource): Brief {
@@ -111,6 +122,7 @@ export function briefOf(video: BriefSource): Brief {
     productNotes: video.productNotes,
     answers: video.answers,
     clipModel: resolveVideoClipModel(video),
+    ...(keepsOriginalDialogue(video) ? { originalDialogue: true as const } : {}),
   };
 }
 
@@ -158,6 +170,7 @@ export function analysisStaleness(
     used.hookSeconds === now.hookSeconds &&
     used.productNotes === now.productNotes &&
     (porTomas(now.kind) ? ownerAnalysisAnswers(used.answers) === ownerAnalysisAnswers(now.answers) : used.answers === now.answers) &&
+    used.originalDialogue === now.originalDialogue &&
     used.clipModel === now.clipModel;
   return same ? null : "brief";
 }

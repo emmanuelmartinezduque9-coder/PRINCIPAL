@@ -1,3 +1,4 @@
+import { NO_SONG } from "@/lib/sin-cancion";
 import { asc, eq } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import type { AuthUser } from "@/server/auth";
@@ -59,7 +60,7 @@ export function buildBatchDraft(batch: Pick<Batch, "name" | "frameCount" | "auto
       adaptationOperation: v.adaptedFrom?.operation,
       hookSeconds: v.hookSeconds ?? group.hookSeconds, bodies: v.bodyClipIds, bodyClipTrims: v.bodyClipTrims,
       note: v.note ?? "", editReference: v.editReferenceUrl === group.editReference ? "" : v.editReferenceUrl ?? "",
-      song, refs, dubDialogue: v.dubDialogue === true, environmentPhotoId: v.environmentPhotoId,
+      song, ...(v.audioMode === NO_SONG ? { noSong: true } : {}), refs, dubDialogue: v.dubDialogue ?? undefined, environmentPhotoId: v.environmentPhotoId,
       frameCount: v.frameCount, clipResolution: v.clipResolution, editMainText: manualText(v, "main"), editCtaText: manualText(v, "cta"),
       clipModel: isClipModelChoice(v.clipModel) ? v.clipModel : group.clipModel,
       clipModelExplicit: isClipModelChoice(v.clipModel), open: false, error: null,

@@ -133,12 +133,13 @@ ventanas explícitas y exactamente un corte seco visible, siguiendo `clip-dino.t
 
 Después de descargar el clip definitivo (Topaz si existe) y restaurar su audio, antes de empalmar,
 Claude recibe fotogramas cada 250 ms, con sus marcas de tiempo, acción, duración y frase. Elige
-`startMs` y `speed` por toma, localizando el corte en las parejas. Velocidad 1 por defecto; máximo
-1.25 solo si hace falta para mostrar la acción completa; con `speech` siempre 1 y frase entera.
+`startMs` y `speed` por toma, localizando el corte en las parejas. En «Desde cero» (18/12/2026), el cuerpo se limita a 2 s salvo transformación final (2–2,4 s), orden del dueño o cortes de referencia.
+El empalme usa 1,3x por defecto (máximo 1,5x según metraje), incluso con ventanas antiguas. Con diálogo o petición de lentitud mantiene 1x; las parejas de planos en un mismo clip no se aceleran, para no cruzar su corte.
+Wan conserva su sincronización propia.
 La decisión queda en `generations.raw.shotWindows`, asociada al trabajo real, índice, prompt,
 frase, papel dentro de la pareja y duración. No necesita migración. `splicePlan` recupera estas
 ventanas; el primer montaje las obtiene al descargar los clips. Cambiar el clip o contrato invalida
-la selección anterior. Un fallo de visión o persistencia usa inicio 0, velocidad 1 y sigue montando.
+la selección anterior. Un fallo de visión o persistencia usa inicio 0, velocidad por defecto y sigue montando.
 
 Se comprueba con la duración real que `startMs + durationMs * speed` no sobrepase el archivo,
 recortando el inicio. ffmpeg aplica `trim` con inicio, `setpts` y `atempo`, mantiene la duración
@@ -386,3 +387,25 @@ unitarias de desde cero pasan (93 pruebas) con configuración temporal sin arran
 `127.0.0.1` (`EPERM`) al buscar puerto para PostgreSQL embebido, antes de ejecutar pruebas.
 Las regresiones de integración quedan pendientes de ejecución en un entorno que permita ese
 puerto; no se declara la suite completa verde ni la validación audiovisual terminada.
+
+## Aprende de bellyjet_com (Emmanuel, 18/12/2026)
+
+El desglose de «Desde cero» recibe la regla `estilo-desde-cero` (editable en Reglas) y las hojas de fotogramas de los dos
+reels más vistos de esa cuenta (`reglas/estilo-desde-cero/`). Mandan, por este orden: la idea del dueño, los cortes del vídeo
+de referencia si lo hay y esta regla para lo que quede abierto. Estudio completo: `docs/estilo-desde-cero-bellyjet.md`.
+No cambia modelos ni añade generaciones. Los demás tipos de vídeo no la reciben.
+
+## Una imagen por escenario y solo el concepto — 18/12/2026
+
+Orden de Emmanuel (EisWerk, vídeo 151, lote 177; la app sacó 8 imágenes, una por corte, y copió el jardín y el selfie
+de un anuncio de juguetes para perros). Sustituye al reparto por encuadre del 05/12/2026:
+
+- **Una imagen por escenario, no por acción.** Cada toma lleva `sitio` («mcdonalds», «casa»); las del mismo sitio
+  comparten escena aunque cambie el encuadre o se vuelva más tarde (`escenasPorSitio`, `normalizeScenes`).
+- **Es el primer segundo del escenario:** llegando en coche, la máquina vacía.
+- **Clips:** la primera toma del escenario arranca de esa imagen. Las demás la llevan como referencia del sitio, la luz,
+  las personas y el producto, con su propio encuadre (`SCENARIO_REFERENCE`); nunca como `start_image`.
+- **«Adapta el concepto» = solo la idea.** Después, nuestro producto en su uso real (`desdeCeroInstructions`,
+  `CONCEPTO_SOLO` en `card-plan.ts`).
+
+Los desgloses anteriores, sin `sitio`, se quedan como estaban. Pruebas: `tests/desde-cero-escenas.test.ts`.

@@ -37,6 +37,7 @@ import {
   DEFAULT_CLIP_RESOLUTION,
   NO_SOURCE_TEXT,
   seedanceSound,
+  museNewDesign,
   WAN_NEW_LOOK,
   wanPrompt,
 } from "@/server/videos/clip";
@@ -351,11 +352,26 @@ describe("modelo del clip: las opciones de Codex", () => {
     expect(request.medias).toContainEqual({ role: "video_references", value: "ref-media" });
     expect(request.medias).toContainEqual({ role: "image_references", value: approvedJobId });
     expect(request.medias.map((m) => m.role)).not.toContain("start_image");
-    expect((request as HfVideoRequest).prompt.startsWith(WAN_NEW_LOOK)).toBe(true);
+    const prompt = (request as HfVideoRequest).prompt;
+    expect(prompt.startsWith(WAN_NEW_LOOK)).toBe(true);
+    // Orden de Emmanuel, 18/12/2026: cambios en todas las tomas; solo se queda el producto.
+    expect(prompt).toContain("NEW DESIGN IN EVERY SHOT");
+    expect(prompt.indexOf("NEW DESIGN IN EVERY SHOT")).toBeLessThan(prompt.indexOf("The source video is the WHOLE reference"));
     expect(videoParams(request as HfVideoRequest)).toEqual({
       model: "muse_video_2_0", mode: "generate", prompt: (request as HfVideoRequest).prompt, resolution: "720p", duration: 12,
       aspect_ratio: "9:16", generate_audio: true, use_unlim: false, medias: request.medias,
     });
+  });
+
+  it("Muse Video 2.0: nombra cada toma con sus segundos y el producto es lo único que no cambia; Wan sigue igual", async () => {
+    const text = museNewDesign([4000, 11600, 13667], 14115);
+    for (const shot of ["shot 1 (0–4 s)", "shot 2 (4–11.6 s)", "shot 3 (11.6–13.667 s)", "shot 4 (13.667–14.115 s)"]) expect(text).toContain(shot);
+    expect(text).toMatch(/only thing that never changes is our product/);
+    expect(museNewDesign([0, 9000, -200], 8000)).toContain("the single shot of the video");
+    await readyForClip();
+    await getPool().query("update videos set segment_duration_ms = 12397, reference_duration_ms = 12397 where id = $1", [v.id]);
+    await withModel("wan3_0_prime", "wan3_0_prime", GENJUTSU_PROMPT);
+    expect((await buildClipRequest(ana, await fresh(), deps)).request.prompt).not.toContain("NEW DESIGN IN EVERY SHOT");
   });
 
   it("un modelo elegido que no admite el tramo no se cambia solo: se pregunta antes de gastar", async () => {

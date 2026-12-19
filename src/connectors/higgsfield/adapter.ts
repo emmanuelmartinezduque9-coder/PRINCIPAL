@@ -164,6 +164,8 @@ function imageParams(request: HfImageRequest, count: number): Record<string, unk
     prompt: compactPrompt(request.prompt),
     aspect_ratio: request.aspectRatio,
     resolution: request.resolution,
+    // Pensamiento alto, siempre (orden de Emmanuel, 18/12/2026).
+    ...(request.model === "nano_banana_3" ? { thinking_level: "high" } : {}),
     count,
     use_unlim: false,
     medias: request.medias.map(({ role, value }) => ({ role, value })),

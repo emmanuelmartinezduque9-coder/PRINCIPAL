@@ -2,7 +2,7 @@ import crypto from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { getHiggsfield, type HfSeedanceEditRequest, type HiggsfieldPort } from "@/connectors/higgsfield";
 import { resolveVideoClipModel } from "@/lib/clip-models";
@@ -22,6 +22,13 @@ import type { Video } from "./videos";
  * Una vez por referencia y cuenta: el trabajo limpio se guarda en el almacén y lo reutilizan las copias del lote.
  * Solo Wan (genera su propio audio): Genjutsu conserva el audio de la fuente y la referencia limpia sale sin sonido.
  */
+
+/**
+ * APAGADO (Emmanuel, 18/12/2026): «por qué mierda hay vídeos generados con Seedance 2.5 cuando yo nunca pedí generar
+ * con ese modelo». Cada limpieza costaba 250-400 créditos de Seedance. No se manda ninguna limpieza nueva: solo se
+ * reutilizan las ya pagadas; las demás referencias van tal cual. No se vuelve a encender sin su orden expresa.
+ */
+export const LIMPIEZA_NUEVA_CON_SEEDANCE = false;
 
 const WAN_MODELS = new Set(["wan3_0_prime", "happy_wan_prime", "muse_video_2_0"]);
 const CACHE_VERSION = "v1";
@@ -48,6 +55,8 @@ export interface CleanDeps {
   onScreenText?: () => Promise<string[]>;
   /** La cuenta de Higgsfield en uso: al cambiar de cuenta, la limpieza ya pagada se lleva a la nueva. */
   account?: () => Promise<CleanAccount>;
+  /** Solo pruebas: permite mandar una limpieza nueva aunque esté apagada (`LIMPIEZA_NUEVA_CON_SEEDANCE`). */
+  limpiezaNueva?: boolean;
 }
 
 /** Texto en pantalla que el desglose anotó en las tomas de la referencia. */
@@ -122,6 +131,7 @@ export async function cleanReferenceForWan(video: Clean, deps: CleanDeps): Promi
       }
       throw new HttpError(409, `${CLEANING_WAIT}: Seedance está borrando los rótulos del vídeo de referencia.`);
     }
+    if (!(deps.limpiezaNueva ?? LIMPIEZA_NUEVA_CON_SEEDANCE)) return null;
     const hasText = video.referenceStorageKey && deps.bands
       ? (await deps.bands()).length > 0
       : (await (deps.onScreenText ?? (() => analysisOnScreenText(video.id)))()).length > 0;
@@ -143,4 +153,35 @@ export async function cleanReferenceForWan(video: Clean, deps: CleanDeps): Promi
   } finally {
     await fs.rm(dir, { recursive: true, force: true });
   }
+}
+
+/**
+ * De qué vídeo fue cada limpieza ya pagada (para «Gastos Higgsfield»): `job_id` → vídeo. Solo mira los vídeos
+ * que movieron algo cerca de esos cobros; si no se encuentra, no se inventa.
+ */
+export async function videosDeLimpiezas(jobIds: string[], desde: Date, hasta: Date, store: ObjectStore | null): Promise<Map<string, number>> {
+  const found = new Map<string, number>();
+  if (jobIds.length === 0 || !store) return found;
+  const rows = (await getDb().execute(sql`
+    select distinct v.id, v.created_by, v.reference_media_id from videos v
+    join generations g on g.video_id = v.id
+    where v.reference_media_id is not null and g.intent_at between ${new Date(desde.getTime() - 6 * 3600_000).toISOString()}::timestamptz and ${new Date(hasta.getTime() + 6 * 3600_000).toISOString()}::timestamptz`)).rows;
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), "limpiezas-"));
+  try {
+    for (let i = 0; i < rows.length && found.size < jobIds.length; i += 10) {
+      await Promise.all(rows.slice(i, i + 10).map(async (row, k) => {
+        const file = path.join(dir, `${i + k}.json`);
+        try {
+          await store.download(cleanCacheKey(Number(row.created_by), String(row.reference_media_id)), file);
+          const saved = JSON.parse(await fs.readFile(file, "utf8")) as { jobId?: string };
+          if (saved.jobId && jobIds.includes(saved.jobId)) found.set(saved.jobId, Number(row.id));
+        } catch {
+          // Ese vídeo no tuvo limpieza.
+        }
+      }));
+    }
+  } finally {
+    await fs.rm(dir, { recursive: true, force: true });
+  }
+  return found;
 }

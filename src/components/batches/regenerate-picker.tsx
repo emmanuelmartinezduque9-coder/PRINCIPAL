@@ -1,5 +1,6 @@
 "use client";
 
+import { NO_SONG } from "@/lib/sin-cancion";
 import { useQuery } from "@tanstack/react-query";
 import { Check, Copy, Loader2, RotateCcw } from "lucide-react";
 import { useState } from "react";
@@ -21,6 +22,7 @@ export interface RegenerateChoice {
   version: string;
   kind: VideoKind;
   hookSeconds: number;
+  noSong: boolean;
 }
 
 interface ProductVideoJson {
@@ -29,6 +31,7 @@ interface ProductVideoJson {
   referenceStatus: string;
   kind: VideoKind;
   hookSeconds: number;
+  audioMode: string;
   editStatus: string | null;
   updatedAt: string;
   creatorName: string | null;
@@ -79,7 +82,7 @@ export function RegeneratePicker({ productId, products, disabled, onPick }: { pr
                     disabled={disabled}
                     onClick={() => {
                       if (disabled) return;
-                      onPick({ productId: activeProductId!, videoId: video.id, title: video.title, version: video.updatedAt, kind: video.kind, hookSeconds: video.hookSeconds });
+                      onPick({ productId: activeProductId!, videoId: video.id, title: video.title, version: video.updatedAt, kind: video.kind, hookSeconds: video.hookSeconds, noSong: video.audioMode === NO_SONG });
                       setOpen(false);
                     }}
                     className="group flex w-full flex-col gap-1.5 rounded-lg text-left outline-none focus-visible:ring-3 focus-visible:ring-ring/50"

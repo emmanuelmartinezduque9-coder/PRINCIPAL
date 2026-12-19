@@ -17,6 +17,9 @@ export interface SongPlayer {
   seek: (ms: number) => void;
 }
 
+/** El audio que suena ahora, entre todos los reproductores de la pantalla. */
+let sounding: HTMLAudioElement | null = null;
+
 /** Un reproductor para toda la pantalla: una sola canción suena a la vez. El audio llega con Range. */
 export function useSongPlayer(): SongPlayer {
   const audio = useRef<HTMLAudioElement | null>(null);
@@ -29,7 +32,12 @@ export function useSongPlayer(): SongPlayer {
     if (!audio.current) {
       const el = new Audio();
       el.preload = "auto";
-      el.addEventListener("play", () => setPlaying(true));
+      el.addEventListener("play", () => {
+        // Con varias listas en la misma pantalla (las preguntas de un lote) también suena una sola.
+        if (sounding !== el) sounding?.pause();
+        sounding = el;
+        setPlaying(true);
+      });
       el.addEventListener("pause", () => setPlaying(false));
       el.addEventListener("ended", () => setPlaying(false));
       el.addEventListener("timeupdate", () => setTimeMs(Math.round(el.currentTime * 1000)));

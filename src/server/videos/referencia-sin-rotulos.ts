@@ -174,20 +174,8 @@ export async function referenceWithoutCaptions(video: Video, deps: GenDeps, opti
   const whole = !options.range && !options.prefix;
   // Una copia antigua puede no llevar el original: se usa el del vídeo del que salió (mismo medio, mismo archivo).
   if (!video.referenceStorageKey && video.referenceMediaId) video = { ...video, referenceStorageKey: await originalOf(video.referenceMediaId) };
-  // Wan con la referencia entera: sus rótulos quemados se borran antes (`referencia-limpia.ts`), sin franjas.
-  if (whole && !options.silent) {
-    const { cleanReferenceForWan } = await import("./referencia-limpia");
-    const clean = await cleanReferenceForWan(video, {
-      store, higgsfield: deps.higgsfield,
-      bands: () => referenceCaptionBands(video, null, { store, gateway: options.captions?.gateway }),
-      account: async () => (await import("./medios-cuenta")).cleanAccountFor(video, { higgsfield: deps.higgsfield, reference: () => wholeReference(video, store, deps) }),
-    }).catch((error: unknown) => {
-      if (error instanceof HttpError && error.status === 409) throw error;
-      console.warn(`[referencia-limpia] Vídeo ${video.id}: ${error instanceof Error ? error.message : error}; va la referencia tal cual.`);
-      return null;
-    });
-    if (clean) return clean;
-  }
+  // Orden de Emmanuel (18/12/2026): «los vídeos de referencia se mandan directamente, no se les quita ningún texto,
+  // ni se tapa nada». Nada de limpiezas con Seedance (`referencia-limpia.ts` queda sin uso) ni franjas: va tal cual.
   // Vídeos antiguos sin el original guardado: no hay de dónde tapar nada; va la subida de la tarjeta.
   if (whole && (!store || !video.referenceStorageKey) && video.referenceMediaId) return video.referenceMediaId;
   if (!store || !video.referenceStorageKey) throw new HttpError(409, "Falta el original para recortar la réplica. Vuelve a subir la referencia.");

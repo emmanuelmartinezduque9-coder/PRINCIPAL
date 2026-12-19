@@ -55,10 +55,10 @@ import {
  * así que lo importan las rutas que piden una imagen.
  */
 
-export const IMAGE_MODELS = ["nano_banana_pro", "nano_banana_2_1"] as const;
+export const IMAGE_MODELS = ["nano_banana_3", "nano_banana_2_1", "nano_banana_pro"] as const;
 export type ImageModel = (typeof IMAGE_MODELS)[number];
-/** El que usa el dueño (decisión del 22/11): Nano Banana 2.1, siempre a 2K. */
-export const DEFAULT_IMAGE_MODEL: ImageModel = "nano_banana_2_1";
+/** El que usa el dueño (orden del 18/12/2026): Nano Banana 3, siempre 9:16, a 2K y con pensamiento alto. */
+export const DEFAULT_IMAGE_MODEL: ImageModel = "nano_banana_3";
 export const IMAGE_MODEL_SETTING = "video.imageModel";
 /**
  * Regla fija del dueño (23/11/2026, como el motor de Codex: un frame por clip): **una imagen por
@@ -78,6 +78,7 @@ export async function frameCountOf(video: Pick<Video, "frameCount" | "batchId">)
 
 /** Nombre de cada modelo en pantalla. */
 export const IMAGE_MODEL_NAMES: Record<ImageModel, string> = {
+  nano_banana_3: "Nano Banana 3",
   nano_banana_pro: "Nano Banana Pro",
   nano_banana_2_1: "Nano Banana 2.1",
 };

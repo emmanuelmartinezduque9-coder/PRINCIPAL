@@ -43,3 +43,16 @@ Migración `0094_muse_video`: el CHECK de `clip_model` (vídeos y grupos del lot
 `tests/muse-video.test.ts` (selectores, duración, `videoParams`, nombres que escribe el dueño),
 `tests/video-clip.test.ts` (réplica completa con Muse) y `tests/desde-cero-wan.test.ts` (desde cero sin `start_image`
 ni vídeo de acción, 4 s). Falta la prueba real en producción tras publicar.
+
+## Cambios en todas las tomas de las réplicas (orden de Emmanuel, 18/12/2026)
+
+«En todas las tomas tienen que haber cambios. […] Más cambios de escenario, de las personas, en general más cambios de
+diseño, todo. Excepto el producto, a no ser que escoja yo una variante diferente.» Vale para las réplicas con Muse 2.0.
+
+Causa: `WAN_NEW_LOOK` lo pedía en una frase general, pero el desglose describía cada toma con el decorado del original.
+
+- Desglose (`MUSE_CHANGES_PER_SHOT`, `analysis.ts`): cada toma lleva «New design:» con cinco cambios concretos como mínimo.
+- Clip (`museNewDesign`, `clip.ts`): bloque al principio con cada toma y sus segundos. Solo con el vídeo de referencia
+  adjunto y nunca al corregir un plano suelto, que se empalma con el clip ya hecho.
+- Siguen mandando el tipo de sitio de cada toma, la apertura aprobada, las fotos que él elige y la tarjeta.
+- Wan, Happy Wan y Genjutsu no cambian. Los desgloses ya hechos reciben solo el bloque del clip.
