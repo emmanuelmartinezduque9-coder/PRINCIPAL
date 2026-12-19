@@ -303,6 +303,12 @@ describe("crear desde cero sin referencia", () => {
     const questions = await batchQuestions(ana, lote.id);
     expect(questions.some((q) => q.kind === "referencia")).toBe(false);
     expect(questions.some((q) => q.kind === "cancion" && q.text === "¿Qué canción?")).toBe(true);
+    // «Sin canción» es la primera respuesta y cierra la pregunta.
+    expect(questions.find((q) => q.kind === "cancion")?.options[0]).toEqual({ value: "sin_cancion", label: "Sin canción" });
+    const { answerQuestion } = await import("@/server/videos/lote");
+    await answerQuestion(ana, lote.id, { videoId: video.id, key: "sys:cancion", value: "sin_cancion" });
+    expect(await getVideoFor(ana, video.id)).toMatchObject({ songId: null, audioMode: "sin_cancion" });
+    expect((await batchQuestions(ana, lote.id)).some((q) => q.kind === "cancion")).toBe(false);
     const { source: _, ...withUpload } = input;
     const legacy = await addVideoToBatch(ana, lote.id, withUpload);
     expect(legacy.referenceStatus).toBe("none");

@@ -1,5 +1,6 @@
 "use client";
 
+import { NO_SONG } from "@/lib/sin-cancion";
 import { porTomas } from "@/lib/video-por-tomas";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, Copy, FileVideo, Link2, Loader2, MonitorOff, Pencil, Plus, RotateCcw, Send, Tag, Trash2, Upload, X } from "lucide-react";
@@ -496,7 +497,7 @@ function RowCard({
               value={avatar}
               onChange={(choice) => onChange({ avatar: choice })}
             />
-            <MusicPicker value={row.song} onChange={(song) => onChange({ song, ...(row.source.type === "adaptation" ? { preserveSourceSong: false } : {}) })} className="max-w-40" />
+            <MusicPicker value={row.song} other={porTomas(row.kind) ? (row.noSong ? NO_SONG : null) : "original"} fromScratch={porTomas(row.kind)} onChange={(choice) => onChange({ song: typeof choice === "string" ? null : choice, noSong: choice === NO_SONG, ...(row.source.type === "adaptation" ? { preserveSourceSong: false } : {}) })} className="max-w-40" />
             {row.source.type === "adaptation" && row.source.sourceSongId !== null && !row.song ? <label className="flex h-8 items-center gap-2 rounded-md border px-2.5 text-xs">
               <input type="checkbox" checked={row.preserveSourceSong === true} disabled={busy} onChange={(event) => onChange({ preserveSourceSong: event.target.checked })} />
               Conservar canción del origen
@@ -898,7 +899,7 @@ export function NewBatch() {
     updateGroup(groupKey, (group) => {
       group = groupWithProduct(group, choice.productId);
       const row = newRow({ type: "video", videoId: choice.videoId, title: choice.title, version: choice.version }, group);
-      return { ...group, rows: [...group.rows, { ...row, kind: choice.kind, hookSeconds: choice.hookSeconds }] };
+      return { ...group, rows: [...group.rows, { ...row, kind: choice.kind, hookSeconds: choice.hookSeconds, ...(choice.noSong ? { noSong: true } : {}) }] };
     });
   }
 
@@ -1012,7 +1013,7 @@ export function NewBatch() {
                 ...(row.kind === "solo_gancho" ? { hookSeconds: row.hookSeconds } : {}),
                 ...(["solo_gancho", "adaptacion_concepto"].includes(row.kind) ? { bodyClipIds: row.bodies, bodyClipTrims: Object.fromEntries(Object.entries(row.bodyClipTrims ?? {}).filter(([id]) => row.bodies.includes(Number(id)))) } : {}),
                 note: row.note.trim() || null,
-                songId: row.song?.id ?? null,
+                songId: row.song?.id ?? (row.noSong && porTomas(row.kind) ? NO_SONG : null),
                 // El modelo del vídeo: el de la tarjeta o, en «Automático», el de su grupo.
                 clipModel: submittedClipModel(row),
                 // «Traducción»: la voz del propio clip (Muse, Wan, Seedance) o ElevenLabs en el montaje (Genjutsu).

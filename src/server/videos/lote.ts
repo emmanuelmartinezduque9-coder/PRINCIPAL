@@ -1,3 +1,4 @@
+import { NO_SONG } from "@/lib/sin-cancion";
 import { ERROR_ADAPTACION } from "./adaptar-control";
 import { porTomas } from "@/lib/video-por-tomas";
 import { DESDE_CERO_ANALYSIS_STOP } from "./desde-cero-analysis-policy";
@@ -636,12 +637,12 @@ async function askRow(user: AuthUser, row: Row, photos: PhotoInfo[], linkFailed:
     questions.push({ key: "sys:adaptacion", kind: "adaptacion", text: "¿Qué adaptación quieres?", options: [], freeText: true, href: null });
   }
   // «Desde cero» sin canción (orden de Emmanuel, 29/11/2026): nunca suena la referencia; la elige él.
-  if (porTomas(video.kind) && video.songId === null && context.productKind !== "cancion") {
+  if (porTomas(video.kind) && video.songId === null && video.audioMode !== NO_SONG && context.productKind !== "cancion") {
     questions.push({
       key: "sys:cancion",
       kind: "cancion",
       text: "¿Qué canción?",
-      options: context.songs.map((song) => ({ value: `${SONG_PREFIX}${song.id}`, label: song.label })),
+      options: [{ value: NO_SONG, label: "Sin canción" }, ...context.songs.map((song) => ({ value: `${SONG_PREFIX}${song.id}`, label: song.label }))],
       freeText: false,
       href: null,
     });
@@ -846,7 +847,7 @@ export async function answerQuestion(user: AuthUser, batchId: number, input: { v
     await saveAnswer(video.id, { key: question.key, question: question.text, answer: label, inBrief: question.kind === "variante" });
   } else if (question.kind === "cancion") {
     if (!question.options.some((o) => o.value === value)) throw new HttpError(400, BAD_ANSWER);
-    if (value !== ORIGINAL_AUDIO) await setVideoSong(user, video.id, Number(value.slice(SONG_PREFIX.length)));
+    if (value !== ORIGINAL_AUDIO) await setVideoSong(user, video.id, value === NO_SONG ? NO_SONG : Number(value.slice(SONG_PREFIX.length)));
     const label = question.options.find((o) => o.value === value)?.label ?? value;
     await saveAnswer(video.id, { key: question.key, question: question.text, answer: label, inBrief: false });
   } else if (question.kind === "adaptacion") {

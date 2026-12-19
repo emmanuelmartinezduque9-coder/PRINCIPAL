@@ -308,7 +308,7 @@ export async function reviewVideo(videoId: number, editRunId: number, ctx: JobCo
           const owned = await getDb().select({ id: schema.generations.id, kind: schema.generations.kind, rejectReason: schema.generations.rejectReason }).from(schema.generations).where(eq(schema.generations.videoId, videoId)).orderBy(schema.generations.id);
           const content = [textPart(JSON.stringify({ tarjeta: briefOf(await withProductNotes(video)), plan: spec.cardPlan, desglose: spec.approvedCues ? { ...result, editTexts: spec.texts } : result,
             rotulos_aprobados: spec.approvedCues ? { ...spec.texts, origen: spec.textOrigins, rotulos: spec.approvedCues } : undefined,
-            ...reviewContext({ owned, edit, measures, expected, deterministic, notes, chosenAudio: spec.song ? `canción «${spec.song.title}»` : originalAudio ? "audio original de la referencia, tal cual" : undefined }) }))];
+            ...reviewContext({ owned, edit, measures, expected, deterministic, notes, chosenAudio: spec.noSong ? "sin canción, elegido por el dueño: solo el sonido de los clips" : spec.song ? `canción «${spec.song.title}»` : originalAudio ? "audio original de la referencia, tal cual" : undefined }) }))];
           const sheets = (await fs.readdir(work)).filter(n => /^hoja-.*\.jpg$/.test(n)).sort();
           if (!sheets.length) throw new Error("Falta la hoja de fotogramas del MP4 final");
           for (const [i, name] of sheets.entries()) content.push(textPart(`Hoja ${i + 1}: segundos ${i * 24} a ${i * 24 + 23}, orden izquierda a derecha y arriba abajo; tiempo rotulado.`), imagePart(await fs.readFile(path.join(work, name)), "image/jpeg"));

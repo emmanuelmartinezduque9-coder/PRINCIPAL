@@ -1,3 +1,4 @@
+import { NO_SONG, type SongChoice } from "@/lib/sin-cancion";
 import { porTomas } from "@/lib/video-por-tomas";
 import { releaseStopPatch } from "./paradas";
 import { captureVideoSignals } from "@/server/videos/aprendizaje/senales";
@@ -142,7 +143,7 @@ export interface NewVideoExtras {
   clipModel?: ClipModelChoice | null;
   /** Ya comprobada (`checkSongChoice`), con su modo (`audioColumns`). */
   songId?: number | null;
-  audioMode?: "cancion" | "original";
+  audioMode?: "cancion" | "original" | "sin_cancion";
   /** Ya comprobada (`checkEditReferenceUrl`). */
   editReferenceUrl?: string | null;
   /** «Traducción» marcada al pedir el vídeo (borrador del lote): el primer montaje ya dobla el diálogo. */
@@ -247,6 +248,7 @@ export async function listVideosFor(
       referenceStatus: schema.videos.referenceStatus,
       kind: schema.videos.kind,
       hookSeconds: schema.videos.hookSeconds,
+      audioMode: schema.videos.audioMode,
       editStatus: schema.videos.editStatus,
       createdAt: schema.videos.createdAt,
       updatedAt: schema.videos.updatedAt,
@@ -456,6 +458,9 @@ export async function updateVideoChoices(user: AuthUser, videoId: number, input:
     }
   }
 
+  // «Sin canción» solo existe en los vídeos por tomas: al pasar a otro tipo vuelve el audio original.
+  if (changes.kind !== undefined && !porTomas(changes.kind) && video.audioMode === NO_SONG) changes.audioMode = "original";
+
   if (Object.keys(changes).length === 0) return video;
   const [updated] = await getDb()
     .update(schema.videos)
@@ -481,17 +486,18 @@ const SONG_NOT_FOUND = "Canción no encontrada.";
 
 /**
  * `songId` tal como llega: `undefined` (no se toca), `null` («Audio original») o el id de una
- * canción que existe (400 si no es un id; 404 si la canción no existe).
+ * canción que existe, o `sin_cancion` (400 si no es un id; 404 si la canción no existe).
  */
-export async function checkSongChoice(value: unknown): Promise<number | null | undefined> {
-  if (value === undefined || value === null) return value;
+export async function checkSongChoice(value: unknown): Promise<SongChoice | undefined> {
+  if (value === undefined || value === null || value === NO_SONG) return value;
   if (!Number.isSafeInteger(value) || (value as number) <= 0) throw new HttpError(400, "Canción no válida.");
   if (!(await songSummaries([value as number])).has(value as number)) throw new HttpError(404, SONG_NOT_FOUND);
   return value as number;
 }
 
 /** Las columnas de audio para una elección: la canción elegida manda (`cancion`); sin canción, `original`. */
-export function audioColumns(songId: number | null): { songId: number | null; audioMode: "cancion" | "original" } {
+export function audioColumns(songId: SongChoice): { songId: number | null; audioMode: "cancion" | "original" | "sin_cancion" } {
+  if (songId === NO_SONG) return { songId: null, audioMode: NO_SONG };
   return { songId, audioMode: songId === null ? "original" : "cancion" };
 }
 
@@ -514,6 +520,7 @@ export async function setVideoSong(user: AuthUser, videoId: number, songId: unkn
   if (!canChooseSong(user, video)) throw new HttpError(403, "Solo quien creó este vídeo o el dueño pueden elegir su música.");
   const chosen = await checkSongChoice(songId);
   if (chosen === undefined) return video;
+  if (chosen === NO_SONG && !porTomas(video.kind)) throw new HttpError(400, "«Sin canción» solo vale en «Desde cero» y «Adaptar referencia».");
   try {
     const [updated] = await getDb()
       .update(schema.videos)

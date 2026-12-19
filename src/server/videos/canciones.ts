@@ -1,3 +1,4 @@
+import { NO_SONG } from "@/lib/sin-cancion";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -145,6 +146,7 @@ export async function ensurePersonalizedSong(videoId: number, deps: CancionDeps 
   if (!video || !product) return null;
   const row = { video, product };
   if (row.video.songId !== null) return row.video.songId;
+  if (row.video.audioMode === NO_SONG) return null;
   if (row.video.referenceStatus !== "ready") throw new Error("La referencia aún no está lista para crear la canción.");
   const [audio] = await db.select().from(schema.videoReferenceAudio).where(eq(schema.videoReferenceAudio.videoId, videoId));
   if (!audio) throw new Error("La referencia no tiene audio para crear la canción.");

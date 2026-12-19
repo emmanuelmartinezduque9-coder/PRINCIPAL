@@ -63,6 +63,8 @@ export interface Row {
   editReference: string;
   /** «Música»: una canción de la biblioteca o `null` (audio original). */
   song: SongJson | null;
+  /** «Sin canción», elegida en un vídeo por tomas. */
+  noSong?: boolean;
   /** Conserva por id la canción del origen salvo elección explícita de otra. */
   preserveSourceSong?: boolean;
   /** Cómo se genera la réplica; `auto`: la del grupo (o «Automático»). */
@@ -244,6 +246,7 @@ function parseRow(value: unknown): Row | null {
     note: text(value.note),
     editReference: text(value.editReference).slice(0, 2000),
     song: parseSong(value.song),
+    ...(value.noSong === true ? { noSong: true } : {}),
     ...(value.preserveSourceSong === true ? { preserveSourceSong: true } : {}),
     ...(typeof value.clipModelExplicit === "boolean" ? { clipModelExplicit: value.clipModelExplicit } : {}),
     // «auto» era «del grupo»: el grupo ya no elige, así que vuelve al de por defecto (Motion Transfer).

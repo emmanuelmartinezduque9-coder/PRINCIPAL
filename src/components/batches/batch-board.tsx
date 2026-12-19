@@ -1,5 +1,7 @@
 "use client";
 
+import { songChoice } from "@/components/songs/labels";
+import type { SongChoice } from "@/lib/sin-cancion";
 import { porTomas } from "@/lib/video-por-tomas";
 import { RedoBanner } from "@/components/videos/redo-banner";
 import { ReferenceLinks } from "@/components/videos/reference-links";
@@ -623,7 +625,7 @@ export function BatchBoard({ batchId }: { batchId: number }) {
   }
 
   /** «Música» de una fila: se guarda en el vídeo (no cambia el desglose ni la generación). */
-  async function chooseSong(videoId: number, songId: number | null) {
+  async function chooseSong(videoId: number, songId: SongChoice) {
     try {
       await api(`/api/videos/${videoId}`, { method: "PUT", body: JSON.stringify({ songId }) });
     } catch (error) {
@@ -843,7 +845,7 @@ export function BatchBoard({ batchId }: { batchId: number }) {
                         <VariantCell row={row} variants={variants} coverPhotoId={group.coverPhotoId} />
                       </div>
                     ),
-                    music: <MusicPicker compact value={row.song} readOnly={!row.songEditable} onChange={(song) => void chooseSong(row.id, song?.id ?? null)} />,
+                    music: <MusicPicker compact value={row.song} other={row.audioMode === "cancion" || (porTomas(row.kind) && row.audioMode === "original") ? null : row.audioMode} fromScratch={porTomas(row.kind)} readOnly={!row.songEditable} onChange={(choice) => void chooseSong(row.id, songChoice(choice))} />,
                     // Imagen: su estado y, debajo, «Volver a generar» si está rechazada (cada uno en su línea).
                     image: (
                       <div className="flex flex-col items-start gap-1.5">

@@ -264,6 +264,19 @@ describe("crear_lote_desde_plan", () => {
     expect(video).toMatchObject({ kind: "desde_cero", clipModel: "wan3_0_prime", adaptation: "Una idea original", note: "Mi instrucción", referenceStatus: "not_required" });
   });
 
+  it("«Sin canción» vale en desde cero; en una réplica se rechaza sin dejar el vídeo en el lote", async () => {
+    await macYHiggsfield();
+    const r = await tool("crear_lote_desde_plan", { enviar: false, plan: { producto: producto.name, conceptos: [
+      { kind: "desde_cero", source: { type: "scratch" }, clipModel: "wan3_0_prime", adaptation: "Una idea", avatarMode: "nadie", audioMode: "sin_cancion" },
+      { kind: "replicar", referencia: PLAN.conceptos[0].referencia, audioMode: "sin_cancion" },
+    ] } });
+    expect(r.isError, r.text).toBe(false);
+    expect(r.text).toContain("Sin canción");
+    const videos = await getDb().select().from(schema.videos);
+    expect(videos).toHaveLength(1);
+    expect(videos[0]).toMatchObject({ kind: "desde_cero", audioMode: "sin_cancion", songId: null });
+  });
+
   it("enlaces que la app no admite o producto desconocido: error claro y no se crea nada", async () => {
     await macYHiggsfield();
     const malo = await tool("crear_lote_desde_plan", { plan: { ...PLAN, conceptos: [{ ...PLAN.conceptos[0], referencia: "https://ejemplo.com/x" }] }, enviar: false });

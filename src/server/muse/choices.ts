@@ -1,3 +1,4 @@
+import { NO_SONG } from "@/lib/sin-cancion";
 import { HttpError } from "@/server/http";
 import { z } from "zod";
 import { CLIP_MODEL_CHOICES, CLIP_MODELS, CLIP_MODEL_LABEL } from "@/lib/clip-models";
@@ -20,7 +21,7 @@ export const tarjetaSchema = z.object({
   bodyClipTrims: z.record(z.string(), z.unknown()).optional(),
   frameCount: z.number().int().min(1).max(4).nullable().optional(),
   dubDialogue: z.boolean().nullable().optional(),
-  audioMode: z.enum(["original", "cancion"]).optional(), songId: id,
+  audioMode: z.enum(["original", "cancion", "sin_cancion"]).optional(), songId: id,
   clipResolution: z.enum(["480p", "720p", "1080p"]).optional(),
   editReferenceUrl: z.string().nullable().optional(),
   imagePrompt: z.string().optional(), videoPrompt: z.string().optional(), frameUse: z.enum(["start_image", "contextual_reference"]).optional(),
@@ -28,7 +29,8 @@ export const tarjetaSchema = z.object({
 
 export function normalizarAudio<T extends { audioMode?: string; songId?: number | null; instrucciones?: string; note?: string | null }>(c: T) {
   if (c.audioMode === "cancion" && !c.songId) throw new HttpError(400, "audioMode cancion requiere songId.");
+  if (c.audioMode === NO_SONG && c.songId != null) throw new HttpError(400, "Sin canción no admite songId.");
   if (c.audioMode === "original" && c.songId != null) throw new HttpError(400, "Audio original no admite songId.");
   const { audioMode, instrucciones, ...rest } = c;
-  return { ...rest, ...(audioMode === "original" ? { songId: null } : {}), ...(instrucciones !== undefined && c.note === undefined ? { note: instrucciones } : {}) };
+  return { ...rest, ...(audioMode === "original" ? { songId: null } : audioMode === NO_SONG ? { songId: NO_SONG } : {}), ...(instrucciones !== undefined && c.note === undefined ? { note: instrucciones } : {}) };
 }

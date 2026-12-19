@@ -1,3 +1,5 @@
+import { porTomas } from "@/lib/video-por-tomas";
+import { NO_SONG } from "@/lib/sin-cancion";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
@@ -479,13 +481,15 @@ export async function saveEditChange(videoId: number, override: EditOverride, re
     ...(result.strongSeparation ? { separacionFuerte: now.toISOString() } : {}),
     ...(result.onlyPhrases !== undefined ? { dobladoSolo: result.onlyPhrases ? { frases: result.onlyPhrases, at: now.toISOString() } : null } : {}),
   };
+  const [current] = await getDb().select({ kind: schema.videos.kind }).from(schema.videos).where(eq(schema.videos.id, videoId));
   await getDb()
     .update(schema.videos)
     .set({
       editOverride: next,
       editMainText: result.texts.main,
       editCtaText: result.texts.cta,
-      ...(result.songId !== undefined ? audioColumns(result.songId) : {}),
+      // Quitar la canción de un vídeo por tomas es «Sin canción»: ahí nunca suena el audio de la referencia.
+      ...(result.songId !== undefined ? audioColumns(result.songId === null && porTomas(current?.kind) ? NO_SONG : result.songId) : {}),
       ...(result.dub !== undefined ? { dubDialogue: result.dub } : {}),
       updatedAt: now,
     })

@@ -1,3 +1,4 @@
+import { NO_SONG, type SongChoice } from "@/lib/sin-cancion";
 import type { Serialized } from "@/lib/api";
 import type { SongInfo, SongSummary } from "@/server/songs";
 
@@ -137,3 +138,6 @@ export function importForm(item: ImportItem): FormData {
   if (Array.isArray(item.fields.secciones) && item.fields.secciones.length === 0) form.append("secciones", "");
   return form;
 }
+
+/** Lo que se guarda en `songId` para lo elegido: el id, `sin_cancion` o `null` (audio original). */
+export const songChoice = (choice: SongJson | string): SongChoice => (typeof choice === "string" ? (choice === NO_SONG ? NO_SONG : null) : choice.id);
