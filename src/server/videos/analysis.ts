@@ -47,6 +47,7 @@ import { CLIP_MODEL_LABEL, isWan, MUSE_VIDEO, resolveVideoClipModel, SEEDANCE, w
 import { loadRules, RULE_SLUGS, VIDEO_RULE_SLUGS } from "@/server/rules";
 import { analysisStaleness, answersText, briefOf, type AvatarMode, type Brief, type VideoKind } from "@/server/videos/brief";
 import { clipManifest, FRAME_USES, imageManifest, type FrameUse, type ManifestItem, type ManifestRefs } from "@/server/videos/manifest";
+import { lugaresCambiados, ritmoDeTomas } from "@/server/videos/tomas";
 import { startPinterestAfterAnalysis } from "@/server/videos/pinterest";
 import { PROMPT_BLACKLIST, type PromptIssue } from "@/server/videos/prompt-check";
 import {
@@ -220,9 +221,9 @@ async function verifyDesdeCeroReference(deps: { gateway?: LlmGateway }, ctx: Job
     for (const frame of frames) content.push(textPart(`Fotograma ${frame.timeMs / 1000} s`), imagePart(frame.jpeg, "image/jpeg"));
     const result = await (deps.gateway ?? getGateway()).call({
       rules: [], tier: "medium", stepKey: `${callKey}:reference-takes`, userId: ctx.userId, productId: ctx.productId,
-      instructions: (adaptar ? "En finGancho indica el segundo del primer gran corte tras la revelación, máximo 6. Si no hay corte, el instante de la revelación. Deja tiempo para el cuerpo. Describe todos los gestos intermedios con sus segundos en queSeVe. " : "") + "Desglosa SOLO la referencia, antes de cualquier adaptación. Inspecciona todos los fotogramas cronológicos: confirma, añade o quita cortes de ffmpeg. Un cambio de dibujo/acción/encuadre puede ser un corte aunque ffmpeg no lo vea. Devuelve TODAS las tomas consecutivas desde 0 hasta el final, con desdeS, hastaS, duracionS, queSeVe y camara (tipo de plano, altura, ángulo y movimiento). Para un corte añadido usa la marca del primer fotograma de la nueva toma. Para candidatos confirmados usa su fotograma exacto. No confundas movimiento continuo con corte. En rotulos, las franjas de cada toma (top y bottom, 0 arriba y 1 abajo) donde hay texto superpuesto en edición (rótulos, subtítulos, stickers de texto), también si está en el centro; vacío si no hay. El texto que es parte de la escena (envases, carteles) no cuenta.",
+      instructions: (adaptar ? "En finGancho indica el segundo del primer gran corte tras la revelación, máximo 6. Si no hay corte, el instante de la revelación. Deja tiempo para el cuerpo. Describe todos los gestos intermedios con sus segundos en queSeVe. " : "") + "Desglosa SOLO la referencia, antes de cualquier adaptación. Inspecciona todos los fotogramas cronológicos: confirma, añade o quita cortes de ffmpeg. Un cambio de dibujo/acción/encuadre puede ser un corte aunque ffmpeg no lo vea. Devuelve TODAS las tomas consecutivas desde 0 hasta el final, con desdeS, hastaS, duracionS, queSeVe y camara (tipo de plano, altura, ángulo y movimiento). Para un corte añadido usa la marca del primer fotograma de la nueva toma. Para candidatos confirmados usa su fotograma exacto. No confundas movimiento continuo con corte. En rotulos, las franjas de cada toma (top y bottom, 0 arriba y 1 abajo) donde hay texto superpuesto en edición (rótulos, subtítulos, stickers de texto), también si está en el centro; vacío si no hay. El texto que es parte de la escena (envases, carteles) no cuenta. En lugar, el id del lugar FÍSICO de cada toma: el MISMO id en todas las tomas rodadas en la misma casa, tienda o coche. Un primer plano, un macro de un ojo o de una mano, un plano cenital o un fondo que no se distingue NO es otro lugar: lleva el id de las tomas vecinas de la misma persona y luz. Solo un id nuevo si se ve claramente que han cambiado de lugar.",
       content, maxTokens: MAX_TOKENS,
-      schema: z.object({ finGancho: z.number().positive().optional(), takes: z.array(z.object({ desdeS: z.number().nonnegative(), hastaS: z.number().positive(), duracionS: z.number().positive(), queSeVe: z.string().min(1), camara: z.string().min(1), rotulos: z.array(z.object({ top: z.number().min(0).max(1), bottom: z.number().min(0).max(1) })).max(6).default([]) })).min(1) }),
+      schema: z.object({ finGancho: z.number().positive().optional(), takes: z.array(z.object({ desdeS: z.number().nonnegative(), hastaS: z.number().positive(), duracionS: z.number().positive(), queSeVe: z.string().min(1), camara: z.string().min(1), lugar: z.string().default("").describe("Id corto del lugar físico («salon», «coche»)."), rotulos: z.array(z.object({ top: z.number().min(0).max(1), bottom: z.number().min(0).max(1) })).max(6).default([]) })).min(1) }),
     });
     const tomas = referenceTimeline(result.data!.takes, duration, times, scores, adaptar);
     if (!adaptar) return { tomas, muestras: [] };
@@ -260,7 +261,7 @@ async function askDesdeCero(
   extra: LlmContent,
   input: { product: Product; brief: Brief; variants: VariantInfo[]; refs: ManifestRefs; dialogue?: CardPlan["referenceDialogue"]; indicacionesVoz: CardPlan["referenceDialogue"] },
 ) {
-  const { tomaAdaptada, desdeCeroContent, desdeCeroInstructions, desdeCeroSchema, toAnalysis, wanDesgloseRules } = await import("@/server/videos/desde-cero");
+  const { tomaAdaptada, conLugaresDeLaReferencia, desdeCeroContent, desdeCeroInstructions, desdeCeroSchema, toAnalysis, wanDesgloseRules } = await import("@/server/videos/desde-cero");
   const wanCero = isWan(resolveVideoClipModel(video));
   const frames = withoutReference(video) ? [] : await getDb()
     .select({ timeMs: schema.videoFrames.timeMs, mime: schema.videoFrames.mime, data: schema.videoFrames.data })
@@ -325,18 +326,29 @@ ${nota}: ${receta || JSON.stringify(reel ?? input.product.summary)}. Corrige est
   }
   const estilo = await ejemplosDeEstilo();
   const examples = await examplesFor(video.id);
-  const answer = await (deps.gateway ?? getGateway()).call({
+  const ownerText = [input.brief.adaptation, input.brief.note].filter(Boolean).join("\n");
+  const preferences = (await preferencesFor("desglose", { videoId: video.id })).text;
+  const ask = async (stepKey: string, fix = "") => (deps.gateway ?? getGateway()).call({
     tier: "medium",
-    stepKey: callKey,
+    stepKey,
     userId: ctx.userId,
     productId: ctx.productId,
     rules: await loadRules([RULE_SLUGS.imagen, RULE_SLUGS.video, RULE_SLUGS.localizacion, RULE_SLUGS.estiloDesdeCero]),
-    instructions: desdeCeroInstructions(input.brief, marketOf(input.product), withoutReference(video)) + ESTILO_ABIERTO + (wanCero ? wanDesgloseRules(withoutReference(video)) : "") + (referenceTakes ? `\nreferenceTakes verificado, obligatorio: ${JSON.stringify(referenceTakes)}` : "") + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text,
+    instructions: desdeCeroInstructions(input.brief, marketOf(input.product), withoutReference(video)) + ESTILO_ABIERTO + (wanCero ? wanDesgloseRules(withoutReference(video)) : "") + (referenceTakes ? `\nreferenceTakes verificado, obligatorio: ${JSON.stringify(referenceTakes)}\nLo que durará cada toma en el montaje, en segundos, en el mismo orden (startS/endS siguen siendo los de referenceTakes): ${JSON.stringify(ritmoDeTomas(referenceTakes.map((t) => ({ startS: t.desdeS, endS: t.hastaS }))).map((ms) => ms / 1000))}. La acción y la frase de cada toma caben en ese tiempo: a unas 2,6 palabras por segundo.` : "") + preferences + examples.text + fix,
     content: [...(content as Exclude<LlmContent, string>), ...estilo, ...(typeof extra === "string" ? [textPart(extra)] : extra)],
     maxTokens: MAX_TOKENS,
     // sceneIndex se pide como obligatorio en el texto; si falta, cada toma cuenta como escena (desde-cero.ts), sin fallar el desglose.
     schema: referenceTakes ? desdeCeroSchema.extend({ shots: z.array(desdeCeroSchema.shape.shots.element).min(1) }) : desdeCeroSchema,
   });
+  let answer = await ask(callKey);
+  // Un lugar inventado o un primer plano contado como otro lugar: se pide una vez más con el fallo y, si sigue, manda el
+  // lugar de la referencia. Nunca llega a la pantalla una imagen de más.
+  let cambiados = lugaresCambiados(answer.data!.shots, referenceTakes, ownerText);
+  if (cambiados.length) {
+    answer = await ask(`${callKey}:lugares`, `\n\nTu respuesta anterior cambiaba de lugar donde la referencia no cambia: ${cambiados.map((c) => `la toma ${c.index + 1} pasa en el mismo lugar que la ${c.comoToma + 1}`).join("; ")}. Reescribe todas las tomas: mismo sitio, mismo place y misma habitación en esas tomas, sin ningún lugar, mueble ni mesa que no esté en ese sitio, y con la acción que tiene esa toma en la referencia.`);
+    cambiados = lugaresCambiados(answer.data!.shots, referenceTakes, ownerText);
+    answer.data!.shots = conLugaresDeLaReferencia(answer.data!.shots, cambiados);
+  }
   const data = toAnalysis(answer.data!, withoutReference(video) ? null : video.segmentDurationMs ?? 0, verifiedVideo.cutsMs ?? [], referenceTakes, { wan: wanCero });
   return { ...answer, data, brief: input.brief, exampleIds: examples.ids };
 }
