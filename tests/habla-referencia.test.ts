@@ -110,3 +110,14 @@ it("520 y 522 descartan restos cantados incluso con un voto de habla y revisan l
   })), gateway, { ...deps, classify: async () => { throw new Error("Estas notas no requieren otra llamada"); } })).toEqual([]);
   expect(call).not.toHaveBeenCalled();
 });
+
+it("«Traducción» apagada: las mismas palabras en el idioma de la referencia y el montaje no las exige en alemán", async () => {
+  const { gateway } = gatewayReturning([]);
+  const lines = await referenceDialogue(ctx, { videoId: 553, language: "de", cardText: "", productName: "EisWerk", original: true }, gateway, {
+    audio: { data: Buffer.from("146"), mime: "audio/mp4" },
+    transcribe: async () => [{ desde: 0, hasta: 2.1, texto: "Mommy, please! I need this!", idioma: "en" }],
+    classify: async () => [{ kind: "habla", conversational: true, clear: true }],
+  });
+  expect(lines).toEqual([{ speaker: "principal", language: "en", text: "Mommy, please! I need this!", startS: 0, endS: 2.1 }]);
+  expect(requiredDialogue({ referenceDialogue: lines }, "de")).toEqual([]);
+});

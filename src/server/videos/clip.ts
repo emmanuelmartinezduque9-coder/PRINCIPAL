@@ -449,7 +449,10 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
       : openingOnly && item.source.kind === "approved_frame" ? { role: "start_image", value: approvedJobId } : await mediaRef(user, video, item, model, approvedJobId, deps));
   }
 
-  const request = clipRequest(model, splice ? { ...video, segmentDurationMs: correctionSourceMs! } : video, prompt, medias);
+  // Solo en réplicas enteras: un plano corregido se empalma con el clip ya hecho y tiene que seguir casando con él.
+  const newDesign = model === MUSE_VIDEO && !splice && medias.some((media) => media.role === "video_references")
+    ? museNewDesign((video.cutsMs ?? []).map((ms) => ms - (openingPlan && !openingOnly ? range.startMs : 0)), video.segmentDurationMs!) : "";
+  const request = clipRequest(model, splice ? { ...video, segmentDurationMs: correctionSourceMs! } : video, prompt, medias, newDesign);
   return { request: Object.assign(request, splice ? { correctionSplice: splice } : {}), count: 1, snapshot };
 }
 
@@ -510,18 +513,37 @@ export { referenceWithoutCaptions } from "./referencia-sin-rotulos";
  */
 export const WAN_NEW_LOOK = "Make it clearly different from the source account: every place is a newly designed location of the same type (different layout, furniture, wall colours, decoration, props and light), never a copy of the source's backgrounds. Every person is a different person from the source, with the face and hair of their image, dressed for their role and place in the scene (never a helmet, cycling or sports gear, a uniform or a costume carried over from a photo unless that role needs it), with different clothing and colours from the source; nobody keeps the look of the source's people. Only the actions, framing, camera motion and timing come from the source video.";
 
+/**
+ * Muse Video 2.0 copiaba casi entera la referencia en las réplicas (orden de Emmanuel, 18/12/2026, lote 179): TODAS
+ * las tomas llevan cambios visibles de escenario, personas y diseño. Solo se queda el producto (o la variante que él
+ * elija). Se nombra cada toma con sus segundos: con la frase general, Muse solo cambiaba la primera.
+ */
+export function museNewDesign(cutsMs: number[], durationMs: number): string {
+  const cuts = [0, ...[...new Set(cutsMs)].filter((ms) => ms > 0 && ms < durationMs).sort((a, b) => a - b), durationMs];
+  const shots = cuts.slice(1).map((end, i) => `shot ${i + 1} (${cuts[i] / 1000}–${end / 1000} s)`);
+  return `NEW DESIGN IN EVERY SHOT, highest visual priority. Copy from the source video only the choreography: what the hands and people do, the framing, the camera move, the cuts and the timing. Everything else you see in it is a placeholder that must be replaced. Someone comparing both videos shot by shot must see a different home or place, different people and different styling each time.
+This applies separately to ${shots.length === 1 ? "the single shot of the video, from start to end" : `each of the ${shots.length} shots: ${shots.join(", ")}`}. ${shots.length === 1 ? "It shows" : "Each one shows"} all of these changes against the same moment of the source:
+- Place: same type of place and same function, but another wall colour and material, another floor or ground, other doors and windows in another position, another furniture model, colour and fabric, other lamps and another background depth.
+- Props and decoration: every object that is not needed for the action is removed or replaced by a different one; objects the action needs keep their function but change model, colour and material.
+- People: another face, hair colour and hairstyle, other clothes, colours and fabrics, other jewellery, watch and nails. This also applies to people seen only from behind and to isolated hands and arms.
+- Styling: another colour palette for the set and the wardrobe.
+If a description below still mentions a wall, door, piece of furniture, garment or ornament that looks like the source, keep its function and redesign it. Image [1] decides the look of the first shot, and later shots in that same place and with those same people stay consistent with it. Every reference image of a person or a place and every explicit order of the owner prevail over this block.
+The only thing that never changes is our product: the exact selected product or chosen variant from its reference images, with its packaging, in every shot.`;
+}
+
 /** La corrección del dueño sigue siendo lo primero; el cambio de fondos y personas va justo después. */
-export function wanPrompt(prompt: string): string {
-  return prompt.startsWith("OWNER CORRECTION") ? `${prompt}\n\n${WAN_NEW_LOOK}` : `${WAN_NEW_LOOK}\n\n${prompt}`;
+export function wanPrompt(prompt: string, extra = ""): string {
+  const look = extra ? `${WAN_NEW_LOOK}\n\n${extra}` : WAN_NEW_LOOK;
+  return prompt.startsWith("OWNER CORRECTION") ? `${prompt}\n\n${look}` : `${look}\n\n${prompt}`;
 }
 
 /** La petición del modelo, con los parámetros que enviaba Codex para cada uno. */
-function clipRequest(model: ClipModel, video: Video, prompt: string, medias: HfMediaRef[]): HfVideoRequest {
+function clipRequest(model: ClipModel, video: Video, prompt: string, medias: HfMediaRef[], newDesign = ""): HfVideoRequest {
   const resolution = video.clipResolution as HfVideoRequest["resolution"];
   if (isWan(model)) {
     // Muse Video 2.0 no admite `auto`: los reels son verticales (9:16); sale a 720p (lo fija `videoParams`).
     const aspectRatio = model === MUSE_VIDEO ? "9:16" : "auto";
-    return { model, prompt: fitPrompt(wanPrompt(prompt)), resolution, duration: wanDurationSeconds(video.segmentDurationMs!, model), aspectRatio, generateAudio: true, enableThinking: false, medias };
+    return { model, prompt: fitPrompt(wanPrompt(prompt, newDesign)), resolution, duration: wanDurationSeconds(video.segmentDurationMs!, model), aspectRatio, generateAudio: true, enableThinking: false, medias };
   }
   if (model === "hf_mult_motion_control" || model === "hf_mult_replace_object") return { model, prompt, resolution, medias };
   return {

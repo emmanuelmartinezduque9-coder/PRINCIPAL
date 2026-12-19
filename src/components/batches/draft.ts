@@ -63,6 +63,8 @@ export interface Row {
   editReference: string;
   /** «Música»: una canción de la biblioteca o `null` (audio original). */
   song: SongJson | null;
+  /** «Sin canción», elegida en un vídeo por tomas. */
+  noSong?: boolean;
   /** Conserva por id la canción del origen salvo elección explícita de otra. */
   preserveSourceSong?: boolean;
   /** Cómo se genera la réplica; `auto`: la del grupo (o «Automático»). */
@@ -71,7 +73,7 @@ export interface Row {
   clipModelExplicit?: boolean;
   /** Imágenes de referencia subidas a mano (huella + papel); vacío: las del grupo. */
   refs?: ReferenceImage[];
-  /** «Traducción» (29/11/2026): doblar el diálogo al idioma del producto desde el primer montaje. Apagada por defecto. */
+  /** «Traducción» (29/11/2026): el diálogo en el idioma del producto. Sin tocar, lo que toca a su modelo (`translationOn`). */
   dubDialogue?: boolean;
   /** «Más opciones» abierto. */
   open: boolean;
@@ -155,11 +157,13 @@ export function serializeDraft(draft: Draft): unknown {
     name: draft.name,
     autoAnalyze: draft.autoAnalyze,
     batchId: draft.batchId,
-    ...(draft.dubDialogue === true ? { dubDialogue: true } : {}),
+    ...(draft.dubDialogue === true ? { dubDialogue: true } : draft.dubDialogue === false ? { sinTraducir: true } : {}),
     groups: draft.groups.map((group) => ({
       ...group,
       rows: group.rows.map((row) => ({
         ...row,
+        // Apagada a propósito (los borradores de antes guardaban `false` en todas sin haberla tocado).
+        ...(row.dubDialogue === false ? { sinTraducir: true } : {}),
         error: null,
         ...(row.referenceSource ? { referenceSource: row.referenceSource.type === "file" ? { type: "missing", name: row.referenceSource.file.name, size: row.referenceSource.file.size } : row.referenceSource } : {}),
         source:
@@ -242,12 +246,13 @@ function parseRow(value: unknown): Row | null {
     note: text(value.note),
     editReference: text(value.editReference).slice(0, 2000),
     song: parseSong(value.song),
+    ...(value.noSong === true ? { noSong: true } : {}),
     ...(value.preserveSourceSong === true ? { preserveSourceSong: true } : {}),
     ...(typeof value.clipModelExplicit === "boolean" ? { clipModelExplicit: value.clipModelExplicit } : {}),
     // «auto» era «del grupo»: el grupo ya no elige, así que vuelve al de por defecto (Motion Transfer).
     clipModel: isClipModelChoice(value.clipModel) && value.clipModel !== "auto" ? value.clipModel : DEFAULT_CLIP_MODEL_CHOICE,
     ...(Array.isArray(value.refs) ? { refs: parseRefs(value.refs) } : {}),
-    ...(value.dubDialogue === true ? { dubDialogue: true } : {}),
+    ...(value.dubDialogue === true ? { dubDialogue: true } : value.sinTraducir === true ? { dubDialogue: false } : {}),
     open: value.open === true,
     error: null,
   };
@@ -298,7 +303,7 @@ export function parseDraft(value: unknown): Draft | null {
     autoAnalyze: value.autoAnalyze !== false,
     groups: groups.length > 0 ? groups : [newGroup()],
     batchId: isId(value.batchId) ? value.batchId : null,
-    ...(value.dubDialogue === true ? { dubDialogue: true } : {}),
+    ...(value.dubDialogue === true ? { dubDialogue: true } : value.sinTraducir === true ? { dubDialogue: false } : {}),
   };
   return hasContent(draft) ? draft : null;
 }

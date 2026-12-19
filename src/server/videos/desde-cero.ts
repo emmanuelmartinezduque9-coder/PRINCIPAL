@@ -1,4 +1,4 @@
-import { referenciaGancho, revisarAdaptacion, rangoGancho, frasesFijas } from "./adaptar-control";
+import { escenasPorSitio, referenciaGancho, revisarAdaptacion, rangoGancho, frasesFijas } from "./adaptar-control";
 import { porTomas } from "@/lib/video-por-tomas";
 import { applyStoreIdentity } from "./localization";
 import { storeIdentityForVideo } from "./pinterest";
@@ -77,7 +77,8 @@ const filled = z.string().min(1);
 
 const shotSchema = z.object({
   ownerEnvironment: z.boolean().optional().describe("La referencia de entorno del dueño cubre el tipo de sitio de ESTA escena."),
-  sceneIndex: z.number().int().nonnegative().optional().describe("Escena de inicio, base cero. Consecutivas que comparten sitio, personas/manos, objeto y fotograma inicial. Una pareja siempre comparte escena."),
+  sceneIndex: z.number().int().nonnegative().optional().describe("Número del escenario, base cero: el mismo en todas las tomas con el mismo sitio. Una pareja siempre lo comparte."),
+  sitio: z.string().optional().describe("OBLIGATORIO. Id corto del ESCENARIO («mcdonalds», «casa»). El MISMO en todas las tomas que pasan en ese escenario aunque cambien el plano, el encuadre, la acción, el objeto o el rincón: la cola, la ventanilla y abrir la caja dentro del coche son «mcdonalds»; el sofá, la mesa y la cocina de la misma casa son «casa»."),
   continuesFrom: z.number().int().nonnegative().optional().describe("Índice base cero de la toma anterior si es el resultado tras un corte en la misma escena, mismas personas/manos y objeto."),
   actionFromReference: z.boolean().optional().describe("Solo con Wan: la acción de esta toma copia un gesto concreto de SU toma de la referencia."),
   startS: seconds.describe("Inicio de la toma en el vídeo, en segundos."),
@@ -141,6 +142,13 @@ export function toAnalysis(answer: DesdeCeroAnswer, segmentMs: number | null, cu
       return { ...group[0], description: group.map(s => s.description).join("; "), action: group.map(s => s.action).join("; "), videoPrompt: group.map(s => s.videoPrompt).join("\n"), speech: group.map(s => s.speech).filter(Boolean).join(" "), peopleIds: [...new Set(group.flatMap(s => s.peopleIds))], speakers: [...new Set(group.flatMap(s => s.speakers))] };
     }) : answer.shots;
   const shots = timeline?.shots ?? normalizeShots(assigned.map((s) => ({ ...s })), segmentMs, cutsMs, referenceTakes);
+  // Una imagen por escenario, no por acción ni por encuadre (Emmanuel, 18/12/2026, vídeo 151: 8 imágenes en vez de 2).
+  // «Adaptar referencia» ya agrupa por sitio en su propio desglose.
+  const porEscenario = !shots.some((s) => "papel" in s) && shots.every((s) => s.sitio?.trim());
+  if (porEscenario) {
+    shots.forEach((s, i) => { if (!options.wan && s.continuesFrom === i - 1 && i > 0) s.sitio = shots[i - 1].sitio; });
+    escenasPorSitio(shots);
+  }
   const ids = new Set(answer.people.map((p) => p.id));
   const people: ReferencePerson[] = answer.people.map((person) => {
     const appearances = shots
@@ -159,6 +167,7 @@ export function toAnalysis(answer: DesdeCeroAnswer, segmentMs: number | null, cu
   const places: ShotPlace[] = normalizeScenes(shots.map((shot, i) => ({
     // Desglose nuevo sin escenas marcadas: cada toma es su propia escena (nunca vuelve a la imagen única).
     sceneIndex: shot.sceneIndex ?? (shots.some((s) => s.sceneIndex !== undefined) ? undefined : i),
+    ...(porEscenario ? { sitio: shot.sitio } : {}),
     // Con Wan nunca hay parejas: cada toma es un plano continuo con su propio clip.
     ...(shot.continuesFrom !== undefined && !options.wan ? { continuesFrom: shot.continuesFrom } : {}),
     ...(options.wan && referenceTakes && shot.actionFromReference ? { actionFromReference: true } : {}),
@@ -210,7 +219,7 @@ export const PLACEHOLDERS = `Marcadores (los resuelve la aplicación con el núm
 - {PACKAGING}: la caja o el embalaje del producto.
 - {WORKING}: el producto funcionando (su luz, su efecto).
 - {PLACE}: las fotos reales de Pinterest del sitio de la toma (solo en imagePrompt).
-- {START}: el primer fotograma aprobado de la escena de esta toma.
+- {START}: la imagen aprobada del escenario de esta toma (su primer segundo).
 No escribas «image 3», «@Image2» ni ningún número: solo los marcadores. Un marcador cuya foto no exista se quita con su frase.`;
 
 /** Instrucciones del desglose de «Desde cero». */
@@ -313,7 +322,7 @@ export const shortForBlock = (text: string, n: number) => (n === 6 || n >= 10 ? 
 export function desdeCeroInstructions(brief: Brief, market: Market, noReference = false): string {
   const referenceIntro = noReference
     ? "NO HAY vídeo de referencia, cortes ni duración heredados. Crea un reel vertical desde la idea: planos cortos de aproximadamente 1–2 s y 8–15 s en total por defecto. Si el dueño especifica duración, ritmo o número de tomas, su idea manda. Decide startS/endS consecutivos desde 0, sin huecos ni solapes, con tiempo suficiente para acciones y frases habladas. La canción la elige el dueño de su biblioteca; nunca inventes audio de referencia. Rótulos con el estilo fijo por defecto de la app."
-    : "El vídeo de referencia NO se copia: solo aporta el ritmo y la edición (cuántos planos, cuánto dura cada uno, dónde caen los cortes y con ellos el drop de la canción, y el estilo de los rótulos). Nada de lo que se ve en sus fotogramas (personas, producto, sitio, objetos, textos) pasa a nuestro vídeo.";
+    : "El vídeo de referencia NO se copia: solo aporta el ritmo y la edición (cuántos planos, cuánto dura cada uno, dónde caen los cortes y con ellos el drop de la canción, y el estilo de los rótulos). Nada de lo que se ve en sus fotogramas (personas, producto, sitio, objetos, textos) pasa a nuestro vídeo.\n\nADAPTAR EL CONCEPTO (orden del dueño): cuando pide adaptar el concepto, el concepto es SOLO la idea del gancho (p. ej. «recoger el producto en un McDonald's»), no el vídeo. Conserva esa idea y su escenario, y después enseña NUESTRO producto haciendo lo suyo donde se usa de verdad, paso a paso y con su resultado. Nunca copies los demás escenarios, personas, mascotas ni acciones de la referencia si no tienen sentido para nuestro producto (caso real: un anuncio de un juguete para perros acabó en una mujer corriendo por un jardín nevado con la máquina de helados). Comprueba cada toma: ¿alguien haría esto con este producto? Si no, cámbiala por un paso real de uso. El ritmo y las duraciones sí siguen la referencia.";
   const timing = noReference
     ? "Decide sus duraciones desde la idea, sin ajustar a ningún corte de referencia. Por defecto 1–2 s por plano y 8–15 s totales; respeta cualquier duración explícita del dueño. Ninguna toma dura menos de 0,8 s."
     : "Usa el desglose referenceTakes verificado que se entrega: UNA toma de la idea por cada toma real de referencia, en orden, con EXACTAMENTE su desdeS/hastaS y duración. Si ambos números coinciden, correspondencia uno a uno. Si no, reparte las acciones en orden lo más parecido posible sobre esos planos, sin inventar cortes ni duraciones, sin acortar ninguna toma y sin preguntar; anota el ajuste internamente. En cada videoPrompt describe exclusivamente esa escena adaptada, con sujeto, acción física completa, sitio, producto exacto por sus fotos y el tipo de plano y movimiento de cámara de SU toma de referencia, a la velocidad real de esa toma (en los anuncios virales casi siempre rápida y enérgica). No copies el contenido de referencia. Usa una ventana local 0–duración de esa toma, acción inmediata y estado final visible.";
@@ -329,11 +338,11 @@ Devuelve, con la forma pedida:
    - productVisible / packagingVisible / workingVisible: si se ve el producto, su caja o el producto funcionando;
    - ownerEnvironment: true únicamente si la referencia de entorno del dueño cubre el tipo de sitio de ESTA escena; en los otros sitios, false y Pinterest propio.
    - search: qué foto real buscar en Pinterest para el SITIO de esa toma (p. ej. «interior de una tienda de bicicletas en Alemania, iluminación de tienda, cajas en estanterías»; «carretera comarcal alemana de noche»; «sendero de bosque alemán de noche»; «calle de una ciudad alemana de noche con farolas»). Solo el sitio: nunca personas;
-   - sceneIndex: obligatorio por toma, base cero consecutivo. Una escena agrupa tomas consecutivas con el mismo sitio, personas/manos, objeto y fotograma inicial. Otro encuadre inicial, dibujo, objeto o sitio inicia otra escena. continuesFrom siempre comparte escena.
-   - imagePrompt: SOLO en la primera toma de cada escena (en las demás, vacío): una imagen de inicio por escena. Es el prompt de esa imagen (Nano Banana), en inglés, en prosa y párrafos corridos, de 2.500 a 4.500 caracteres. Es una foto vertical real de iPhone 17 Pro Max (cámara principal a 1x, balance de blancos neutro, colores vivos y fieles, HDR limpio, nítida, piel real con poros; nunca amarillenta, apagada ni con aspecto de IA). El sitio ES el de las fotos de Pinterest ({PLACE}): mismo estilo, materiales, colores y orden, igual de bonito; no inventes otro. Describe la escena completa en su estado inicial: el encuadre y el ángulo (primera persona si la toma lo es), quién está y dónde, qué hace con las manos, la ropa (según el público del producto: deportistas con ropa técnica, etc.), el producto exacto ({ARTICLE}/{ARTICLES}) con su forma, color, piezas y escala reales en la mano, la caja ({PACKAGING}) solo si se ve, el producto funcionando ({WORKING}) si se ve, y el sitio a partir de {PLACE} localizado a ${market.countryEs}. Si la toma pide muchas unidades (p. ej. «muchas cajas del producto»), di cuántas y cómo están colocadas: todas son la caja exacta de {PACKAGING}. Si algo está tapado (una manta encima de las cajas), en la imagen sigue TAPADO: la imagen es el primer fotograma, antes de la acción. Cada persona se cita por su marcador {PERSON:id}, con su cara exacta de esa foto. Sin texto sobreimpreso; ningún cuadro ni póster con caras;
+   - sitio: OBLIGATORIO por toma. El escenario, con un id corto. UNA IMAGEN POR ESCENARIO, nunca una por acción (orden del dueño): todo lo que pasa en el McDonald's (la cola, la ventanilla, abrir la caja en el coche) es UN escenario; todo lo que pasa en la casa es OTRO. Cambiar de plano, encuadre, objeto, acción o rincón NO cambia el sitio. Lo normal son 1–3 escenarios por vídeo. sceneIndex: el número de ese escenario, desde cero. continuesFrom siempre comparte sitio.
+   - imagePrompt: SOLO en la primera toma de cada escenario (en las demás, vacío): una imagen por escenario, y es su PRIMER SEGUNDO, antes de que pase nada: llegando en coche al McDonald's, no con la caja ya en la mano; la máquina vacía al empezar, no con el helado hecho. Es el prompt de esa imagen (Nano Banana), en inglés, en prosa y párrafos corridos, de 2.500 a 4.500 caracteres. Es una foto vertical real de iPhone 17 Pro Max (cámara principal a 1x, balance de blancos neutro, colores vivos y fieles, HDR limpio, nítida, piel real con poros; nunca amarillenta, apagada ni con aspecto de IA). El sitio ES el de las fotos de Pinterest ({PLACE}): mismo estilo, materiales, colores y orden, igual de bonito; no inventes otro. Describe la escena completa en su estado inicial: el encuadre y el ángulo (primera persona si la toma lo es), quién está y dónde, qué hace con las manos, la ropa (según el público del producto: deportistas con ropa técnica, etc.), el producto exacto ({ARTICLE}/{ARTICLES}) con su forma, color, piezas y escala reales en la mano, la caja ({PACKAGING}) solo si se ve, el producto funcionando ({WORKING}) si se ve, y el sitio a partir de {PLACE} localizado a ${market.countryEs}. Si la toma pide muchas unidades (p. ej. «muchas cajas del producto»), di cuántas y cómo están colocadas: todas son la caja exacta de {PACKAGING}. Si algo está tapado (una manta encima de las cajas), en la imagen sigue TAPADO: la imagen es el primer fotograma, antes de la acción. Cada persona se cita por su marcador {PERSON:id}, con su cara exacta de esa foto. Sin texto sobreimpreso; ningún cuadro ni póster con caras;
    - continuesFrom: índice BASE CERO de la toma inmediatamente anterior SOLO si ambas son la misma escena (mismo sitio, mismas personas/manos y objeto) y la segunda muestra el resultado de la primera tras un corte, por ejemplo terminar de colorear → corte → secador hincha pintura. No marques cambios de sitio ni acciones independientes. No encadenes parejas; suma máxima 15 s. Se generan juntas con exactamente dos planos y un corte visible, cada una conserva su duración de montaje.
    - speech y speakers: lo que la idea dice que las personas dicen en voz alta en esa toma (p. ej. «1, 2, 3, vamos a ver cómo sale»), TRADUCIDO al idioma del anuncio con naturalidad (alemán: «Eins, zwei, drei – mal sehen, wie es aussieht!»), corto para que quepa en la toma, y quién lo dice; si nadie habla, speech vacío. No inventes frases que la idea no pida;
-   - videoPrompt: el prompt del clip de la toma para Seedance 2.5, en inglés, en párrafos (nunca títulos en mayúsculas), de menos de 2.500 caracteres. {START} es el primer fotograma aprobado de SU escena, compartido por todas sus tomas. No cambies las manos, mesa, personas ni producto de esa imagen; describe la acción física completa y su resultado visible, el movimiento de cámara (uno) y el estado final. ${ENERGY_RULE} Si la toma dura menos de 4 s, el clip dura 4 s pero solo se usan sus primeros segundos: la acción entera ocurre en esos segundos, empieza ya en marcha, y el resto solo mantiene el final. Una acción por toma; si hay una cuenta atrás o un gesto coordinado (p. ej. «1, 2, 3» y quitan la manta), escríbelo con sus tiempos. Cita al producto ({ARTICLE}), la caja ({PACKAGING}) y a cada persona ({PERSON:id}) con sus marcadores. Si la toma tiene speech, escribe que esas personas dicen EXACTAMENTE esa frase en voz alta, en ese idioma, con la boca sincronizada y en qué momento; si no, nadie habla. Nunca música, subtítulos ni texto en pantalla (la canción se pone después en el montaje).
+   - videoPrompt: el prompt del clip de la toma para Seedance 2.5, en inglés, en párrafos (nunca títulos en mayúsculas), de menos de 2.500 caracteres. {START} es la imagen aprobada de su escenario, compartida por todas sus tomas: en la PRIMERA toma del escenario es el primer fotograma; en las demás solo fija el sitio, la luz, las personas y el producto, y el prompt describe el encuadre y la acción propios de la toma desde su primer fotograma. No cambies las manos, mesa, personas ni producto de esa imagen; describe la acción física completa y su resultado visible, el movimiento de cámara (uno) y el estado final. ${ENERGY_RULE} Si la toma dura menos de 4 s, el clip dura 4 s pero solo se usan sus primeros segundos: la acción entera ocurre en esos segundos, empieza ya en marcha, y el resto solo mantiene el final. Una acción por toma; si hay una cuenta atrás o un gesto coordinado (p. ej. «1, 2, 3» y quitan la manta), escríbelo con sus tiempos. Cita al producto ({ARTICLE}), la caja ({PACKAGING}) y a cada persona ({PERSON:id}) con sus marcadores. Si la toma tiene speech, escribe que esas personas dicen EXACTAMENTE esa frase en voz alta, en ese idioma, con la boca sincronizada y en qué momento; si no, nadie habla. Nunca música, subtítulos ni texto en pantalla (la canción se pone después en el montaje).
 3. people: las personas distintas que salen con cara, con id, gender (mujer u hombre), approxAge y notes (cómo son y qué ropa llevan). Elígelas según el público del producto y lo que pide la idea (p. ej. ciclistas → personas atléticas con ropa de ciclismo). La aplicación pone una persona REAL para cada una (nunca una cara inventada); tú no describes su cara, solo su complexión, su ropa y su papel. En las tomas en primera persona no hace falta persona.
 4. angleAudience: el público que pide la idea, si pide uno; si no, null.
 5. localization: lo que haya que adaptar al país (lugar, tienda, moneda, carteles, matrículas…), como {kind, original, target}; lista vacía si no hay nada.
@@ -540,7 +549,11 @@ export function resolvePlaceholders(prompt: string, manifest: ManifestItem[], pe
 }
 
 /** La frase que da su papel a cada foto adjunta (va siempre: así cada etiqueta tiene su trabajo). */
-function rolesParagraph(manifest: ManifestItem[], cast: ReferencePerson[], clip: boolean): string {
+/** La imagen del escenario en una toma que no es la primera: fija sitio, personas y producto, no el primer fotograma. */
+export const SCENARIO_REFERENCE =
+  "is the approved opening picture of this location and is a REFERENCE, not the first frame: keep exactly the same place, light, people, hands, clothes and product as in it, but start directly in this shot's own framing and action. Do not replay its action.";
+
+function rolesParagraph(manifest: ManifestItem[], cast: ReferencePerson[], clip: boolean, laterShot = false): string {
   const lines: string[] = [];
   for (const item of manifest.filter((m) => m.role === "avatar")) {
     const person = item.person ? cast.find((p) => p.id === item.person!.id) : undefined;
@@ -555,7 +568,8 @@ function rolesParagraph(manifest: ManifestItem[], cast: ReferencePerson[], clip:
   const pins = manifest.filter((m) => m.role === "pinterest").map((m) => m.tag);
   if (pins.length) lines.push(`${join(pins)} ${pins.length === 1 ? "is a real everyday phone photo" : "are real everyday phone photos"} of the place (from Pinterest). ${PLACE_IS_REFERENCE(join(pins))} Localize only signs and small details to the target country. Do not copy any person, face, text, logo, watermark or screen content from ${pins.length === 1 ? "that photo" : "those photos"}.`);
   const start = manifest.find((m) => m.role === "imagen_aprobada");
-  if (start) lines.push(`${start.tag} is the first frame of this shot: the people, the product and the place are already in it and stay the same.`);
+  if (start && laterShot) lines.push(`${start.tag} ${SCENARIO_REFERENCE}`);
+  else if (start) lines.push(`${start.tag} is the first frame of this shot: the people, the product and the place are already in it and stay the same.`);
   return lines.join(" ");
 }
 
@@ -615,11 +629,11 @@ export function wanClipSeconds(durationMs: number, options?: { minS?: number }):
  * El bloque de referencias del prompt aprobado: la imagen de la escena es el primer fotograma exacto, las fotos del
  * producto lo fijan idéntico y el vídeo de referencia solo aporta la acción.
  */
-export function wanSceneBlock(manifest: ManifestItem[], withVideo: boolean, actionWindow?: { startS: number; endS: number } | null): string {
+export function wanSceneBlock(manifest: ManifestItem[], withVideo: boolean, actionWindow?: { startS: number; endS: number } | null, laterShot = false): string {
   const product = manifest.filter((m) => m.role === "articulo").map((m) => m.tag);
   const boxes = manifest.filter((m) => m.role === "embalaje").map((m) => m.tag);
   return [
-    "@Image1 is the first frame of this clip: it is the exact first frame and scene. Start exactly from it and keep the same room, people, clothes and positions; nobody and nothing is replaced.",
+    laterShot ? `@Image1 ${SCENARIO_REFERENCE}` : "@Image1 is the first frame of this clip: it is the exact first frame and scene. Start exactly from it and keep the same room, people, clothes and positions; nobody and nothing is replaced.",
     product.length ? `${join(product)} ${product.length === 1 ? "shows" : "show"} the exact product: keep it identical (shape, colours, print, size and every detail) in every frame; never invent another product or toy.` : "",
     boxes.length ? `${join(boxes)} ${boxes.length === 1 ? "is" : "are"} the exact product box: every box, package or stack of boxes in the scene (on a shelf, a table or the floor) is this exact product box, identical in print and colours; a shelf of boxes is completely full of these stacked product boxes; never generic, plain or brown boxes.` : "",
     withVideo ? "Video 1 shows only the action to copy (its movement and timing), not its people, its room or its objects." : "",
@@ -938,6 +952,8 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const sceneMode = isDesdeCero(video) && shots[index].sceneIndex !== undefined;
   let startJob = await approvedJobId(video.id, shotKind("frame", scene), seen.approvedFrameResultId);
   if (!startJob) throw new HttpError(409, NO_FRAME);
+  // Solo la primera toma del escenario empieza en su imagen; las demás la llevan como referencia del sitio.
+  let laterShot = !!shots[index].sitio && sceneStartIndex(shots, scene) !== index;
   const opening = index === 0 || sceneMode;
   // El resto generado de un vídeo con réplica: UN clip con todas sus escenas (orden de Emmanuel, 29/11/2026), con una
   // foto real del entorno de cada escena (la de su búsqueda en Pinterest).
@@ -1007,6 +1023,8 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
         { startMs: localStart, endMs: localStart + durationMs }, reason,
         { generationId: previous.generationId, jobId: previous.jobId, url: previous.url }, deps,
         { usePreviousFrame: shot.startS > 0, imageRequest: async () => (await buildDesdeCeroRequest(user, video, shotKind("frame", scene), deps)).request as import("@/connectors/higgsfield").HfImageRequest });
+      // Esa apertura corregida sí es el primer fotograma de esta toma.
+      laterShot = false;
     }
   }
   // Con varias correcciones suyas a esta toma, todas en orden (orden de Emmanuel, 29/11/2026); si no, la de siempre.
@@ -1076,7 +1094,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const actionVideo = shot.papel ? guia?.value : wan && model !== MUSE_VIDEO ? await wanActionReference(video, deps, shot, index, takes) : null;
   const actionWindow = actionVideo && !shot.papel ? wanActionRange(shot, video.cutsMs ?? [], video.segmentDurationMs ?? null)?.action ?? null : null;
   const wanAudio = wan ? { language: wanLanguage(await productLanguage(video)) } : undefined;
-  const rawPrompt = withoutBlacklist(`${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME && !shot.papel ? `${wan ? wanSceneBlock(manifest, !!actionVideo, actionWindow) : "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below."}\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag, wanAudio)}` : ""}${wan && pair ? `\n\n${wanAmbientAudio(wanAudio!.language, (shot.peopleIds ?? []).length > 0)}` : ""}`);
+  const rawPrompt = withoutBlacklist(`${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME && !shot.papel ? `${wan ? wanSceneBlock(manifest, !!actionVideo, actionWindow, laterShot) : "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below."}\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true, laterShot)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag, wanAudio)}` : ""}${wan && pair ? `\n\n${wanAmbientAudio(wanAudio!.language, (shot.peopleIds ?? []).length > 0)}` : ""}`);
   const prompt = applyStoreIdentity(rawPrompt, await storeIdentityForVideo(video.id));
   const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
   if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
@@ -1085,9 +1103,9 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   // producto o el vídeo de la acción va en modo referencias: con `start_image` sin la foto, Wan inventó otro muñeco
   // (clip de la caja del vídeo 296).
   // Muse Video 2.0 no tiene `start_image`: la imagen aprobada va siempre como referencia.
-  const wanStart = wan && model !== MUSE_VIDEO && !actionVideo && manifest.length === 1;
+  const wanStart = wan && model !== MUSE_VIDEO && !actionVideo && manifest.length === 1 && !laterShot;
   for (const item of manifest) medias.push({
-    role: (!isWan(model) || wanStart) && opening && item.source.kind === "approved_frame" ? "start_image" : "image_references",
+    role: (!isWan(model) || wanStart) && opening && !laterShot && item.source.kind === "approved_frame" ? "start_image" : "image_references",
     value: item.source.kind === "approved_frame" ? startJob : await mediaOf(user, video, item.source, deps),
   });
   if (guia) medias.push(guia);
@@ -1176,11 +1194,13 @@ export async function finishedShotClip(video: Video, index: number): Promise<{ j
 }
 
 /** Para el montaje: cada toma con lo que dura (el clip de cada una se corta a eso al empalmar). */
-export async function splicePlan(video: Video): Promise<Array<{ index: number; sourceIndex?: number; startMs?: number; speed?: number; description?: string; context?: string; durationMs: number; speech?: { text: string; gender: "hombre" | "mujer" } }> | null> {
+export async function splicePlan(video: Video): Promise<Array<{ index: number; sourceIndex?: number; startMs?: number; speed?: number; slow?: boolean; description?: string; context?: string; durationMs: number; speech?: { text: string; gender: "hombre" | "mujer" } }> | null> {
   const shots = await currentShots(video);
   if (!shots) return null;
   const { latestDoneAnalysis } = await import("@/server/videos/videos");
-  const cast = (((await latestDoneAnalysis(video))?.result as { people?: ReferencePerson[] } | null)?.people) ?? [];
+  const analysis = (await latestDoneAnalysis(video))?.result as { people?: ReferencePerson[]; referenceTakes?: import("./tomas").ReferenceTake[] } | null;
+  const cast = analysis?.people ?? [];
+  const { shotSpeed } = await import("./shot-window");
   return Promise.all(shots.map(async (shot, index) => {
     const speaker = cast.find((p) => p.id === shot.speakers?.[0]);
     const text = shot.speech?.trim();
@@ -1198,10 +1218,12 @@ export async function splicePlan(video: Video): Promise<Array<{ index: number; s
       try {
         const clip = await (await import("./clip")).downloadableClip(video, sourceIndex);
         if (clip) window = await (await import("./shot-window-store")).readShotWindow(video.id, clip.jobId, index, shot.videoPrompt, text, context, durationMs) ?? window;
-      } catch { /* Sin decisión: montaje histórico. */ }
+      } catch { /* Sin decisión se usa el ritmo por defecto. */ }
     }
-    if (text) window.speed = 1;
-    return { index, sourceIndex, ...window, description: shot.videoPrompt, context, durationMs, ...(text ? { speech: { text, gender: speaker?.gender === "mujer" ? "mujer" as const : "hombre" as const } } : {}) };
+    const take = analysis?.referenceTakes?.[index];
+    const slow = video.kind === "desde_cero" && slowRequested(video.adaptation, video.note, take?.camara, take?.queSeVe);
+    const speed = shotSpeed(window.speed, text || slow ? "normal" : video.kind === "desde_cero" && !context ? "fast" : "legacy");
+    return { index, sourceIndex, startMs: window.startMs, speed, ...(slow ? { slow } : {}), description: shot.videoPrompt, context, durationMs, ...(text ? { speech: { text, gender: speaker?.gender === "mujer" ? "mujer" as const : "hombre" as const } } : {}) };
   }));
 }
 

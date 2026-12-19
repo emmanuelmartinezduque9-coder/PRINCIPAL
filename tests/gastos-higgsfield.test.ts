@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
+import { agruparCobros, sumaCobros } from "@/lib/gastos-grupos";
 import { sql } from "drizzle-orm";
 import { beforeEach, describe, expect, it } from "vitest";
 import { getDb, schema } from "@/db/client";
@@ -12,7 +13,7 @@ import {
   revisarAvisos,
   emparejarCobros,
   esDelModelo,
-  repartirPorRecargas,
+  ajustarAlSaldo, repartirPorRecargas,
   sumarMovimientos,
   tipoDeGeneracion,
 } from "@/server/videos/gastos-higgsfield";
@@ -89,10 +90,28 @@ describe("gastos de Higgsfield: cómo cuenta cada fila", () => {
     ]);
     expect(r.map((x) => [x.tipo, x.creditos, x.gastado, x.devuelto, x.restante, x.caducado, x.cobros])).toEqual([
       ["Créditos del plan", 200, 0, 0, 200, 0, 0],
-      ["Recarga comprada", 50, 20, 0, 30, 0, 0],
+      ["Recarga comprada", 50, 20, 0, 30, 0, 1],
       ["Créditos del plan", 100, 110, 10, 0, 0, 2],
       [null, 0, 4, 0, 0, 0, 1],
     ]);
+    // El cobro de 70 salió de dos recargas: cada lista enseña su parte y suma lo mismo que su resumen.
+    expect(r[1].detalle.map((c) => [c.credits, c.total])).toEqual([[20, 70]]);
+    for (const x of r) expect(x.detalle.reduce((n, c) => n + c.credits, 0)).toBe(x.gastado);
+  });
+
+  it("manda el saldo real de Higgsfield: con saldo 0 la recarga pasa al historial y lo que falta queda a la vista", () => {
+    const rec = [{ tipo: "Recarga comprada", restante: 40 }, { tipo: "Créditos del plan", restante: 10 }, { tipo: null, restante: 0 }];
+    expect(ajustarAlSaldo(rec, 0).map((x) => [x.restante, x.sinExplicar])).toEqual([[0, 40], [0, 10], [0, 0]]);
+    expect(ajustarAlSaldo(rec, 35).map((x) => [x.restante, x.sinExplicar])).toEqual([[35, 5], [0, 10], [0, 0]]);
+    for (const saldo of [50, 49.2, 60, null]) expect(ajustarAlSaldo(rec, saldo).map((x) => [x.restante, x.sinExplicar])).toEqual([[40, 0], [10, 0], [0, 0]]);
+  });
+
+  it("agrupa los cobros por vídeo y los grupos suman lo mismo que la lista", () => {
+    const c = (creditos: number, videoId: number | null, deLaApp = true, producto: string | null = null) => ({ fecha: "2026-12-18T10:00:00.000Z", modelo: "x", creditos, total: null, videoId, producto, kind: null, prompt: null, deLaApp, enlace: null });
+    const cobros = [c(252, 1), c(2, 2), c(6, 1), c(8.5, null, false), c(10, null, true, "EisWerk"), c(3, null)];
+    const g = agruparCobros(cobros, []);
+    expect(g.map((x) => [x.id, x.total, x.cobros.length])).toEqual([["video-1", 258, 2], ["producto-EisWerk", 10, 1], ["fuera", 8.5, 1], ["suelto", 3, 1], ["video-2", 2, 1]]);
+    expect(g.reduce((n, x) => n + x.total, 0)).toBe(sumaCobros(cobros));
   });
 
   it("los periodos van en hora de Madrid", () => {

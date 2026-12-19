@@ -1,4 +1,4 @@
-import { perfilDe, reelsDe, redDe, scrapeCreatorsReady } from "@/connectors/scrapecreators/client";
+import { ErrorScrapeCreators, perfilDe, reelsDe, redDe, scrapeCreatorsReady } from "@/connectors/scrapecreators/client";
 import { apuntarError } from "@/server/saldo-descargas";
 import { definitivo, frenarInstagram, turnoInstagram } from "@/server/espera-instagram";
 import { executionMacOwner } from "@/server/mac-access";
@@ -138,8 +138,10 @@ export async function requestProfile(row: Row, now = new Date(), requesterId?: n
       return true;
     } catch (error) {
       await apuntarError(error, tx);
-      await markFailed(row.url, "No se pudo leer la cuenta.", now, tx);
-      return false;
+      const cerrada = error instanceof ErrorScrapeCreators && error.motivo === "solo_adultos";
+      await markFailed(row.url, cerrada ? error.message : "No se pudo leer la cuenta.", now, tx);
+      // Ni la API ni el Mac (va sin sesión) pueden leerla: el alta sigue con lo que haya en internet.
+      return cerrada;
     }
   });
   if (resultado) await ingerir(row.url);

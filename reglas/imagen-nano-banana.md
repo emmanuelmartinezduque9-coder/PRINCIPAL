@@ -1,6 +1,6 @@
 # Imágenes con Nano Banana
 
-Esta es la guía única para generar las imágenes de este proyecto, por orden de Emmanuel del 01/10/2026. No combinar instrucciones creativas de otras guías de imagen. Las imágenes se generan con Nano Banana 2.1 a 2K, el modelo que usa Emmanuel; el modelo lo fija la aplicación y el dueño puede cambiarlo en Ajustes. Recoge la receta técnica de realismo del 03/10/2026 y los ejemplos validados por Emmanuel el 07/10/2026.
+Esta es la guía única para generar las imágenes de este proyecto, por orden de Emmanuel del 01/10/2026. No combinar instrucciones creativas de otras guías de imagen. Las imágenes se generan con Nano Banana 3 a 2K, en 9:16 y con pensamiento alto, el modelo que usa Emmanuel; el modelo lo fija la aplicación y el dueño puede cambiarlo en Ajustes. Recoge la receta técnica de realismo del 03/10/2026 y los ejemplos validados por Emmanuel el 07/10/2026.
 
 ## Fondo con referencia de salón o espacio: método aprobado, copiado tal cual (orden de Emmanuel, 23/11/2026)
 

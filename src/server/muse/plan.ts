@@ -10,6 +10,8 @@
  *   el audio del concepto, si la hay; si no, la app hace su pregunta obligatoria.
  * - Después se envía el lote y sigue el flujo automático de siempre (`sendBatch`).
  */
+import { NO_SONG } from "@/lib/sin-cancion";
+import { porTomas } from "@/lib/video-por-tomas";
 import { z } from "zod";
 import { getDb, schema } from "@/db/client";
 import { linkOf } from "@/lib/links";
@@ -158,6 +160,8 @@ export async function crearLoteDesdePlan(user: AuthUser, raw: unknown, opciones:
     const choices = normalizarAudio(c);
     const songId = choices.songId !== undefined ? choices.songId : desdeCero ? await cancionDe(c.audio, canciones) : null;
     try {
+      // Se rechaza antes de crear el vídeo: si no, quedaría en el lote aunque se diga que falló.
+      if (c.audioMode === NO_SONG && !porTomas(kind)) throw new HttpError(400, "«Sin canción» solo vale en «Desde cero» y «Adaptar referencia».");
       const video = await addVideoToBatch(user, lote.id, {
         productId: producto.id,
         ...choices,

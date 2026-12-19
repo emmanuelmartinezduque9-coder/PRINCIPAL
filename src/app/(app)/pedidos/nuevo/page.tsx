@@ -1,4 +1,7 @@
 "use client";
+import { MusicPicker } from "@/components/songs/music-picker";
+import { BEST_FIT_CHOICE, ORIGINAL_AUDIO_CHOICE } from "@/components/songs/song-list";
+import type { SongJson } from "@/components/songs/labels";
 import { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
@@ -31,14 +34,10 @@ export default function Page() {
     enabled: !!product,
     queryFn: () => api<{ variants: Choice[] }>("/api/productos/" + product + "/variantes"),
   });
-  const songs = useQuery({
-    queryKey: ["pedidos-canciones"],
-    queryFn: () => api<{ songs: { id: number; number: number | null; title: string }[] }>("/api/canciones"),
-  });
+  const [song, setSong] = useState<SongJson | null>(null);
+  const [music, setMusic] = useState(BEST_FIT_CHOICE.value);
   const send = useMutation({
     mutationFn: (form: FormData) => {
-      const music = String(form.get("music"));
-      const songId = Number(music) || null;
       return api<{ id: number }>("/api/pedidos", {
         method: "POST",
         body: JSON.stringify({
@@ -49,8 +48,8 @@ export default function Page() {
           referenceFile: files[0],
           kind: form.get("kind"),
           model: form.get("model"),
-          audioMode: songId ? "cancion" : music,
-          songId,
+          audioMode: song ? "cancion" : music,
+          songId: song?.id ?? null,
         }),
       });
     },
@@ -60,7 +59,7 @@ export default function Page() {
     },
   });
   const busy = uploading || send.isPending || send.isSuccess;
-  const error = send.error || products.error || variants.error || songs.error;
+  const error = send.error || products.error || variants.error;
   return (
     <>
       <Button asChild variant="ghost">
@@ -144,21 +143,19 @@ export default function Page() {
             ))}
           </select>
         </label>
-        <label>
-          <span>Canción</span>
-          <select className={select} name="music">
-            <option value="decide_chat">La que encaje mejor</option>
-            <option value="original">La misma de la referencia</option>
-            <optgroup label="Biblioteca">
-              {songs.data?.songs.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.number ? s.number + " · " : ""}
-                  {s.title}
-                </option>
-              ))}
-            </optgroup>
-          </select>
-        </label>
+        <div className="space-y-2">
+          <span className="block font-medium">Canción</span>
+          <MusicPicker
+            value={song}
+            other={music}
+            extras={[BEST_FIT_CHOICE, { ...ORIGINAL_AUDIO_CHOICE, label: "La misma de la referencia" }]}
+            onChange={(choice) => {
+              setSong(typeof choice === "string" ? null : choice);
+              if (typeof choice === "string") setMusic(choice);
+            }}
+            className="min-h-11 w-full"
+          />
+        </div>
         {error && (
           <p role="alert" className="text-destructive">
             {error.message}

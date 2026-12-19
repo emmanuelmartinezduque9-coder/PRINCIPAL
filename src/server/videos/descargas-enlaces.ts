@@ -1,5 +1,5 @@
 import { and, eq, sql } from "drizzle-orm";
-import { scrapeCreatorsReady } from "@/connectors/scrapecreators/client";
+import { SOLO_ADULTOS, scrapeCreatorsReady } from "@/connectors/scrapecreators/client";
 import { getDb, schema } from "@/db/client";
 import { LINK_FAILED } from "@/server/agent-tasks";
 import { cubierto, ensureLinkMedia, fetchInCloud, linkMediaById, type FetchDeps } from "@/server/link-media";
@@ -8,6 +8,8 @@ import { failLinkReference, lockVideoReference } from "./upload";
 
 const t = schema.agentTasks;
 const v = schema.videos;
+/** Motivos que no cambian por esperar: el vídeo se cierra y los enseña. */
+const DEFINITIVOS = [LINK_FAILED, SOLO_ADULTOS];
 
 async function traer(id: number, tarea: number, url: string, deps: FetchDeps) {
   if (!cubierto(url)) return;
@@ -15,13 +17,15 @@ async function traer(id: number, tarea: number, url: string, deps: FetchDeps) {
   if (!fila) return;
   if (await fetchInCloud(fila, deps)) {
     await entregarEnlacesGuardados({ store: deps.store, tarea });
-  } else if ((await linkMediaById(fila.id))?.error === LINK_FAILED) {
+  } else {
+    const motivo = (await linkMediaById(fila.id))?.error;
+    if (!motivo || !DEFINITIVOS.includes(motivo)) return;
     await getDb().transaction(async tx => {
       const video = await lockVideoReference(tx, id);
       if (video?.linkTaskId !== tarea) return;
-      const [cerrada] = await tx.update(t).set({ status: "failed", error: LINK_FAILED, updatedAt: new Date() })
+      const [cerrada] = await tx.update(t).set({ status: "failed", error: motivo, updatedAt: new Date() })
         .where(and(eq(t.id, tarea), eq(t.status, "queued"))).returning({ id: t.id });
-      if (cerrada) await failLinkReference(tx, id, tarea, LINK_FAILED);
+      if (cerrada) await failLinkReference(tx, id, tarea, motivo);
     });
   }
 }

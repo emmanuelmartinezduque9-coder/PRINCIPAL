@@ -49,7 +49,7 @@ describe("cajas de variantes", () => {
     await advanceBrandAssets(product.id, deps);
     const calls = hf.calls.filter((c) => c.method === "submitImages");
     expect(calls).toHaveLength(1);
-    expect(calls[0].args).toMatchObject({ count: 1, request: { model: "nano_banana_pro", medias: expect.any(Array) } });
+    expect(calls[0].args).toMatchObject({ count: 1, request: { model: "nano_banana_3", medias: expect.any(Array) } });
     for (const job of Object.values(hf.state.jobs)) { job.status = "done"; job.urls = ["https://cdn.test/box.png"]; }
     await advanceBrandAssets(product.id, deps);
     const [candidate] = await packagingOf(user, product.id);

@@ -53,7 +53,7 @@ export interface ReferenceDialogueDeps {
  */
 export async function referenceDialogue(
   ctx: JobContext,
-  input: { videoId: number; language: string; cardText: string; productName: string },
+  input: { videoId: number; language: string; cardText: string; productName: string; original?: boolean },
   gateway?: LlmGateway,
   deps: ReferenceDialogueDeps = {},
 ): Promise<RequiredDialogue[]> {
@@ -62,7 +62,7 @@ export async function referenceDialogue(
     .from(schema.videoReferenceAudio)
     .where(eq(schema.videoReferenceAudio.videoId, input.videoId)))[0] ?? null;
   if (!audio) return [];
-  const hash = crypto.createHash("sha256").update(audio.data).update(input.language).update(input.cardText).digest("hex").slice(0, 16);
+  const hash = crypto.createHash("sha256").update(audio.data).update(input.language).update(input.cardText).update(input.original ? "original" : "").digest("hex").slice(0, 16);
   const key = `video.habla-referencia:v2:${input.videoId}:${hash}`;
   return runStep(ctx, key, async () => {
     const dir = await fs.mkdtemp(path.join(os.tmpdir(), "habla-ref-"));
@@ -74,6 +74,11 @@ export async function referenceDialogue(
       const speech = await clearSpeech(heard, input.videoId, ctx.userId, gateway, deps);
       if (!speech.length) return [];
       const target = languageCode(input.language) || input.language;
+      // «Traducción» apagada: las mismas palabras, en el idioma de la referencia.
+      if (input.original) return speech.map((f): RequiredDialogue => ({
+        speaker: "principal", language: languageCode(f.idioma) || target, text: f.texto,
+        startS: Math.round(f.desde * 100) / 100, endS: Math.round(f.hasta * 100) / 100,
+      }));
       const texts = await inAdLanguage(speech, target, input, ctx, gateway ?? getGateway());
       return speech.map((f, i): RequiredDialogue => ({
         speaker: "principal",

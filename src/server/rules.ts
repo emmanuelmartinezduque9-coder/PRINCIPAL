@@ -21,6 +21,7 @@ export const RULE_SLUGS = {
   video: "video-seedance",
   genjutsu: "video-genjutsu",
   localizacion: "localizacion-por-pais",
+  estiloDesdeCero: "estilo-desde-cero",
 } as const;
 
 /** Reglas de producción de vídeo que se entregan juntas al desglose, a la imagen y al clip. */

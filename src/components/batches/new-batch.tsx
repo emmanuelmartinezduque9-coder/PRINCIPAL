@@ -1,5 +1,6 @@
 "use client";
 
+import { NO_SONG } from "@/lib/sin-cancion";
 import { porTomas } from "@/lib/video-por-tomas";
 import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { CircleAlert, Copy, FileVideo, Link2, Loader2, MonitorOff, Pencil, Plus, RotateCcw, Send, Tag, Trash2, Upload, X } from "lucide-react";
@@ -49,7 +50,7 @@ import { ReferenceImagesButton, ReferenceImagesField } from "@/components/videos
 import type { ReferenceImage } from "@/lib/reference-images";
 import { DRAFT_STORAGE_KEY, ownClipModel, submittedClipModel, effectiveEditReference, effectiveRefs, newGroup, nextKey, type Group, type Row, type Source } from "./draft";
 import { ClipModelSelect } from "@/components/videos/clip-model-picker";
-import { generatesAudio, DESDE_CERO_CLIP_MODELS, CLIP_MODEL_HINT, DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE } from "@/lib/clip-models";
+import { translationOn, DESDE_CERO_CLIP_MODELS, CLIP_MODEL_HINT, DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE } from "@/lib/clip-models";
 import { PhotoPick } from "@/components/videos/photo-pick";
 import type { Draft } from "./draft";
 import { NewBatchDraftProvider, useNewBatchDraft } from "./draft-provider";
@@ -496,17 +497,17 @@ function RowCard({
               value={avatar}
               onChange={(choice) => onChange({ avatar: choice })}
             />
-            <MusicPicker value={row.song} onChange={(song) => onChange({ song, ...(row.source.type === "adaptation" ? { preserveSourceSong: false } : {}) })} className="max-w-40" />
+            <MusicPicker value={row.song} other={porTomas(row.kind) ? (row.noSong ? NO_SONG : null) : "original"} fromScratch={porTomas(row.kind)} onChange={(choice) => onChange({ song: typeof choice === "string" ? null : choice, noSong: choice === NO_SONG, ...(row.source.type === "adaptation" ? { preserveSourceSong: false } : {}) })} className="max-w-40" />
             {row.source.type === "adaptation" && row.source.sourceSongId !== null && !row.song ? <label className="flex h-8 items-center gap-2 rounded-md border px-2.5 text-xs">
               <input type="checkbox" checked={row.preserveSourceSong === true} disabled={busy} onChange={(event) => onChange({ preserveSourceSong: event.target.checked })} />
               Conservar canción del origen
             </label> : null}
             {/* Con canción elegida, el diálogo doblado suena encima de ella (PR 35, orden del dueño del 04/12/2026: no se
                 esconde al elegir canción). «Desde cero» no tiene diálogo de la referencia. */}
-            {!row.preserveSourceSong && !porTomas(row.kind) && !generatesAudio(ownClipModel(row)) ? (
+            {!row.preserveSourceSong && !porTomas(row.kind) ? (
               <TranslationSwitch
                 label={`Traducción de ${name}`}
-                checked={row.dubDialogue === true}
+                checked={translationOn(ownClipModel(row), row.dubDialogue)}
                 language={translationLanguage}
                 onChange={(dubDialogue) => onChange({ dubDialogue })}
               />
@@ -623,7 +624,7 @@ function RowCard({
   );
 }
 
-/** «Traducción · al alemán»: dobla el diálogo de la referencia con ElevenLabs desde el primer montaje (29/11/2026). */
+/** «Traducción · al alemán»: el diálogo de la referencia, en el idioma del producto. */
 function TranslationSwitch({ label, checked, language, onChange, disabled }: { label: string; checked: boolean; language: string; onChange: (next: boolean) => void; disabled?: boolean }) {
   const id = useId();
   return (
@@ -861,7 +862,7 @@ export function NewBatch() {
     clipModelExplicit: group.clipModelExplicit ?? false,
     refs: [],
     // La «Traducción» de todo el lote, si está marcada.
-    dubDialogue: draft.dubDialogue === true,
+    dubDialogue: draft.dubDialogue,
     open: false,
     error: null,
   });
@@ -898,7 +899,7 @@ export function NewBatch() {
     updateGroup(groupKey, (group) => {
       group = groupWithProduct(group, choice.productId);
       const row = newRow({ type: "video", videoId: choice.videoId, title: choice.title, version: choice.version }, group);
-      return { ...group, rows: [...group.rows, { ...row, kind: choice.kind, hookSeconds: choice.hookSeconds }] };
+      return { ...group, rows: [...group.rows, { ...row, kind: choice.kind, hookSeconds: choice.hookSeconds, ...(choice.noSong ? { noSong: true } : {}) }] };
     });
   }
 
@@ -949,6 +950,7 @@ export function NewBatch() {
 
   const rowCount = groups.reduce((sum, group) => sum + group.rows.length, 0);
   const allRows = groups.flatMap((group) => group.rows);
+  const translatable = allRows.filter((row) => !porTomas(row.kind));
   // El idioma de la «Traducción» de todo el lote: el de sus productos (si son de varios idiomas, cada vídeo el suyo).
   const lotLanguages = [...new Set(groups.map((group) => productOf(group.productId)?.language).filter((l): l is string => Boolean(l)))];
   const lotLanguage = lotLanguages.length === 1 ? lotLanguages[0] : "";
@@ -1011,11 +1013,11 @@ export function NewBatch() {
                 ...(row.kind === "solo_gancho" ? { hookSeconds: row.hookSeconds } : {}),
                 ...(["solo_gancho", "adaptacion_concepto"].includes(row.kind) ? { bodyClipIds: row.bodies, bodyClipTrims: Object.fromEntries(Object.entries(row.bodyClipTrims ?? {}).filter(([id]) => row.bodies.includes(Number(id)))) } : {}),
                 note: row.note.trim() || null,
-                songId: row.song?.id ?? null,
+                songId: row.song?.id ?? (row.noSong && porTomas(row.kind) ? NO_SONG : null),
                 // El modelo del vídeo: el de la tarjeta o, en «Automático», el de su grupo.
                 clipModel: submittedClipModel(row),
-                // «Traducción»: el diálogo se dobla con ElevenLabs desde el primer montaje.
-                dubDialogue: !generatesAudio(ownClipModel(row)) && row.dubDialogue === true,
+                // «Traducción»: la voz del propio clip (Muse, Wan, Seedance) o ElevenLabs en el montaje (Genjutsu).
+                dubDialogue: translationOn(ownClipModel(row), row.dubDialogue),
                 // Las imágenes de referencia subidas a mano: las de la tarjeta o, si no tiene, las de su grupo.
                 references: effectiveRefs(group, row),
                 // La «Edición de referencia»: la de la tarjeta o, si no tiene, la de su grupo.
@@ -1170,7 +1172,7 @@ export function NewBatch() {
             </div>
             <TranslationSwitch
               label="Traducción de todo el lote"
-              checked={draft.frameCount === undefined && rowCount > 0 ? allRows.every((row) => row.dubDialogue === true) : draft.dubDialogue === true}
+              checked={translatable.length > 0 ? translatable.every((row) => translationOn(ownClipModel(row), row.dubDialogue)) : draft.dubDialogue === true}
               language={lotLanguage}
               disabled={busy}
               onChange={setDubDialogue}

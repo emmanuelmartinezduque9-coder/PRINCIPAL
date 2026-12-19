@@ -69,6 +69,7 @@ const MODEL_LABEL: Record<string, string> = {
   happy_wan_prime: "Happy Wan Prime",
   muse_video_2_0: "Muse Video 2.0",
   seedance_2_5: "Seedance 2.5",
+  nano_banana_3: "Nano Banana 3",
   nano_banana_2_1: "Nano Banana",
   topaz_video: "Topaz",
 };

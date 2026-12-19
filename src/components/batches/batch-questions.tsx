@@ -1,5 +1,7 @@
 "use client";
 
+import { NO_SONG_CHOICE, SongList } from "@/components/songs/song-list";
+import { NO_SONG } from "@/lib/sin-cancion";
 import { avatarImageUrl } from "@/components/avatars/labels";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowUpRight, Check, CornerDownLeft, Loader2, PartyPopper, Search, SearchX } from "lucide-react";
@@ -45,17 +47,18 @@ function QuestionItem({ batchId, question, row }: { batchId: number; question: B
   }
 
   const allChoices = question.options.filter((option) => option.value !== SKIP);
-  // Muchas opciones (la pregunta «¿Qué canción?» con toda la biblioteca): buscador y lista corta (Emmanuel, 06/12/2026:
-  // «no encuentro la canción»). Sin escribir se ven las primeras; escribiendo, las que contienen lo buscado.
-  const searchable = allChoices.length > SEARCH_FROM;
+  // Muchas opciones: buscador y lista corta (Emmanuel, 06/12/2026). Sin escribir se ven las primeras; escribiendo, las que contienen lo buscado.
+  // La canción se elige escuchándola, como en la biblioteca (19/12/2026), nunca en una lista de nombres.
+  const isSong = question.kind === "cancion";
+  const searchable = !isSong && allChoices.length > SEARCH_FROM;
   const words = fold(search).split(/\s+/).filter(Boolean);
   const matching = words.length ? allChoices.filter((option) => words.every((word) => fold(option.label).includes(word))) : allChoices;
   const choices = searchable ? matching.slice(0, words.length ? 24 : SEARCH_FROM) : allChoices;
   const skip = question.options.find((option) => option.value === SKIP);
   return (
-    <li className="panel grid grid-cols-[4.5rem_minmax(0,1fr)] gap-5 p-5 transition-shadow duration-200 hover:shadow-raised">
+    <li className={cn("panel grid grid-cols-[4.5rem_minmax(0,1fr)] gap-5 p-5 transition-shadow duration-200 hover:shadow-raised", isSong && "max-sm:grid-cols-1")}>
       {row ? (
-        <Link href={videoHref(row)} tabIndex={-1} aria-hidden>
+        <Link href={videoHref(row)} tabIndex={-1} aria-hidden className={cn(isSong && "max-sm:hidden")}>
           <RowThumb row={row} className="h-32 w-[4.5rem] rounded-lg shadow-card" />
         </Link>
       ) : (
@@ -74,8 +77,8 @@ function QuestionItem({ batchId, question, row }: { batchId: number; question: B
             <Input
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder={question.kind === "cancion" ? "Buscar canción" : "Buscar"}
-              aria-label={question.kind === "cancion" ? "Buscar canción" : "Buscar respuesta"}
+              placeholder="Buscar"
+              aria-label="Buscar respuesta"
               className="h-10 pl-9"
               autoFocus
             />
@@ -87,7 +90,18 @@ function QuestionItem({ batchId, question, row }: { batchId: number; question: B
         {searchable && matching.length > choices.length ? (
           <p className="text-xs text-muted-foreground tabular-nums">{choices.length} de {matching.length}{words.length ? "" : " · escribe para buscar"}</p>
         ) : null}
-        {choices.length > 0 ? (
+        {isSong ? (
+          <div className="rounded-xl border bg-popover p-2">
+            <SongList
+              extras={allChoices.some((option) => option.value === NO_SONG) ? [NO_SONG_CHOICE] : []}
+              selected={saving?.startsWith("song:") ? Number(saving.slice(5)) : saving}
+              disabled={saving !== null}
+              autoFocus={false}
+              className="max-h-[28rem]"
+              onPick={(choice) => void answer(typeof choice === "string" ? choice : `song:${choice.id}`)}
+            />
+          </div>
+        ) : choices.length > 0 ? (
           <div className="flex flex-wrap gap-2" role="group" aria-label="Respuestas">
             {choices.map((option) =>
               option.photoId || option.avatarId ? (

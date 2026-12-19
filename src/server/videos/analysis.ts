@@ -11,7 +11,7 @@ import { modelForPart } from "@/server/videos/segment-plan";
 import { adaptationMechanicsSchema, type AdaptationMechanics } from "@/server/videos/adaptation-rules";
 import { examplesFor } from "@/server/videos/aprendizaje/ejemplos";
 import { corregirRotulo, traductorRotulo } from "./rotulo-replica";
-import { cardText, ensureCardPlan, phaseOrders, type CardPlan } from "@/server/videos/card-plan";
+import { asksAudibleDialogue, cardText, ensureCardPlan, phaseOrders, type CardPlan } from "@/server/videos/card-plan";
 import type { ReferencePerson, AutoPersonAvatar } from "@/lib/video-people";
 import { assignPeople, MissingPersonAvatarError, type AssignmentContext } from "@/server/videos/avatar-assignment";
 import { analysisBlockedByPause } from "@/server/videos/batch-pause";
@@ -43,7 +43,7 @@ import { readProductPhoto } from "@/server/photos";
 import { getProductFor, type Product } from "@/server/products";
 import { listVariants, type VariantInfo } from "@/server/variants";
 import { MAX_VARIANT_REWRITES, variantMismatch } from "@/server/videos/variante-check";
-import { CLIP_MODEL_LABEL, isWan, resolveVideoClipModel, SEEDANCE, wanDurationSeconds, type ClipModel } from "@/lib/clip-models";
+import { CLIP_MODEL_LABEL, isWan, MUSE_VIDEO, resolveVideoClipModel, SEEDANCE, wanDurationSeconds, type ClipModel } from "@/lib/clip-models";
 import { loadRules, RULE_SLUGS, VIDEO_RULE_SLUGS } from "@/server/rules";
 import { analysisStaleness, answersText, briefOf, type AvatarMode, type Brief, type VideoKind } from "@/server/videos/brief";
 import { clipManifest, FRAME_USES, imageManifest, type FrameUse, type ManifestItem, type ManifestRefs } from "@/server/videos/manifest";
@@ -112,8 +112,9 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
   const { hearsReference, referenceDialogue } = await import("@/server/videos/habla-referencia");
   const { requiredDialogue } = await import("@/server/videos/dialogue-contract");
   if (hearsReference({ kind: brief.kind, model: brief.clipModel, hasConcept: !!video.conceptSnapshot, planHasDialogue: requiredDialogue(cardPlan).length > 0, hasReference: !!video.referenceMediaId })) {
-    const heard = await referenceDialogue(ctx, { videoId: video.id, language: product.language, cardText: conceptNotes, productName: product.name }, deps.gateway);
+    const heard = await referenceDialogue(ctx, { videoId: video.id, language: product.language, cardText: conceptNotes, productName: product.name, original: brief.originalDialogue === true }, deps.gateway);
     if (heard.length) cardPlan = { ...cardPlan, referenceDialogue: heard };
+    else if (asksAudibleDialogue(conceptNotes)) throw new HttpError(409, "En la referencia no se oye a nadie hablar. ¿Qué frase exacta tiene que decir el vídeo?");
   }
   const planContent = textPart(phaseOrders(cardPlan, "desglose") + "\nPlan completo: " + JSON.stringify(cardPlan) + (product.kind === "cancion" ? "" : productPhysicsPrompt(product.physicalFacts ?? null, "clip") + "\nLa escala y el punto de montaje del DESTINO mandan sobre el original en cada toma. Si falta un dato, pídelo al conocimiento_funcional suministrado con su fuente; sin evidencia, tamaño desconocido sin exagerarlo. Escribe cm y relación con mano, rueda y caja en cada aparición."));
   extra = [...(typeof extra === "string" ? [textPart(extra)] : extra), planContent];
@@ -235,6 +236,21 @@ async function verifyDesdeCeroReference(deps: { gateway?: LlmGateway }, ctx: Job
   }
 }
 
+const ESTILO_ABIERTO = "\n\nLo que la idea y la referencia dejan abierto (gancho, orden, duración de cada toma, encuadres, luz, gestos, rótulo) sigue la regla «Estilo de «Desde cero»»; donde aquí se da un valor por defecto distinto, vale el de esa regla.";
+
+/** Las hojas de fotogramas de los dos reels más vistos de los que aprende «Desde cero» (regla «Estilo de «Desde cero»»). */
+async function ejemplosDeEstilo() {
+  const { readFile } = await import("node:fs/promises");
+  const content: Array<ReturnType<typeof textPart> | ReturnType<typeof imagePart>> = [];
+  for (const id of ["DhD6KTIR4N6", "Dg9DrbpxO1y"]) {
+    content.push(
+      textPart(`Ejemplo de estilo ${id}: 3 fotogramas por segundo, de izquierda a derecha y de arriba abajo. Solo para ver el ritmo, los encuadres y cómo empieza y acaba cada acción. No se copia su producto, sus marcas, sus personas ni sus textos.`),
+      imagePart(await readFile(`${process.cwd()}/reglas/estilo-desde-cero/${id}.jpg`), "image/jpeg"),
+    );
+  }
+  return content;
+}
+
 async function askDesdeCero(
   deps: { gateway?: LlmGateway },
   ctx: JobContext,
@@ -307,15 +323,16 @@ ${nota}: ${receta || JSON.stringify(reel ?? input.product.summary)}. Corrige est
       .where(and(eq(schema.videos.id, video.id), eq(schema.videos.kind, "adaptar_referencia"), sql`${schema.videos.referenceMediaId} is not distinct from ${video.referenceMediaId}`));
     throw new StepFailedError(error);
   }
+  const estilo = await ejemplosDeEstilo();
   const examples = await examplesFor(video.id);
   const answer = await (deps.gateway ?? getGateway()).call({
     tier: "medium",
     stepKey: callKey,
     userId: ctx.userId,
     productId: ctx.productId,
-    rules: await loadRules([RULE_SLUGS.imagen, RULE_SLUGS.video, RULE_SLUGS.localizacion]),
-    instructions: desdeCeroInstructions(input.brief, marketOf(input.product), withoutReference(video)) + (wanCero ? wanDesgloseRules(withoutReference(video)) : "") + (referenceTakes ? `\nreferenceTakes verificado, obligatorio: ${JSON.stringify(referenceTakes)}` : "") + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text,
-    content: Array.isArray(extra) && extra.length > 0 ? [...(content as Exclude<LlmContent, string>), ...(extra as Exclude<LlmContent, string>)] : content,
+    rules: await loadRules([RULE_SLUGS.imagen, RULE_SLUGS.video, RULE_SLUGS.localizacion, RULE_SLUGS.estiloDesdeCero]),
+    instructions: desdeCeroInstructions(input.brief, marketOf(input.product), withoutReference(video)) + ESTILO_ABIERTO + (wanCero ? wanDesgloseRules(withoutReference(video)) : "") + (referenceTakes ? `\nreferenceTakes verificado, obligatorio: ${JSON.stringify(referenceTakes)}` : "") + (await preferencesFor("desglose", { videoId: video.id })).text + examples.text,
+    content: [...(content as Exclude<LlmContent, string>), ...estilo, ...(typeof extra === "string" ? [textPart(extra)] : extra)],
     maxTokens: MAX_TOKENS,
     // sceneIndex se pide como obligatorio en el texto; si falta, cada toma cuenta como escena (desde-cero.ts), sin fallar el desglose.
     schema: referenceTakes ? desdeCeroSchema.extend({ shots: z.array(desdeCeroSchema.shape.shots.element).min(1) }) : desdeCeroSchema,
@@ -821,6 +838,7 @@ Las explicaciones (conceptLogic, shots, adaptation, risks) van en español; los 
   ];
   sections.push(`Localización\n${localizationGuide(market)}`);
   if (usesPlaces(brief.kind)) sections.push(PLACES_ITEM);
+  if (model === MUSE_VIDEO && usesPlaces(brief.kind)) sections.push(MUSE_CHANGES_PER_SHOT);
   if (brief.kind === "adaptacion_concepto") sections.push(ADAPTATION_KIND);
   if (brief.kind === "adaptacion_concepto" && brief.openingWithBodies) {
     sections.push("Este clip adaptado funciona como apertura: detrás se pegarán los cuerpos ya generados, en el orden elegido. No diseñes, describas ni continúes esos cuerpos. La tabla, el mapa y los prompts cubren únicamente el clip adaptado completo, conservando su duración. Engancha desde el primer fotograma y termina en un punto desde el que se pueda cortar al cuerpo, sin cierre, sin resolución y sin llamada a la acción. Los rótulos y el CTA se aplican en el montaje, con el CTA al final de los cuerpos.");
@@ -863,6 +881,12 @@ function sourceVideoPromptItem(model: ClipModel): string {
   }
   return `${common} Wan 3.0 Prime: prompt compacto, con frases breves y directas; acciones y cambios ordenados por toma con sus segundos, la correspondencia exacta de adjuntos y lo que se conserva. Varía el diseño de los mismos escenarios conservando los objetos que usa la acción. Si la fuente tiene habla, tradúcela al idioma del anuncio conservando sentido, tono y tiempos, sin añadir diálogo.`;
 }
+
+/**
+ * Réplicas con Muse Video 2.0 (orden de Emmanuel, 18/12/2026): salían casi iguales a la referencia porque el propio
+ * desglose describía cada toma con el decorado, la ropa y los muebles del original.
+ */
+export const MUSE_CHANGES_PER_SHOT = `Cambios en TODAS las tomas (orden expresa de Emmanuel, 18/12/2026, réplicas con Muse Video 2.0): Muse copia casi entera la referencia si se le describe su decorado. De la referencia se conservan SOLO la acción, el encuadre, el movimiento de cámara, los cortes y el tipo de sitio. En videoPrompt, cada toma, sin excepción y con sus segundos, dice primero la acción y después «New design:» con al menos cinco cambios concretos y visibles frente a lo que se ve en esa misma toma del original: color y material de paredes, suelo o terreno, puertas y ventanas en otra posición, modelo, color y tela de los muebles, lámparas, decoración y objetos, y en las personas la cara, el pelo, la ropa, los colores y las joyas o el reloj (también si salen de espaldas o solo se ven manos). Nunca describas el decorado, los muebles ni la ropa de la referencia como algo que se conserva («grey wall, white door frame on the right» copia el original): escribe el nuevo. Los objetos que exige la acción conservan su función con otro modelo, color y material. Las tomas del mismo sitio y con las mismas personas son coherentes entre sí. imagePrompt cumple lo mismo en la apertura: mantiene el instante, el encuadre y la luz del primer fotograma, con el sitio, los objetos y la ropa rediseñados. Aquí style en people y personaRef describe la ropa nueva, no la de la referencia. Lo único que no cambia es el producto del encargo o la variante elegida. Las imágenes de persona o entorno y las órdenes de la tarjeta mandan sobre esta regla.`;
 
 /**
  * Reglas del desglose. La de adaptación de conceptos va siempre (también al replicar se adapta la
@@ -1183,6 +1207,7 @@ async function insertAnalysis(
     const [{ last }] = await tx.select({ last: max(analyses.version) }).from(analyses).where(eq(analyses.videoId, video.id));
     const storedBrief = { ...brief };
     delete storedBrief.openingWithBodies;
+    delete storedBrief.originalDialogue;
     const [row] = await tx
       .insert(analyses)
       .values({ videoId: video.id, version: (last ?? 0) + 1, status: "queued", referenceMediaId: video.referenceMediaId, ...storedBrief, createdBy: user.id })
@@ -1538,28 +1563,10 @@ async function executeAnalysis(analysisId: number, deps: { gateway?: LlmGateway 
     : { extras: {}, autoAvatarId: null };
 
   const finished = await getDb().transaction(async (tx) => {
+    // La fila entera: con una lista de columnas, la indicación que se olvidaba (los cuerpos, lote 14; «Traducción»,
+    // lote 178) daba siempre el desglose por «indicaciones cambiadas» y el vídeo no avanzaba nunca.
     const [video] = await tx
-      .select({
-        referenceMediaId: schema.videos.referenceMediaId,
-        referenceStatus: schema.videos.referenceStatus,
-        conceptSnapshot: schema.videos.conceptSnapshot,
-        editOverride: schema.videos.editOverride,
-        kind: schema.videos.kind,
-        avatarMode: schema.videos.avatarMode,
-        avatarPhotoId: schema.videos.avatarPhotoId,
-        avatarLibraryId: schema.videos.avatarLibraryId,
-        variantId: schema.videos.variantId,
-        note: schema.videos.note,
-        adaptation: schema.videos.adaptation,
-        hookSeconds: schema.videos.hookSeconds,
-        clipModel: schema.videos.clipModel,
-        segmentDurationMs: schema.videos.segmentDurationMs,
-        batchId: schema.videos.batchId,
-        productId: schema.videos.productId,
-        ownerAnswers: schema.videos.ownerAnswers,
-        // Sin esto, una adaptación con cuerpos se daba siempre por «indicaciones cambiadas» (lote 14).
-        bodyClipIds: schema.videos.bodyClipIds,
-      })
+      .select()
       .from(schema.videos)
       .where(eq(schema.videos.id, row.videoId))
       .for("update");
@@ -1577,6 +1584,7 @@ async function executeAnalysis(analysisId: number, deps: { gateway?: LlmGateway 
     const superseded = analysisStaleness({ ...step.brief, referenceMediaId: row.referenceMediaId }, now) !== null;
     const storedBrief = { ...step.brief };
     delete storedBrief.openingWithBodies;
+    delete storedBrief.originalDialogue;
     // Guarda el mismo límite para el montaje. Al quitar la orden, limpia solo el valor automático anterior.
     const [previous] = await tx.select({ result: analyses.result }).from(analyses)
       .where(and(eq(analyses.videoId, row.videoId), eq(analyses.status, "done")))
@@ -1593,7 +1601,7 @@ async function executeAnalysis(analysisId: number, deps: { gateway?: LlmGateway 
       .set({
         status: superseded ? "failed" : "done",
         error: superseded ? BRIEF_CHANGED_WHILE_RUNNING : null,
-        result: { ...step.result, ...extras, ...(step.brief.kind === "adaptacion_concepto" ? { openingWithBodies: step.brief.openingWithBodies === true } : {}) },
+        result: { ...step.result, ...extras, ...(step.brief.kind === "adaptacion_concepto" ? { openingWithBodies: step.brief.openingWithBodies === true } : {}), ...(step.brief.originalDialogue ? { originalDialogue: true } : {}) },
         ...storedBrief,
         autoAvatarId,
         exampleIds: step.exampleIds ?? [],

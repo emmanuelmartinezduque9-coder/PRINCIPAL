@@ -150,7 +150,7 @@ async function decodedDurationMs(filePath: string, demuxer: string): Promise<num
   return Math.round((Number(last[1]) * 3600 + Number(last[2]) * 60 + Number(last[3])) * 1000);
 }
 
-export async function probeVideo(filePath: string): Promise<{ durationMs: number; width: number; height: number }> {
+export async function probeVideo(filePath: string, videoOnly = false): Promise<{ durationMs: number; width: number; height: number }> {
   const demuxer = await fileDemuxer(filePath);
   let data: {
     streams?: Array<{
@@ -181,8 +181,8 @@ export async function probeVideo(filePath: string): Promise<{ durationMs: number
   const height = swap ? stream.width : stream.height;
   if (width * height > MAX_PIXELS) throw new MediaError("Este vídeo es demasiado grande: el máximo es 4K.");
 
-  let seconds = Number(data.format?.duration);
-  if (!Number.isFinite(seconds) || seconds <= 0) seconds = Number(stream.duration);
+  let seconds = Number(videoOnly ? stream.duration : data.format?.duration);
+  if (!Number.isFinite(seconds) || seconds <= 0) seconds = Number(videoOnly ? data.format?.duration : stream.duration);
   let durationMs = Number.isFinite(seconds) && seconds > 0 ? Math.round(seconds * 1000) : 0;
   if (durationMs === 0) durationMs = await decodedDurationMs(filePath, demuxer);
   if (durationMs <= 0) throw new MediaError(UNREADABLE);
@@ -431,7 +431,7 @@ export function spliceWindowFilters(part: { durationMs: number; startMs?: number
   };
 }
 
-export async function spliceClips(parts: Array<{ path: string; durationMs: number; startMs?: number; speed?: number }>, outPath: string): Promise<void> {
+export async function spliceClips(parts: Array<{ path: string; durationMs: number; startMs?: number; speed?: number }>, outPath: string, desdeCero = false): Promise<void> {
   if (parts.length === 0) throw new MediaError(UNREADABLE);
   assertSafePath(outPath);
   const { width, height } = await probeVideo(parts[0].path);
@@ -441,8 +441,8 @@ export async function spliceClips(parts: Array<{ path: string; durationMs: numbe
   const chains: string[] = [];
   for (const [i, part] of parts.entries()) {
     if (part.startMs !== undefined || part.speed !== undefined) {
-      const clipMs = (await probeVideo(part.path)).durationMs;
-      part.speed = Math.max(1, Math.min(1.25, Number.isFinite(part.speed) ? part.speed! : 1, clipMs / part.durationMs));
+      const clipMs = (await probeVideo(part.path, desdeCero)).durationMs;
+      part.speed = Math.max(1, Math.min(desdeCero ? 1.5 : 1.25, Number.isFinite(part.speed) ? part.speed! : 1, clipMs / part.durationMs));
       part.startMs = Math.max(0, Math.min(Number.isFinite(part.startMs) ? part.startMs! : 0, clipMs - part.durationMs * part.speed));
     }
     inputs.push(...inputArgs(await fileDemuxer(part.path), part.path));
