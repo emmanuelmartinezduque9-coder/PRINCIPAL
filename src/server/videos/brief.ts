@@ -159,7 +159,8 @@ export function analysisStaleness(
 ): "reference" | "brief" | null {
   if (analysis.referenceMediaId !== video.referenceMediaId) return "reference";
   // Un desglose sin modelo guardado es de antes del 19/12/2026 (Muse por defecto): conserva el que valía entonces.
-  const used = briefOf({ ...analysis, clipModel: analysis.clipModel ?? (analysis.kind === "adaptar_referencia" ? HAPPY_WAN : SEEDANCE) });
+  // Si el vídeo tampoco tiene modelo elegido, no ha cambiado nada.
+  const used = briefOf({ ...analysis, clipModel: analysis.clipModel ?? (video.clipModel == null ? null : analysis.kind === "adaptar_referencia" ? HAPPY_WAN : SEEDANCE) });
   const now = briefOf(video);
   const same =
     used.kind === now.kind &&
