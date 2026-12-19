@@ -217,10 +217,14 @@ export interface ProductChanges {
   /** Nicho, audiencia y ángulo actuales: texto (hasta 300 caracteres) o `null` para quitarlo. */
   niche?: unknown;
   audience?: unknown;
+  /** Memoria del producto para todos sus vídeos: texto (hasta 1500 caracteres) o `null` para quitarla. */
+  videoMemory?: unknown;
   angle?: unknown;
 }
 
 const MAX_FOCUS = 300;
+/** Lo más largo que se guarda de la memoria del producto. */
+export const MAX_VIDEO_MEMORY = 1500;
 
 /** Nicho, audiencia o ángulo: texto recortado o `null`. Lanza 400 si no vale. */
 function focusText(value: unknown, what: string): string | null {
@@ -228,6 +232,15 @@ function focusText(value: unknown, what: string): string | null {
   if (typeof value !== "string") throw new HttpError(400, `${what} no válido.`);
   const text = value.trim();
   if (text.length > MAX_FOCUS) throw new HttpError(400, `${what} no puede tener más de ${MAX_FOCUS} caracteres.`);
+  return text || null;
+}
+
+/** La memoria del producto: texto recortado o `null`. Lanza 400 si no vale. */
+export function memoryText(value: unknown): string | null {
+  if (value === null) return null;
+  if (typeof value !== "string") throw new HttpError(400, "La memoria del producto tiene que ser texto.");
+  const text = value.trim();
+  if (text.length > MAX_VIDEO_MEMORY) throw new HttpError(400, `La memoria del producto admite como mucho ${MAX_VIDEO_MEMORY} caracteres.`);
   return text || null;
 }
 
@@ -274,11 +287,12 @@ async function checkDefaultAvatar(
  */
 export async function updateProduct(user: AuthUser, productId: number, changes: ProductChanges): Promise<Product> {
   const current = await getProductFor(user, productId);
-  const extra: { emoji?: string | null; archivedAt?: Date | null; niche?: string | null; audience?: string | null; angle?: string | null } = {};
+  const extra: { emoji?: string | null; archivedAt?: Date | null; niche?: string | null; audience?: string | null; angle?: string | null; videoMemory?: string | null } = {};
   if (changes.emoji !== undefined) extra.emoji = validateEmoji(changes.emoji);
   if (changes.niche !== undefined) extra.niche = focusText(changes.niche, "Nicho");
   if (changes.audience !== undefined) extra.audience = focusText(changes.audience, "Audiencia");
   if (changes.angle !== undefined) extra.angle = focusText(changes.angle, "Ángulo");
+  if (changes.videoMemory !== undefined) extra.videoMemory = memoryText(changes.videoMemory);
   if (changes.archived !== undefined) {
     if (typeof changes.archived !== "boolean") throw new HttpError(400, "Valor no válido.");
     // Archivar de nuevo conserva la fecha de la primera vez.
@@ -380,6 +394,12 @@ export async function productMacRequester(productId: number): Promise<{ createdB
   const [product] = await getDb().select({ createdBy: schema.products.createdBy }).from(schema.products)
     .where(eq(schema.products.id, productId));
   return product;
+}
+
+/** La memoria del producto (`products.video_memory`) para los vídeos, o `null`. Sin comprobar acceso: la usa el motor. */
+export async function productVideoMemory(productId: number): Promise<string | null> {
+  const [row] = await getDb().select({ memory: schema.products.videoMemory }).from(schema.products).where(eq(schema.products.id, productId));
+  return row?.memory ?? null;
 }
 
 /** Datos del producto para escribir la descripción de un vídeo (sin usuario: lo llama el montaje). */
