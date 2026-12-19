@@ -37,7 +37,7 @@ import {
 import { POST as startRoute } from "@/app/api/videos/[videoId]/montaje/route";
 import { PUT as textsRoute } from "@/app/api/videos/[videoId]/montaje/textos/route";
 import { GET as editVideoRoute } from "@/app/api/videos/[videoId]/montaje/video/route";
-import { makeProduct, makeUser, TEST_PASSWORD } from "./helpers/fixtures";
+import { makeProduct, makeUser, TEST_PASSWORD, motionTransferByDefault } from "./helpers/fixtures";
 import { truncateAll } from "./helpers/global-setup";
 import { makeSampleAudio } from "./helpers/sample-audio";
 import { DOBLAR_SIN_DIALOGO } from "./helpers/doblar-falso";
@@ -95,6 +95,8 @@ const fakeFetch: typeof fetch = async (input) => {
   fetched.push(String(input));
   return new Response(new Uint8Array(mp4), { headers: { "content-length": String(mp4.length) } });
 };
+
+motionTransferByDefault();
 
 beforeAll(async () => {
   sampleDir = fs.mkdtempSync(path.join(os.tmpdir(), "prueba-montaje-"));

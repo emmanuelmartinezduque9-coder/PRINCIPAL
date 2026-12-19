@@ -2,7 +2,7 @@ import { NO_SONG } from "@/lib/sin-cancion";
 import { porTomas } from "@/lib/video-por-tomas";
 import { withoutReference } from "./reference-state";
 import { dialogueFromShots, requiredDialogue, type RequiredDialogue } from "@/server/videos/dialogue-contract";
-import { generatesAudio, MOTION_TRANSFER, isWan, replicaLimitMs, resolveVideoClipModel } from "@/lib/clip-models";
+import { isClipModel, MUSE_VIDEO, generatesAudio, MOTION_TRANSFER, isWan, replicaLimitMs, resolveVideoClipModel } from "@/lib/clip-models";
 import { corregirRotulo, traductorRotulo } from "./rotulo-replica";
 import { cardText, allowsLibraryBody, type CardPlan } from "@/server/videos/card-plan";
 import { requireBatchRunning, ownerRedoPending } from "@/server/videos/batch-pause";
@@ -322,6 +322,14 @@ export function usesOriginalReplica(input: {
 async function buildSpec(video: Video, product: Product, alMontar = false): Promise<EditSpec> {
   const currentAnalysis = await latestDoneAnalysis(video);
   if (currentAnalysis?.staleReason) throw new HttpError(409, "Las indicaciones cambiaron: hay que repetir el desglose antes de montar.");
+  // Para montar reutilizamos el modelo con el que se hizo el clip, incluso si ya pasó por Topaz.
+  const { readClipProvenance } = await import("./card-plan-check");
+  const first = await downloadableClip(video);
+  if (first) {
+    const chain = await readClipProvenance({ clips: [{ role: "clip", ...first }] });
+    const stored = chain.find(source => isClipModel(source.model))?.model;
+    if (isClipModel(stored)) video = { ...video, clipModel: stored };
+  }
   const replicaAnalysis = await latestAnalysisResult(video.id);
   // El plan vigente (el del desglose; si el desglose es anterior al plan, calculado una vez y guardado).
   const { currentCardPlan } = await import("@/server/videos/card-plan-current");
@@ -332,7 +340,7 @@ async function buildSpec(video: Video, product: Product, alMontar = false): Prom
   if (replicaLimit != null && Number.isFinite(replicaLimit) && replicaLimit > 0) {
     video = { ...video, editOverride: { pendiente: null, rotulos: null, cambios: [], ...video.editOverride, ganchoHastaS: replicaLimit } };
   }
-  const clip = await downloadableClip(video, openingPlan ? 2 : 0);
+  const clip = openingPlan ? await downloadableClip(video, 2) : first;
   if (!clip) throw new HttpError(409, NO_CLIP);
   const clips: EditSpec["clips"] = [];
   let wanMethod = false;
@@ -412,7 +420,9 @@ async function buildSpec(video: Video, product: Product, alMontar = false): Prom
     }
     if (!wanMethod) clips.push({ role: "clip", jobId: clip.jobId, url: clip.url, parts });
   } else {
-    clips.push({ role: "clip", jobId: clip.jobId, url: clip.url });
+    const realMs = limitMs ?? video.segmentDurationMs;
+    const trim = video.clipModel === MUSE_VIDEO && realMs && realMs < 4000 ? { fromS: 0, toS: realMs / 1000 } : undefined;
+    clips.push({ role: "clip", jobId: clip.jobId, url: clip.url, ...(trim ? { trim } : {}) });
   }
   // Comprobación de cobertura de las generaciones vigentes: versiones corregidas sustituyen a sus anteriores.
   const done = openingPlan ? await getDb().select({ kind: schema.generations.kind }).from(schema.generations)
@@ -441,7 +451,6 @@ async function buildSpec(video: Video, product: Product, alMontar = false): Prom
   const noSong = porTomas(video.kind) && !song && video.audioMode === NO_SONG;
   if (porTomas(video.kind) && !song && !noSong) throw new HttpError(409, NO_SONG_FROM_SCRATCH);
   // El modelo del trabajo manda sobre el selector, también tras un escalado de Topaz.
-  const { readClipProvenance } = await import("./card-plan-check");
   const sources = await readClipProvenance({ clips });
   const models = clips.flatMap<{ jobId: string | null; bodyId?: number }>(c => c.parts?.length ? c.parts : [c]).map(c => {
     let source = sources.find(s => s.jobId === c.jobId);

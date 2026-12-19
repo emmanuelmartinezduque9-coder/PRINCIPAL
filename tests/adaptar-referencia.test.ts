@@ -49,9 +49,9 @@ describe("Adaptar referencia", () => {
     expect(agruparGancho(tomas, 5.07).map(t => t.hastaS)).toEqual([5.07, 7]);
     expect(tiemposRevision(7000)).toHaveLength(38);
   });
-  it("acepta la idea vacía y usa Happy Wan Prime", () => {
+  it("acepta la idea vacía y usa Muse Video 2.0", () => {
     expect(checkKindInput({ kind, adaptation: "" })).toEqual({ kind, adaptation: null });
-    expect(resolveVideoClipModel({ kind })).toBe(HAPPY_WAN);
+    expect(resolveVideoClipModel({ kind })).toBe("muse_video_2_0");
   });
   it("transcribe aunque haya plan y nunca genera pista de ElevenLabs", async () => {
     expect(hearsReference({ kind, model: HAPPY_WAN, hasConcept: false, planHasDialogue: true, hasReference: true })).toBe(true);

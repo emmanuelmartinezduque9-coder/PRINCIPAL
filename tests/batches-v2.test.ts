@@ -342,12 +342,12 @@ describe("duplicar y quitar filas", () => {
   it("duplicar con un desglose válido lo copia (resultado, prompts y uso de la imagen) sin gastar; al editar el duplicado deja de valer", async () => {
     const lote = await createBatch(ana, "A");
     await setBatchProductNotes(ana, lote.id, lampara.id, "Luz cálida");
-    const v = await batchVideo(lote.id, { note: "Más luz" });
+    const v = await batchVideo(lote.id, { note: "Más luz", clipModel: "wan3_0_prime" });
     await readyReference(v.id);
     const result = { conceptLogic: "Idea", risks: [{ kind: "escala", detail: "Sin mano." }], imagePrompt: "Image 1 …", videoPrompt: "@Video1 …", frameUse: "contextual_reference" };
     await getPool().query(
-      `insert into video_analyses (video_id, version, status, reference_media_id, note, product_notes, result, rule_versions, spend_entry_id, created_by)
-       values ($1, 1, 'done', 'media-1', 'Más luz', 'Luz cálida', $2, '{"video-seedance": 3}'::jsonb, 77, $3)`,
+      `insert into video_analyses (video_id, version, status, reference_media_id, note, product_notes, result, rule_versions, spend_entry_id, created_by, clip_model)
+       values ($1, 1, 'done', 'media-1', 'Más luz', 'Luz cálida', $2, '{"video-seedance": 3}'::jsonb, 77, $3, 'wan3_0_prime')`,
       [v.id, JSON.stringify(result), ana.id],
     );
     await getPool().query("update videos set image_prompt = 'Image 1 …', video_prompt = '@Video1 …', frame_use = 'contextual_reference' where id = $1", [v.id]);

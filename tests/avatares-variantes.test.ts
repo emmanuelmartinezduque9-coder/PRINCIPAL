@@ -628,7 +628,7 @@ describe("avatar de la biblioteca y automático en los vídeos", () => {
     vi.spyOn(pinterestAvatars, "findRealAvatar").mockRejectedValue(new Error("sin Pinterest en la prueba"));
     const rosa = await createVariant(ana, producto.id, { name: "rosa", articlePhotoIds: [(await addProductPhoto(ana, producto.id, images.h, "articulo")).id] });
     const batch = await createBatch(ana, "Lote", { autoAnalyze: false });
-    const auto = await addVideoToBatch(ana, batch.id, { productId: producto.id, avatarPhotoId: null, avatarMode: "automatico", variantId: rosa.id });
+    const auto = await addVideoToBatch(ana, batch.id, { productId: producto.id, avatarPhotoId: null, avatarMode: "automatico", variantId: rosa.id, clipModel: "wan3_0_prime" });
     const lib = await addVideoToBatch(ana, batch.id, { productId: producto.id, avatarPhotoId: null, avatarMode: "biblioteca", avatarLibraryId: hombre40.id });
     expect(auto).toMatchObject({ avatarMode: "automatico", variantId: rosa.id, avatarLibraryId: null });
     expect(lib).toMatchObject({ avatarMode: "biblioteca", avatarLibraryId: hombre40.id, variantId: null });

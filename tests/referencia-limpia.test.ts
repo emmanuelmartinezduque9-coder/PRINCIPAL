@@ -13,6 +13,12 @@ import { CLEANING_WAIT, cleanReferenceForWan, cleanRequest, LIMPIEZA_NUEVA_CON_S
  * encima, doble. Antes de Wan, la referencia con rótulos se limpia con Seedance `video_edit` (una vez, sin franjas).
  */
 
+// Los casos históricos que encienden la limpieza simulan una autorización expresa.
+vi.mock("@/db/client", async importOriginal => ({
+  ...await importOriginal<typeof import("@/db/client")>(),
+  getDb: () => ({ select: () => ({ from: () => ({ where: async () => [{ confirmed: true, model: "seedance_2_5" }] }) }) }),
+}));
+
 let store: LocalStore;
 let job: HfJob;
 const submitted: unknown[] = [];

@@ -68,7 +68,7 @@ import { downloadInBackground, FinishedBarButton, FinishedDownloads } from "./fi
 import { CardCorrection, RegenerateFrame } from "./owner-redo";
 import { RowThumb } from "./row-thumb";
 import { ClipModelSelect, clipModelHint } from "@/components/videos/clip-model-picker";
-import { DESDE_CERO_CLIP_MODELS, resolveVideoClipModel, CLIP_MODEL_LABEL, type ClipModelChoice } from "@/lib/clip-models";
+import { SEEDANCE, DESDE_CERO_CLIP_MODELS, resolveVideoClipModel, CLIP_MODEL_LABEL, type ClipModelChoice } from "@/lib/clip-models";
 
 const TONE: Record<Tone, { chip: string; dot: string }> = {
   off: { chip: "text-muted-foreground", dot: "bg-foreground/25" },
@@ -212,7 +212,7 @@ function RowModel({ row, onDone }: { row: BatchRowJson; onDone: () => void }) {
     if (!clipModel) return;
     setSaving(true);
     try {
-      await api(`/api/videos/${row.id}`, { method: "PUT", body: JSON.stringify({ clipModel }) });
+      await api(`/api/videos/${row.id}`, { method: "PUT", body: JSON.stringify({ clipModel, seedanceConfirmed: clipModel === SEEDANCE ? true : undefined }) });
       onDone();
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "No se pudo guardar el modelo.");

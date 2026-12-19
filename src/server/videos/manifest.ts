@@ -265,7 +265,7 @@ export const SOURCE_VIDEO_TAG = "source video";
 export const genjutsuImageTag = (index: number) => `image [${index}]`;
 
 /** ¿Es un manifiesto de Genjutsu o Wan (vídeo fuente + `image [N]`)? */
-export const isSourceVideoManifest = (manifest: ManifestItem[]) => manifest.some((item) => item.tag === SOURCE_VIDEO_TAG);
+export const isSourceVideoManifest = (manifest: ManifestItem[]) => manifest.some((item) => item.tag === SOURCE_VIDEO_TAG || item.tag.startsWith("image ["));
 
 /**
  * @Video1 = referencia; @Image1 = imagen aprobada; después avatar (si hay), artículo (≤ 4),
@@ -357,7 +357,7 @@ function genjutsuClipManifest(video: Video, refs: ManifestRefs, model: Exclude<C
     images = [frame, ...productRefs(video, refs, true), ...room].slice(0, MAX_IMAGE_REFS[model]);
   }
   return markOwner([
-    { index: 1, tag: SOURCE_VIDEO_TAG, source: { kind: "reference_video" }, role: "video_referencia" },
+    ...(withoutReference(video) ? [] : [{ index: 1, tag: SOURCE_VIDEO_TAG, source: { kind: "reference_video" as const }, role: "video_referencia" as const }]),
     ...images.map((ref, i): ManifestItem => ({ index: i + 1, tag: genjutsuImageTag(i + 1), source: ref.source, role: ref.role, ...(ref.person ? { person: ref.person } : {}), ...(i === 0 && extras.length ? { backgroundExtras: extras } : {}) })),
   ], refs);
 }

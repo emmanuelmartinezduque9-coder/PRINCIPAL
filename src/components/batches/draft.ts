@@ -1,7 +1,7 @@
 import { porTomas } from "@/lib/video-por-tomas";
 import type { ConceptVersion } from "@/server/concept-library/catalog";
 import { ADAPTATION_OPERATIONS, type AdaptationOperation } from "@/lib/adaptation-summary";
-import { DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE, resolveVideoClipModel, isClipModelChoice, type ClipModelChoice } from "@/lib/clip-models";
+import { DEFAULT_CLIP_MODEL_CHOICE, resolveVideoClipModel, isClipModelChoice, type ClipModelChoice } from "@/lib/clip-models";
 import type { SongJson } from "@/components/songs/labels";
 import { DEFAULT_HOOK_SECONDS as DEFAULT_HOOK, MAX_HOOK_SECONDS, MIN_HOOK_SECONDS } from "@/components/videos/brief-labels";
 import type { VideoKind } from "@/server/videos/brief";
@@ -68,6 +68,7 @@ export interface Row {
   /** Conserva por id la canción del origen salvo elección explícita de otra. */
   preserveSourceSong?: boolean;
   /** Cómo se genera la réplica; `auto`: la del grupo (o «Automático»). */
+  seedanceConfirmed?: boolean;
   clipModel: ClipModelChoice;
   /** Solo true si se tocó el selector; el valor mostrado no es una elección. */
   clipModelExplicit?: boolean;
@@ -126,7 +127,6 @@ export const newGroup = (productId: number | null = null): Group => ({
   hookSeconds: DEFAULT_HOOK,
   variant: null,
   editReference: "",
-  // Regla fija (24/11/2026): por defecto, Genjutsu Motion Transfer.
   clipModel: DEFAULT_CLIP_MODEL_CHOICE,
   rows: [],
 });
@@ -249,7 +249,7 @@ function parseRow(value: unknown): Row | null {
     ...(value.noSong === true ? { noSong: true } : {}),
     ...(value.preserveSourceSong === true ? { preserveSourceSong: true } : {}),
     ...(typeof value.clipModelExplicit === "boolean" ? { clipModelExplicit: value.clipModelExplicit } : {}),
-    // «auto» era «del grupo»: el grupo ya no elige, así que vuelve al de por defecto (Motion Transfer).
+    // «auto» era «del grupo»: el grupo ya no elige, así que vuelve al de por defecto (Muse Video 2.0).
     clipModel: isClipModelChoice(value.clipModel) && value.clipModel !== "auto" ? value.clipModel : DEFAULT_CLIP_MODEL_CHOICE,
     ...(Array.isArray(value.refs) ? { refs: parseRefs(value.refs) } : {}),
     ...(value.dubDialogue === true ? { dubDialogue: true } : value.sinTraducir === true ? { dubDialogue: false } : {}),
@@ -281,11 +281,11 @@ export function effectiveEditReference(group: Pick<Group, "editReference">, row:
 
 /**
  * El modelo de una tarjeta: el suyo. Las que guardaban «auto» (heredar del grupo, hasta el
- * 24/11/2026) pasan al de por defecto, Motion Transfer: el grupo ya no elige modelo.
+ * 24/11/2026) pasan al de por defecto, Muse Video 2.0: el grupo ya no elige modelo.
  */
 export function ownClipModel(row: Pick<Row, "clipModel"> & Partial<Pick<Row, "kind" | "clipModelExplicit">>): ClipModelChoice {
   if (porTomas(row.kind)) return resolveVideoClipModel(row);
-  if (row.kind === "adaptacion_concepto" && !row.clipModelExplicit) return SEEDANCE;
+  if (row.kind === "adaptacion_concepto" && !row.clipModelExplicit) return DEFAULT_CLIP_MODEL_CHOICE;
   return row.clipModel === "auto" ? DEFAULT_CLIP_MODEL_CHOICE : row.clipModel;
 }
 

@@ -65,7 +65,7 @@ const WITH_RISKS: Analysis = {
   ],
   frameUse: "contextual_reference",
   imagePrompt: "Image 1 sets the composition and the framing. The woman is the person from image 2. She holds the machine from image 3 at chest height.",
-  // Sin elegir modelo, el clip sale con Genjutsu Motion Transfer (lo que hacía Codex): prompt con `image [N]`.
+  // Sin elegir modelo, el clip sale con Muse Video 2.0: prompt con `image [N]`.
   videoPrompt:
     "Use the source video as the authority for every action, camera movement, cut and timing. Use image [1] as the human-approved clean opening frame. The woman is the person in image [2]. The machine is the exact product in image [3]. No text overlays, no captions.",
 };
@@ -329,7 +329,7 @@ describe("flujo automático del lote", () => {
     await advanceBatch(batchId, deps);
     const batch = await getBatchFor(ana, batchId);
     expect(batch.status).toBe("imagenes");
-    // 2 imágenes (1 por vídeo, 2 créditos) + 2 clips de Genjutsu Motion Transfer (el simulado cuenta 10 s: 30).
+    // 2 imágenes (1 por vídeo, 2 créditos) + 2 clips de Muse Video 2.0.
     // Con el margen de las 2 regeneraciones permitidas (rechazar no para el lote).
     // Imagen, clip y su subida a 1080p con Topaz (2 de previsión), con el margen del lote.
     expect(batch.budgetCredits).toBeNull();
@@ -460,13 +460,14 @@ describe("sitios de la referencia: un frame, un clip y un Topaz por vídeo", () 
     const { rows: clips } = await getPool().query("select kind, request from generations where kind like 'clip%' order by id");
     expect(clips.map((c) => c.kind)).toEqual(["clip"]);
     const images = clips[0].request.medias.filter((m: {role: string}) => m.role === "image_references");
-    expect(images).toHaveLength(4);
-    expect(clips[0].request.prompt).toContain("From 2s to 6s the scene takes place in city street: rebuild that setting from images [4]..[4]");
+    // Con Muse (como con Wan) va además la foto real del entorno principal, citada en el prompt.
+    expect(images).toHaveLength(5);
+    expect(clips[0].request.prompt).toContain("From 2s to 6s the scene takes place in city street: rebuild that setting from images [5]..[5]");
     expect(clips[0].request.prompt).toContain("do not carry its background there");
     // Orden de Emmanuel (30/11/2026): nunca los textos quemados de la referencia (los rótulos los pone el montaje).
     expect(clips[0].request.prompt).toContain(NO_SOURCE_TEXT);
     expect(clips[0].request.medias.find((m: {role: string}) => m.role === "video_references").value).toBe(`ref-${id}`);
-    expect(clips[0].request.model).toBe("hf_mult_motion_control");
+    expect(clips[0].request.model).toBe("muse_video_2_0");
     await sendAndFinish();
     for (let i = 0; i < 3; i++) {
       await advanceVideo(id, deps);
@@ -505,7 +506,7 @@ describe("sitios de la referencia: un frame, un clip y un Topaz por vídeo", () 
     expect(rows).toHaveLength(1);
     expect(rows[0].request.prompt).toContain("From 2s to 6s the scene takes place in city street");
     expect(rows[0].request.prompt).toContain("preserve the same room, its furniture, decoration and ALL objects");
-    expect(rows[0].request.medias.filter((m: {role: string}) => m.role === "image_references")).toHaveLength(4);
+    expect(rows[0].request.medias.filter((m: {role: string}) => m.role === "image_references")).toHaveLength(5);
     expect((await getPool().query("select tramo from video_pinterest_refs where video_id = $1", [id])).rows).toEqual([{ tramo: 0 }]);
   });
 
@@ -754,7 +755,7 @@ describe("sitios de la referencia: un frame, un clip y un Topaz por vídeo", () 
     expect(rows[0].request.prompt).toContain("Owner correction for this new clip: Keep the fridge door blue");
     expect(rows[0].request.prompt).toContain("From 4s to 5s the shot cuts to open fridge: keep fridge door and the action (take food out) exactly there");
     expect((await getPool().query("select tramo from video_pinterest_refs where video_id = $1", [id])).rows).toEqual([{ tramo: 0 }]);
-    expect(rows[0].request.medias.filter((m: {role: string}) => m.role === "image_references")).toHaveLength(3);
+    expect(rows[0].request.medias.filter((m: {role: string}) => m.role === "image_references")).toHaveLength(4);
   });
 
 });
@@ -777,7 +778,7 @@ describe("desde cero: revisión de todas las escenas", () => {
     }));
     const result = { ...WITH_RISKS, people: [], places, risks: [], questions: [], frameUse: "start_image" };
     await getPool().query("update videos set kind = 'desde_cero', adaptation = 'Caja en Lidl y dos tomas en la mesa' where id = $1", [id]);
-    await getPool().query("update video_analyses set kind = 'desde_cero', adaptation = 'Caja en Lidl y dos tomas en la mesa', clip_model = 'seedance_2_5', result = $2::jsonb where video_id = $1", [id, JSON.stringify(result)]);
+    await getPool().query("update video_analyses set kind = 'desde_cero', adaptation = 'Caja en Lidl y dos tomas en la mesa', clip_model = 'muse_video_2_0', result = $2::jsonb where video_id = $1", [id, JSON.stringify(result)]);
     for (let i = 0; i < 4; i++) { await advanceVideo(id, deps); await sendAndFinish(); }
     expect((await generations()).map(g => [g.kind, g.count])).toEqual([["frame", 1], ["frame:1", 1]]);
     const opening = await firstCandidate(id);
@@ -813,8 +814,8 @@ describe("desde cero: velocidad y aislamiento", () => {
       imagePrompt: "Real phone photo. Exact product from {ARTICLE}, at the real place from {PLACE}. No text overlays.",
       videoPrompt: "{START} is the first frame. The hand holds {ARTICLE}, keeping its exact geometry. No text overlays.",
     }));
-    await getPool().query("update videos set kind='desde_cero', adaptation='Siete escenas', clip_model='seedance_2_5', reference_duration_ms=14000, segment_duration_ms=14000 where id=$1", [id]);
-    await getPool().query("update video_analyses set kind='desde_cero', adaptation='Siete escenas', clip_model='seedance_2_5', result=$2::jsonb where video_id=$1", [id, JSON.stringify({ ...WITH_RISKS, people: [], places, risks: [], questions: [], frameUse: "start_image" })]);
+    await getPool().query("update videos set kind='desde_cero', adaptation='Siete escenas', clip_model='muse_video_2_0', reference_duration_ms=14000, segment_duration_ms=14000 where id=$1", [id]);
+    await getPool().query("update video_analyses set kind='desde_cero', adaptation='Siete escenas', clip_model='muse_video_2_0', result=$2::jsonb where video_id=$1", [id, JSON.stringify({ ...WITH_RISKS, people: [], places, risks: [], questions: [], frameUse: "start_image" })]);
     return id;
   }
 

@@ -5,7 +5,7 @@ import { CLIP_MODEL_CHOICES, CLIP_MODELS, CLIP_MODEL_LABEL } from "@/lib/clip-mo
 import { AVATAR_MODES, VIDEO_KINDS } from "@/server/videos/brief";
 
 export const modelosDescripcion = CLIP_MODELS.map((id) => `${id} (${CLIP_MODEL_LABEL[id]})`).join(", ") +
-  ". Usa Wan 3.0 Prime cuando Seedance o Genjutsu bloquean, o para replicar con fondos y personas distintos a la referencia. Cambiar clipModel NUNCA cambia kind: desde_cero + wan3_0_prime sigue siendo desde_cero.";
+  ". Muse Video 2.0 por defecto. Nunca automatices Seedance 2.5. Solo para emergencias con confirmación del dueño por vídeo. Cambiar clipModel NUNCA cambia kind: desde_cero + wan3_0_prime sigue siendo desde_cero.";
 
 const id = z.number().int().positive().nullable().optional();
 /** Campos de la tarjeta; la validación de negocio sigue en las funciones de la web. */

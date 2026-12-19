@@ -165,11 +165,11 @@ describe("adaptar entre cuentas: procedencia aprobada sin gasto", () => {
     const selected = await adaptationSource(f.user, video.id);
     expect((await adaptationSource(f.user, video.id)).snapshotSha256).toBe(selected.snapshotSha256);
     const batch = await createBatch(f.user, "Selección");
-    await expect(addVideoToBatch(f.user, batch.id, { adaptFrom: video.id, adaptationTramos: ["clip:1"], clipModel: "hf_mult_motion_control", productId: f.target.id, avatarMode: "nadie", avatarPhotoId: null })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Seedance") });
+    await expect(addVideoToBatch(f.user, batch.id, { adaptFrom: video.id, adaptationTramos: ["clip:1"], clipModel: "hf_mult_motion_control", productId: f.target.id, avatarMode: "nadie", avatarPhotoId: null })).rejects.toMatchObject({ status: 409, message: expect.stringContaining("Muse Video 2.0") });
     const adapted = await addVideoToBatch(f.user, batch.id, { adaptFrom: video.id, adaptationTramos: ["clip:1"], adaptationSnapshotSha256: selected.snapshotSha256, productId: f.target.id, avatarMode: "nadie", avatarPhotoId: null });
     expect((await getAdaptationSnapshot(adapted.id))?.tramos.map((t) => t.kind)).toEqual(["clip:1"]);
     expect(adapted.clipModel).toBeNull();
-    expect(resolveVideoClipModel(adapted)).toBe("seedance_2_5");
+    expect(resolveVideoClipModel(adapted)).toBe("muse_video_2_0");
     expect((await adaptationSource(f.user, video.id)).snapshotSha256).toBe(selected.snapshotSha256);
     await getDb().update(schema.videos).set({ note: "Nueva corrección" }).where(eq(schema.videos.id, video.id));
     await expect(addVideoToBatch(f.user, batch.id, { adaptFrom: video.id, adaptationSnapshotSha256: selected.snapshotSha256, productId: f.target.id, avatarMode: "nadie", avatarPhotoId: null })).rejects.toMatchObject({ status: 409 });
