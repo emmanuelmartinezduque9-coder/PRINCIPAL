@@ -84,6 +84,8 @@ describe("la referencia de Wan ya limpia, al cambiar de cuenta", () => {
   async function cleanedThenSwitched(s: Setup) {
     await assign(2, ago(20));
     const row = await video(ago(10));
+    // Limpiar usa Seedance: solo sale con el permiso expreso del dueño en ese vídeo (19/12/2026).
+    await getPool().query("update videos set clip_model = 'seedance_2_5', seedance_confirmed = true where id = $1", [row.id]);
     await expect(clean(s, row)).rejects.toThrow(CLEANING_WAIT);
     expect(submits(s)).toHaveLength(1);
     await getPool().query("update higgsfield_assignments set slot = 3, updated_at = now()");

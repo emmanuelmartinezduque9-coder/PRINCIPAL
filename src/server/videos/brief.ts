@@ -1,5 +1,5 @@
 import { porTomas } from "@/lib/video-por-tomas";
-import { generatesAudio, resolveVideoClipModel, type ClipModel } from "@/lib/clip-models";
+import { generatesAudio, HAPPY_WAN, resolveVideoClipModel, SEEDANCE, type ClipModel } from "@/lib/clip-models";
 import { HttpError } from "@/server/http";
 
 /**
@@ -158,7 +158,8 @@ export function analysisStaleness(
   video: BriefSource & { referenceMediaId: string | null },
 ): "reference" | "brief" | null {
   if (analysis.referenceMediaId !== video.referenceMediaId) return "reference";
-  const used = briefOf(analysis);
+  // Un desglose sin modelo guardado es de antes del 19/12/2026 (Muse por defecto): conserva el que valía entonces.
+  const used = briefOf({ ...analysis, clipModel: analysis.clipModel ?? (analysis.kind === "adaptar_referencia" ? HAPPY_WAN : SEEDANCE) });
   const now = briefOf(video);
   const same =
     used.kind === now.kind &&

@@ -23,7 +23,7 @@ import { claimRun, runEdit, type MontajeDeps } from "@/server/videos/montaje-nub
 import { appendChunk, CHUNK_BYTES, finishUpload, startUpload } from "@/server/videos/upload";
 import { briefOf } from "@/server/videos/brief";
 import { createVideo, getVideoFor, withProductNotes, type Video } from "@/server/videos/videos";
-import { makeProduct, makeUser } from "./helpers/fixtures";
+import { makeProduct, makeUser, motionTransferByDefault } from "./helpers/fixtures";
 import { truncateAll } from "./helpers/global-setup";
 import { makeSampleAudio } from "./helpers/sample-audio";
 import { DOBLAR_SIN_DIALOGO } from "./helpers/doblar-falso";
@@ -85,6 +85,8 @@ const gateway: LlmGateway = {
     return { text: "", data: data as T, model: "prueba", usage: { inputTokens: 0, outputTokens: 0 } as never, costMicros: 0, spendEntryId: 0, ruleVersions: {}, webSources: [] };
   },
 };
+
+motionTransferByDefault();
 
 beforeAll(async () => {
   dir = fs.mkdtempSync(path.join(os.tmpdir(), "prueba-edicion-ref-"));

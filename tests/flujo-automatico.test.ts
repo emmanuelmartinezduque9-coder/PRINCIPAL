@@ -460,8 +460,9 @@ describe("sitios de la referencia: un frame, un clip y un Topaz por vídeo", () 
     const { rows: clips } = await getPool().query("select kind, request from generations where kind like 'clip%' order by id");
     expect(clips.map((c) => c.kind)).toEqual(["clip"]);
     const images = clips[0].request.medias.filter((m: {role: string}) => m.role === "image_references");
-    expect(images).toHaveLength(4);
-    expect(clips[0].request.prompt).toContain("From 2s to 6s the scene takes place in city street: rebuild that setting from images [4]..[4]");
+    // Con Muse (como con Wan) va además la foto real del entorno principal, citada en el prompt.
+    expect(images).toHaveLength(5);
+    expect(clips[0].request.prompt).toContain("From 2s to 6s the scene takes place in city street: rebuild that setting from images [5]..[5]");
     expect(clips[0].request.prompt).toContain("do not carry its background there");
     // Orden de Emmanuel (30/11/2026): nunca los textos quemados de la referencia (los rótulos los pone el montaje).
     expect(clips[0].request.prompt).toContain(NO_SOURCE_TEXT);
@@ -505,7 +506,7 @@ describe("sitios de la referencia: un frame, un clip y un Topaz por vídeo", () 
     expect(rows).toHaveLength(1);
     expect(rows[0].request.prompt).toContain("From 2s to 6s the scene takes place in city street");
     expect(rows[0].request.prompt).toContain("preserve the same room, its furniture, decoration and ALL objects");
-    expect(rows[0].request.medias.filter((m: {role: string}) => m.role === "image_references")).toHaveLength(4);
+    expect(rows[0].request.medias.filter((m: {role: string}) => m.role === "image_references")).toHaveLength(5);
     expect((await getPool().query("select tramo from video_pinterest_refs where video_id = $1", [id])).rows).toEqual([{ tramo: 0 }]);
   });
 
@@ -754,7 +755,7 @@ describe("sitios de la referencia: un frame, un clip y un Topaz por vídeo", () 
     expect(rows[0].request.prompt).toContain("Owner correction for this new clip: Keep the fridge door blue");
     expect(rows[0].request.prompt).toContain("From 4s to 5s the shot cuts to open fridge: keep fridge door and the action (take food out) exactly there");
     expect((await getPool().query("select tramo from video_pinterest_refs where video_id = $1", [id])).rows).toEqual([{ tramo: 0 }]);
-    expect(rows[0].request.medias.filter((m: {role: string}) => m.role === "image_references")).toHaveLength(3);
+    expect(rows[0].request.medias.filter((m: {role: string}) => m.role === "image_references")).toHaveLength(4);
   });
 
 });

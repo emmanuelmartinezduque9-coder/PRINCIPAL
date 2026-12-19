@@ -46,3 +46,15 @@ export function seedanceByDefault(): void {
     await getPool().query("alter table videos alter column clip_model set default 'muse_video_2_0', alter column seedance_confirmed drop default");
   });
 }
+
+/** Pruebas escritas para vídeos de Genjutsu Motion Transfer (el modelo por defecto hasta el 19/12/2026). */
+export function motionTransferByDefault(): void {
+  beforeAll(async () => {
+    const { getPool } = await import("@/db/client");
+    await getPool().query("alter table videos alter column clip_model set default 'hf_mult_motion_control'");
+  });
+  afterAll(async () => {
+    const { getPool } = await import("@/db/client");
+    await getPool().query("alter table videos alter column clip_model set default 'muse_video_2_0'");
+  });
+}
