@@ -914,5 +914,20 @@ it("desde cero sin referencia: canción obligatoria y audio nativo sin referenci
     await getDb().update(schema.videos).set({ songId: song.id, audioMode: "cancion" }).where(eq(schema.videos.id, video.id));
     const spec = await specOf((await startEdit(dueno, video.id)).runId);
     expect(spec).toMatchObject({ song: { id: song.id }, referenceAudio: null, editReferenceUrl: null, replicaReference: null, preserveClipAudio: true, dubDialogue: false });
+    expect(spec.noSong).toBeUndefined();
+  } finally { splice.mockRestore(); }
+});
+
+it("desde cero «Sin canción» (19/12/2026): monta sin preguntar, sin música y con el sonido de los clips", async () => {
+  const desdeCero = await import("@/server/videos/desde-cero");
+  const { setVideoSong } = await import("@/server/videos/videos");
+  const splice = vi.spyOn(desdeCero, "splicePlan").mockResolvedValue([{ index: 0, durationMs: 3000 }]);
+  try {
+    const video = await videoWithClip(dueno, { kind: "desde_cero", referenceStatus: "not_required", adaptation: "Producto sobre una mesa", avatarMode: "nadie" });
+    expect(await setVideoSong(dueno, video.id, "sin_cancion")).toMatchObject({ songId: null, audioMode: "sin_cancion" });
+    const spec = await specOf((await startEdit(dueno, video.id)).runId);
+    expect(spec).toMatchObject({ song: null, noSong: true, nativeAudio: true, referenceAudio: null });
+    const replica = await videoWithClip(dueno, { kind: "replicar" });
+    await expect(setVideoSong(dueno, replica.id, "sin_cancion")).rejects.toMatchObject({ status: 400 });
   } finally { splice.mockRestore(); }
 });

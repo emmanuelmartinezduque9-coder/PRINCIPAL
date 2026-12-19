@@ -56,6 +56,17 @@ async function hasAudio(file: string): Promise<boolean> {
   return probed.code === 0 && !!probed.stdout.trim();
 }
 
+/** Pista muda en los clips que no traen audio: sin canción, el montador suena con la de cada clip y necesita una en todos. */
+export async function ensureAudioTrack(files: string[], dir: string): Promise<void> {
+  for (const [i, file] of [...new Set(files)].entries()) {
+    if (await hasAudio(file)) continue;
+    const out = path.join(dir, `clip-${i}-con-pista.mp4`);
+    const ran = await ffmpeg(["-i", file, "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-map", "0:v:0", "-map", "1:a:0", "-c:v", "copy", "-c:a", "aac", "-shortest", out]);
+    if (ran.code !== 0) throw new Error("No se pudo preparar el sonido de un clip.");
+    await fs.rename(out, file);
+  }
+}
+
 /** Sustituye el audio de `file` por la mezcla de `tracks` (o lo quita si no hay ninguna); la imagen no se toca. */
 async function replaceAudio(file: string, tracks: string[], dir: string, i: number): Promise<boolean> {
   const out = path.join(dir, `clip-${i}-voz-nativa.mp4`);

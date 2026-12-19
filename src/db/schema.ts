@@ -695,7 +695,7 @@ export const videos = pgTable(
      * vídeo vuelve a «Audio original» (`deleteSong` lo hace antes de borrarla).
      */
     songId: bigint("song_id", { mode: "number" }).references((): AnyPgColumn => songs.id, { onDelete: "set null" }),
-    /** `original` (por defecto) o `cancion`. La canción elegida manda: con canción, siempre `cancion`. */
+    /** `original` (por defecto), `sin_cancion` (elegido en un vídeo por tomas: solo el sonido de los clips) o `cancion`. La canción elegida manda: con canción, siempre `cancion`. */
     audioMode: text("audio_mode").notNull().default("original"),
     /**
      * «Referencia de edición»: un enlace (de los sitios admitidos) a un vídeo cuyo montaje se
@@ -754,8 +754,8 @@ export const videos = pgTable(
   (t) => [
     index("videos_product").on(t.productId, t.createdAt),
     index("videos_song").on(t.songId),
-    check("videos_audio_mode_valid", sql`${t.audioMode} in ('cancion', 'original')`),
-    check("videos_audio_mode_song", sql`(${t.songId} is null) = (${t.audioMode} = 'original')`),
+    check("videos_audio_mode_valid", sql`${t.audioMode} in ('cancion', 'original', 'sin_cancion')`),
+    check("videos_audio_mode_song", sql`(${t.songId} is null) = (${t.audioMode} <> 'cancion')`),
     index("videos_reference_status").on(t.referenceStatus),
     index("videos_batch").on(t.batchId),
     index("videos_link_task").on(t.linkTaskId),

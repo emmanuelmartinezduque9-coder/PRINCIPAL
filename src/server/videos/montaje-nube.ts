@@ -1,3 +1,4 @@
+import { NO_SONG } from "@/lib/sin-cancion";
 import { palabraComentario, soloVozNativa } from "./adaptar-control";
 import { porTomas } from "@/lib/video-por-tomas";
 import { MAX_EDIT_TEXT } from "@/db/schema";
@@ -496,7 +497,7 @@ async function fallbackSong(dir: string): Promise<(NonNullable<EditSpec["song"]>
 async function refreshSelectedSong(run: Run, spec: EditSpec, now: Date): Promise<boolean> {
   const [video] = await getDb().select({ songId: schema.videos.songId, audioMode: schema.videos.audioMode })
     .from(schema.videos).where(eq(schema.videos.id, run.videoId));
-  if (!video || (video.songId === (spec.song?.id ?? null) && !(video.audioMode === "cancion" && video.songId === null))) return false;
+  if (!video || (video.songId === (spec.song?.id ?? null) && !(video.audioMode === "cancion" && video.songId === null) && (!!spec.song || (video.audioMode === NO_SONG) === !!spec.noSong))) return false;
   // currentSpec aplica los mismos límites de canción a réplica, gancho, desde cero y cambios de montaje.
   const current = await currentSpec(run.videoId);
   await getDb().update(runs).set({ spec: current }).where(eq(runs.id, run.id));
@@ -1017,6 +1018,11 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
         language: spec.product.language, dir, doblar, notes,
       });
       nativeVoice = nativeVoice || kept.length > 0;
+    }
+
+    if (spec.noSong) {
+      const { ensureAudioTrack } = await import("@/server/videos/voz-nativa");
+      await ensureAudioTrack(clips.map((clip) => clip.path), dir);
     }
 
     // 3. El montador.

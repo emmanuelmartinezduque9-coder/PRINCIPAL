@@ -1,3 +1,4 @@
+import { NO_SONG } from "@/lib/sin-cancion";
 import { porTomas } from "@/lib/video-por-tomas";
 import { variantProductMap } from "@/server/variants";
 import { selectConceptSnapshot } from "@/server/concept-library/selection";
@@ -517,7 +518,8 @@ export async function addVideoToBatch(
     adaptation: adaptation ?? null,
     ...(hookSeconds === undefined ? concept?.scope === "solo_gancho" && concept.template.family === "1,2,3" ? { hookSeconds: 6 } : {} : { hookSeconds }),
     ...(bodyClipIds === undefined ? {} : { bodyClipIds }),
-    ...audioColumns(songId),
+    // «Sin canción» solo existe en los vídeos por tomas; en los demás, el audio original.
+    ...audioColumns(songId === NO_SONG && !porTomas(input.kind) ? null : songId),
     editReferenceUrl,
     ...(clipModel !== null || kind === "adaptacion_concepto" ? { clipModel } : {}),
     // `false` solo se guarda con un modelo con voz propia: ahí es una elección suya (por defecto sale traducido).

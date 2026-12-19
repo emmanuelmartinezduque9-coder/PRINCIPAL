@@ -1,5 +1,7 @@
 "use client";
 
+import { songChoice } from "@/components/songs/labels";
+import { NO_SONG } from "@/lib/sin-cancion";
 import { porTomas } from "@/lib/video-por-tomas";
 import { translationHint } from "@/lib/translation-language";
 
@@ -49,20 +51,22 @@ function useSaveBrief(videoId: number) {
 /** «Música»: se ve al instante y, si el servidor no la acepta, vuelve a como estaba. No toca el desglose. */
 function useSaveSong(videoId: number) {
   const client = useQueryClient();
-  return async (song: SongJson | null) => {
+  return async (choice: SongJson | string) => {
+    const song = typeof choice === "string" ? null : choice;
+    const songId = songChoice(choice);
     const key = ["video", videoId];
     const before = client.getQueryData<VideoViewJson>(key);
     client.setQueryData<VideoViewJson>(key, (view) =>
       view
         ? {
             ...view,
-            video: { ...view.video, songId: song?.id ?? null, audioMode: song ? "cancion" : "original" },
+            video: { ...view.video, songId: song?.id ?? null, audioMode: song ? "cancion" : songId === NO_SONG ? NO_SONG : "original" },
             song: song ? { id: song.id, number: song.number, title: song.title, dropMs: song.dropMs, startMs: song.startMs, durationMs: song.durationMs } : null,
           }
         : view,
     );
     try {
-      await api(`/api/videos/${videoId}`, { method: "PUT", body: JSON.stringify({ songId: song?.id ?? null }) });
+      await api(`/api/videos/${videoId}`, { method: "PUT", body: JSON.stringify({ songId }) });
     } catch (error) {
       if (before) client.setQueryData(key, before);
       toast.error(error instanceof Error ? error.message : "No se pudo guardar.");
@@ -231,7 +235,7 @@ export function BriefPanel({ view }: { view: VideoViewJson }) {
           className="shrink-0"
         />
         {hookOnly ? <SavedHookSeconds value={video.hookSeconds} onSave={(hookSeconds) => save({ hookSeconds })} disabled={!mine} /> : null}
-        <MusicPicker value={view.song} onChange={(song) => void saveSong(song)} readOnly={!view.songEditable} className="max-w-64 shrink-0" />
+        <MusicPicker value={view.song} other={fromScratch && video.audioMode === "original" ? null : video.audioMode} fromScratch={fromScratch} onChange={(choice) => void saveSong(choice)} readOnly={!view.songEditable} className="max-w-64 shrink-0" />
         <div className="shrink-0" title={fromScratch ? undefined : clipModelHint(video.clipModel ?? view.clipModel, view.clipModel)}>
           {mine ? (
             <ClipModelSelect compact fromScratch={fromScratch} allowedChoices={fromScratch ? DESDE_CERO_CLIP_MODELS : undefined} value={fromScratch ? resolveVideoClipModel(video) : video.clipModel ?? view.clipModel} onChange={(clipModel) => clipModel && void save({ clipModel })} />

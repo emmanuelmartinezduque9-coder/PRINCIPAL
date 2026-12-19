@@ -1,3 +1,4 @@
+import { NO_SONG } from "@/lib/sin-cancion";
 import { porTomas } from "@/lib/video-por-tomas";
 import { withoutReference } from "./reference-state";
 import { dialogueFromShots, requiredDialogue, type RequiredDialogue } from "@/server/videos/dialogue-contract";
@@ -106,6 +107,8 @@ export interface EditSpec {
   }>;
   /** «Desde cero»: lo dicho en cada toma (`parts[].speech`) va hablado sobre la canción elegida; nada se dobla. */
   musicOnly?: boolean;
+  /** «Sin canción», elegida por el dueño: suena solo el propio clip. */
+  noSong?: boolean;
   /** Voz obligatoria por segmento; música siempre por debajo. */
   dialogueRequired?: RequiredDialogue[];
   preserveClipAudio?: boolean;
@@ -434,7 +437,9 @@ async function buildSpec(video: Video, product: Product, alMontar = false): Prom
     ? await getDb().select({ sections: schema.songLyrics.sections, words: schema.songLyrics.words }).from(schema.songLyrics).where(eq(schema.songLyrics.songId, song.id))
     : [];
   // «Desde cero» (orden de Emmanuel, 29/11/2026): nunca suena el audio de la referencia; la canción la elige él.
-  if (porTomas(video.kind) && !song) throw new HttpError(409, NO_SONG_FROM_SCRATCH);
+  // «Sin canción» también es elegir (19/12/2026): suenan los clips, sin música.
+  const noSong = porTomas(video.kind) && !song && video.audioMode === NO_SONG;
+  if (porTomas(video.kind) && !song && !noSong) throw new HttpError(409, NO_SONG_FROM_SCRATCH);
   // El modelo del trabajo manda sobre el selector, también tras un escalado de Topaz.
   const { readClipProvenance } = await import("./card-plan-check");
   const sources = await readClipProvenance({ clips });
@@ -448,6 +453,7 @@ async function buildSpec(video: Video, product: Product, alMontar = false): Prom
   });
   const dub = !personalized && !porTomas(video.kind) && await dubDialogueOf(video);
   let policy = clipPolicy(models, video.kind, video.segmentDurationMs, limitMs, dub);
+  if (noSong) policy = { ...policy, nativeAudio: true, preserveClipAudio: true };
   const planDialogue = shotDialogue ?? requiredDialogue(cardPlan, product.language);
   const originalReplica = usesOriginalReplica({
     nativeAudio: policy.nativeAudio, kind: video.kind, audioMode: video.audioMode, songId: video.songId,
@@ -515,6 +521,7 @@ async function buildSpec(video: Video, product: Product, alMontar = false): Prom
     // Con «Traducción» marcada se traduce el diálogo, pero las canciones nunca: siempre se decide habla o canto.
     dubForced: false,
     ...(porTomas(video.kind) ? { musicOnly: true } : {}),
+    ...(noSong ? { noSong: true } : {}),
   };
 }
 
