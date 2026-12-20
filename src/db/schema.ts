@@ -2281,3 +2281,100 @@ export const higgsfieldSpendAlerts = pgTable("higgsfield_spend_alerts", {
   notifiedAt: instant("notified_at"),
   baseline: boolean("baseline").notNull().default(false),
 });
+
+export interface ConceptoPedido {
+  id: number | string;
+  ref: string;
+  nombre: string;
+  url: string;
+  idea: string;
+  ganchoS?: number | null;
+  nota: string;
+  cancion: { id: number | "sin_cancion"; titulo: string; dropMs?: number | null; inicioMs?: number } | null;
+}
+
+export const panelConceptos = pgTable("panel_conceptos", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  codigo: text("codigo").notNull(),
+  url: text("url").notNull(),
+  nombre: text("nombre").notNull(),
+  idea: text("idea").notNull(),
+  grupo: text("grupo").notNull(),
+  original: text("original"),
+  ganchoS: real("gancho_s"),
+  despues: text("despues"),
+  textoOriginal: text("texto_original"),
+  videoKey: text("video_key"),
+  portadaKey: text("portada_key"),
+  linkMediaId: bigint("link_media_id", { mode: "number" }),
+  estado: text("estado").notNull(),
+  error: text("error"),
+  createdBy: bigint("created_by", { mode: "number" }).notNull(),
+  archivedAt: instant("archived_at"),
+  createdAt: instant("created_at").notNull().defaultNow(),
+  updatedAt: instant("updated_at").notNull().defaultNow(),
+}, (t) => [
+  unique().on(t.createdBy, t.codigo),
+  unique().on(t.createdBy, t.url),
+]);
+
+export const panelAngulos = pgTable("panel_angulos", {
+  usuario: bigint("usuario", { mode: "number" }).notNull(),
+  productoId: bigint("producto_id", { mode: "number" }).notNull(),
+  texto: text("texto").notNull(),
+  updatedAt: instant("updated_at").notNull().defaultNow(),
+}, (t) => [
+  unique().on(t.usuario, t.productoId),
+]);
+
+export const panelPedidos = pgTable("panel_pedidos", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  usuario: bigint("usuario", { mode: "number" }).notNull(),
+  productoId: bigint("producto_id", { mode: "number" }).notNull(),
+  producto: text("producto").notNull(),
+  varianteId: bigint("variante_id", { mode: "number" }),
+  variante: text("variante").notNull(),
+  angulo: text("angulo").notNull(),
+  tienda: text("tienda").notNull(),
+  nota: text("nota").notNull(),
+  conceptos: jsonb("conceptos").$type<ConceptoPedido[]>().notNull(),
+  estado: text("estado").notNull(),
+  batchId: bigint("batch_id", { mode: "number" }),
+  clave: text("clave").notNull(),
+  automatico: boolean("automatico").notNull(),
+  error: text("error"),
+  createdAt: instant("created_at").notNull().defaultNow(),
+  updatedAt: instant("updated_at").notNull().defaultNow(),
+}, (t) => [
+  unique().on(t.usuario, t.clave),
+]);
+
+export const panelVideos = pgTable("panel_videos", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  slug: text("slug").notNull(),
+  productoId: bigint("producto_id", { mode: "number" }),
+  cuenta: text("cuenta").notNull(),
+  titulo: text("titulo").notNull(),
+  descripcion: text("descripcion").notNull(),
+  nota: text("nota").notNull(),
+  videoKey: text("video_key").notNull(),
+  portadaKey: text("portada_key").notNull(),
+  tamano: bigint("tamano", { mode: "number" }).notNull(),
+  duracionMs: integer("duracion_ms").notNull(),
+  version: integer("version").notNull(),
+  huella: text("huella").notNull(),
+  createdBy: bigint("created_by", { mode: "number" }).notNull(),
+  createdAt: instant("created_at").notNull().defaultNow(),
+  updatedAt: instant("updated_at").notNull().defaultNow(),
+}, (t) => [
+  unique().on(t.slug),
+]);
+
+export const panelDescargas = pgTable("panel_descargas", {
+  usuario: bigint("usuario", { mode: "number" }).notNull(),
+  elemento: text("elemento").notNull(),
+  version: integer("version").notNull(),
+  updatedAt: instant("updated_at").notNull().defaultNow(),
+}, (t) => [
+  unique().on(t.usuario, t.elemento),
+]);
