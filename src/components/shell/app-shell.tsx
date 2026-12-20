@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { usePedidos } from "@/components/pedidos/use-pedidos";
-import { MessageSquare, Brain, Coins, ClipboardCheck, Smartphone, BookOpen, Film, Layers, LogOut, Menu, Music, Package, Settings, TrendingUp, UserRound, Users, Wallet, X, type LucideIcon } from "lucide-react";
+import { MessageSquare, Brain, Coins, ClipboardCheck, Smartphone, BookOpen, Film, Lightbulb, Layers, LogOut, Menu, Music, Package, Settings, TrendingUp, UserRound, Users, Wallet, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -27,6 +27,7 @@ interface NavItem {
 const NAV: NavItem[] = [
   { href: "/productos", label: "Productos", icon: Package },
   { href: "/lotes", label: "Lotes", icon: Layers },
+  { href: "/conceptos", label: "Conceptos", icon: Lightbulb },
   { href: "/pedidos", label: "Pedir un vídeo", icon: MessageSquare },
   { href: "/biblioteca", label: "Biblioteca", icon: Film },
   { href: "/moviles", label: "Móviles", icon: Smartphone },
@@ -212,10 +213,10 @@ function useContentColumn(pathname: string) {
 }
 
 /** Las opciones que van siempre a la vista en la barra inferior del móvil; el resto, en «Más». */
-const MOBILE_BAR = ["/productos", "/lotes", "/biblioteca", "/canciones"];
+const MOBILE_BAR = ["/productos", "/lotes", "/conceptos", "/biblioteca", "/canciones"];
 
 /**
- * Menú del móvil: barra inferior fija (Productos, Lotes, Biblioteca, Canciones y «Más») y, al
+ * Menú del móvil: barra inferior fija (Productos, Lotes, Conceptos, Biblioteca, Canciones y «Más») y, al
  * pulsar «Más», una hoja desde abajo con todas las opciones, el tema, el usuario y «Salir».
  */
 function MobileNav({
@@ -241,7 +242,7 @@ function MobileNav({
     setLastPath(pathname);
     if (open) setOpen(false);
   }
-  const tab = "flex h-16 min-w-0 flex-col items-center justify-center gap-1 text-xs transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50";
+  const tab = "flex h-16 min-w-0 flex-col items-center justify-center gap-1 text-[11px] min-[400px]:text-xs transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50";
   return (
     <>
       <nav

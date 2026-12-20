@@ -694,6 +694,13 @@
       "when": 1797590000000,
       "tag": "0100_muse_por_defecto",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1797600000000,
+      "tag": "0101_panel_conceptos",
+      "breakpoints": true
     }
   ]
 }
