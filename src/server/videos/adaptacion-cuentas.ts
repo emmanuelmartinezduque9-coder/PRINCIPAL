@@ -138,7 +138,7 @@ export async function adaptationSource(user: AuthUser, sourceVideoId: number, se
   // cada sitio crudo con una toma generada. El prompt sigue siendo el request enviado.
   const plan = multiShotsOf(sourceVideo.kind, analysis.result as Record<string, unknown>, sourceVideo.segmentDurationMs, sourceVideo);
   const narrative = porTomas(sourceVideo.kind) && chosen.has("clip") && approvals.length === 1 ? plan : null;
-  if (narrative && narrative.length > 1) for (let index = 1; index < narrative.length; index += 1) {
+  if (narrative && !narrative[0]?.historia && narrative.length > 1) for (let index = 1; index < narrative.length; index += 1) {
     chosen.set(`clip:${index}`, chosen.get("clip")!);
     approvals.push([`clip:${index}`, clip.id]);
   }
@@ -153,8 +153,9 @@ export async function adaptationSource(user: AuthUser, sourceVideoId: number, se
     const { prompt: _prompt, model, ...params } = chosenClip.request;
     void _prompt;
     const index = Number(kind.split(":")[1] ?? 0);
+    const escena = plan?.[index]?.historia ? plan[index].sceneIndex ?? 0 : index;
     return { kind, index, generationId: chosenClip.generationId, resultId: id, prompt, promptSha256: adaptationSha256(prompt), model: String(model ?? sourceVideo.clipModel), params, request: chosenClip.request,
-      frame: index === 0 ? frame : approved(sourceVideo.tramoApprovals[`frame:${index}`]) ?? frame,
+      frame: escena === 0 ? frame : approved(sourceVideo.tramoApprovals[`frame:${escena}`]) ?? frame,
       clip: chosenClip, topaz: resolved!.topaz, reused: approvals.some(([other, result]) => other !== kind && result === id), ...((plan?.[index] ?? (analysis.result as { places?: Record<string, unknown>[] }).places?.[index]) ? { scene: { ...(plan?.[index] ?? (analysis.result as { places?: Record<string, unknown>[] }).places![index]) } } : {}) };
   });
   const sourceVariantId = sourceVideo.variantId ?? implicitVariant(await listVariants(user, sourceVideo.productId), typeof frame.request.variantId === "number" ? frame.request.variantId : null)?.id ?? null;

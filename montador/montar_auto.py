@@ -575,6 +575,30 @@ def rotulos_fijos(spec):
     return out
 
 
+def rotulos_historia(spec, edicion, tramos):
+    """Reserva los dos últimos planos y reparte el resto en cortes distintos, sin huecos."""
+    textos = spec.get('texts') or {}
+    filas = (edicion or {}).get('rotulos') or []
+    cuerpo = [r for r in filas if not r.get('cta') and r.get('texto')]
+    cta = next((r['texto'] for r in filas if r.get('cta')), None) or textos.get('cta') or cta_standard(spec)
+    if not cuerpo:
+        cuerpo = [dict(texto=textos.get('main') or (spec.get('product') or {}).get('name') or ' ')]
+    fin = tramos[-1]['out_frame']
+    cortes = [t['in_frame'] for t in tramos]
+    limite = max(0, len(cortes) - 2)
+    duracion = float((edicion or {}).get('duracion_s') or fin / FPS)
+    cuerpo = cuerpo[:limite]
+    indices = []
+    for i, fila in enumerate(cuerpo):
+        objetivo = float(fila.get('desde_s') or 0) * fin / duracion
+        posibles = range(indices[-1] + 1, limite - len(cuerpo) + i + 1) if i else [0]
+        indices.append(min(posibles, key=lambda k: abs(cortes[k] - objetivo)))
+    marcas = [cortes[i] for i in indices] + [cortes[limite], fin]
+    return [dict(role='cta' if i == len(cuerpo) else 'main' if not i else 'extra',
+                 text=texto, lines=lineas(texto), start=round(marcas[i] / FPS, 4), end=round(marcas[i+1] / FPS, 4))
+            for i, texto in enumerate([r['texto'] for r in cuerpo] + [cta])]
+
+
 def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=False):
     """El plan del montador v1 para la ficha. `clips`: [(papel, ruta normalizada)]; `gancho`: (in, out) del
     gancho; `con_audio`: si el único clip trae audio (réplica sin canción)."""
@@ -635,7 +659,12 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
         # Réplica con Wan sin lectura de la edición: los segundos y cortes de la referencia de la tarjeta.
         edicion = dict(edicion or {}, duracion_s=float(exacta['duracionS']), cortes_s=list(exacta.get('cortesS') or []))
     copia = None  # réplica editada como su referencia (Codex): clip entero, rótulos y drop de la referencia
-    if spec.get('fullMotionMs') and tipo == 'replica' and len(clips) == 1:
+    historia = spec.get('historia')
+    if historia:
+        plan_clips = [dict(role='replica', path=clips[0][1], speed=1, voz=bool(t.get('voz')),
+                           in_frame=round(t['desdeS'] * FPS), out_frame=round(t['hastaS'] * FPS))
+                      for t in historia['tramos']]
+    elif spec.get('fullMotionMs') and tipo == 'replica' and len(clips) == 1:
         # La transferencia ya está sincronizada. Solo importan los rótulos, en su segundo original.
         frames = m.video_frames(clips[0][1])
         plan_clips = [dict(role='replica', path=clips[0][1], in_frame=0, out_frame=frames, speed=1)]
@@ -699,7 +728,20 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
     # Con canción y un plan que no pide diálogo, el audio del clip no entra: Wan se inventa voces y cuentas que nadie
     # pidió (vídeos 22 y 8 de TaschenKniff, lotes 121 y 128, 14/12/2026). Solo suena la canción.
     sin_dialogo = 'dialogueRequired' in spec and not spec.get('dialogueRequired')
-    if spec.get('nativeAudio') and song and not sin_dialogo:
+    if historia and song:
+        golpe = historia.get('golpeS')
+        audio.pop('alinear_beats', None)
+        if golpe is not None and song.get('dropMs') is not None:
+            audio['product_shown'] = {'t': golpe}
+            # Con un drop demasiado temprano, la música arranca en cero, sin silencio.
+            audio['song_shift_s'] = max(0, golpe - audio['drop'])
+        else:
+            audio['product_shown'] = {'t': 0}
+        if not any(t['voz'] for t in plan_clips) and not spec.get('dialogueRequired'):
+            audio['mezcla_clips'] = dict(cancion=1.0, clips=0.35, limite=0.95)
+        elif spec.get('nativeAudio'):
+            audio['mezcla_clips'] = dict(WAN_MEZCLA, cancion=0.35, clips=1.0)
+    elif spec.get('nativeAudio') and song and not sin_dialogo:
         audio['mezcla_clips'] = dict(WAN_MEZCLA, cancion=0.35, clips=1.0)
         for clip in plan_clips:
             clip['voz'] = True
@@ -759,6 +801,11 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
         **({'planos_por_tramo': True} if spec.get('tomasReferencia') and spec.get('metodoWan') else {}),
         work_dir=str(Path(work) / 'montador'), revision_dir=str(Path(work) / 'revision'),
         output=str(Path(work) / SALIDA))
+    if historia:
+        plan['planos_por_tramo'] = True
+        plan['ritmo']['cta_min_s'] = 0
+        if not fijos:
+            plan['texts'] = rotulos_historia(spec, edicion, plan_clips)
     if personalized and spec.get('lyrics'):
         plan['subtitles'] = spec['lyrics']
     return plan, avisos

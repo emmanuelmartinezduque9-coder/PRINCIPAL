@@ -261,7 +261,8 @@ export async function reviewVideo(videoId: number, editRunId: number, ctx: JobCo
       const eligible = video.kind === "replicar" ? repairableReplicaIssues(video.review.issues, video.review, f => replicaRepairClipKind(f.segundo ?? 0, opening?.endMs ?? null, replicaEndSecond(video.segmentDurationMs, result), hasTail)) : video.review.issues;
       if (!decideRepair(eligible, video.kind === "replicar" ? { ...video.review.attempts, clip: 0 } : video.review.attempts ?? {})) return;
     }
-    const segments = spec.cardPlan?.segments?.length ? spec.cardPlan.segments : result.places ?? [];
+    const segments = spec.historia?.tramos.map(t => ({ startS: t.desdeS, endS: t.hastaS, speech: t.voz })) ??
+      (spec.cardPlan?.segments?.length ? spec.cardPlan.segments : result.places ?? []);
     const dialogue = spec.dialogueRequired ?? requiredDialogue(spec.cardPlan);
     const dubs = await getDb().select({ raw: schema.dubs.raw }).from(schema.dubs).where(eq(schema.dubs.videoId, videoId)).orderBy(desc(schema.dubs.id));
     const reference = dubs.map(d => (d.raw as { frases?: Array<{ tipo?: string; desde: number; hasta: number }> } | null)?.frases).find(f => f?.length);
@@ -342,7 +343,7 @@ export async function reviewVideo(videoId: number, editRunId: number, ctx: JobCo
         if (shots?.length) {
           const { correctionClipIndices } = await import("./owner-redo");
           const { ISOLATED_SHOT_BASE, shotSourceIndex } = await import("./tomas");
-          shotIndex = correctionClipIndices(`En el segundo ${second}`, shots, video.segmentDurationMs ?? 0)[0] ?? 0;
+          shotIndex = correctionClipIndices(`En el segundo ${second}`, spec.historia ? shots.map((s, i) => ({ ...s, startS: segments[i]?.startS ?? s.startS, endS: segments[i]?.endS ?? s.endS })) : shots, video.segmentDurationMs ?? 0)[0] ?? 0;
           const normal = shotIndex >= ISOLATED_SHOT_BASE ? shotSourceIndex(shots, shotIndex - ISOLATED_SHOT_BASE) : shotIndex;
           sourceKind = normal ? `clip:${normal}` : "clip";
         }

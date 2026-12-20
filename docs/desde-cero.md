@@ -422,3 +422,9 @@ tocador que no existe en la referencia y el salón. El desglose ponía un `sitio
   los pone su idea.
 - `ritmoDeTomas`: con más de 2 s por toma de media, gancho ≤ 3,5 s, tomas ≤ 2 s y última ≤ 2,4 s, sin cortar frases. El
   clip recibe la misma duración que usará el montaje.
+
+## Una historia por lugar (Muse, 20/12/2026)
+
+Los desgloses nuevos de «Desde cero» con Muse llevan `historia: true`. Cada lugar tiene una imagen y comparte clip aunque se vuelva a él. Un gancho largo puede ir aparte. Si el material no cabe en 15 s con la holgura mínima, se reparte entre clips equilibrados.
+
+Sin referencia o si se pide solo el concepto, la idea marca 8–10 planos en 10–14 s. Las tomas verificadas de la referencia quedan como información en `conceptTakes`. En los demás casos se conservan sus planos y segundos. El montaje ajusta cada ventana a los cortes reales, sincroniza el efecto del producto con la música y reserva los dos últimos planos para el CTA. Las correcciones por segundos pueden sustituir un plano sin regenerar sus vecinos.

@@ -103,13 +103,14 @@ export interface EditSpec {
      * «Desde cero» (`desde-cero.ts`): el clip de cada toma, en orden, con lo que dura en el vídeo. El montaje los
      * empalma (cortando lo que Seedance generó de más) y ese empalme es el clip. `jobId` y `url` son los de la primera.
      */
-    parts?: Array<{ jobId: string | null; url: string; durationMs: number; startMs?: number; speed?: number; slow?: boolean; shotIndex?: number; description?: string; context?: string; speech?: { text: string; gender: "hombre" | "mujer" } }>;
+    parts?: Array<import("./desde-cero").ParteHistoria & { jobId: string | null; url: string; durationMs: number; startMs?: number; speed?: number; slow?: boolean; shotIndex?: number; description?: string; context?: string; speech?: { text: string; gender: "hombre" | "mujer" } }>;
   }>;
   /** «Desde cero»: lo dicho en cada toma (`parts[].speech`) va hablado sobre la canción elegida; nada se dobla. */
   musicOnly?: boolean;
   /** «Sin canción», elegida por el dueño: suena solo el propio clip. */
   noSong?: boolean;
   /** Voz obligatoria por segmento; música siempre por debajo. */
+  historia?: { tramos: Array<{ desdeS: number; hastaS: number; voz: boolean }>; golpeS?: number };
   dialogueRequired?: RequiredDialogue[];
   preserveClipAudio?: boolean;
   /** Todos los clips tienen pista generada. No sustituirla ni sintetizar voces. */
@@ -404,7 +405,7 @@ async function buildSpec(video: Video, product: Product, alMontar = false): Prom
     const plan = await splicePlan(video);
     if (!plan) throw new HttpError(409, NO_CLIP);
     shotDialogue = dialogueFromShots(plan, product.language);
-    if (video.kind === "adaptar_referencia" || isWan(resolveVideoClipModel(video))) {
+    if (!plan[0]?.historia && (video.kind === "adaptar_referencia" || isWan(resolveVideoClipModel(video)))) {
       // Método Wan aprobado (07/12/2026, MuffelGrün 264 y 296): el clip de la primera toma es el gancho y los demás,
       // cuerpos enteros; el montador recorta cada uno a su acción (inicio del movimiento → fin de la reacción) y el
       // gancho a ~3,5 s hasta la revelación (`montar_auto.py`, `metodoWan`).
@@ -416,7 +417,7 @@ async function buildSpec(video: Video, product: Product, alMontar = false): Prom
     for (const part of wanMethod ? [] : plan) {
       const found = await downloadableClip(video, part.sourceIndex ?? part.index);
       if (!found) throw new HttpError(409, NO_CLIP);
-      parts.push({ jobId: found.jobId, url: found.url, durationMs: part.durationMs, startMs: part.startMs, speed: part.speed, ...(part.slow ? { slow: true } : {}), shotIndex: part.index, description: part.description, context: part.context, ...(part.speech ? { speech: part.speech } : {}) });
+      parts.push({ ...(part.historia ? { historia: true, ventana: part.ventana, golpe: part.golpe } : {}), jobId: found.jobId, url: found.url, durationMs: part.durationMs, startMs: part.startMs, speed: part.speed, ...(part.slow ? { slow: true } : {}), shotIndex: part.index, description: part.description, context: part.context, ...(part.speech ? { speech: part.speech } : {}) });
     }
     if (!wanMethod) clips.push({ role: "clip", jobId: clip.jobId, url: clip.url, parts });
   } else {

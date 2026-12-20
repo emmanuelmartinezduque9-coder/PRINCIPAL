@@ -100,7 +100,7 @@ export async function tramosOf(
 ): Promise<Tramo[] | null> {
   if (!video.segmentDurationMs) return null;
   if (porTomas(video.kind)) {
-    const shots = shotsOf(result === undefined ? await latestResult(video.id) : result, video.segmentDurationMs);
+    const shots = multiShotsOf(video.kind, result === undefined ? await latestResult(video.id) : result, video.segmentDurationMs, video);
     return shots ? (shots.some(s => s.sceneIndex !== undefined) ? sceneShots(shots) : shots).map(shotAsTramo) : null;
   }
   if (!usesPlaces(video.kind as Parameters<typeof usesPlaces>[0])) return null;
@@ -148,7 +148,7 @@ export interface PlaceFrameView {
 /** Las aperturas de los sitios extra de un vídeo, para la pantalla (vacío con un solo sitio). */
 export async function placeFrameViews(video: Video, viewerId: number): Promise<PlaceFrameView[]> {
   if (!porTomas(video.kind)) return [];
-  const shots = shotsOf(await latestResult(video.id), video.segmentDurationMs);
+  const shots = multiShotsOf(video.kind, await latestResult(video.id), video.segmentDurationMs, video);
   if (!shots?.some(s => s.sceneIndex !== undefined)) return [];
   const { generationView } = await import("./generations");
   return Promise.all(sceneShots(shots).map(async shot => ({
@@ -160,6 +160,6 @@ export async function placeFrameViews(video: Video, viewerId: number): Promise<P
 /** El sitio pedido por la pantalla (`tramo` del cuerpo): 0 si no viene, `NaN` si no vale. */
 export function tramoParam(value: unknown): number {
   if (value === undefined || value === null) return 0;
-  // «Desde cero» lleva hasta 8 tomas (más si alguna larga se parte) (`desde-cero.ts`, MAX_SHOTS).
+  // Las ideas libres de Muse admiten hasta diez tomas.
   return typeof value === "number" && Number.isInteger(value) && value >= 0 && value < Math.max(MAX_TRAMOS, 16) ? value : Number.NaN;
 }

@@ -5,7 +5,7 @@ export interface CorrectionSplicePart { source: "previous" | "replacement"; star
 const normalized = (text: string) => text.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
 
 /** null conserva el comportamiento de corregir el vídeo entero; nunca se adivina una toma. */
-export function correctionRange(text: string, cutsMs: readonly number[], durationMs: number): CorrectionRange | null {
+export function correctionRange(text: string, cutsMs: readonly number[], durationMs: number, soloSegundos = false): CorrectionRange | null {
   if (!Number.isFinite(durationMs) || durationMs <= 0) return null;
   const total = Math.round(durationMs);
   const boundaries = [0, ...new Set(cutsMs.filter(n => Number.isFinite(n) && n > 0 && n < total).map(Math.round))].sort((a, b) => a - b);
@@ -41,7 +41,7 @@ export function correctionRange(text: string, cutsMs: readonly number[], duratio
     const last = shot(boundaries.findLastIndex(n => n <= Math.max(...times)))!;
     return resolve({ startMs: first.startMs, endMs: last.endMs });
   }
-  return named[0] ?? null;
+  return soloSegundos ? null : named[0] ?? null;
 }
 
 /** No redondea a segundos ni desplaza el resto: 6042 + 9708 siguen siendo 15750 ms. */
