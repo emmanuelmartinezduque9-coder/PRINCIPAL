@@ -16,6 +16,7 @@ import { api, type Serialized } from "@/lib/api";
 import { NO_SONG, type SongChoice } from "@/lib/sin-cancion";
 import type { panel } from "@/server/panel/muro";
 import type { pedidosVisibles } from "@/server/panel/pedidos";
+import { textoEncargo } from "./encargo";
 import { Descargas } from "./descargas";
 
 type Datos = Serialized<Awaited<ReturnType<typeof panel>>>;
@@ -24,6 +25,7 @@ type Pedidos = Serialized<Awaited<ReturnType<typeof pedidosVisibles>>>;
 type Eleccion = { id: number; nota: string; cancion: SongChoice; titulo: string };
 type Borrador = { productoId: number; varianteId: number | null; tienda: string; nota: string; conceptos: Eleccion[]; clave: string };
 const tiendas = ["La que mejor encaje", "Lidl", "Aldi", "Kaufland", "dm", "Action", "MediaMarkt", "Sephora", "Louis Vuitton"];
+const nombreTienda = (t: string) => t === tiendas[0] ? "La que encaje con el ángulo" : t;
 const ruta = "/api/conceptos/panel";
 const pedidos = "/api/conceptos/pedidos";
 const enviar = <T,>(url: string, datos: unknown) => api<T>(url, { method: "POST", keepalive: url === ruta, body: JSON.stringify(datos) });
@@ -37,7 +39,7 @@ export function Panel() {
     queryKey: ["panel-conceptos"], queryFn: () => api<Datos>(ruta),
     refetchInterval: q => q.state.data?.conceptos.some(c => c.estado === "descargando") ? 4000 : 60000
   });
-  return <div className={"min-w-0 space-y-6 pb-28 " + tactil}>
+  return <div className={"min-w-0 space-y-6 pb-40 md:pb-28 " + tactil}>
     <h1 className="text-2xl font-semibold tracking-tight">Conceptos</h1>
     <div className="grid max-w-md grid-cols-2 gap-1 rounded-xl bg-muted p-1">
       {["Testear producto", "Descargar vídeos"].map((titulo, i) =>
@@ -70,13 +72,14 @@ function Testear({ datos, refrescar }: { datos: Datos; refrescar: () => void }) 
   const [editor, editar] = useState<Concepto | null>();
   const [ocupado, ocupar] = useState(false);
   const [enviando, esperar] = useState(false);
+  const [encargo, mostrarEncargo] = useState<{ texto: string; guardado: boolean }>();
   const bloqueo = useRef(false);
   const historial = useQuery({ queryKey: ["pedidos-panel", datos.usuario], queryFn: () => api<Pedidos>(pedidos) });
   const producto = datos.productos.find(x => x.id === b.productoId);
   const angulo = angulos[b.productoId] ?? producto?.angulo ?? "";
   const total = b.conceptos.length;
   const faltan = b.conceptos.filter(x => !x.cancion).length;
-  const aviso = !producto ? "Elige producto" : !angulo.trim() ? "Falta el ángulo" :
+  const aviso = !producto ? "Elige producto" :
     !total ? "Elige conceptos" : b.conceptos.some(x => !datos.conceptos.some(c => c.id === x.id && c.estado === "listo")) ?
       "Quita los no disponibles" : faltan === 1 ? "Falta 1 canción" : faltan ? "Faltan " + faltan + " canciones" : "";
   const seleccion = b.conceptos.find(x => x.id === musica);
@@ -134,20 +137,34 @@ function Testear({ datos, refrescar }: { datos: Datos; refrescar: () => void }) 
     } catch (e) { fallo(e); }
     finally { esperar(false); void historial.refetch(); }
   }
-  async function crear() {
-    if (aviso || bloqueo.current) return;
+  async function crear(soloChat: boolean) {
+    if (!producto || aviso || bloqueo.current || (!soloChat && !angulo.trim())) return;
+    const texto = soloChat ? textoEncargo({
+      producto: producto.nombre, variante: producto.variantes.find(v => v.id === b.varianteId)?.nombre,
+      angulo, tienda: nombreTienda(b.tienda), nota: b.nota,
+      conceptos: b.conceptos.map(x => {
+        const c = datos.conceptos.find(c => c.id === x.id)!;
+        return { nombre: c.nombre, url: c.url, nota: x.nota, cancion: x.titulo };
+      }),
+    }) : "";
     bloqueo.current = true;
-    const clave = b.clave || crypto.getRandomValues(new Uint32Array(4)).join("-");
+    // Un reintento de copia nunca debe reanudar un lote de la app.
+    const clave = b.clave && b.clave.startsWith("chat-") === soloChat ? b.clave
+      : (soloChat ? "chat-" : "") + crypto.getRandomValues(new Uint32Array(4)).join("-");
     guardar({ clave });
     esperar(true);
     try {
-      const pedido = await enviar<Pedidos[number]>(pedidos, { ...b, clave, angulo });
+      const pedido = await enviar<Pedidos[number]>(pedidos, { ...b, clave, angulo, soloChat });
       guardar({ conceptos: [], nota: "" });
-      toast.success(pedido.batchId ? "Lote enviado." : "Pedido guardado. Lo hace el chat.");
-    } catch (e) { fallo(e); }
-    finally { bloqueo.current = false; esperar(false); void historial.refetch(); }
+      if (soloChat) mostrarEncargo({ texto, guardado: true });
+      else toast.success(pedido.batchId ? "Lote enviado." : "Pedido guardado. Lo hace el chat.");
+    } catch (e) {
+      if (soloChat) mostrarEncargo({ texto, guardado: false });
+      else fallo(e);
+    } finally { bloqueo.current = false; esperar(false); void historial.refetch(); }
   }
   return <>
+    {encargo && <DialogoEncargo {...encargo} cerrar={() => mostrarEncargo(undefined)} />}
     <fieldset disabled={enviando} className="min-w-0 space-y-5">
       <legend className="mb-2 font-semibold">Producto</legend>
       <div className="flex gap-3 overflow-x-auto px-1 py-1">
@@ -168,7 +185,7 @@ function Testear({ datos, refrescar }: { datos: Datos; refrescar: () => void }) 
         </label>
         <label className="min-w-0">Tienda
           <select className={selector} value={b.tienda} onChange={e => guardar({ tienda: e.target.value })}>
-            {tiendas.map((t, i) => <option key={t} value={t}>{i ? t : "La que encaje con el ángulo"}</option>)}
+            {tiendas.map(t => <option key={t} value={t}>{nombreTienda(t)}</option>)}
           </select>
         </label>
         <label className="min-w-0 [overflow-wrap:anywhere]">Ángulo de {producto?.nombre ?? "venta"}
@@ -272,10 +289,43 @@ function Testear({ datos, refrescar }: { datos: Datos; refrescar: () => void }) 
       </div>)}
     </section>
     <div className="fixed inset-x-0 bottom-[calc(4rem+1px+env(safe-area-inset-bottom))] z-30 border-t bg-background/95 p-3 backdrop-blur md:bottom-0 md:left-56 lg:left-60">
-      <div className="mx-auto flex max-w-[1240px] items-center justify-between gap-2">
-        <div aria-live="polite" className="text-sm"><strong>{total} de 20 elegidos</strong><p>{aviso}</p></div>
-        <Button disabled={!!aviso || enviando} onClick={crear}>{enviando ? "Enviando…" : "Crear vídeos"}</Button>
+      <div className="mx-auto flex max-w-[1240px] flex-wrap items-center justify-between gap-2">
+        <div aria-live="polite" className="text-sm"><strong>{total} de 20 elegidos</strong><p>{aviso || (!angulo.trim() && "Para crear en la app falta el ángulo")}</p></div>
+        <Button disabled={!!aviso || enviando} className="min-h-11" onClick={() => crear(true)}>Copiar encargo</Button>
+        <Button disabled={!!aviso || !angulo.trim() || enviando} variant="ghost"
+          className="min-h-11 w-full text-muted-foreground sm:w-auto"
+          onClick={() => crear(false)}>Crear vídeos en la app</Button>
       </div>
     </div>
   </>;
+}
+
+function DialogoEncargo({ texto, guardado, cerrar }: { texto: string; guardado: boolean; cerrar: () => void }) {
+  const contenido = useRef<HTMLPreElement>(null);
+  const [etiqueta, indicar] = useState("Copiar pedido");
+  async function copiar() {
+    try {
+      await navigator.clipboard.writeText(texto);
+      indicar("Copiado");
+    } catch {
+      const seleccion = window.getSelection();
+      if (!contenido.current || !seleccion) return indicar("Copia el texto manualmente");
+      const rango = document.createRange();
+      rango.selectNodeContents(contenido.current);
+      seleccion.removeAllRanges();
+      seleccion.addRange(rango);
+      indicar("Texto marcado: cópialo");
+    }
+  }
+  return <Dialog open onOpenChange={abierto => { if (!abierto) cerrar(); }}>
+    <DialogContent showCloseButton={false} className={tactil + " grid-cols-1 sm:max-w-lg"}>
+      <DialogTitle>{guardado ? "Pedido guardado" : "Copia el pedido"}</DialogTitle>
+      <p>{guardado ? "Copia el pedido y pégalo en el chat." : "No se ha podido guardar aquí. Cópialo y pégalo en el chat."}</p>
+      <pre ref={contenido} tabIndex={0} className="max-h-[45dvh] select-text overflow-auto rounded-lg bg-muted p-3 font-sans text-base whitespace-pre-wrap [overflow-wrap:anywhere]">{texto}</pre>
+      <div className="flex flex-col gap-2 sm:flex-row">
+        <Button onClick={copiar} aria-live="polite">{etiqueta}</Button>
+        <Button variant="ghost" onClick={cerrar}>Seguir eligiendo</Button>
+      </div>
+    </DialogContent>
+  </Dialog>;
 }

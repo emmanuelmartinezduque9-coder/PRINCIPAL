@@ -4,6 +4,7 @@ import path from "node:path";
 import { readMigrationFiles } from "drizzle-orm/migrator";
 import { eq } from "drizzle-orm";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { textoEncargo } from "@/components/panel/encargo";
 import { getDb, schema, setSetting } from "@/db/client";
 import { LocalStore, setObjectStoreForTests } from "@/lib/object-store";
 import { NO_SONG } from "@/lib/sin-cancion";
@@ -25,6 +26,32 @@ const alta = { accion: "crear", url, nombre: "321 en Lidl", idea: "Levantar la t
 const base = { clave: "prueba", angulo: "Ciclismo", productoId: 1, conceptos: [{ id: 1, cancion: NO_SONG }] };
 
 describe("Panel sin proveedores", () => {
+  it("formatea el encargo del chat con y sin los datos opcionales", () => {
+    const pedido = { producto: "Luz", angulo: "  ", tienda: "Lidl", nota: "",
+      conceptos: [{ nombre: "Entrada", nota: "", cancion: "", url }] };
+    expect(textoEncargo(pedido)).toBe(`Testéame este producto: Luz
+Ángulo: sin indicar
+Tienda: Lidl
+
+Conceptos:
+1. Entrada
+   Canción: Sin canción
+   ${url}`);
+    expect(textoEncargo({ ...pedido, variante: "Azul", angulo: "Ciclismo", nota: " Noche ",
+      conceptos: [...pedido.conceptos, { nombre: "Salida", nota: " Lluvia ", cancion: "Sol", url: "https://ejemplo.com" }] }))
+      .toBe(`Testéame este producto: Luz (Azul)
+Ángulo: Ciclismo
+Tienda: Lidl
+Nota: Noche
+
+Conceptos:
+1. Entrada
+   Canción: Sin canción
+   ${url}
+2. Salida · Lluvia
+   Canción: Sol
+   https://ejemplo.com`);
+  });
   it("Drizzle reconoce las cinco tablas tras la migración de Muse", () => {
     const migraciones = readMigrationFiles({ migrationsFolder: "drizzle" });
     const indice = migraciones.findIndex(m => m.sql.join(" ").includes("CREATE TABLE panel_conceptos"));
@@ -127,6 +154,15 @@ describe("Panel con PostgreSQL", () => {
     expect(uno).toMatchObject({ estado: "nuevo", batchId: null, automatico: false });
     expect(await pedidosVisibles(otro)).toHaveLength(0);
     expect(await pedidosVisibles(dueno)).toHaveLength(1);
+    expect(lote.sendBatch).not.toHaveBeenCalled();
+  });
+  it("guarda para el chat sin lote aunque esté activada la creación automática", async () => {
+    const { user, datos } = await preparar();
+    await setSetting("conceptos.crear_lote", true);
+    const copia = { ...datos, soloChat: true, angulo: "" };
+    const pedido = await pedir(user, copia);
+    expect(pedido).toMatchObject({ estado: "nuevo", automatico: false, batchId: null });
+    expect((await pedir(user, copia)).id).toBe(pedido.id);
     expect(lote.sendBatch).not.toHaveBeenCalled();
   });
   it("reanuda el lote después de un fallo con la referencia aún en cola", async () => {
