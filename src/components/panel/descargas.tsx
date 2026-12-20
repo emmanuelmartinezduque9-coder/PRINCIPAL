@@ -46,9 +46,13 @@ export function Descargas() {
     <div className="flex flex-wrap items-center gap-2">
       <select className="h-11 min-w-0 max-w-full rounded-lg border bg-background px-3" aria-label="Producto o cuenta"
         value={cuenta} onChange={e => { filtrar(e.target.value); ampliar(24); marcar([]); ver(""); }}>
-        <option value="">Todas las cuentas</option>{cuentas.map(c => <option key={c}>{c}</option>)}
+        <option value="">Todas las cuentas</option>{cuentas.map(c => {
+          const sinBajar = consulta.data.filter(v => v.cuenta === c && v.disponible && v.etiqueta).length;
+          return <option key={c} value={c}>{c}{sinBajar ? ` (${sinBajar} sin bajar)` : ""}</option>;
+        })}
       </select>
-      <Descargar key={"nuevos-" + cuenta} lista={nuevos} texto={nuevos.length === 1 ? "Descargar 1 nuevo" : "Descargar los " + nuevos.length + " nuevos"} actualizar={actualizar} />
+      {/* De todas las cuentas juntas serían cientos de vídeos y varios GB: se bajan cuenta a cuenta. */}
+      <Descargar key={"nuevos-" + cuenta} lista={cuenta || nuevos.length <= 24 ? nuevos : []} texto={nuevos.length === 1 ? "Descargar 1 nuevo" : "Descargar los " + nuevos.length + " nuevos"} actualizar={actualizar} />
       <Descargar key={"seleccion-" + cuenta} lista={seleccion} texto={"Descargar selección (" + seleccion.length + ")"} actualizar={actualizar} />
     </div>
     {!visibles.length && <p>No hay vídeos terminados.</p>}
