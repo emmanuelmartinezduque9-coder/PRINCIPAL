@@ -517,8 +517,8 @@ describe("canciones", () => {
     };
   }
 
-  it("el Mac es de la versión 1.15.0 (sin ninguna cuenta del dueño, resuelve los enlaces de compartir de Instagram, publica en el móvil, trae enlaces, lee perfiles, busca en Pinterest, mide datos de mercado y hace las llamadas del dueño con Claude Code o Codex)", () => {
-    expect(VERSION).toBe("1.15.0");
+  it("el Mac es de la versión 1.15.1 (sin ninguna cuenta del dueño, resuelve los enlaces de compartir de Instagram, publica en el móvil, trae enlaces, lee perfiles, busca en Pinterest, mide datos de mercado y hace las llamadas del dueño con Claude Code o Codex)", () => {
+    expect(VERSION).toBe("1.15.1");
   });
 
   it("saca el audio como MP3 con una lista de argumentos fija y el enlace detrás de `--`", () => {
@@ -528,6 +528,17 @@ describe("canciones", () => {
       "-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "0",
       "--print-to-file", "after_move:%(title)s", "/tmp/d/titulo.txt",
       "-o", "/tmp/d/cancion.%(ext)s", "--", SONG]);
+  });
+
+  it("en TikTok saca el audio del propio vídeo (el trozo que se oye), no el sonido completo", () => {
+    for (const url of ["https://www.tiktok.com/@a/video/7520623907238382878", "https://vm.tiktok.com/ZN8XJNnHT/"]) {
+      const args = ytDlpAudioArgs(url, "/tmp/d");
+      expect(args[args.indexOf("-f") + 1]).toBe("b/ba");
+      expect(args[args.indexOf("--max-filesize") + 1]).toBe("100M");
+    }
+    for (const url of [REEL, SONG, "https://evil.test/?u=https://www.tiktok.com/"]) {
+      expect(ytDlpAudioArgs(url, "/tmp/d")).toContain("ba/b");
+    }
   });
 
   it("para canciones solo añade el extractor de una pista de SoundCloud: ni el genérico ni listas", () => {
