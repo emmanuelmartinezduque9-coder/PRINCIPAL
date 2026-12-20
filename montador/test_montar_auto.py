@@ -28,6 +28,29 @@ import montar_auto as ma  # noqa: E402
 FPS = ma.FPS
 
 
+class Historia(unittest.TestCase):
+    def test_montaje_por_planos(self):
+        spec = dict(kind='desde_cero', nativeAudio=True, dialogueRequired=[],
+                    historia=dict(golpeS=3, tramos=[dict(desdeS=i, hastaS=i+1, voz=False) for i in range(6)]),
+                    texts=dict(main='Inicio', cta='Ahora'),
+                    edicionReferencia=dict(duracion_s=12, rotulos=[
+                        dict(texto='Uno', desde_s=0), dict(texto='Dos', desde_s=4),
+                        dict(texto='Ya', desde_s=11, cta=True)]))
+        for drop in [2000, 9000]:
+            spec['song'] = dict(path='tema', dropMs=drop)
+            plan, _ = ma.construir_plan(spec, [('clip', 'empalme')], '.', 'fuente')
+            audio = plan['audio']
+            self.assertEqual(audio['product_shown']['t'], 3)
+            self.assertEqual(audio['drop'] - 3 + audio['song_shift_s'], max(0, drop / 1000 - 3))
+            self.assertFalse(audio.get('alinear_beats'))
+            self.assertEqual(audio['mezcla_clips'], dict(cancion=1, clips=.35, limite=.95))
+            self.assertTrue(plan['planos_por_tramo'])
+            self.assertEqual([t['out_frame'] for t in plan['clips']], [i * FPS for i in range(1, 7)])
+            self.assertEqual([(r['text'], r['start'], r['end']) for r in plan['texts']],
+                             [('Uno', 0, 2), ('Dos', 2, 4), ('Ya', 4, 6)])
+
+
+
 def shot(start, end, texts=()):
     return dict(start=start, end=end, layers=[dict(kind='title', texts=list(texts))] if texts else [])
 
@@ -779,6 +802,21 @@ class MetodoWanDeVerdad(unittest.TestCase):
     def tearDownClass(cls):
         shutil.rmtree(cls.tmp, ignore_errors=True)
         os.environ.pop('MONTADOR_CACHE', None)
+
+    def test_historia_empalmada_con_drop_temprano(self):
+        work = self.tmp / 'historia'
+        spec = dict(SPEC, kind='desde_cero', nativeAudio=True, dialogueRequired=[],
+                    historia=dict(golpeS=2.5, tramos=[dict(desdeS=i, hastaS=i+1, voz=False) for i in range(5)]),
+                    clips=[dict(role='clip', path=str(self.clips[0]))],
+                    song=dict(path=str(self.song), dropMs=1000, startMs=0, durationMs=30000))
+        ficha = self.tmp / 'historia.json'
+        ficha.write_text(json.dumps(spec))
+        code = ma.main([str(ficha), str(work), '--fuente', FONTS[0]])
+        self.assertEqual(code, 0, (work / 'resultado.json').read_text())
+        aplicado = json.loads((work / 'revision' / 'salida - plan-aplicado.json').read_text())
+        self.assertEqual(aplicado['audio']['song_offset_s'], 0)
+        self.assertEqual(len(aplicado['planos']), 5)
+        self.assertEqual(aplicado['textos']['cues'][-1]['start'], 3)
 
     def test_cancion_corta_se_repite_en_bucle_y_no_falla(self):
         # Vídeo 297 (edit_run 537): la canción 69 dura 14,5 s y con el drop a 4,05 s no llegaba al final.

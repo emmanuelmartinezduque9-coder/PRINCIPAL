@@ -282,18 +282,33 @@ async function fetchClip(clip: EditSpec["clips"][number], target: string, store:
     return;
   }
   const files: Array<{ path: string; durationMs: number; startMs?: number; speed?: number }> = [];
+  const fuentes = new Map<string, { file: string; cortes: number[]; ms: number }>();
   for (const [i, part] of clip.parts.entries()) {
-    const file = `${target.replace(/\.mp4$/, "")}-toma-${i}.mp4`;
-    await fetchOne(part, file, store, deps);
-    await restoreUpscaledAudio(videoId, { ...clip, ...part, parts: undefined }, file, store, deps);
+    const clave = part.jobId || part.url;
+    let fuente = fuentes.get(clave);
+    if (!fuente) {
+      const file = `${target.replace(/\.mp4$/, "")}-toma-${i}.mp4`;
+      await fetchOne(part, file, store, deps);
+      await restoreUpscaledAudio(videoId, { ...clip, ...part, parts: undefined }, file, store, deps);
+      fuente = { file, cortes: part.historia ? await detectCuts(file) : [], ms: part.historia ? (await probeVideo(file)).durationMs : 0 };
+      if (part.historia) fuentes.set(clave, fuente);
+    }
+    const { file, cortes, ms } = fuente;
     if (part.description !== undefined) {
       const { storedShotWindow } = await import("./shot-window-store");
       const [owner] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
       if (porTomas(owner?.kind)) {
-        const pace = owner.kind !== "desde_cero" || part.context ? "legacy" : part.slow ? "normal" : "fast";
-        const window = await storedShotWindow({ pace, file, durationMs: part.durationMs, description: part.description, speech: part.speech?.text, context: part.context, stepKey: `video:${videoId}:window:${part.jobId}:${part.shotIndex}`, userId: owner.createdBy, productId: owner.productId, gateway: deps.gateway, jobId: part.jobId, videoId, shotIndex: part.shotIndex ?? i });
-        const { validateShotWindow } = await import("./shot-window");
-        Object.assign(part, validateShotWindow(window, part.durationMs, (await probeVideo(file)).durationMs, !!part.speech, pace));
+        const pace = part.historia ? "fast" : owner.kind !== "desde_cero" || part.context ? "legacy" : part.slow ? "normal" : "fast";
+        const window = await storedShotWindow({ historia: part.historia, golpe: part.golpe, pace, file, durationMs: part.durationMs, description: part.description, speech: part.speech?.text, context: part.context, stepKey: `video:${videoId}:window:${part.jobId}:${part.shotIndex}`, userId: owner.createdBy, productId: owner.productId, gateway: deps.gateway, jobId: part.jobId, videoId, shotIndex: part.shotIndex ?? i });
+        const { validateShotWindow, ajustarAVentana, inicioDeHistoria } = await import("./shot-window");
+        if (part.historia && part.ventana) {
+          const inicio = inicioDeHistoria(window.startMs, part.ventana.startMs, cortes, ms);
+          const ajuste = ajustarAVentana(inicio, cortes, ms, part.durationMs, !!part.speech);
+          Object.assign(part, ajuste);
+          const fin = ajuste.startMs + ajuste.durationMs * ajuste.speed;
+          if (part.golpe) part.golpeMs = window.golpeMs != null && window.golpeMs >= ajuste.startMs && window.golpeMs <= fin
+            ? window.golpeMs : (ajuste.startMs + fin) / 2;
+        } else Object.assign(part, validateShotWindow(window, part.durationMs, (await probeVideo(file)).durationMs, !!part.speech, pace));
       }
     }
     files.push({ path: file, durationMs: part.durationMs, startMs: part.startMs ?? 0, speed: part.speed });
@@ -769,7 +784,7 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
           edicion = await rotulosEdicion(editRef.linkId, {
             file: referenceFile, dir, gateway: deps.gateway, userId: owner.userId,
             product: { ...spec.product, id: owner.productId }, place, shop,
-            indications: [ctaProducto, cardNotes, batchProduct?.notes, phaseOrders(spec.cardPlan, "textos")].filter(Boolean).join("\n"),
+            indications: [spec.clips[0]?.parts?.[0]?.historia ? fromScratch?.indications : null, ctaProducto, cardNotes, batchProduct?.notes, phaseOrders(spec.cardPlan, "textos")].filter(Boolean).join("\n"),
           });
           if (!edicion.cues.length) notes.push("La edición de referencia no trae rótulos. Se usa el titular de la ficha.");
           approveCaptions(spec, edicion);
@@ -783,7 +798,7 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
       try {
         edicion = await referenceEdit({
           place,
-          narrative: narrativeAnalysis?.conceptLogic && Array.isArray(narrativeAnalysis.shots) ? { conceptLogic: narrativeAnalysis.conceptLogic, shots: narrativeAnalysis.shots } : null,
+          narrative: !spec.clips[0]?.parts?.[0]?.historia && narrativeAnalysis?.conceptLogic && Array.isArray(narrativeAnalysis.shots) ? { conceptLogic: narrativeAnalysis.conceptLogic, shots: narrativeAnalysis.shots } : null,
           shop,
           indications: fromScratch
             ? `${fromScratch.indications}\n${indications}`
@@ -1040,6 +1055,19 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       spec.texts.cta = cues.find(c => c.cta)?.text ?? spec.texts.cta;
       await getDb().update(runs).set({ spec: { ...spec, cardPlan: storedPlan } }).where(eq(runs.id, run.id));
     }
+    const partes = spec.clips[0]?.parts;
+    if (partes?.[0]?.historia) {
+      let ms = 0, golpeS: number | undefined;
+      const tramos = partes.map(p => {
+        const desdeS = ms / 1000;
+        if (p.golpeMs != null) golpeS = desdeS + (p.golpeMs - (p.startMs ?? 0)) / (p.speed ?? 1) / 1000;
+        ms += p.durationMs;
+        return { desdeS, hastaS: ms / 1000, voz: !!p.speech };
+      });
+      spec.historia = { tramos, golpeS };
+      spec.dialogueRequired = (await import("./dialogue-contract")).dialogueFromShots(partes, spec.product.language);
+      await getDb().update(runs).set({ spec: { ...spec, cardPlan: storedPlan } }).where(eq(runs.id, run.id));
+    }
     const specPath = path.join(dir, "ficha.json");
     await fs.writeFile(
       specPath,
@@ -1231,8 +1259,8 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       let offsetMs = 0;
       const parts: import("@/server/videos/voces-desde-cero").SpokenPart[] = [];
       for (const [i, part] of spokenParts.entries()) {
-        const file = path.join(dir, `clip-0-toma-${i}.mp4`);
-        if (part.speech) parts.push({ file, offsetMs, durationMs: part.durationMs, speech: part.speech, sourceStartMs: part.startMs ?? 0 });
+        const file = path.join(dir, part.historia ? "clip-0.mp4" : `clip-0-toma-${i}.mp4`);
+        if (part.speech) parts.push({ file, offsetMs, durationMs: part.durationMs, speech: part.speech, sourceStartMs: part.historia ? offsetMs : part.startMs ?? 0 });
         offsetMs += part.durationMs;
       }
       const track = await buildVoiceTrack({ kind: spec.kind, parts, totalMs: offsetMs, language: spec.product.language, dir, doblar, userId: run.requestedBy, notes, elevenlabs: deps.elevenlabs });
@@ -1449,7 +1477,7 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       try {
         checked = await checkMountedCardPlan({
           plan: spec.cardPlan, file: output, dir, runId: run.id,
-          metadata: { rotulos_aprobados: spec.approvedCues, origen: spec.textOrigins, generationProvenance: await readClipProvenance(spec), measuredRender: await readMountedEvidence(work, song?.path ?? null), song: song ? { id: song.id, title: song.title, startMs: song.startMs, dropMs: song.dropMs } : null, referenceAudio: referenceAudio !== null, texts: spec.texts, cues: edicion?.cues ?? [], clips: spec.clips.map((clip, i) => ({ ...clip, url: undefined, actualTrim: clips[i]?.trim })) },
+          metadata: { historia: spec.historia, rotulos_aprobados: spec.approvedCues, origen: spec.textOrigins, generationProvenance: await readClipProvenance(spec), measuredRender: await readMountedEvidence(work, song?.path ?? null), song: song ? { id: song.id, title: song.title, startMs: song.startMs, dropMs: song.dropMs } : null, referenceAudio: referenceAudio !== null, texts: spec.texts, cues: edicion?.cues ?? [], clips: spec.clips.map((clip, i) => ({ ...clip, url: undefined, actualTrim: clips[i]?.trim })) },
           ctx: { jobName: "video.tarjeta.comprobacion", userId: owner?.userId ?? run.requestedBy, productId: owner?.productId ?? null }, gateway: deps.gateway,
         });
       } catch (error) {
