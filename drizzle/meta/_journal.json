@@ -699,7 +699,14 @@
       "idx": 99,
       "version": "7",
       "when": 1797600000000,
-      "tag": "0101_conceptos_virales",
+      "tag": "0101_panel_conceptos",
+      "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1797610000000,
+      "tag": "0102_conceptos_virales",
       "breakpoints": true
     }
   ]
