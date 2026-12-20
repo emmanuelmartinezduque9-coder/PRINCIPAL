@@ -70,10 +70,15 @@ async function share(files: File[]): Promise<boolean> {
   }
 }
 
-export function SaveToPhotos({ videos, label, className, size = "default", variant = "default", iconOnly = false }: { videos: PhoneVideo[]; label?: string; className?: string; size?: "default" | "sm" | "lg" | "icon"; variant?: "default" | "secondary" | "outline" | "ghost"; iconOnly?: boolean }) {
+export function SaveToPhotos({ videos, onFinish, label, className, size = "default", variant = "default", iconOnly = false }: { videos: PhoneVideo[]; onFinish?: () => void; label?: string; className?: string; size?: "default" | "sm" | "lg" | "icon"; variant?: "default" | "secondary" | "outline" | "ghost"; iconOnly?: boolean }) {
   const supported = useSavesToPhotos();
   const [state, setState] = useState<{ kind: "idle" } | { kind: "loading"; done: number; total: number } | { kind: "ready"; files: File[]; next: number }>({ kind: "idle" });
   if (!supported || videos.length === 0) return null;
+
+  function advance(next: number) {
+    setState(next < videos.length ? { kind: "ready", files: [], next } : { kind: "idle" });
+    if (next >= videos.length) onFinish?.();
+  }
 
   async function prepare(from: number) {
     const group = videos.slice(from, from + GROUP);
@@ -85,11 +90,12 @@ export function SaveToPhotos({ videos, label, className, size = "default", varia
       }
     } catch (error) {
       setState({ kind: "idle" });
+      onFinish?.();
       toast.error(error instanceof Error ? error.message : "No se pudieron bajar los vídeos.");
       return;
     }
     const next = from + group.length;
-    if (await share(files)) setState(next < videos.length ? { kind: "ready", files: [], next } : { kind: "idle" });
+    if (await share(files)) advance(next);
     else setState({ kind: "ready", files, next });
   }
 
@@ -97,7 +103,7 @@ export function SaveToPhotos({ videos, label, className, size = "default", varia
     if (state.kind === "loading") return;
     if (state.kind === "ready" && state.files.length) {
       const { files, next } = state;
-      if (await share(files)) setState(next < videos.length ? { kind: "ready", files: [], next } : { kind: "idle" });
+      if (await share(files)) advance(next);
       return;
     }
     await prepare(state.kind === "ready" ? state.next : 0);
