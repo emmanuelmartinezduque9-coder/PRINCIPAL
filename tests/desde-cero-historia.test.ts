@@ -113,6 +113,7 @@ describe("Una historia por lugar", () => {
     const places = planos("AAA", 2);
     Object.assign(places[0], { productVisible: false, packagingVisible: false });
     places[2].speech = "Schau mal!";
+    places[2].videoPrompt = 'She says exactly, in German, "Schau mal!" with synced lips. Snap zoom until it fills half the frame.';
     state.result = { places };
     state.jobs.push([{ jobId: "approved-scene" }]);
     const { request } = await buildDesdeCeroRequest(user, { ...video, clipModel: MUSE_VIDEO }, "clip", {});
@@ -120,8 +121,29 @@ describe("Una historia por lugar", () => {
     expect(request.medias).toHaveLength(3);
     expect(request.prompt).toContain("@Image1 is the exact opening frame");
     expect(request.prompt).toContain("three shots with hard cuts");
+    expect(request.prompt).not.toMatch(/says exactly|synced lips|snap zoom|fills half/i);
+    expect(request.prompt).toContain("very slight, soft push-in");
+    expect(request.prompt).toContain("10% max");
     expect(request.prompt.match(/Schau mal!/g)).toHaveLength(1);
     expect(historiaPrompt(places, 0)).toContain("STATE B in shots 2 to 3");
+  });
+  it("el cuerpo recibe sus órdenes y las generales, sin repetir el gancho", async () => {
+    const places = planos();
+    places[0].clipPropio = true;
+    const orders = ["Camión suelta cajas", "Limpia la chaqueta", "Luz natural"].map((text, i) =>
+      ({ id: i + 1, phases: ["clip"], text, verification: "visible" }));
+    const segments = [0, 1].map(i => ({
+      id: String(i), function: "acción", startS: i, endS: i + 1, requirementIds: [i + 1], requirements: [],
+      references: [], evidence: [], dependencies: [], visibleResult: "", verification: "", prompt: "",
+      audio: { dialogue: [], ambience: "", music: "" }, part: "body",
+    }));
+    state.result = { places, cardPlan: { version: 1, orders, segments, bodySource: "generated" } };
+    state.jobs.push([{ jobId: "approved-scene" }]);
+    const { request } = await buildDesdeCeroRequest(user, { ...video, clipModel: MUSE_VIDEO }, "clip:1", {});
+    expect(request.prompt).not.toContain("Camión");
+    expect(request.prompt).toContain("Limpia la chaqueta");
+    expect(request.prompt).toContain("Luz natural");
+    expect(request.prompt).toContain("Start directly with Shot 1");
   });
   it("un gancho aparte y una corrección aislada mantienen el estado del plano", async () => {
     const places = planos("AAA", 3);

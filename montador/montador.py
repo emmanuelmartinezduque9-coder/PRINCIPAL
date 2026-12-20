@@ -829,7 +829,9 @@ def wan_mix_graph(song_gain_db, clip_tracks, clips_gain, limit, dur):
         key = keys[0] if len(keys) == 1 else '[llave]'
         if len(keys) > 1:
             graph.append(f"{''.join(keys)}amix=inputs={len(keys)}:normalize=0:duration=longest[llave]")
-        graph.append(f"[ms]{key}sidechaincompress=threshold={d['threshold']}:ratio={d['ratio']}:attack={d['attack']}:"
+        # El compresor termina al agotarse la llave. Tras la última voz la llave debe ser silencio.
+        graph.append(f"{key}apad,atrim=duration={dur:.6f}[control]")
+        graph.append(f"[ms][control]sidechaincompress=threshold={d['threshold']}:ratio={d['ratio']}:attack={d['attack']}:"
                      f"release={d['release']}:makeup={d['makeup']}[msd]")
         song = '[msd]'
     labels = [song] + labels
