@@ -13,7 +13,7 @@ import { collectMarketData, youtubeFrom, youtubeSearchArgs } from "./datos.mjs";
  * Este Mac NUNCA usa una sesión de Instagram, Facebook, TikTok ni YouTube (orden de Emmanuel, 15/12/2026: le bloqueaban
  * las cuentas). Ni archivos de cookies, ni las de Brave o Chrome: todo se lee como un visitante sin cuenta.
  */
-export const VERSION = "1.15.0";
+export const VERSION = "1.15.1";
 
 /** Sitios de los que se descarga, con sus subdominios. La misma lista que el servidor. */
 export const LINK_HOSTS = ["instagram.com", "tiktok.com", "youtube.com", "youtu.be", "facebook.com", "fb.watch"];
@@ -121,12 +121,18 @@ export function ytDlpArgs(url, outPath) {
  * `dir`: el archivo queda en `dir/cancion.mp3` y el título en `dir/titulo.txt`. Las mismas
  * garantías que `ytDlpArgs`: lista de argumentos, `--` delante del enlace, sin configuración, solo
  * los extractores de `YT_DLP_SONG_EXTRACTORS` y una sola pista, como mucho 25 MB.
+ *
+ * En TikTok, la pista suelta (`ba`) es el sonido completo desde su principio, no el trozo que suena
+ * en ese vídeo (20/12/2026: un vídeo de 15 s que empieza en el segundo 20,9 daba 60 s desde el 0).
+ * Se saca el audio del propio vídeo; la pista suelta solo queda para publicaciones sin vídeo.
+ * El vídeo pesa más que su audio: por eso ahí el tope es de 100 MB (el MP3 sigue con sus 25 MB).
  */
 export function ytDlpAudioArgs(url, dir) {
+  const tiktok = /^https:\/\/([a-z0-9-]+\.)*tiktok\.com\//i.test(url);
   return [
     "--ignore-config", "--use-extractors", YT_DLP_SONG_EXTRACTORS,
-    "--no-playlist", "--playlist-items", "1", "--max-filesize", "25M",
-    "-f", "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "0",
+    "--no-playlist", "--playlist-items", "1", "--max-filesize", tiktok ? "100M" : "25M",
+    "-f", tiktok ? "b/ba" : "ba/b", "-x", "--audio-format", "mp3", "--audio-quality", "0",
     "--print-to-file", "after_move:%(title)s", path.join(dir, TITLE_FILE),
     "-o", path.join(dir, "cancion.%(ext)s"), "--", url,
   ];
