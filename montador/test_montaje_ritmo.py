@@ -83,8 +83,17 @@ class VozDeWanSobreLaCancion(unittest.TestCase):
     def test_con_voz_la_cancion_se_comprime_con_la_voz(self):
         graph = ';'.join(mo.wan_mix_graph(3.2, [(1, 0.0, 2.0, 1.0, 0.0, True), (2, 0.0, 3.0, 1.0, 2.0, False)], 0.8, 0.95, 5.0))
         self.assertIn('[c0][k0]', graph)
-        self.assertIn('[ms][k0]sidechaincompress=', graph)
+        self.assertIn('[ms][control]sidechaincompress=', graph)
         self.assertIn('[msd][c0][c1]amix=inputs=3', graph)
+
+    @unittest.skipUnless(FFMPEG, "Falta FFmpeg")
+    def test_cancion_despues_del_unico_dialogo(self):
+        graph = ['[0:a]anull[m]'] + mo.wan_mix_graph(0, [(1, 0, 3.5, 1, 0, True)], 1, .95, 11.708)
+        pcm = subprocess.check_output(['ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=d=11.708',
+                                       '-f', 'lavfi', '-i', 'sine=d=3.5', '-filter_complex', ';'.join(graph),
+                                       '-map', '[mix]', '-ac', '1', '-ar', '8000', '-f', 's16le', '-'])
+        self.assertAlmostEqual(len(pcm) / 16000, 11.708, delta=.03)
+        self.assertTrue(any(pcm[-8000:]))
 
     def test_sin_voz_la_mezcla_aprobada_no_cambia(self):
         graph = ';'.join(mo.wan_mix_graph(3.2, [(1, 1.0, 4.3, 1.0, 3.5)], 0.8, 0.95, 10.0))

@@ -679,3 +679,17 @@ export async function spliceVideoRanges(filePath: string, outPath: string, range
   await run("ffmpeg", ["-v", "error", "-nostdin", "-y", "-threads", "2", ...inputArgs(demuxer, filePath), "-filter_complex", filter,
     "-map", "[v]", ...(audio ? ["-map", "[a]", "-c:a", "aac"] : ["-an"]), "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-movflags", "+faststart", "-f", "mp4", `file:${outPath}`], UNREADABLE);
 }
+
+/** Compara los finales de las pistas, no la duración del contenedor. */
+export async function comprobarAudioFinal(file: string) {
+  const { stdout } = await run("ffprobe", ["-v", "error", "-show_entries", "stream=codec_type,start_time,duration",
+    "-of", "json", ...inputArgs(await fileDemuxer(file), file)], UNREADABLE);
+  const streams: { codec_type: string; start_time?: string; duration: string }[] = JSON.parse(stdout.toString()).streams;
+  const fin = (tipo: string) => {
+    const pista = streams.find(s => s.codec_type === tipo);
+    return pista ? Math.round((Number(pista.start_time ?? 0) + Number(pista.duration)) * 1000) : NaN;
+  };
+  const video = fin("video"), audio = fin("audio");
+  if (!Number.isFinite(video - audio)) throw new Error("Falta la pista de audio o no se pudo comprobar su duración.");
+  if (video - audio > 300) throw new Error(`La pista de audio termina ${video - audio} ms antes que el vídeo (máximo 300 ms).`);
+}

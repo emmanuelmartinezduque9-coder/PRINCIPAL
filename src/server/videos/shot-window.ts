@@ -61,3 +61,91 @@ export function ajustarAVentana(startMs: number, cortes: number[], clipMs: numbe
   const speed = Math.min(speech ? 1.1 : 1.5, hueco / duracion);
   return { startMs: Math.max(inicio, Math.min(startMs, fin - Math.ceil(duracion * speed - 1e-8))), speed, durationMs: duracion };
 }
+
+interface TomaMontaje {
+  durationMs: number; startMs?: number; speed?: number; description?: string;
+  ventana?: { startMs: number; endMs: number };
+  golpe?: boolean; golpeMs?: number; speech?: unknown;
+}
+
+export function velocidadCamara(descripcion: string | undefined, speed: number) {
+  return /\b(?:push(?:es|ing)?[ -]?in|zoom(?:s|ing)?|punch[ -]?in|dolly[ -]in)\b/i.test(descripcion ?? "") ? Math.min(speed, 1.15) : speed;
+}
+
+/** Un archivo, intervalos semiabiertos en tiempo fuente. Conserva los índices del montaje original. */
+export function sinRepetir<T extends TomaMontaje>(tomas: T[], cortes: number[], ms: number,
+  extremos = [0, tomas.length - 1]) {
+  const limites = [0, ...cortes.filter(c => c > 0 && c < ms).sort((a, b) => a - b), ms];
+  const fin = (t: TomaMontaje) => (t.startMs ?? 0) + Math.ceil(t.durationMs * (t.speed ?? 1) - 1e-8);
+  const entradas = tomas.map((t, i) => {
+    const speed = velocidadCamara(t.description, t.speed ?? 1);
+    // Al limitar un zoom, desplazar la ventana dentro del tramo original para conservar el golpe real.
+    let startMs = Math.round(t.startMs ?? 0);
+    if (t.golpe && t.golpeMs != null && t.golpeMs >= startMs + speed * t.durationMs && t.golpeMs < fin(t)) {
+      startMs = Math.min(fin(t) - Math.ceil(speed * t.durationMs), Math.round(t.golpeMs - speed * t.durationMs / 2));
+    }
+    const previsto = t.ventana?.startMs ?? startMs;
+    const fija = !!(t.speech || t.golpe || extremos.includes(i));
+    return { i, t: { ...t, startMs, speed }, previsto, fija };
+  });
+  const prioridad = [...entradas].sort((a, b) => Number(!!b.t.golpe) - Number(!!a.t.golpe)
+    || Number(!!b.t.speech) - Number(!!a.t.speech)
+    || Math.abs(a.t.startMs - a.previsto) - Math.abs(b.t.startMs - b.previsto) || a.i - b.i);
+  const usadas = new Map<number, typeof entradas[number]["t"]>();
+  for (const { i, t } of prioridad) {
+    if (t.startMs >= 0 && fin(t) <= ms && t.durationMs >= 400 &&
+        ![...usadas.values()].some(u => t.startMs < fin(u) && u.startMs < fin(t))) usadas.set(i, t);
+  }
+  // Primero las imprescindibles. Si hace falta, liberamos las opcionales y las recolocamos después.
+  for (const obligatoria of [true, false]) {
+    for (const { i, t, previsto, fija } of entradas) {
+      if (usadas.has(i) || fija !== obligatoria) continue;
+      const buscar = () => {
+        const huecos = [];
+        for (let j = 1; j < limites.length; j++) {
+          let desde = limites[j - 1] + 40;
+          const hasta = limites[j] - 40;
+          const ocupadas = [...usadas.values()].filter(u => fin(u) > desde && u.startMs < hasta).sort((a, b) => a.startMs - b.startMs);
+          for (const u of [...ocupadas, undefined]) {
+            const libre = (u?.startMs ?? hasta) - desde;
+            if (libre >= 400) {
+              const durationMs = Math.min(libre, Math.max(400, t.durationMs));
+              const speed = Math.min(t.speed, libre / durationMs);
+              const startMs = Math.max(desde, Math.min(previsto, desde + libre - Math.ceil(durationMs * speed - 1e-8)));
+              const fuera = [...usadas].filter(([k, v]) => k < i ? v.startMs > startMs : v.startMs < startMs).length;
+              huecos.push({ startMs, durationMs, speed, fuera, usado: ocupadas.length > 0 });
+            }
+            if (u) desde = fin(u);
+          }
+        }
+        // Una opcional solo se mueve a un hueco entre sus vecinas: fuera de ahí puede haber un gancho rodado otra vez
+        // (los primeros 4 s del cuerpo de los vídeos 591 y 592) y se repetiría la escena. Antes, se quita.
+        const entreVecinas = [...usadas.keys()].some(k => k < i) && [...usadas.keys()].some(k => k > i);
+        return huecos.filter(h => fija || (entreVecinas && h.fuera === 0)).sort((a, b) => a.fuera - b.fuera || Number(a.usado) - Number(b.usado) ||
+          Math.abs(a.startMs - previsto) - Math.abs(b.startMs - previsto) || b.durationMs - a.durationMs)[0];
+      };
+      let sitio = buscar();
+      if (!sitio && fija) {
+        for (const k of usadas.keys()) if (!entradas[k].fija) usadas.delete(k);
+        sitio = buscar();
+        // Último recurso: acortar extremos sin voz, dentro del material ya reservado.
+        if (!sitio) for (const [k, u] of usadas) {
+          if (u.speech || u.golpe || fin(u) - u.startMs <= 400) continue;
+          if (k > i) u.startMs = fin(u) - 400;
+          u.durationMs = 400;
+          u.speed = 1;
+          sitio = buscar();
+          if (sitio) break;
+        }
+        if (!sitio) throw new Error("No hay espacio sin repetir para conservar las tomas obligatorias.");
+      }
+      if (sitio) usadas.set(i, { ...t, startMs: sitio.startMs, durationMs: sitio.durationMs, speed: sitio.speed });
+    }
+  }
+  return entradas.flatMap(({ i }) => {
+    const t = usadas.get(i);
+    if (!t) return [];
+    if (t.golpe && (t.golpeMs == null || t.golpeMs < t.startMs || t.golpeMs >= fin(t))) t.golpeMs = (t.startMs + fin(t)) / 2;
+    return [t];
+  });
+}
