@@ -30,7 +30,7 @@ import { HttpError } from "@/server/http";
 import { readAvatarImage } from "@/server/avatars";
 import { readProductPhoto } from "@/server/photos";
 import { christmasTvSeen, correctionsPrompt, OWNER_CORRECTION_PREFIX, ownerCorrections, readPinterestImage, readyPinterestRefs, requirePinterestRefs, storeIdentityForVideo, ownerEnvironmentParagraph } from "@/server/videos/pinterest";
-import { musePadding, isWan, MUSE_VIDEO, resolveVideoClipModel, SEEDANCE, SOURCE_LIMITS, sourceProblem, wanDurationSeconds, type ClipModel, replicaLimitMs } from "@/lib/clip-models";
+import { isSeedance, clipResolutionFor, musePadding, isWan, MUSE_VIDEO, resolveVideoClipModel, SOURCE_LIMITS, sourceProblem, wanDurationSeconds, type ClipModel, replicaLimitMs } from "@/lib/clip-models";
 import { getProductFor } from "@/server/products";
 import { listReferences } from "@/server/videos/referencias";
 import { fileSlug } from "@/server/videos/filename";
@@ -165,7 +165,7 @@ export function placeChanges(videoPrompt: string | undefined, first: number, sta
  * hablan de «los primeros 6 s» y el cambio de producto se quedaba en ese trozo (EisWerk, lote 10).
  */
 export function wholeVideoPreamble(model: ClipModel, segmentMs: number | null): string {
-  if (model === SEEDANCE) return "";
+  if (isSeedance(model)) return "";
   const total = segmentMs ? ` (0 s to ${Math.round(segmentMs / 100) / 10} s)` : "";
   return `The source video is the WHOLE reference${total}; any mention below of a shorter segment or stretch is outdated: apply every instruction to the whole video, every shot, until the last frame. Each shot keeps the TYPE of place it has in the source (an office stays an office, a kitchen stays a kitchen), only redesigned and localized; a place named for one part (a store, a supermarket) and every environment reference apply only to the shots of that same type of place.\n\n`;
 }
@@ -175,7 +175,7 @@ export function wholeVideoPreamble(model: ClipModel, segmentMs: number | null): 
  * elige la amarilla, en ningún momento aparece la rosa.
  */
 export function productEverywhere(model: ClipModel, manifest: ManifestItem[], variant: boolean): string {
-  if (model === SEEDANCE) return "";
+  if (isSeedance(model)) return "";
   const article = manifest.filter((item) => item.role === "articulo").map((item) => item.tag);
   if (!article.length) return "";
   const tags = article.length === 1 ? article[0] : `${article.slice(0, -1).join(", ")} and ${article.at(-1)}`;
@@ -273,7 +273,7 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
     approvedJobId = await correctionOpening(user, video, correctionWindow ?? { startMs: 0, endMs: video.segmentDurationMs! }, currentReason, { generationId: correctionSource.generationId, url: correctionSource.url, jobId: correctionSource.jobId }, deps);
   }
   const correctionSourceMs = splice ? Math.max(splice.endMs - splice.startMs, SOURCE_LIMITS[model].min * 1000) : null;
-  const problem = model === SEEDANCE ? null : sourceProblem(model, correctionSourceMs ?? video.segmentDurationMs!);
+  const problem = isSeedance(model) ? null : sourceProblem(model, correctionSourceMs ?? video.segmentDurationMs!);
   if (problem) throw new HttpError(409, problem);
   const refs = await manifestRefsFor(user, video);
   const manifest = clipManifest(video, refs, undefined, model);
@@ -281,7 +281,7 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   // entorno: esas llevan su propio párrafo con sus tiempos (nunca «sustituye todo el sitio»).
   // Sin escena de concepto (el gancho es el de la referencia, vídeo 10 de BecherWacht) se usa el prompt de la réplica
   // con sus segmentos de apertura, como con un cierre.
-  const conceptOpening = model === SEEDANCE && openingOnly && !segments.some(s => s.part === "tail")
+  const conceptOpening = isSeedance(model) && openingOnly && !segments.some(s => s.part === "tail")
     && !!(analysis.result as { generatedBody?: { videoPrompt?: string }[] } | null)?.generatedBody?.[0]?.videoPrompt?.trim();
   let basePrompt: string;
   if (conceptOpening) {
@@ -305,7 +305,7 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
     const uncited = manifest.filter(m => m.tag.startsWith("@Image") && !new RegExp(`${m.tag}\\b`).test(resolvedScene));
     basePrompt = resolvedScene + uncited.map(m => ` ${roleLine(m)}`).join("")
       + (manifest.some(m => m.source.kind === "reference_video") ? " Use @Video1 only for camera movement and gesture; the opening concept above determines the scene, action and place." : "");
-  } else if (model === SEEDANCE) {
+  } else if (isSeedance(model)) {
     // Seedance (`@ImageN`): el avatar principal es la apertura; se completan las personas que entran después.
     const beforeCast = clipManifest(video, { ...refs, people: undefined, autoAvatars: undefined, importedOpening: false }, undefined, model);
     // El desglose pudo escribir el prompt para Genjutsu (la tarjeta es de Motion Transfer y la réplica recortada quedó
@@ -330,7 +330,7 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
       paragraphs.push(shortPlacePrompt(place));
       continue;
     }
-    if (model === SEEDANCE) continue;
+    if (isSeedance(model)) continue;
     const sources: ManifestItem["source"][] = [];
     if (approved) {
       const [frame] = await getDb().select({ jobId: schema.generationResults.jobId }).from(schema.generationResults)
@@ -358,7 +358,7 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   }
   // La foto del producto funcionando (su efecto: la proyección de FalterPfote), como la adjuntaba Codex al clip
   // de Object Swap: sin ella, Genjutsu conserva el efecto de la fuente o lo inventa (lote 10, 25/11/2026).
-  if (model !== SEEDANCE && !manifest.some((item) => item.role === "funcionamiento")) {
+  if (!isSeedance(model) && !manifest.some((item) => item.role === "funcionamiento")) {
     const working = refs.photos.find((photo) => photo.role === "funcionamiento");
     if (working && manifest.length <= MAX_IMAGE_REFS[model]) {
       const index = manifest.length;
@@ -374,7 +374,7 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
     for (const frame of evidence) {
       const index = manifest.filter(item => item.tag.startsWith("@Image") || item.tag.startsWith("image")).length + 1;
       if (index > MAX_IMAGE_REFS[model]) break;
-      const tag = model === SEEDANCE ? `@Image${index}` : genjutsuImageTag(index);
+      const tag = isSeedance(model) ? `@Image${index}` : genjutsuImageTag(index);
       manifest.push({ index, tag, source: { kind: "functional_frame", objectKey: frame.key, sourceHash: frame.sourceHash }, role: "funcionamiento" });
       paragraphs.push(`${tag}: verified physical evidence, ${frame.start}–${frame.end}s. Use ONLY product geometry, installation contact/orientation and control/result; never copy the competitor identity, background or text. Preserve the selected product variant in every shot.`);
     }
@@ -400,8 +400,8 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
     seen: await christmasTvSeen(video.id),
   });
   const ownerOrders = `${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}${phaseOrders(cardPlanOf(analysis.result, video.seedanceConfirmed), "clip", openingPlan ? (openingOnly ? "opening" : "body") : limit == null ? undefined : "opening")}`;
-  const language = model === SEEDANCE || video.adaptedFrom ? await getProductFor(user, video.productId).then((p) => p.language, () => "") : "";
-  const sound = model === SEEDANCE ? `\n\n${seedanceSound(language)}` : "";
+  const language = isSeedance(model) || video.adaptedFrom ? await getProductFor(user, video.productId).then((p) => p.language, () => "") : "";
+  const sound = isSeedance(model) ? `\n\n${seedanceSound(language)}` : "";
   const countdown = isCountdownTemplate(video.conceptSnapshot) ? countdownClipConstraint(language, revealCorrection([video.note, video.adaptation].filter(Boolean).join("\n"))) : video.adaptedFrom ? await (await import("@/server/videos/adaptation-context")).adaptationCountdownRule(video, "clip", language) : "";
   const physicalAnalysis = analysis.result as PhysicalAnalysis | null;
   const physicalProduct = await getProductFor(user, video.productId);
@@ -413,14 +413,14 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   // Seedance bloqueado por el filtro de Higgsfield con el vídeo de referencia adjunto (vídeo 34, lote 21, 30/11/2026:
   // los 4 intentos con @Video1 bloqueados, los que no lo llevaban pasaron): el reintento va SIN el vídeo de
   // referencia; los [Planos] ya describen cada toma, sus tiempos, la cámara y la acción.
-  const withoutSourceVideo = model === SEEDANCE && limit == null && (await lastWasBlocked(video.id, generationKind));
+  const withoutSourceVideo = isSeedance(model) && limit == null && (await lastWasBlocked(video.id, generationKind));
   const scoped = splice ? `Generate ONLY the supplied cropped shot (${splice.startMs / 1000}–${splice.endMs / 1000}s in the full video). Local time 0 is original time ${splice.startMs / 1000}s. Ignore all instructions for shots outside this range. The rest is preserved by splicing. Any frozen tail in the supplied source only meets the provider minimum: finish the requested action within the original shot duration and hold the last frame afterwards.\n\n${generated.replace(wholeVideoPreamble(model, video.segmentDurationMs), "")}` : generated;
   const rawPrompt = prioritizeCorrection(withoutBlacklist(withoutSourceVideo ? withoutVideoReference(`${scoped}${ownerOrders}`) : `${scoped}${ownerOrders}`), [currentReason, correction].filter(Boolean).join("\n\n"));
   const prompt = applyStoreIdentity(rawPrompt, await storeIdentityForVideo(video.id));
   const physicalErrors = checkProductPhysicsPrompt(prompt, physicalFacts, physicalAnalysis?.installationShots);
   if (physicalErrors.length) throw new HttpError(400, physicalErrors.map(issue => issue.message).join(" "), PROMPT_ERROR);
   if (withoutSourceVideo) manifest.splice(0, manifest.length, ...manifest.filter((item) => item.source.kind !== "reference_video"));
-  if (model === SEEDANCE) {
+  if (isSeedance(model)) {
     const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
     if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
   } else {
@@ -446,7 +446,7 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
     const cropRange = splice ?? (openingPlan ? (openingOnly ? { startMs: openingPlan.startMs, endMs: openingReferenceEndMs! } : range) : model === MUSE_VIDEO && video.segmentDurationMs! < 4000 ? { startMs: 0, endMs: video.segmentDurationMs! } : undefined);
     medias.push(item.source.kind === "reference_video" && (limit != null || cropRange)
       ? { role: "video_references", value: await referenceWithoutCaptions(video, deps, cropRange ? { range: cropRange, padToMs: musePadding(model, cropRange.endMs - cropRange.startMs) ?? correctionSourceMs ?? undefined, takes: openingPlan ? (analysis.result as { referenceTakes?: import("./tomas").ReferenceTake[] } | null)?.referenceTakes : undefined } : { prefix: true }) }
-      : openingOnly && model === SEEDANCE && item.source.kind === "approved_frame" ? { role: "start_image", value: approvedJobId } : await mediaRef(user, video, item, model, approvedJobId, deps));
+      : openingOnly && isSeedance(model) && item.source.kind === "approved_frame" ? { role: "start_image", value: approvedJobId } : await mediaRef(user, video, item, model, approvedJobId, deps));
   }
 
   // Solo en réplicas enteras: un plano corregido se empalma con el clip ya hecho y tiene que seguir casando con él.
@@ -481,7 +481,7 @@ async function mediaRef(user: AuthUser, video: Video, item: ManifestItem, model:
   if (source.kind === "environment_frame") return { role: "image_references", value: source.jobId };
   if (source.kind === "approved_frame") {
     // Genjutsu y Wan (con referencias) no admiten `start_image`: la aprobada va como referencia (Codex).
-    return { role: model === SEEDANCE && video.frameUse === "start_image" ? "start_image" : "image_references", value: approvedJobId };
+    return { role: isSeedance(model) && video.frameUse === "start_image" ? "start_image" : "image_references", value: approvedJobId };
   }
   if (source.kind === "photo") {
     const photo = await readProductPhoto(user, source.photoId);
@@ -552,7 +552,7 @@ function clipRequest(model: ClipModel, video: Video, prompt: string, medias: HfM
     prompt,
     aspectRatio: "9:16",
     duration: clipDurationSeconds(video.segmentDurationMs!),
-    resolution,
+    resolution: clipResolutionFor(model, resolution),
     // Siempre con su audio: cuesta lo mismo (36 créditos a 12 s/480p con y sin, cotizado el 30/11/2026).
     generateAudio: true,
     bitrateMode: "high",

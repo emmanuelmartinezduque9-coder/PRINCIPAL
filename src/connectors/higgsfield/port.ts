@@ -38,7 +38,7 @@ export interface HfImageRequest {
 
 /** Seedance 2.5 desde la imagen aprobada, con su audio nativo (réplica y resto generado siempre; «Desde cero» en las tomas habladas). */
 export interface HfSeedanceRequest {
-  model: "seedance_2_5";
+  model: "seedance_2_5" | "seedance_2_6";
   mode: "omni_reference";
   prompt: string;
   aspectRatio: "9:16";

@@ -40,6 +40,8 @@ it("construye la petición Seedance del 171 sin PROMPT_ERROR, con los adjuntos y
     clipModel: SEEDANCE, frameUse: "start_image", clipResolution: "720p", approvedFrameResultId: 123, avatarMode: "automatico", avatarPhotoId: null, environmentPhotoId: null, variantId: null,
     videoPrompt: "@Video1 gives the camera movement and action. @Image1 is the approved opening. The man of @Image2 opens the scene. @Image2 is the identity of that man. @Image3 is the exact product." } as unknown as Video;
   const result = await buildClipRequest({ id: 1 } as AuthUser, video, {});
+  const next = await buildClipRequest({ id: 1 } as AuthUser, { ...video, clipModel: "seedance_2_6", clipResolution: "480p" }, {});
+  expect(next.request).toEqual({ ...result.request, model: "seedance_2_6" });
   expect(result.request.prompt).toContain("The man of @Image3");
   expect(result.request.prompt).toContain("@Image3 is the identity of that man");
   expect(result.request.prompt).toContain("@Image2 is the identity of mujer1");

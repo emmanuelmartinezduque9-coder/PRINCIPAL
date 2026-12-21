@@ -1,6 +1,6 @@
 import { withoutReference } from "./reference-state";
 import type { ReferencePerson, AutoPersonAvatar } from "@/lib/video-people";
-import { isClipModel, isWan, resolveVideoClipModel, SEEDANCE, type ClipModel } from "@/lib/clip-models";
+import { isSeedance, SEEDANCE_26, type SeedanceModel, isClipModel, isWan, resolveVideoClipModel, SEEDANCE, type ClipModel } from "@/lib/clip-models";
 import type { PhotoInfo, PhotoRole } from "@/server/photos";
 import type { Video } from "@/server/videos/videos";
 
@@ -283,7 +283,7 @@ export function clipManifest(
   model: ClipModel = resolveVideoClipModel(video),
 ): ManifestItem[] {
   const refs = refsOf(input);
-  if (model !== SEEDANCE && isClipModel(model)) return genjutsuClipManifest(video, refs, model);
+  if (!isSeedance(model) && isClipModel(model)) return genjutsuClipManifest(video, refs, model);
   const numbered = startImageIsImage1 || video.frameUse !== "start_image";
   const first = numbered ? 2 : 1;
   return [
@@ -308,6 +308,8 @@ export const MAX_IMAGE_REFS: Record<ClipModel, number> = {
   // Higgsfield acepta como mucho 20 medios por petición, contando el vídeo de referencia (ReifenGlanz 22, 05/12/2026:
   // «Too many media references: got 31, at most 20»).
   [SEEDANCE]: 19,
+  // Catálogo del 21/12/2026, incluida la imagen inicial.
+  [SEEDANCE_26]: 30,
   hf_mult_motion_control: 49,
   hf_mult_replace_object: 30,
   wan3_0_prime: 10,
@@ -325,7 +327,7 @@ export const MAX_IMAGE_REFS: Record<ClipModel, number> = {
  * la foto de entorno puesta a mano o, si no hay, la sala del banco de referencias (la misma que
  * llevó la imagen inicial); su papel lo añade la aplicación al prompt (`clipPromptFor`).
  */
-function genjutsuClipManifest(video: Video, refs: ManifestRefs, model: Exclude<ClipModel, typeof SEEDANCE>): ManifestItem[] {
+function genjutsuClipManifest(video: Video, refs: ManifestRefs, model: Exclude<ClipModel, SeedanceModel>): ManifestItem[] {
   const environment = chosen(refs.photos, video.environmentPhotoId, "entorno");
   const room: Ref[] =
     refs.clipSetting === false || (refs.clipSetting === undefined && model === "hf_mult_motion_control")

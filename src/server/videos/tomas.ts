@@ -1,7 +1,7 @@
 import { porTomas } from "@/lib/video-por-tomas";
 import { cardPlanOf } from "./card-plan";
 import { replicaRange, replicaOpeningPlan } from "./segment-plan";
-import { MUSE_VIDEO, wanDurationSeconds, isWan, replicaLimitMs, resolveVideoClipModel, SEEDANCE, type WanFamily } from "@/lib/clip-models";
+import { isSeedance, type SeedanceModel, MUSE_VIDEO, wanDurationSeconds, isWan, replicaLimitMs, resolveVideoClipModel, type WanFamily } from "@/lib/clip-models";
 import type { AnalysisPlace } from "@/server/videos/analysis";
 
 /**
@@ -288,11 +288,11 @@ export const BODY_SHOT_MIN_S = 1.5;
 export const BODY_SHOT_MAX_S = 8;
 
 /** Lo más que dura una generación de Seedance 2.5 (todas las escenas del resto van en ella). */
-export function generatedModel(choice: string | null | undefined, segments: { part: string; requestedModel?: string | null }[]): typeof SEEDANCE | WanFamily {
+export function generatedModel(choice: string | null | undefined, segments: { part: string; requestedModel?: string | null }[]): SeedanceModel | WanFamily {
   const part = segments.some(s => s.part === "tail") ? "tail" : "body";
   const requested = segments.find(s => s.part === part && s.requestedModel)?.requestedModel;
   const model = requested ?? choice;
-  return isWan(model) || model === SEEDANCE ? model : MUSE_VIDEO;
+  return isWan(model) || isSeedance(model) ? model : MUSE_VIDEO;
 }
 
 export const SEEDANCE_MAX_S = SEEDANCE_MAX_S_INTERNAL;
@@ -406,7 +406,7 @@ export interface ProductionPlan {
    * (`scenes`, con sus segundos en el clip y la frase de la tarjeta que cubre cada una).
    */
   generated: Array<{
-    index: number; historia?: true; model: typeof SEEDANCE | WanFamily; durationS: number; clipSeconds: number; description: string; speech: string; covers: string[];
+    index: number; historia?: true; model: SeedanceModel | WanFamily; durationS: number; clipSeconds: number; description: string; speech: string; covers: string[];
     scenes?: Array<{ scene: number; startS: number; endS: number; description: string; speech: string; covers: string[] }>;
     /** Segundos que pedían de más las escenas sobre lo que dura una generación (se acortaron en proporción). */
     overflowS?: number;
@@ -455,7 +455,7 @@ export function productionPlanOf(
       const grupo = indices.map(j => allShots[j]);
       const segundos = shot.historia ? grupo.reduce((n, t) => n + t.endS - t.startS, 0) : grupo.at(-1)!.endS - shot.startS;
       const ms = Math.round(segundos * 1000);
-      return [{ index: i, ...(shot.historia ? { historia: true as const } : {}), model: resolveVideoClipModel(video) as typeof SEEDANCE | WanFamily,
+      return [{ index: i, ...(shot.historia ? { historia: true as const } : {}), model: resolveVideoClipModel(video) as SeedanceModel | WanFamily,
         durationS: Math.round(segundos * 100) / 100, clipSeconds: shot.historia ? ventanasDeHistoria(allShots, i).at(-1)!.endS : shotClipSeconds(ms),
         description: grupo.map(t => t.description ?? t.action).filter(Boolean).join(" → "),
         speech: grupo.map(t => t.speech).filter(Boolean).join(" "), covers: indices.flatMap(coversOf) }];

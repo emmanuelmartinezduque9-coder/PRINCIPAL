@@ -43,7 +43,7 @@ import { readProductPhoto } from "@/server/photos";
 import { getProductFor, type Product } from "@/server/products";
 import { listVariants, type VariantInfo } from "@/server/variants";
 import { MAX_VARIANT_REWRITES, variantMismatch } from "@/server/videos/variante-check";
-import { CLIP_MODEL_LABEL, isWan, MUSE_VIDEO, resolveVideoClipModel, SEEDANCE, wanDurationSeconds, type ClipModel } from "@/lib/clip-models";
+import { isSeedance, SEEDANCE_26, CLIP_MODEL_LABEL, isWan, MUSE_VIDEO, resolveVideoClipModel, SEEDANCE, wanDurationSeconds, type ClipModel } from "@/lib/clip-models";
 import { loadRules, RULE_SLUGS, VIDEO_RULE_SLUGS } from "@/server/rules";
 import { analysisStaleness, answersText, briefOf, type AvatarMode, type Brief, type VideoKind } from "@/server/videos/brief";
 import { clipManifest, FRAME_USES, imageManifest, type FrameUse, type ManifestItem, type ManifestRefs } from "@/server/videos/manifest";
@@ -147,7 +147,7 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
   });
   if (answer.data) {
     // La adaptación por defecto es un único vídeo Muse; las tomas siguen en el plan narrativo.
-    if (brief.kind === "adaptacion_concepto" && [MUSE_VIDEO, SEEDANCE].includes(modelForPart(cardPlan.segments ?? [], "opening", brief.clipModel)) && !video.bodyClipIds.length) {
+    if (brief.kind === "adaptacion_concepto" && [MUSE_VIDEO, SEEDANCE_26, SEEDANCE].includes(modelForPart(cardPlan.segments ?? [], "opening", brief.clipModel)) && !video.bodyClipIds.length) {
       answer.data.generatedBody = null;
       delete answer.data.replicarHastaS;
     }
@@ -158,7 +158,7 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
       if (errors.length) throw new StepFailedError(errors.join(" "));
     }
     const normalized = normalizeReplicaLimit(answer.data, video, brief);
-    if (brief.kind === "adaptacion_concepto" && [MUSE_VIDEO, SEEDANCE].includes(modelForPart(cardPlan.segments ?? [], "opening", brief.clipModel)) && !video.bodyClipIds.length) delete normalized.replicarHastaS;
+    if (brief.kind === "adaptacion_concepto" && [MUSE_VIDEO, SEEDANCE_26, SEEDANCE].includes(modelForPart(cardPlan.segments ?? [], "opening", brief.clipModel)) && !video.bodyClipIds.length) delete normalized.replicarHastaS;
     answer.data = withCardPlan(normalized, cardPlan);
     if (replicaConRotulo && answer.data.editTexts) {
       answer.data.editTexts.main = await corregirRotulo({
@@ -782,7 +782,7 @@ function secondsWords(ms: number): string {
  */
 function hookOnlyKind({ hookMs, clipSeconds }: HookTiming, model: ClipModel = MUSE_VIDEO): string {
   // Genjutsu edita el tramo tal cual (dura lo mismo); Wan pide los segundos enteros del tramo.
-  if (model !== SEEDANCE) clipSeconds = isWan(model) ? wanDurationSeconds(hookMs, model) : hookMs / 1000;
+  if (!isSeedance(model)) clipSeconds = isWan(model) ? wanDurationSeconds(hookMs, model) : hookMs / 1000;
   const hook = secondsWords(hookMs);
   const clip = secondsWords(clipSeconds * 1000);
   const longer = clipSeconds * 1000 > hookMs;
@@ -821,7 +821,7 @@ const ANSWERED = `Las respuestas del dueño van en <respuestas_del_dueno>: aplí
 export function analysisInstructions(brief: Brief, hook: HookTiming | null = null, variantNames: string[] = [], market: Market = MARKETS.DE, replicaConRotulo = brief.kind === "replicar"): string {
   const identity = IDENTITY[brief.avatarMode];
   const model = brief.clipModel ?? MUSE_VIDEO;
-  const seedance = model === SEEDANCE;
+  const seedance = isSeedance(model);
   const videoRule = seedance ? "Vídeo con Seedance 2.5" : "Vídeo con Genjutsu y Wan 3.0 Prime";
   const sections = [namedConceptInstructions(brief),
     `Desglosa el vídeo de referencia y prepara su adaptación al producto del encargo, aplicando las tres reglas que se entregan arriba («Adaptación de conceptos», «Imágenes con Nano Banana» y «${videoRule}»).
@@ -913,7 +913,7 @@ export const MUSE_CHANGES_PER_SHOT = `Cambios en TODAS las tomas (orden expresa 
  */
 export function analysisRuleSlugs(kind: VideoKind, model: ClipModel = MUSE_VIDEO): string[] {
   // Se conserva la regla de redacción escena por escena también con Muse.
-  const video = model === SEEDANCE ? [...VIDEO_RULE_SLUGS] : [...VIDEO_RULE_SLUGS.map((slug) => (slug === RULE_SLUGS.video ? RULE_SLUGS.genjutsu : slug)), RULE_SLUGS.video];
+  const video = isSeedance(model) ? [...VIDEO_RULE_SLUGS] : [...VIDEO_RULE_SLUGS.map((slug) => (slug === RULE_SLUGS.video ? RULE_SLUGS.genjutsu : slug)), RULE_SLUGS.video];
   // La localización al país del producto va siempre (regla del dueño, 24/11/2026).
   const all = [...video, RULE_SLUGS.localizacion];
   return kind === "adaptacion_concepto" ? [...new Set([RULE_SLUGS.adaptacion, ...all])] : all;
