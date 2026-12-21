@@ -15,8 +15,9 @@ type Pedido = typeof pedidos.$inferSelect;
 const id = z.number().int().positive();
 const nota = z.string().trim().max(2000).default("");
 const entrada = z.object({
+  soloChat: z.boolean().default(false),
   clave: z.string().trim().min(1).max(100), productoId: id, varianteId: id.nullish(),
-  angulo: z.string().trim().min(1).max(2000), tienda: z.string().max(100).default("La que mejor encaje"), nota,
+  angulo: z.string().trim().max(2000), tienda: z.string().max(100).default("La que mejor encaje"), nota,
   conceptos: z.array(z.object({ id, nota, cancion: z.union([id, z.literal(NO_SONG)]) })).min(1).max(20),
 });
 
@@ -38,7 +39,8 @@ export function pedidosVisibles(user: AuthUser) {
 export async function pedir(user: AuthUser, datos: unknown) {
   const valido = entrada.safeParse(datos);
   if (!valido.success) throw new HttpError(400, "Revisa el producto, el ángulo y la canción de cada concepto (entre 1 y 20).");
-  const p = valido.data;
+  const { soloChat, ...p } = valido.data;
+  if (!soloChat && !p.angulo) throw new HttpError(400, "Falta el ángulo.");
   const db = getDb();
   const condicion = and(eq(pedidos.clave, p.clave), eq(pedidos.usuario, user.id));
   let [pedido] = await db.select().from(pedidos).where(condicion);
@@ -58,13 +60,14 @@ export async function pedir(user: AuthUser, datos: unknown) {
       if (!audio) throw new HttpError(400, "La canción ya no está disponible.");
       return { id, nota, cancion: audio, ref: c.codigo, nombre: c.nombre, url: c.url, idea: c.idea, ganchoS: c.ganchoS };
     });
-    const automatico = await getSetting("conceptos.crear_lote") === true;
+    const automatico = !soloChat && await getSetting("conceptos.crear_lote") === true;
     await db.insert(pedidos).values({
       ...p, usuario: user.id, producto: producto.name, variante: variante?.name ?? "",
       conceptos, estado: "nuevo", automatico
     }).onConflictDoNothing();
     [pedido] = await db.select().from(pedidos).where(condicion);
   }
+  if (soloChat && pedido.automatico) throw new HttpError(409, "La clave ya corresponde a un pedido automático.");
   return procesar(user, pedido);
 }
 
