@@ -1,6 +1,6 @@
 import { porTomas } from "@/lib/video-por-tomas";
 import { z } from "zod";
-import { MUSE_VIDEO, MOTION_TRANSFER, OBJECT_SWAP, SEEDANCE, isWan, resolveVideoClipModel, resolveClipModel, type ClipModel } from "@/lib/clip-models";
+import { isSeedance, SEEDANCE_26, MUSE_VIDEO, MOTION_TRANSFER, OBJECT_SWAP, isWan, resolveVideoClipModel, resolveClipModel, type ClipModel } from "@/lib/clip-models";
 import { spokenText } from "@/server/videos/dialogue-contract";
 import { HttpError } from "@/server/http";
 
@@ -29,7 +29,7 @@ export function segmentModel(input: { kind: string; choice?: string | null; requ
   // Genjutsu pedido en la tarjeta para un tramo («el gancho con Seedance y el resto con Genjutsu», vídeos 286 y 287): ese
   // tramo copia el movimiento de la referencia; los demás, el modelo de la tarjeta. Nunca pregunta por la contradicción.
   if (input.kind === "desde_cero" && (input.requestedModel === MOTION_TRANSFER || input.requestedModel === OBJECT_SWAP)) return { model: input.requestedModel, reason: DESDE_CERO_GENJUTSU };
-  if (porTomas(input.kind) && input.requestedModel === SEEDANCE && !isWan(input.choice)) return { model: SEEDANCE, reason: "Seedance pedido para este tramo, requiere confirmación" };
+  if (porTomas(input.kind) && isSeedance(input.requestedModel) && !isWan(input.choice)) return { model: input.requestedModel, reason: input.requestedModel === SEEDANCE_26 ? "Seedance 2.6 pedido para este tramo" : "Seedance pedido para este tramo, requiere confirmación" };
   if (porTomas(input.kind)) return { model: resolveVideoClipModel({ kind: input.kind, clipModel: input.choice }), reason: input.kind === "adaptar_referencia" ? "Modelo de Adaptar referencia" : "Modelo de desde cero elegido en la tarjeta" };
   if (input.part === "body" && input.manualBody) return { model: null, reason: "Cuerpo elegido a mano: reutilizar sin regenerar" };
   const scopedChoice = input.kind === "solo_gancho" && input.part === "body" ? null : input.choice;
@@ -95,7 +95,7 @@ export function replicaOpeningPlan(kind: string, segments: NarrativeSegment[], f
   const model = modelForPart(segments, "opening", fallback);
   const bodyModel = modelForPart(segments, "body", fallback);
   if (model === bodyModel) return null;
-  if ((model !== SEEDANCE && model !== MUSE_VIDEO) || (bodyModel !== MOTION_TRANSFER && !isWan(bodyModel))) throw new HttpError(409, "El modelo pedido para la apertura y el cuerpo no admite esta combinación. ¿Qué modelo debe usarse?", "SEGMENT_MODEL_CONFLICT");
+  if ((!isSeedance(model) && model !== MUSE_VIDEO) || (bodyModel !== MOTION_TRANSFER && !isWan(bodyModel))) throw new HttpError(409, "El modelo pedido para la apertura y el cuerpo no admite esta combinación. ¿Qué modelo debe usarse?", "SEGMENT_MODEL_CONFLICT");
   const ordered = opening.toSorted((a, b) => a.startS - b.startS);
   if (ordered[0].startS !== 0 || ordered.some((s, i) => i > 0 && Math.abs(s.startS - ordered[i - 1].endS) > 0.001)) throw new HttpError(409, "La apertura debe ser un tramo continuo desde cero. ¿Qué tramo debe generarse?", "SEGMENT_MODEL_CONFLICT");
   return { startMs: 0, endMs: Math.round(ordered.at(-1)!.endS * 1000), model, bodyModel };

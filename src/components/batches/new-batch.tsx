@@ -50,7 +50,7 @@ import { ReferenceImagesButton, ReferenceImagesField } from "@/components/videos
 import type { ReferenceImage } from "@/lib/reference-images";
 import { DRAFT_STORAGE_KEY, ownClipModel, submittedClipModel, effectiveEditReference, effectiveRefs, newGroup, nextKey, type Group, type Row, type Source } from "./draft";
 import { ClipModelSelect } from "@/components/videos/clip-model-picker";
-import { translationOn, DESDE_CERO_CLIP_MODELS, CLIP_MODEL_HINT, DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE } from "@/lib/clip-models";
+import { SEEDANCE_26, clipResolutionFor, translationOn, DESDE_CERO_CLIP_MODELS, CLIP_MODEL_HINT, DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE } from "@/lib/clip-models";
 import { PhotoPick } from "@/components/videos/photo-pick";
 import type { Draft } from "./draft";
 import { NewBatchDraftProvider, useNewBatchDraft } from "./draft-provider";
@@ -513,7 +513,7 @@ function RowCard({
               />
             ) : null}
             <span title={porTomas(row.kind) ? undefined : CLIP_MODEL_HINT[ownClipModel(row)]}>
-              <ClipModelSelect compact fromScratch={porTomas(row.kind)} allowedChoices={porTomas(row.kind) ? DESDE_CERO_CLIP_MODELS : row.source.type === "library" ? [DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE] : undefined} label={`Modelo de ${name}`} value={ownClipModel(row)} onChange={(clipModel) => clipModel && onChange({ clipModel, clipModelExplicit: true, seedanceConfirmed: clipModel === SEEDANCE })} />
+              <ClipModelSelect compact fromScratch={porTomas(row.kind)} allowedChoices={porTomas(row.kind) ? DESDE_CERO_CLIP_MODELS : row.source.type === "library" ? [DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE_26, SEEDANCE] : undefined} label={`Modelo de ${name}`} value={ownClipModel(row)} onChange={(clipModel) => clipModel && onChange({ clipModel, clipModelExplicit: true, seedanceConfirmed: clipModel === SEEDANCE })} />
             </span>
             <span className="mx-1 h-5 w-px bg-border" aria-hidden />
             <ReferenceImagesButton count={row.refs?.length ?? 0} inherited={groupRefs.length} open={imagesOpen} onOpenChange={setImagesOpen} />
@@ -563,11 +563,11 @@ function RowCard({
           </select>
         )}
         {row.clipResolution !== undefined && <details className="text-sm">
-          <summary className="cursor-pointer">Entorno, resolución, imágenes y rótulos · {row.clipResolution}</summary>
+          <summary className="cursor-pointer">Entorno, resolución, imágenes y rótulos · {clipResolutionFor(ownClipModel(row), row.clipResolution)}</summary>
           <div className="mt-3 flex flex-wrap items-center gap-3">
             {productId && <PhotoPick role="entorno" productId={productId} photos={photos} selectedId={row.environmentPhotoId ?? null} onSelect={environmentPhotoId => onChange({ environmentPhotoId })} readOnly={busy} />}
-            <label>Resolución <select value={row.clipResolution} onChange={e => onChange({ clipResolution: e.target.value })}>
-              {["480p", "720p", "1080p"].map(r => <option key={r}>{r}</option>)}
+            <label>Resolución <select value={clipResolutionFor(ownClipModel(row), row.clipResolution)} onChange={e => onChange({ clipResolution: e.target.value })}>
+              {["480p", "720p", "1080p"].filter(r => r === clipResolutionFor(ownClipModel(row), r)).map(r => <option key={r}>{r}</option>)}
             </select></label>
             <label>Imágenes <select value={row.frameCount ?? ""} onChange={e => onChange({ frameCount: Number(e.target.value) || null })}>
               <option value="">Del lote</option>

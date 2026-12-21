@@ -68,6 +68,7 @@ const MODEL_LABEL: Record<string, string> = {
   wan3_0_prime: "Wan 3.0 Prime",
   happy_wan_prime: "Happy Wan Prime",
   muse_video_2_0: "Muse Video 2.0",
+  seedance_2_6: "Seedance 2.6",
   seedance_2_5: "Seedance 2.5",
   nano_banana_3: "Nano Banana 3",
   nano_banana_2_1: "Nano Banana",
@@ -82,7 +83,8 @@ const MODEL_MENTIONS: Array<{ model: string; re: RegExp }> = [
   { model: "happy_wan_prime", re: /happ?y[\s_-]*(wan|one)/i },
   { model: "muse_video_2_0", re: /muse[\s_-]*(video|v[ií]deo)|muse[\s_-]*2(?:[.,]0)?\b|muse_video_2_0/i },
   { model: "wan3_0_prime", re: /(?<!happ?y[\s_-]*)\bwan\b|wan3/i },
-  { model: "seedance_2_5", re: /seedance|(?:modelo|con(?: el)?|en)\s+2[.,]5\b/i },
+  { model: "seedance_2_6", re: /seedance[\s_-]*2[.,_]6\b/i },
+  { model: "seedance_2_5", re: /seedance(?![\s_-]*2[.,_]6\b)|(?:modelo|con(?: el)?|en)\s+2[.,]5\b/i },
 ];
 
 export function mentionedModels(text: string): string[] {
