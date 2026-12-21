@@ -1,6 +1,6 @@
 import type { Analysis } from "./analysis";
 import type { Brief } from "./brief";
-import { SEEDANCE } from "@/lib/clip-models";
+import { isSeedance } from "@/lib/clip-models";
 
 const types: Array<[string, RegExp]> = [
   ["coche", /\b(coche|car|cars|vehicle|automovil|vehiculo|cabin|cockpit|dashboard|salpicadero|asiento del conductor|driver seat|centre console|center console|consola central|volkswagen|vw|golf|bmw|mercedes|audi|porsche|tesla|volvo|toyota|skoda|seat|opel|ford)\b/],
@@ -27,7 +27,7 @@ export const placeType = (s: string): string | undefined => {
 
 /** Solo compara tipos reconocidos del gancho; las tomas posteriores no aportan su entorno. */
 export function openingPlaceProblem(result: Pick<Analysis, "shots" | "places" | "generatedBody" | "cardPlan">, brief: Pick<Brief, "kind" | "note" | "adaptation" | "answers">): string | null {
-  const opening = result.cardPlan?.segments?.find(s => s.part === "opening" && s.requestedModel === SEEDANCE);
+  const opening = result.cardPlan?.segments?.find(s => s.part === "opening" && isSeedance(s.requestedModel));
   if (brief.kind !== "replicar" || !opening) return null;
   // Una sustitución expresa del sitio del gancho en la tarjeta prevalece sobre la referencia.
   const owner = [brief.note, brief.adaptation, brief.answers].filter(Boolean).join("\n");

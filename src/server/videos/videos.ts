@@ -2,7 +2,7 @@ import { NO_SONG, type SongChoice } from "@/lib/sin-cancion";
 import { porTomas } from "@/lib/video-por-tomas";
 import { releaseStopPatch } from "./paradas";
 import { captureVideoSignals } from "@/server/videos/aprendizaje/senales";
-import { MUSE_VIDEO, generatesAudio, isClipModelChoice, resolveVideoClipModel, SEEDANCE, sourceProblem, translationOn, type ClipModel, type ClipModelChoice } from "@/lib/clip-models";
+import { isSeedance, MUSE_VIDEO, generatesAudio, isClipModelChoice, resolveVideoClipModel, SEEDANCE, sourceProblem, translationOn, type ClipModel, type ClipModelChoice } from "@/lib/clip-models";
 import { and, asc, count, desc, eq, sql, lte } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { linkStateOf, type LinkState } from "@/server/agent-tasks";
@@ -66,7 +66,7 @@ export function clipModelProblem(video: Pick<Video, "clipModel" | "segmentDurati
   // «Desde cero» no usa vídeo fuente: sus clips tienen duración por toma.
   if (porTomas(video.kind)) return null;
   const model = resolveVideoClipModel(video);
-  return model === SEEDANCE || video.segmentDurationMs === null ? null : sourceProblem(model, video.segmentDurationMs);
+  return isSeedance(model) || video.segmentDurationMs === null ? null : sourceProblem(model, video.segmentDurationMs);
 }
 
 export const isClipResolution = (value: unknown): value is ClipResolution =>

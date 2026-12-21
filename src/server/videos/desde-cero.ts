@@ -19,7 +19,7 @@ import type { HfMediaRef, HfUpscaleRequest, HfVideoRequest } from "@/connectors/
 import { getDb, schema } from "@/db/client";
 import { imagePart, textPart, type LlmContent } from "@/llm/content";
 import { generatedModel } from "./tomas";
-import { wanDurationSeconds, musePadding, CLIP_MODEL_LABEL, MOTION_TRANSFER, MUSE_VIDEO, OBJECT_SWAP, SEEDANCE, SOURCE_LIMITS, WAN_PRIME, isWan, resolveVideoClipModel } from "@/lib/clip-models";
+import { isSeedance, clipResolutionFor, wanDurationSeconds, musePadding, CLIP_MODEL_LABEL, MOTION_TRANSFER, MUSE_VIDEO, OBJECT_SWAP, SOURCE_LIMITS, WAN_PRIME, isWan, resolveVideoClipModel } from "@/lib/clip-models";
 import type { AutoPersonAvatar, ReferencePerson } from "@/lib/video-people";
 import type { AuthUser } from "@/server/auth";
 import { readAvatarImage } from "@/server/avatars";
@@ -909,7 +909,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const seen = shotVideo(video, shots, shotIndex);
   const originalShot = seen.shot!;
   const model = isDesdeCero(video) ? resolveVideoClipModel(video) : generatedModel(video.clipModel, cardPlanOf(result, video.seedanceConfirmed)?.segments ?? []);
-  if (model !== SEEDANCE && !isWan(model)) throw new HttpError(409, "Este modelo necesita vídeo fuente.");
+  if (!isSeedance(model) && !isWan(model)) throw new HttpError(409, "Este modelo necesita vídeo fuente.");
   const wan = isWan(model);
   // Con Wan nunca hay parejas (vídeo 297): cada toma, un plano continuo con su propio clip.
   const pair = isDesdeCero(video) && base !== "frame" && !isolated && !wan ? pairAt(shots, index) : undefined;
@@ -1176,7 +1176,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     prompt,
     aspectRatio: "9:16",
     duration: clipSeconds,
-    resolution: video.clipResolution as HfVideoRequest["resolution"],
+    resolution: clipResolutionFor(model, video.clipResolution as HfVideoRequest["resolution"]),
     generateAudio: true,
     bitrateMode: "high",
     medias,

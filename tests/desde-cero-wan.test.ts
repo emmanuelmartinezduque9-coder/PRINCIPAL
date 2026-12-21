@@ -70,9 +70,9 @@ import { ownClipModel, submittedClipModel } from "@/components/batches/draft";
 
 describe("Desde cero con Wan Prime", () => {
   it("resuelve Wan solo si está elegido, y usa Muse por defecto", () => {
-    expect(DESDE_CERO_CLIP_MODELS).toEqual(["muse_video_2_0", WAN_PRIME, "happy_wan_prime", SEEDANCE]);
-    for (const clipModel of [null, undefined, "auto", "hf_mult_motion_control", "otro", SEEDANCE, WAN_PRIME, "happy_wan_prime", "muse_video_2_0"]) {
-      const expected = clipModel === WAN_PRIME || clipModel === "happy_wan_prime" || clipModel === SEEDANCE ? clipModel : "muse_video_2_0";
+    expect(DESDE_CERO_CLIP_MODELS).toEqual(["muse_video_2_0", WAN_PRIME, "happy_wan_prime", "seedance_2_6", SEEDANCE]);
+    for (const clipModel of [null, undefined, "auto", "hf_mult_motion_control", "otro", "seedance_2_6", SEEDANCE, WAN_PRIME, "happy_wan_prime", "muse_video_2_0"]) {
+      const expected = clipModel === WAN_PRIME || clipModel === "happy_wan_prime" || clipModel === "seedance_2_6" || clipModel === SEEDANCE ? clipModel : "muse_video_2_0";
       expect(resolveVideoClipModel({ kind: "desde_cero", clipModel })).toBe(expected);
       expect(briefOf({ ...video, clipModel, productNotes: null, answers: null }).clipModel).toBe(expected);
     }
@@ -82,6 +82,13 @@ describe("Desde cero con Wan Prime", () => {
     expect(clipModelProblem({ ...video, clipModel: WAN_PRIME, segmentDurationMs: 1000 })).toBeNull();
     expect(segmentModel({ kind: "desde_cero", choice: WAN_PRIME, requestedModel: SEEDANCE, part: "whole", bodySource: "generated" }).model).toBe(WAN_PRIME);
   });
+  it("genera desde cero con Seedance 2.6 a partir de la imagen aprobada", async () => {
+    state.jobs.push([{ jobId: "approved-scene" }]);
+    const built = await buildDesdeCeroRequest(user, { ...video, clipModel: "seedance_2_6", clipResolution: "480p" }, "clip", {});
+    expect(built.request).toMatchObject({ model: "seedance_2_6", mode: "omni_reference", resolution: "720p", generateAudio: true, duration: 4 });
+    expect(built.request.medias[0]).toEqual({ role: "start_image", value: "approved-scene" });
+  });
+
   it.each([0, 1, 2, 3])("envía todas las imágenes como referencias y primero la escena aprobada, toma %i", async index => {
     state.jobs.push([{ jobId: "approved-scene" }]);
     const built = await buildDesdeCeroRequest(user, { ...video, clipModel: WAN_PRIME }, index === 0 ? "clip" : `clip:${index}`, {});

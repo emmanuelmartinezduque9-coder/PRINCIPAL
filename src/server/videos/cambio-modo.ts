@@ -1,7 +1,7 @@
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { replacedRedoPatch } from "./paradas";
 import { getDb, schema } from "@/db/client";
-import { HAPPY_WAN, MUSE_VIDEO, MOTION_TRANSFER, OBJECT_SWAP, SEEDANCE, WAN_PRIME, type ClipModel } from "@/lib/clip-models";
+import { SEEDANCE_26, SEEDANCE_26_NAME, SEEDANCE_25_NAME, HAPPY_WAN, MUSE_VIDEO, MOTION_TRANSFER, OBJECT_SWAP, SEEDANCE, WAN_PRIME, type ClipModel } from "@/lib/clip-models";
 import type { AuthUser } from "@/server/auth";
 import type { VideoKind } from "@/server/videos/brief";
 import type { Video } from "@/server/videos/videos";
@@ -32,7 +32,8 @@ const MODELS: Array<[ClipModel, RegExp]> = [
   [WAN_PRIME, /\bwan\b(\s*3(\.0)?)?(\s*prime)?|\bone\s*3(\.0)?\s*prime\b/],
   [MOTION_TRANSFER, /\bg[ea]n?t?jutsu\b|\bmotion\s*(transfer|control)\b/],
   [OBJECT_SWAP, /\bobject\s*swap\b|\breplace\s*object\b/],
-  [SEEDANCE, /\bseedance\b/],
+  [SEEDANCE_26, SEEDANCE_26_NAME],
+  [SEEDANCE, SEEDANCE_25_NAME],
 ];
 
 /** Lo que pide el texto (o `null` si no pide cambiar modo ni modelo). Solo cuenta un modelo si nombra uno solo. */

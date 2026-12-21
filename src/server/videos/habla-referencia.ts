@@ -19,7 +19,7 @@ import { getDb, schema } from "@/db/client";
 import { runStep, type JobContext } from "@/jobs/steps";
 import { getGateway, type LlmGateway } from "@/llm/gateway";
 import { runProgram } from "@/server/media/programs";
-import { isWan, SEEDANCE } from "@/lib/clip-models";
+import { isSeedance, isWan } from "@/lib/clip-models";
 import { languageCode, otherLanguage, spokenText, type RequiredDialogue } from "@/server/videos/dialogue-contract";
 
 /** Lo que tarda como mucho Whisper sobre una referencia (≤ 45 s de audio). */
@@ -35,7 +35,7 @@ export function hearsReference(input: { kind: string; model: string; hasConcept:
   if (input.kind === "adaptar_referencia") return input.hasReference;
   if (!input.hasReference || input.hasConcept || input.planHasDialogue) return false;
   if (input.kind === "desde_cero") return false;
-  return isWan(input.model) || input.model === SEEDANCE;
+  return isWan(input.model) || isSeedance(input.model);
 }
 
 const translationSchema = z.object({ texts: z.array(z.string()) });

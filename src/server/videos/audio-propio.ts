@@ -1,3 +1,4 @@
+import { isSeedance } from "@/lib/clip-models";
 import { porTomas } from "@/lib/video-por-tomas";
 import { eq } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
@@ -39,13 +40,13 @@ export async function seedanceJobIds(videoId: number, jobIds: string[]): Promise
 /** La procedencia se conserva después de Topaz; las filas vienen filtradas por vídeo/propietario. */
 export function seedanceJobsFromRequests(ids: string[], rows: Array<{ jobId: string; request: unknown }>): Set<string> {
   const requests = new Map(rows.map((r) => [r.jobId, r.request as { model?: string; medias?: Array<{ value: string }> } | null]));
-  const isSeedance = (jobId: string, visited = new Set<string>()): boolean => {
+  const hasOwnAudio = (jobId: string, visited = new Set<string>()): boolean => {
     if (visited.has(jobId)) return false;
     visited.add(jobId);
     const request = requests.get(jobId);
-    return request?.model === SEEDANCE_MODEL || request?.model === "muse_video_2_0" || (request?.model === "topaz_video" && (request.medias ?? []).some((m) => isSeedance(m.value, visited)));
+    return isSeedance(request?.model) || request?.model === "muse_video_2_0" || (request?.model === "topaz_video" && (request.medias ?? []).some((m) => hasOwnAudio(m.value, visited)));
   };
-  return new Set(ids.filter((id) => isSeedance(id)));
+  return new Set(ids.filter((id) => hasOwnAudio(id)));
 }
 
 /** Qué clips llevan su propio audio y cómo, según lo que suena en el montaje. `null`: ninguno. */
