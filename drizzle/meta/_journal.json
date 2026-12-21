@@ -705,8 +705,15 @@
     {
       "idx": 100,
       "version": "7",
-      "when": 1797610000000,
-      "tag": "0102_conceptos_virales",
+      "when": 1797811200000,
+      "tag": "0102_seedance_26",
+      "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1797820000000,
+      "tag": "0103_conceptos_virales",
       "breakpoints": true
     }
   ]

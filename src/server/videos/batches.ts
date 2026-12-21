@@ -15,7 +15,7 @@ import { adaptationSource, adaptationProvenance, operacionDeAdaptacion, resolveA
 import { captureBatchSignals, captureVideoSignals } from "@/server/videos/aprendizaje/senales";
 import { pinterestView, type PinterestView } from "@/server/videos/pinterest";
 import { checkReferences, listReferences, writeReferences } from "@/server/videos/referencias";
-import { MUSE_VIDEO, SEEDANCE, generatesAudio, resolveVideoClipModel, translationOn, type ClipModel } from "@/lib/clip-models";
+import { isSeedance, SEEDANCE_26, MUSE_VIDEO, SEEDANCE, generatesAudio, resolveVideoClipModel, translationOn, type ClipModel } from "@/lib/clip-models";
 import { and, asc, count, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { createVideoFromLink } from "@/server/agent";
@@ -455,8 +455,8 @@ export async function addVideoToBatch(
   const clipModel = typeof input.kind === "string" && porTomas(input.kind) ? resolveVideoClipModel({ kind: input.kind, clipModel: input.clipModel == null ? null : checkClipModel(input.clipModel) }) : input.clipModel === undefined || input.clipModel === null
     ? concept ? MUSE_VIDEO : (snapshot || input.kind === "adaptacion_concepto") && groupModel?.clipModel != null ? checkClipModel(groupModel.clipModel) : null
     : checkClipModel(input.clipModel);
-  if (concept && clipModel !== MUSE_VIDEO && clipModel !== SEEDANCE) throw new HttpError(400, "Esta plantilla no tiene un vídeo de movimiento accesible: elige Muse Video 2.0. Genjutsu y Wan necesitan una referencia real.");
-  if (selectedOnly && snapshot && clipModel != null && !["auto", MUSE_VIDEO, SEEDANCE].includes(clipModel)) throw new HttpError(409, "Para adaptar solo algunos tramos elige Muse Video 2.0. Este modelo usa el vídeo fuente entero y aún no hay un recorte seguro de su referencia, audio y montaje; no se enviarán tomas que no has elegido.");
+  if (concept && clipModel !== MUSE_VIDEO && !isSeedance(clipModel)) throw new HttpError(400, "Esta plantilla no tiene un vídeo de movimiento accesible: elige Muse Video 2.0. Genjutsu y Wan necesitan una referencia real.");
+  if (selectedOnly && snapshot && clipModel != null && !["auto", MUSE_VIDEO, SEEDANCE_26, SEEDANCE].includes(clipModel)) throw new HttpError(409, "Para adaptar solo algunos tramos elige Muse Video 2.0. Este modelo usa el vídeo fuente entero y aún no hay un recorte seguro de su referencia, audio y montaje; no se enviarán tomas que no has elegido.");
   const references = await checkReferences(input.references);
   if (input.dubDialogue !== undefined && input.dubDialogue !== null && typeof input.dubDialogue !== "boolean") throw new HttpError(400, "Elige si se traduce el diálogo.");
   const { kind, adaptation, hookSeconds } = checkKindInput(concept?.scope === "completo" ? { ...input, adaptation: input.adaptation || "Adaptar el prompt literal seleccionado conservando su mecánica al producto, variante y mercado de destino." } : snapshot ? { ...input, kind: "adaptacion_concepto", adaptation: input.adaptation || input.note || "Adaptar la mecánica del vídeo de origen al producto, variante y mercado de destino." } : input);

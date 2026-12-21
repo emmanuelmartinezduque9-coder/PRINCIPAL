@@ -1,7 +1,7 @@
 import { porTomas } from "@/lib/video-por-tomas";
 import { cardPlanOf } from "./card-plan";
 import { replicaRange, replicaOpeningPlan } from "./segment-plan";
-import { MUSE_VIDEO, isWan, replicaLimitMs, resolveVideoClipModel, SEEDANCE, type WanFamily } from "@/lib/clip-models";
+import { isSeedance, type SeedanceModel, MUSE_VIDEO, wanDurationSeconds, isWan, replicaLimitMs, resolveVideoClipModel, type WanFamily } from "@/lib/clip-models";
 import type { AnalysisPlace } from "@/server/videos/analysis";
 
 /**
@@ -23,6 +23,11 @@ const SEEDANCE_MAX_S_INTERNAL = 15;
 
 /** Lo que una toma lleva además de lo de un sitio (`AnalysisPlace`). */
 export interface ShotPlace extends AnalysisPlace {
+  historia?: true;
+  clipPropio?: boolean;
+  estado?: string;
+  continuidad?: string;
+  golpe?: boolean;
   /** Reserva de índice: no se pide ni se monta (apertura independiente sin cierre). */
   disabled?: boolean;
   /** Índice base cero de la toma anterior de la misma escena, antes/después. */
@@ -150,9 +155,9 @@ const GANCHO_MAX_MS = 3500, TOMA_MAX_MS = 2000, FINAL_MAX_MS = 2400;
  * 32 s en 8 tomas, una de 7 s) se monta al ritmo de la cuenta de estilo: mismas tomas y mismo orden, sin tiempo
  * muerto. Una toma hablada nunca baja de lo que se tarda en decir su frase.
  */
-export function ritmoDeTomas(shots: Array<{ startS: number; endS: number; speech?: string }>, conservar = false): number[] {
+export function ritmoDeTomas(shots: Array<{ startS: number; endS: number; speech?: string; historia?: true }>, conservar = false): number[] {
   const ms = shots.map((s) => Math.round((s.endS - s.startS) * 1000));
-  if (conservar || !ms.length || ms.reduce((a, b) => a + b, 0) / ms.length <= REFERENCIA_LENTA_MS) return ms;
+  if (shots[0]?.historia || conservar || !ms.length || ms.reduce((a, b) => a + b, 0) / ms.length <= REFERENCIA_LENTA_MS) return ms;
   return ms.map((own, i) => {
     const cap = i === 0 ? GANCHO_MAX_MS : i === ms.length - 1 ? FINAL_MAX_MS : TOMA_MAX_MS;
     const words = shots[i].speech?.trim().split(/\s+/).filter(Boolean).length ?? 0;
@@ -236,6 +241,7 @@ export function withoutMicroTakes(takes: ReferenceTake[]): ReferenceTake[] {
 /** Las tomas guardadas en un desglose de «Desde cero» (sus `places`), o `null`. */
 export function shotsOf(result: Record<string, unknown> | null | undefined, segmentMs: number | null): ShotPlace[] | null {
   const places = result?.places as ShotPlace[] | null | undefined;
+  if (places?.[0]?.historia) return normalizeScenes(places);
   if (!Array.isArray(places) || places.length === 0 || !segmentMs) return null;
   return normalizeScenes(normalizeShots(places.map((p) => ({ ...p })), segmentMs, [], result?.referenceTakes as ReferenceTake[] | undefined));
 }
@@ -282,11 +288,11 @@ export const BODY_SHOT_MIN_S = 1.5;
 export const BODY_SHOT_MAX_S = 8;
 
 /** Lo más que dura una generación de Seedance 2.5 (todas las escenas del resto van en ella). */
-export function generatedModel(choice: string | null | undefined, segments: { part: string; requestedModel?: string | null }[]): typeof SEEDANCE | WanFamily {
+export function generatedModel(choice: string | null | undefined, segments: { part: string; requestedModel?: string | null }[]): SeedanceModel | WanFamily {
   const part = segments.some(s => s.part === "tail") ? "tail" : "body";
   const requested = segments.find(s => s.part === part && s.requestedModel)?.requestedModel;
   const model = requested ?? choice;
-  return isWan(model) || model === SEEDANCE ? model : MUSE_VIDEO;
+  return isWan(model) || isSeedance(model) ? model : MUSE_VIDEO;
 }
 
 export const SEEDANCE_MAX_S = SEEDANCE_MAX_S_INTERNAL;
@@ -353,7 +359,10 @@ export function bodyShotsOf(result: Record<string, unknown> | null | undefined, 
  */
 export function multiShotsOf(kind: string, result: Record<string, unknown> | null | undefined, segmentMs: number | null, video?: { clipModel: string | null; seedanceConfirmed?: boolean | null; cutsMs?: number[] | null }): ShotPlace[] | null {
   if (porTomas(kind)) {
-    const shots = shotsOf(result, segmentMs);
+    let shots = shotsOf(result, segmentMs);
+    if (shots?.[0]?.historia && (kind !== "desde_cero" || resolveVideoClipModel({ kind, clipModel: video?.clipModel }) !== MUSE_VIDEO)) {
+      shots = withoutPairs(shots).map(s => { const copia = { ...s }; delete copia.historia; return copia; });
+    }
     // Método Wan (07/12/2026): una toma = un clip = un plano continuo; nunca parejas antes/después (vídeo 297).
     return shots && video && isWan(resolveVideoClipModel({ kind, clipModel: video.clipModel })) ? withoutPairs(shots) : shots;
   }
@@ -397,7 +406,7 @@ export interface ProductionPlan {
    * (`scenes`, con sus segundos en el clip y la frase de la tarjeta que cubre cada una).
    */
   generated: Array<{
-    index: number; model: typeof SEEDANCE | WanFamily; durationS: number; clipSeconds: number; description: string; speech: string; covers: string[];
+    index: number; historia?: true; model: SeedanceModel | WanFamily; durationS: number; clipSeconds: number; description: string; speech: string; covers: string[];
     scenes?: Array<{ scene: number; startS: number; endS: number; description: string; speech: string; covers: string[] }>;
     /** Segundos que pedían de más las escenas sobre lo que dura una generación (se acortaron en proporción). */
     overflowS?: number;
@@ -438,11 +447,19 @@ export function productionPlanOf(
   const coverage = (result?.cardCoverage as CardCoverage[] | null | undefined) ?? [];
   const coversOf = (n: number) => coverage.filter((item) => item.shot === n).map((item) => item.phrase);
   if (porTomas(video.kind)) {
-    const allShots = shotsOf(result, video.segmentDurationMs) ?? [];
-    const generated = allShots.map((shot, i) => ({
-      index: i, model: resolveVideoClipModel(video) as typeof SEEDANCE | WanFamily, durationS: Math.round(((pairAt(allShots, i)?.endS ?? shot.endS) - shot.startS) * 100) / 100,
-      clipSeconds: shotClipSeconds(Math.round(((pairAt(allShots, i)?.endS ?? shot.endS) - shot.startS) * 1000)), description: [shot.description ?? shot.action, pairAt(allShots, i)?.description ?? pairAt(allShots, i)?.action].filter(Boolean).join(" → "), speech: [shot.speech, pairAt(allShots, i)?.speech].filter(Boolean).join(" "), covers: [...coversOf(i), ...(pairAt(allShots, i) ? coversOf(i + 1) : [])],
-    })).filter(shot => shotSourceIndex(allShots, shot.index) === shot.index);
+    const marcada = (result?.places as ShotPlace[] | undefined)?.[0]?.historia;
+    const allShots = (marcada ? multiShotsOf(video.kind, result, video.segmentDurationMs, video) : shotsOf(result, video.segmentDurationMs)) ?? [];
+    const generated = allShots.flatMap((shot, i) => {
+      if (shotSourceIndex(allShots, i) !== i) return [];
+      const indices = shot.historia ? grupoDeHistoria(allShots, i) : pairAt(allShots, i) ? [i, i + 1] : [i];
+      const grupo = indices.map(j => allShots[j]);
+      const segundos = shot.historia ? grupo.reduce((n, t) => n + t.endS - t.startS, 0) : grupo.at(-1)!.endS - shot.startS;
+      const ms = Math.round(segundos * 1000);
+      return [{ index: i, ...(shot.historia ? { historia: true as const } : {}), model: resolveVideoClipModel(video) as SeedanceModel | WanFamily,
+        durationS: Math.round(segundos * 100) / 100, clipSeconds: shot.historia ? ventanasDeHistoria(allShots, i).at(-1)!.endS : shotClipSeconds(ms),
+        description: grupo.map(t => t.description ?? t.action).filter(Boolean).join(" → "),
+        speech: grupo.map(t => t.speech).filter(Boolean).join(" "), covers: indices.flatMap(coversOf) }];
+    });
     const uncovered = coverage.filter((item) => item.shot === null || !allShots.some((_, index) => index === item.shot)).map((item) => item.phrase);
     return { replicated: null, generated, replicatedCovers: [], uncovered };
   }
@@ -576,9 +593,9 @@ export function colorMismatch(cardText: string, scenes: ColorScene[] | null | un
 }
 
 /** Sin referencia: conserva la duración que Claude asigna a cada toma, cerrando huecos y solapes. */
-export function ideaTimeline<T extends { startS: number; endS: number }>(shots: T[]): { shots: T[]; cutsMs: number[]; segmentDurationMs: number } {
+export function ideaTimeline<T extends { startS: number; endS: number }>(shots: T[], historia = false): { shots: T[]; cutsMs: number[]; segmentDurationMs: number } {
   let at = 0;
-  const consecutive = shots.slice(0, MAX_SHOTS).map((shot) => {
+  const consecutive = shots.slice(0, historia ? 10 : MAX_SHOTS).map((shot) => {
     const duration = shot.endS - shot.startS;
     if (!Number.isFinite(duration) || duration <= 0) throw new Error("La duración de cada toma debe ser positiva.");
     const startS = at / 1000;
@@ -586,7 +603,7 @@ export function ideaTimeline<T extends { startS: number; endS: number }>(shots: 
     return { ...shot, startS, endS: at / 1000 };
   });
   if (!at) throw new Error("La idea necesita al menos una toma.");
-  const normalized = normalizeShots(consecutive, at);
+  const normalized = historia ? consecutive : normalizeShots(consecutive, at);
   return { shots: normalized, cutsMs: normalized.slice(1).map((s) => Math.round(s.startS * 1000)), segmentDurationMs: at };
 }
 
@@ -597,11 +614,13 @@ export function withoutPairs<T extends ShotPlace>(shots: T[]): T[] {
 
 /** Parejas consecutivas, sin cadenas ni generaciones de más de 15 segundos. */
 export function shotSourceIndex(shots: ShotPlace[], index: number): number {
+  if (shots[index]?.historia) return grupoDeHistoria(shots, index)[0];
   const previous = shots[index - 1];
   return index > 0 && shots[index]?.continuesFrom === index - 1 && previous?.continuesFrom === undefined &&
     (shots[index].endS - previous.startS) <= 15 ? index - 1 : index;
 }
 export function pairAt(shots: ShotPlace[], index: number): ShotPlace | undefined {
+  if (shots[index]?.historia) return undefined;
   return shotSourceIndex(shots, index + 1) === index ? shots[index + 1] : undefined;
 }
 
@@ -641,3 +660,46 @@ export function sceneShots(shots: ShotPlace[]): ShotPlace[] {
   return shots.filter((shot, i) => i === 0 || shot.sceneIndex !== undefined && sceneStartIndex(shots, shot.sceneIndex) === i);
 }
 export const sceneStartIndex = (shots: ShotPlace[], scene: number): number => shots.findIndex((_, i) => sceneIndexOf(shots, i) === scene);
+
+function segundosDePlano(t: ShotPlace, factor: number) {
+  const hablado = !!t.speech?.trim();
+  return Math.max(1.2, (t.endS - t.startS) * (hablado ? 1.1 : factor) + (hablado ? 0.2 : 0));
+}
+
+/** Partición por sitio en el menor número de clips, equilibrando la duración por suma de cuadrados. */
+export function grupoDeHistoria(shots: ShotPlace[], index: number): number[] {
+  const toma = shots[index];
+  if (!toma?.historia || !toma.sitio || toma.clipPropio) return [index];
+  const ids = shots.flatMap((t, i) => t.historia && !t.clipPropio && t.sitio === toma.sitio ? [i] : []);
+  const planes = [{ grupos: [] as number[][], coste: 0 }];
+  for (let fin = 1; fin <= ids.length; fin++) {
+    let segundos = 0;
+    for (let inicio = fin - 1; inicio >= 0; inicio--) {
+      segundos += segundosDePlano(shots[ids[inicio]], 1.1);
+      if (segundos > 15.000001 && inicio < fin - 1) break;
+      const previo = planes[inicio], mejor = planes[fin];
+      const coste = previo.coste + segundos ** 2;
+      if (!mejor || previo.grupos.length + 1 < mejor.grupos.length ||
+          (previo.grupos.length + 1 === mejor.grupos.length && coste < mejor.coste)) {
+        planes[fin] = { grupos: [...previo.grupos, ids.slice(inicio, fin)], coste };
+      }
+    }
+  }
+  return planes[ids.length].grupos.find(g => g.includes(index))!;
+}
+
+export function ventanasDeHistoria(shots: ShotPlace[], index: number) {
+  const ids = grupoDeHistoria(shots, index);
+  const minimos = ids.map(i => segundosDePlano(shots[i], 1.1));
+  const ideales = ids.map(i => segundosDePlano(shots[i], 1.5));
+  const suma = (valores: number[]) => valores.reduce((a, b) => a + b, 0);
+  const ideal = suma(ideales), minimo = suma(minimos);
+  const total = Math.min(15, wanDurationSeconds(ideal * 1000, MUSE_VIDEO));
+  const factor = ideal > total && ideal > minimo ? (total - minimo) / (ideal - minimo) : 1;
+  let acumulado = 0;
+  return ids.map((id, i) => {
+    const startS = Math.round(acumulado * 10) / 10;
+    acumulado += ideal <= total ? ideales[i] * total / ideal : minimos[i] + factor * (ideales[i] - minimos[i]);
+    return { index: id, startS, endS: i === ids.length - 1 ? total : Math.round(acumulado * 10) / 10 };
+  });
+}

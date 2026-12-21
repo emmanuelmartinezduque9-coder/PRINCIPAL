@@ -43,11 +43,11 @@ import { readProductPhoto } from "@/server/photos";
 import { getProductFor, type Product } from "@/server/products";
 import { listVariants, type VariantInfo } from "@/server/variants";
 import { MAX_VARIANT_REWRITES, variantMismatch } from "@/server/videos/variante-check";
-import { CLIP_MODEL_LABEL, isWan, MUSE_VIDEO, resolveVideoClipModel, SEEDANCE, wanDurationSeconds, type ClipModel } from "@/lib/clip-models";
+import { isSeedance, SEEDANCE_26, CLIP_MODEL_LABEL, isWan, MUSE_VIDEO, resolveVideoClipModel, SEEDANCE, wanDurationSeconds, type ClipModel } from "@/lib/clip-models";
 import { loadRules, RULE_SLUGS, VIDEO_RULE_SLUGS } from "@/server/rules";
 import { analysisStaleness, answersText, briefOf, type AvatarMode, type Brief, type VideoKind } from "@/server/videos/brief";
 import { clipManifest, FRAME_USES, imageManifest, type FrameUse, type ManifestItem, type ManifestRefs } from "@/server/videos/manifest";
-import { lugaresCambiados, ritmoDeTomas } from "@/server/videos/tomas";
+import { type ShotPlace, soloConcepto, lugaresCambiados, ritmoDeTomas } from "@/server/videos/tomas";
 import { startPinterestAfterAnalysis } from "@/server/videos/pinterest";
 import { PROMPT_BLACKLIST, type PromptIssue } from "@/server/videos/prompt-check";
 import {
@@ -117,7 +117,10 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
     if (heard.length) cardPlan = { ...cardPlan, referenceDialogue: heard };
     else if (asksAudibleDialogue(conceptNotes)) throw new HttpError(409, "En la referencia no se oye a nadie hablar. ¿Qué frase exacta tiene que decir el vídeo?");
   }
-  const planContent = textPart(phaseOrders(cardPlan, "desglose") + "\nPlan completo: " + JSON.stringify(cardPlan) + (product.kind === "cancion" ? "" : productPhysicsPrompt(product.physicalFacts ?? null, "clip") + "\nLa escala y el punto de montaje del DESTINO mandan sobre el original en cada toma. Si falta un dato, pídelo al conocimiento_funcional suministrado con su fuente; sin evidencia, tamaño desconocido sin exagerarlo. Escribe cm y relación con mano, rueda y caja en cada aparición."));
+  const planDesglose = video.kind === "desde_cero" && resolveVideoClipModel(video) === MUSE_VIDEO &&
+    (withoutReference(video) || soloConcepto([brief.adaptation, brief.note].join(" ")))
+    ? { ...cardPlan, segments: [], referenceDialogue: [] } : cardPlan;
+  const planContent = textPart(phaseOrders(planDesglose, "desglose") + "\nPlan completo: " + JSON.stringify(planDesglose) + (product.kind === "cancion" ? "" : productPhysicsPrompt(product.physicalFacts ?? null, "clip") + "\nLa escala y el punto de montaje del DESTINO mandan sobre el original en cada toma. Si falta un dato, pídelo al conocimiento_funcional suministrado con su fuente; sin evidencia, tamaño desconocido sin exagerarlo. Escribe cm y relación con mano, rueda y caja en cada aparición."));
   extra = [...(typeof extra === "string" ? [textPart(extra)] : extra), planContent];
   if (brief.kind === "adaptacion_concepto" || brief.kind === "desde_cero") extra = [...extra, ...await (await import("@/server/videos/estilo-competencia")).competitorStyleContent(ctx, { variantId: video.variantId, corrections: [brief.note, brief.adaptation, brief.answers, brief.productNotes].filter(Boolean).join("\n") })];
   const variants = product.kind === "cancion" ? [] : await listVariants(user, video.productId);
@@ -125,7 +128,7 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
   if (porTomas(brief.kind)) {
     const answer = await askDesdeCero(deps, ctx, callKey, user, video, extra, { product, brief, variants, refs, dialogue: cardPlan.referenceDialogue, indicacionesVoz: requiredDialogue({ segments: cardPlan.segments }, product.language) });
     // La transcripción completa queda en la tarjeta. Cada clip recibe solo lo dicho durante su toma.
-    const plan = brief.kind === "adaptar_referencia" ? { ...cardPlan, referenceDialogue: [], segments: [] } : cardPlan;
+    const plan = brief.kind === "adaptar_referencia" || (answer.data.places?.[0] as ShotPlace | undefined)?.historia ? { ...cardPlan, referenceDialogue: [], segments: [] } : cardPlan;
     return { ...answer, data: { ...withCardPlan(answer.data, plan), cardPlan } };
   }
   const content = await buildContent(user, video, brief, product, refs, variants);
@@ -144,7 +147,7 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
   });
   if (answer.data) {
     // La adaptación por defecto es un único vídeo Muse; las tomas siguen en el plan narrativo.
-    if (brief.kind === "adaptacion_concepto" && [MUSE_VIDEO, SEEDANCE].includes(modelForPart(cardPlan.segments ?? [], "opening", brief.clipModel)) && !video.bodyClipIds.length) {
+    if (brief.kind === "adaptacion_concepto" && [MUSE_VIDEO, SEEDANCE_26, SEEDANCE].includes(modelForPart(cardPlan.segments ?? [], "opening", brief.clipModel)) && !video.bodyClipIds.length) {
       answer.data.generatedBody = null;
       delete answer.data.replicarHastaS;
     }
@@ -155,7 +158,7 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
       if (errors.length) throw new StepFailedError(errors.join(" "));
     }
     const normalized = normalizeReplicaLimit(answer.data, video, brief);
-    if (brief.kind === "adaptacion_concepto" && [MUSE_VIDEO, SEEDANCE].includes(modelForPart(cardPlan.segments ?? [], "opening", brief.clipModel)) && !video.bodyClipIds.length) delete normalized.replicarHastaS;
+    if (brief.kind === "adaptacion_concepto" && [MUSE_VIDEO, SEEDANCE_26, SEEDANCE].includes(modelForPart(cardPlan.segments ?? [], "opening", brief.clipModel)) && !video.bodyClipIds.length) delete normalized.replicarHastaS;
     answer.data = withCardPlan(normalized, cardPlan);
     if (replicaConRotulo && answer.data.editTexts) {
       answer.data.editTexts.main = await corregirRotulo({
@@ -261,7 +264,8 @@ async function askDesdeCero(
   extra: LlmContent,
   input: { product: Product; brief: Brief; variants: VariantInfo[]; refs: ManifestRefs; dialogue?: CardPlan["referenceDialogue"]; indicacionesVoz: CardPlan["referenceDialogue"] },
 ) {
-  const { tomaAdaptada, conLugaresDeLaReferencia, desdeCeroContent, desdeCeroInstructions, desdeCeroSchema, toAnalysis, wanDesgloseRules } = await import("@/server/videos/desde-cero");
+  const { tomaAdaptada, conLugaresDeLaReferencia, desdeCeroContent, desdeCeroInstructions, desdeCeroSchema, toAnalysis, historiaDesgloseRules, wanDesgloseRules } = await import("@/server/videos/desde-cero");
+  const historia = video.kind === "desde_cero" && resolveVideoClipModel(video) === MUSE_VIDEO;
   const wanCero = isWan(resolveVideoClipModel(video));
   const frames = withoutReference(video) ? [] : await getDb()
     .select({ timeMs: schema.videoFrames.timeMs, mime: schema.videoFrames.mime, data: schema.videoFrames.data })
@@ -327,6 +331,7 @@ ${nota}: ${receta || JSON.stringify(reel ?? input.product.summary)}. Corrige est
   const estilo = await ejemplosDeEstilo();
   const examples = await examplesFor(video.id);
   const ownerText = [input.brief.adaptation, input.brief.note].filter(Boolean).join("\n");
+  const libre = withoutReference(video) || soloConcepto(ownerText);
   const preferences = (await preferencesFor("desglose", { videoId: video.id })).text;
   const ask = async (stepKey: string, fix = "") => (deps.gateway ?? getGateway()).call({
     tier: "medium",
@@ -334,11 +339,11 @@ ${nota}: ${receta || JSON.stringify(reel ?? input.product.summary)}. Corrige est
     userId: ctx.userId,
     productId: ctx.productId,
     rules: await loadRules([RULE_SLUGS.imagen, RULE_SLUGS.video, RULE_SLUGS.localizacion, RULE_SLUGS.estiloDesdeCero]),
-    instructions: desdeCeroInstructions(input.brief, marketOf(input.product), withoutReference(video)) + ESTILO_ABIERTO + (wanCero ? wanDesgloseRules(withoutReference(video)) : "") + (referenceTakes ? `\nreferenceTakes verificado, obligatorio: ${JSON.stringify(referenceTakes)}\nLo que durará cada toma en el montaje, en segundos, en el mismo orden (startS/endS siguen siendo los de referenceTakes): ${JSON.stringify(ritmoDeTomas(referenceTakes.map((t) => ({ startS: t.desdeS, endS: t.hastaS }))).map((ms) => ms / 1000))}. La acción y la frase de cada toma caben en ese tiempo: a unas 2,6 palabras por segundo.` : "") + preferences + examples.text + fix,
+    instructions: desdeCeroInstructions(input.brief, marketOf(input.product), withoutReference(video), historia && libre) + ESTILO_ABIERTO + (historia ? historiaDesgloseRules(libre) : wanCero ? wanDesgloseRules(withoutReference(video)) : "") + (historia && referenceTakes ? `\nReferencia verificada ${libre ? "solo para entender el concepto del gancho, sin imponer tiempos ni número de tomas" : "obligatoria, conserva cada toma y sus segundos"}: ${JSON.stringify(referenceTakes)}` : referenceTakes ? `\nreferenceTakes verificado, obligatorio: ${JSON.stringify(referenceTakes)}\nLo que durará cada toma en el montaje, en segundos, en el mismo orden (startS/endS siguen siendo los de referenceTakes): ${JSON.stringify(ritmoDeTomas(referenceTakes.map((t) => ({ startS: t.desdeS, endS: t.hastaS }))).map((ms) => ms / 1000))}. La acción y la frase de cada toma caben en ese tiempo: a unas 2,6 palabras por segundo.` : "") + preferences + examples.text + fix,
     content: [...(content as Exclude<LlmContent, string>), ...estilo, ...(typeof extra === "string" ? [textPart(extra)] : extra)],
     maxTokens: MAX_TOKENS,
     // sceneIndex se pide como obligatorio en el texto; si falta, cada toma cuenta como escena (desde-cero.ts), sin fallar el desglose.
-    schema: referenceTakes ? desdeCeroSchema.extend({ shots: z.array(desdeCeroSchema.shape.shots.element).min(1) }) : desdeCeroSchema,
+    schema: historia && libre ? desdeCeroSchema.extend({ shots: z.array(desdeCeroSchema.shape.shots.element).min(1).max(10) }) : referenceTakes ? desdeCeroSchema.extend({ shots: z.array(desdeCeroSchema.shape.shots.element).min(1) }) : desdeCeroSchema,
   });
   let answer = await ask(callKey);
   // Un lugar inventado o un primer plano contado como otro lugar: se pide una vez más con el fallo y, si sigue, manda el
@@ -349,7 +354,7 @@ ${nota}: ${receta || JSON.stringify(reel ?? input.product.summary)}. Corrige est
     cambiados = lugaresCambiados(answer.data!.shots, referenceTakes, ownerText);
     answer.data!.shots = conLugaresDeLaReferencia(answer.data!.shots, cambiados);
   }
-  const data = toAnalysis(answer.data!, withoutReference(video) ? null : video.segmentDurationMs ?? 0, verifiedVideo.cutsMs ?? [], referenceTakes, { wan: wanCero });
+  const data = toAnalysis(answer.data!, withoutReference(video) || historia && libre ? null : video.segmentDurationMs ?? 0, verifiedVideo.cutsMs ?? [], referenceTakes, { wan: wanCero, historia });
   return { ...answer, data, brief: input.brief, exampleIds: examples.ids };
 }
 
@@ -487,6 +492,7 @@ export function normalizeReplicaLimit(result: Analysis, video: Pick<Video, "cuts
 
 export interface Analysis extends PhysicalAnalysis {
   conceptTemplate?: { id: string; version: string; promptHash: string; scope: "solo_gancho" | "completo" };
+  conceptTakes?: import("./tomas").ReferenceTake[];
   referenceTakes?: import("./tomas").ReferenceTake[];
   internalNotes?: string[];
   mecanica?: AdaptationMechanics;
@@ -776,7 +782,7 @@ function secondsWords(ms: number): string {
  */
 function hookOnlyKind({ hookMs, clipSeconds }: HookTiming, model: ClipModel = MUSE_VIDEO): string {
   // Genjutsu edita el tramo tal cual (dura lo mismo); Wan pide los segundos enteros del tramo.
-  if (model !== SEEDANCE) clipSeconds = isWan(model) ? wanDurationSeconds(hookMs, model) : hookMs / 1000;
+  if (!isSeedance(model)) clipSeconds = isWan(model) ? wanDurationSeconds(hookMs, model) : hookMs / 1000;
   const hook = secondsWords(hookMs);
   const clip = secondsWords(clipSeconds * 1000);
   const longer = clipSeconds * 1000 > hookMs;
@@ -815,7 +821,7 @@ const ANSWERED = `Las respuestas del dueño van en <respuestas_del_dueno>: aplí
 export function analysisInstructions(brief: Brief, hook: HookTiming | null = null, variantNames: string[] = [], market: Market = MARKETS.DE, replicaConRotulo = brief.kind === "replicar"): string {
   const identity = IDENTITY[brief.avatarMode];
   const model = brief.clipModel ?? MUSE_VIDEO;
-  const seedance = model === SEEDANCE;
+  const seedance = isSeedance(model);
   const videoRule = seedance ? "Vídeo con Seedance 2.5" : "Vídeo con Genjutsu y Wan 3.0 Prime";
   const sections = [namedConceptInstructions(brief),
     `Desglosa el vídeo de referencia y prepara su adaptación al producto del encargo, aplicando las tres reglas que se entregan arriba («Adaptación de conceptos», «Imágenes con Nano Banana» y «${videoRule}»).
@@ -907,7 +913,7 @@ export const MUSE_CHANGES_PER_SHOT = `Cambios en TODAS las tomas (orden expresa 
  */
 export function analysisRuleSlugs(kind: VideoKind, model: ClipModel = MUSE_VIDEO): string[] {
   // Se conserva la regla de redacción escena por escena también con Muse.
-  const video = model === SEEDANCE ? [...VIDEO_RULE_SLUGS] : [...VIDEO_RULE_SLUGS.map((slug) => (slug === RULE_SLUGS.video ? RULE_SLUGS.genjutsu : slug)), RULE_SLUGS.video];
+  const video = isSeedance(model) ? [...VIDEO_RULE_SLUGS] : [...VIDEO_RULE_SLUGS.map((slug) => (slug === RULE_SLUGS.video ? RULE_SLUGS.genjutsu : slug)), RULE_SLUGS.video];
   // La localización al país del producto va siempre (regla del dueño, 24/11/2026).
   const all = [...video, RULE_SLUGS.localizacion];
   return kind === "adaptacion_concepto" ? [...new Set([RULE_SLUGS.adaptacion, ...all])] : all;

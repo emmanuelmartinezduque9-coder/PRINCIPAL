@@ -4,12 +4,16 @@ Orden de Emmanuel (18/12/2026): los vídeos «Desde cero» aprenden la imagen, e
 
 ## Quién manda
 1. La idea del dueño y sus cambios, tal cual. Si fija tomas, sitios, duraciones, textos o un final, se cumplen aunque contradigan esta regla.
-2. El vídeo de referencia, si lo hay: mandan sus tomas, su orden y sus lugares. Si es rápido (2 s por toma de media o menos), también sus duraciones exactas. Si es más lento, se monta al ritmo de esta regla, con las mismas tomas (orden del 19/12/2026, vídeo 567).
+2. El vídeo de referencia, salvo idea libre con Muse. Con Muse se conservan todos sus segundos cuando se piden sus tomas. Para otros modelos, si hay referencia, mandan sus tomas, su orden y sus lugares. Si es rápido (2 s por toma de media o menos), también sus duraciones exactas. Si es más lento, se monta al ritmo de esta regla, con las mismas tomas (orden del 19/12/2026, vídeo 567).
 3. Esta regla, para todo lo que la idea deja abierto.
 
 Se copia la forma de contarlo, nunca el producto, las marcas, las personas ni las frases de esa cuenta. El producto hace solo lo que hace de verdad según su ficha: si no tiene botón, segundo uso o cambio visible, esa toma se sustituye por otra demostración real suya.
 
-## Ritmo
+## Cómo se rueda
+
+Con Muse Video 2.0, una imagen y una historia con cortes duros por lugar. Conserva la persona, ropa, coche y luz hasta que la acción justifique un cambio. El gancho largo de un solo plano puede ir aparte. Sin referencia o con solo el concepto del gancho, decide 8–10 tomas en 10–14 s desde la idea. Enseña el problema, el uso paso a paso, el efecto en el golpe de la canción y el resultado. Mantén texto visible y reserva los dos últimos planos para el CTA.
+
+## Ritmo de los demás modelos
 - Con una referencia rápida mandan sus duraciones. Con una lenta: gancho de 3,5 s como mucho, tomas de 2 s como mucho y la última de 2,4 s como mucho; una toma hablada dura lo que su frase, así que las frases son cortas.
 - Ninguna toma del cuerpo supera los 2 s salvo la transformación final (2–2,4 s) o petición del dueño.
 - El montaje acelera a 1,3x las tomas sin diálogo si hay metraje suficiente. Con diálogo o si se pide lentitud, mantiene 1x.
@@ -35,7 +39,7 @@ Ganchos que más vistas tuvieron (hipótesis: son pocos vídeos): una solución 
 ## Imagen
 - Parece grabado con un móvil por la persona que está allí: vertical, a la distancia de un brazo, algo recortado, manos que entran por los bordes.
 - Cuatro encuadres, de lejos a cerca: plano medio con persona, manos y sitio (gancho); picado o primera persona (abrir y manipular); primer plano frontal con el producto ocupando de la mitad a tres cuartos del ancho (uso); detalle extremo (botón, acabado, resultado).
-- Un lugar físico, una imagen. Un primer plano o un macro no es otro lugar, y con referencia nunca se añade un lugar que no salga en ella.
+- Un lugar físico, una imagen. Un primer plano o un macro no es otro lugar, y cuando se siguen las tomas de referencia nunca se añade un lugar que no salga en ella.
 - Sitios cotidianos y reconocibles, localizados al país y con sentido para el producto, llenos de objetos reales: estanterías, cestas, guirnaldas, una tienda al otro lado del cristal. El cuerpo puede seguir en el sitio del gancho.
 - Luz del lugar: cálida en casa y cafetería, blanca de techo en la tienda, fría de ventana en el coche. Fondo oscuro para que se vean el vapor o la luz.
 - El color del producto destaca sobre el fondo, y el resultado cambia de color o de aspecto para entenderse sin sonido.
@@ -43,8 +47,9 @@ Ganchos que más vistas tuvieron (hipótesis: son pocos vídeos): una solución 
 - Cámara sencilla: acercarse, inclinarse para ver dentro, seguir hacia arriba lo que se saca, o quedarse quieta durante la transformación. Sin giros alrededor del producto.
 
 ## Texto
+- En Muse con referencia se traducen los rótulos con su estructura y emojis. Solo se adaptan el producto y el público, salvo texto fijado por el dueño. En los demás casos se aplica el estilo siguiente.
 - Un rótulo arriba, blanco, de una o dos líneas y con uno o dos emojis, desde el primer fotograma: nombra a un público o abre una curiosidad («toda madre que… NECESITA esto», «NO le enseñes esto a…», «mándaselo a…»), escrito con naturalidad en el idioma del anuncio.
-- Se mantiene igual hasta la llamada a comentar, que entra en el último 20–25 % del vídeo, mientras se ve el mejor resultado. No hay subtítulos que expliquen características.
+- Se mantiene igual hasta la llamada a comentar, que entra en los dos últimos planos con Muse y en el último 20–25 % con otros modelos, mientras se ve el mejor resultado. No hay subtítulos que expliquen características.
 
 ## Sonido
 - Las acciones elegidas suenan por sí mismas: rasgar, verter, encajar, pulsar, sacar. El videoPrompt nombra el sonido físico de su acción en el instante del contacto.

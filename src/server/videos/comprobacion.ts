@@ -1,4 +1,6 @@
 import { and, asc, desc, eq, inArray, or } from "drizzle-orm";
+import { MUSE_VIDEO, resolveVideoClipModel } from "@/lib/clip-models";
+import type { ShotPlace } from "./tomas";
 import { doneStepResults } from "@/jobs/steps";
 import { getDb, schema } from "@/db/client";
 import { assignedProductIds } from "@/server/access";
@@ -78,10 +80,14 @@ export interface VideoCheck {
 
 function checkOne(v: VideoRow, data: Loaded, productName: string, productNotes: string | null): VideoCheck {
   const gens = data.gens.get(v.id) ?? [];
-  const produced = producedOf(v, gens);
   const analysis = data.analyses.get(v.id);
   const runs = data.runs.get(v.id) ?? [];
   const delivered = [...runs].reverse().find((r) => r.status === "done") ?? null;
+  const tomas = (analysis?.result as { places?: ShotPlace[] } | null)?.places;
+  const historia = v.kind === "desde_cero" && resolveVideoClipModel(v) === MUSE_VIDEO && tomas?.[0]?.historia;
+  const tramos = (delivered?.spec as { historia?: { tramos: { hastaS: number }[] } } | null)?.historia?.tramos;
+  const limites = historia ? [0, ...(tramos?.map(t => t.hastaS) ?? tomas!.map(t => t.endS))] : boundariesOf(v);
+  const produced = producedOf({ segmentDurationMs: v.segmentDurationMs, historia }, gens);
   const analysisPlan = cardPlanOf(analysis?.result);
   const runPlan = delivered ? cardPlanOf(delivered.spec) : undefined;
   const plan: CardPlan | undefined = analysisPlan ?? runPlan;
@@ -107,7 +113,7 @@ function checkOne(v: VideoRow, data: Loaded, productName: string, productNotes: 
     edit = { runId: last.id, status: last.status, finishedAt: last.finishedAt, checked: "no", note: "Aún no hay un montaje terminado." };
   }
 
-  const orders = checkOrders(plan?.orders ?? [], produced, boundariesOf(v), vision);
+  const orders = checkOrders(plan?.orders ?? [], produced, limites, vision);
   return {
     video: { id: v.id, title: v.title, productId: v.productId, productName, batchId: v.batchId, kind: v.kind, clipModel: v.clipModel, editStatus: v.editStatus, editReview: v.editReview, createdAt: v.createdAt },
     asked: { note: v.note, adaptation: v.adaptation, answers: v.ownerAnswers.map(({ question, answer }) => ({ question, answer })), productNotes },
