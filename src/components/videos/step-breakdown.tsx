@@ -1,5 +1,6 @@
 "use client";
 
+import { isSeedance } from "@/lib/clip-models";
 import { referenceReady } from "@/server/videos/reference-state";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -410,7 +411,7 @@ function Prompts({ view, draft, setDraft }: { view: VideoViewJson; draft: Prompt
     <div className="flex flex-col gap-5">
       <FrameCountPicker view={view} readOnly={!mine} />
       <ClipResolutionField video={video} readOnly={!mine} />
-      {view.clipModel === "seedance_2_5" ? <FrameUsePicker video={video} readOnly={!mine} /> : null}
+      {isSeedance(view.clipModel) ? <FrameUsePicker video={video} readOnly={!mine} /> : null}
       <PromptEditor
         label="Imagen inicial"
         value={imagePrompt}

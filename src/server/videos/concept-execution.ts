@@ -1,3 +1,4 @@
+import { isSeedance } from "@/lib/clip-models";
 import type { ConceptSnapshot } from "../../lib/concept-snapshot";
 import type { CardPlan } from "./card-plan";
 import type { NarrativeSegment } from "./segment-plan";
@@ -22,7 +23,7 @@ export function revealCorrection(notes: string): string | null {
 
 export function conceptPreflight(input: { snapshot?: ConceptSnapshot | null; kind: string; hookSeconds: number; model: string; language: string; notes: string; productName?: string; hasReference?: boolean }): string | null {
   if (!input.snapshot) return null;
-  if (input.model !== "muse_video_2_0" && input.model !== "seedance_2_5" && !input.hasReference) return "El modelo elegido necesita un vídeo fuente accesible. Esta versión solo tiene el prompt literal; elige Muse Video 2.0 o adjunta una referencia compatible antes de generar.";
+  if (input.model !== "muse_video_2_0" && !isSeedance(input.model) && !input.hasReference) return "El modelo elegido necesita un vídeo fuente accesible. Esta versión solo tiene el prompt literal; elige Muse Video 2.0 o adjunta una referencia compatible antes de generar.";
   const compatibility = input.snapshot.template.compatibility;
   if (input.productName && compatibility.mode === "specialized" && !compatibility.products.some(name => input.productName!.toLowerCase().includes(name.toLowerCase()))) return `Esta demostración es específica de ${compatibility.products.join(", ")}; no acredita el funcionamiento del producto de destino.`;
   if (!isCountdownTemplate(input.snapshot)) return null;

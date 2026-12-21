@@ -1,3 +1,4 @@
+import { clipResolutionFor } from "@/lib/clip-models";
 import { type HiggsfieldAccount, requireHiggsfieldAccount } from "./account";
 import { McpUnauthorizedError, openMcp, type McpCaller } from "./mcp";
 import { accessTokenFor, refreshNow } from "./oauth";
@@ -185,14 +186,14 @@ export function videoParams(request: HfVideoRequest): Record<string, unknown> {
       medias,
     };
   }
-  if (request.model === "seedance_2_5") {
+  if ("mode" in request && request.mode === "omni_reference") {
     return {
       model: request.model,
       mode: request.mode,
       prompt: compactPrompt(request.prompt),
       aspect_ratio: request.aspectRatio,
       duration: request.duration,
-      resolution: request.resolution,
+      resolution: clipResolutionFor(request.model, request.resolution),
       generate_audio: request.generateAudio,
       bitrate_mode: request.bitrateMode,
       use_unlim: false,

@@ -13,11 +13,20 @@ import { ALREADY_RUNNING, queueEdit } from "@/server/videos/edits";
 import { MAX_UPSCALE_ATTEMPTS } from "@/server/videos/lote";
 import { getBatchFor } from "@/server/videos/batches";
 import { correctionRange } from "./correccion-tramo";
-import { ISOLATED_SHOT_BASE, pairAt, shotSourceIndex, type ShotPlace } from "./tomas";
+import { grupoDeHistoria, ISOLATED_SHOT_BASE, pairAt, shotSourceIndex, type ShotPlace } from "./tomas";
 
 /** Índices de fuentes Seedance afectados, sin volver a pedir las tomas restantes. */
 export function correctionClipIndices(text: string, shots: ShotPlace[], durationMs: number): number[] {
-  const range = correctionRange(text, shots.slice(1).map(shot => Math.round(shot.startS * 1000)), durationMs);
+  if (shots[0]?.historia) durationMs = Math.round(shots.at(-1)!.endS * 1000);
+  const cortes = shots.slice(1).map(shot => Math.round(shot.startS * 1000));
+  const range = correctionRange(text, cortes, durationMs);
+  const porTiempo = shots[0]?.historia && range && correctionRange(text, cortes, durationMs, true);
+  if (shots[0]?.historia) return [...new Set(shots.flatMap((t, i) => {
+    if (range && (t.startS * 1000 >= range.endMs || t.endS * 1000 <= range.startMs)) return [];
+    const grupo = grupoDeHistoria(shots, i);
+    const entero = !porTiempo || !range || grupo.every(j => shots[j].startS * 1000 >= range.startMs && shots[j].endS * 1000 <= range.endMs);
+    return [entero ? grupo[0] : ISOLATED_SHOT_BASE + i];
+  }))];
   return [...new Set(shots.flatMap((shot, index) => !range || shot.startS * 1000 < range.endMs && shot.endS * 1000 > range.startMs ? [pairAt(shots, index) || shotSourceIndex(shots, index) !== index ? ISOLATED_SHOT_BASE + index : index] : []))];
 }
 

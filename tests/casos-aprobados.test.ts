@@ -36,7 +36,7 @@ import { bodyShotsOf, colorMismatch, multiShotsOf, productionPlanOf } from "@/se
 import { briefOf } from "@/server/videos/brief";
 
 const DIR = path.resolve(__dirname, "../casos-aprobados");
-const TIPOS = ["tramo-cuerpo", "limite-replica", "cancion-sincronia", "doblaje-solo-dialogo", "sin-higgsfield-doblaje", "personas", "personas-sin-notas", "plan-tarjeta", "cuerpo-generado", "plan-produccion"] as const;
+const TIPOS = ["historia-muse", "tramo-cuerpo", "limite-replica", "cancion-sincronia", "doblaje-solo-dialogo", "sin-higgsfield-doblaje", "personas", "personas-sin-notas", "plan-tarjeta", "cuerpo-generado", "plan-produccion"] as const;
 type Tipo = typeof TIPOS[number];
 
 interface VideoCaso {
@@ -74,6 +74,21 @@ const verificar: Record<Tipo, (c: Comprobacion, caso: Caso) => Promise<void> | v
    * cortes) y qué tomas se generan con Seedance 2.5, en el orden de la tarjeta. `cuerpoModelo` es la respuesta del
    * desglose (doble de Claude) y `limiteVisualS` el momento que señala; el resto lo fija el código.
    */
+  async "historia-muse"(c) {
+    const { historiaPrompt } = await import("@/server/videos/desde-cero");
+    let fin = 0;
+    const places = c.tomas.map((t: { duracion: number; estado: number; videoPrompt: string }) => ({
+      ...t, historia: true, sitio: "aparcamiento", sceneIndex: 0, continuidad: c.continuidad,
+      estado: c.estados[t.estado], startS: fin, endS: fin += t.duracion,
+    }));
+    const modelo = "muse_video_2_0";
+    const plan = productionPlanOf({ kind: "desde_cero", clipModel: modelo, segmentDurationMs: 30000, cutsMs: [] }, { places }, modelo);
+    expect(plan.generated.map(g => g.index)).toEqual([0, 1]);
+    const prompt = historiaPrompt(places, 1);
+    expect(prompt).toContain("eight shots with hard cuts, ONE story");
+    expect(prompt.match(/^Shot /gm)).toHaveLength(8);
+    for (const texto of [c.continuidad, ...c.estados, "Never mix them."]) expect(prompt).toContain(texto);
+  },
   "plan-produccion"(c, caso) {
     const v = caso.video!;
     const brief = { note: v.nota, adaptation: v.adaptacion, productNotes: null, answers: null };

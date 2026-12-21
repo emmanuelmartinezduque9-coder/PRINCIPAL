@@ -322,11 +322,15 @@ const noClipOf = (kind: GenerationKind, frameKind: GenerationKind = "frame"): Ge
   let clipKinds: GenerationKind[] = [kind];
   if (porTomas(video.kind)) {
     const { currentShots, shotKind } = await import("./desde-cero");
-    const { sceneIndexOf, shotSourceIndex } = await import("./tomas");
+    const { sceneIndexOf, shotSourceIndex, ISOLATED_SHOT_BASE } = await import("./tomas");
     const shots = await currentShots(video);
     if (shots?.some(s => s.sceneIndex !== undefined)) {
       const scene = Number(frameKind.split(":")[1] ?? 0);
-      clipKinds = [...new Set(shots.flatMap((_, i) => sceneIndexOf(shots, i) === scene ? [shotKind("clip", shotSourceIndex(shots, i))] : []))];
+      clipKinds = [...new Set(shots.flatMap((t, i) => {
+        if (sceneIndexOf(shots, i) !== scene) return [];
+        const principal = shotKind("clip", shotSourceIndex(shots, i));
+        return t.historia ? [principal, shotKind("clip", ISOLATED_SHOT_BASE + i)] : [principal];
+      }))];
     }
   }
   const [clip] = await tx

@@ -273,7 +273,7 @@ function Produced({ check: c }: { check: Check }) {
 
 interface PlanBudget {
   replicated: { fromS: number; toS: number; planes: number; model: string; whole: boolean } | null;
-  generated: Array<{ index: number; model: string; durationS: number; description: string }>;
+  generated: Array<{ index: number; historia?: true; clipSeconds: number; model: string; durationS: number; description: string }>;
 }
 
 /** El plan de producción previsto (antes de gastar), si esta versión lo tiene; si no, se dice. */
@@ -291,9 +291,11 @@ function Planned({ videoId }: { videoId: number }) {
               Réplica {sec(plan.data.replicated.fromS)}–{sec(plan.data.replicated.toS)} ({plan.data.replicated.planes} planos{plan.data.replicated.whole ? ", la referencia entera" : ""}) con {plan.data.replicated.model}
             </li>
           ) : null}
-          {plan.data.generated.map((g) => (
+          {plan.data.generated.map((g, i) => (
             <li key={g.index}>
-              Toma {g.index}: {g.model} · {sec(g.durationS)} · {g.description}
+              {g.historia
+                ? `Clip ${i + 1} · ${g.model} · ${sec(g.clipSeconds)} de fuente · ${sec(g.durationS)} en montaje`
+                : `Toma ${g.index}: ${g.model} · ${sec(g.durationS)}`} · {g.description}
             </li>
           ))}
         </ul>

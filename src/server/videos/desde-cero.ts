@@ -19,7 +19,7 @@ import type { HfMediaRef, HfUpscaleRequest, HfVideoRequest } from "@/connectors/
 import { getDb, schema } from "@/db/client";
 import { imagePart, textPart, type LlmContent } from "@/llm/content";
 import { generatedModel } from "./tomas";
-import { wanDurationSeconds, musePadding, CLIP_MODEL_LABEL, MOTION_TRANSFER, MUSE_VIDEO, OBJECT_SWAP, SEEDANCE, SOURCE_LIMITS, WAN_PRIME, isWan, resolveVideoClipModel } from "@/lib/clip-models";
+import { isSeedance, clipResolutionFor, wanDurationSeconds, musePadding, CLIP_MODEL_LABEL, MOTION_TRANSFER, MUSE_VIDEO, OBJECT_SWAP, SOURCE_LIMITS, WAN_PRIME, isWan, resolveVideoClipModel } from "@/lib/clip-models";
 import type { AutoPersonAvatar, ReferencePerson } from "@/lib/video-people";
 import type { AuthUser } from "@/server/auth";
 import { readAvatarImage } from "@/server/avatars";
@@ -39,7 +39,7 @@ import { correctionsPrompt, ownerCorrections, PHONE_LOOK, PLACE_IS_REFERENCE, re
 import { fitPrompt } from "@/server/videos/prompt-limit";
 import { checkImagePrompt, checkVideoPrompt, PROMPT_BLACKLIST, PROMPT_ERROR, withoutAddresses, withoutBlacklist } from "@/server/videos/prompt-check";
 import type { Video } from "@/server/videos/videos";
-import { ISOLATED_SHOT_BASE, normalizeScenes, sceneIndexOf, sceneStartIndex, MAX_SHOTS, pairAt, shotSourceIndex, ideaTimeline, multiShotsOf, normalizeShots, ritmoDeTomas, shotClipSeconds, type lugaresCambiados, type BodyScene, type ShotPlace } from "@/server/videos/tomas";
+import { soloConcepto, ventanasDeHistoria, ISOLATED_SHOT_BASE, normalizeScenes, sceneIndexOf, sceneStartIndex, MAX_SHOTS, pairAt, shotSourceIndex, ideaTimeline, multiShotsOf, normalizeShots, ritmoDeTomas, shotClipSeconds, type lugaresCambiados, type BodyScene, type ShotPlace } from "@/server/videos/tomas";
 
 export { MAX_SHOTS, MIN_SHOT_MS, normalizeShots, shotClipSeconds, shotsOf, type ShotPlace } from "@/server/videos/tomas";
 
@@ -79,6 +79,10 @@ const filled = z.string().min(1);
 const shotSchema = z.object({
   ownerEnvironment: z.boolean().optional().describe("La referencia de entorno del dueño cubre el tipo de sitio de ESTA escena."),
   sceneIndex: z.number().int().nonnegative().optional().describe("Número del escenario, base cero: el mismo en todas las tomas con el mismo sitio. Una pareja siempre lo comparte."),
+  estado: z.string().optional(),
+  continuidad: z.string().optional(),
+  golpe: z.boolean().optional(),
+  clipPropio: z.boolean().optional(),
   sitio: z.string().optional().describe("OBLIGATORIO. Id corto del ESCENARIO («mcdonalds», «casa»). El MISMO en todas las tomas que pasan en ese escenario aunque cambien el plano, el encuadre, la acción, el objeto o el rincón: la cola, la ventanilla y abrir la caja dentro del coche son «mcdonalds»; el sofá, la mesa y la cocina de la misma casa son «casa»."),
   sitioPedido: z.string().optional().describe("Solo si el dueño pide con sus palabras un lugar distinto al de la referencia para esta toma: copia LITERAL esas palabras suyas. Si no, vacío."),
   continuesFrom: z.number().int().nonnegative().optional().describe("Índice base cero de la toma anterior si es el resultado tras un corte en la misma escena, mismas personas/manos y objeto."),
@@ -127,6 +131,7 @@ const personSchema = z.object({
 });
 
 export const desdeCeroSchema = z.object({
+  continuidad: z.string().optional(),
   internalNotes: z.array(z.string()).optional().describe("Ajustes internos si difieren las escenas de la idea y las tomas de referencia; nunca preguntas."),
   conceptLogic: filled.describe("Por qué funciona la idea, en una frase, en español."),
   shots: z.array(shotSchema).min(1).max(MAX_SHOTS),
@@ -145,8 +150,10 @@ export type DesdeCeroAnswer = z.infer<typeof desdeCeroSchema>;
  * Convierte la respuesta de Claude en un desglose con la forma de siempre (`Analysis`): las tomas en `places` y en
  * `shots`, la primera en `imagePrompt` / `videoPrompt`, y las personas con sus apariciones (para `assignPeople`).
  */
-export function toAnalysis(answer: DesdeCeroAnswer, segmentMs: number | null, cutsMs: number[], referenceTakes?: import("./tomas").ReferenceTake[], options: { wan?: boolean } = {}): Analysis {
-  const timeline = segmentMs === null ? ideaTimeline(answer.shots) : null;
+export function toAnalysis(answer: DesdeCeroAnswer, segmentMs: number | null, cutsMs: number[], referenceTakes?: import("./tomas").ReferenceTake[], options: { wan?: boolean; historia?: boolean } = {}): Analysis {
+  const conceptTakes = options.historia && segmentMs === null ? referenceTakes : undefined;
+  if (conceptTakes) referenceTakes = undefined;
+  const timeline = segmentMs === null ? ideaTimeline(answer.shots, options.historia) : null;
   segmentMs = timeline?.segmentDurationMs ?? segmentMs!;
   // Si Claude devuelve más escenas que planos, conserva todas sus acciones en grupos consecutivos.
   const assigned = referenceTakes && answer.shots.length > referenceTakes.length
@@ -157,9 +164,11 @@ export function toAnalysis(answer: DesdeCeroAnswer, segmentMs: number | null, cu
   const shots = timeline?.shots ?? normalizeShots(assigned.map((s) => ({ ...s })), segmentMs, cutsMs, referenceTakes);
   // Una imagen por escenario, no por acción ni por encuadre (Emmanuel, 18/12/2026, vídeo 151: 8 imágenes en vez de 2).
   // «Adaptar referencia» ya agrupa por sitio en su propio desglose.
+  if (options.historia) shots.forEach((s, i) => { s.sitio = s.sitio?.trim().toLowerCase() || String(s.sceneIndex ?? i); });
+  const golpe = shots.some(s => s.golpe) ? shots.findIndex(s => s.golpe) : shots.findIndex(s => s.workingVisible);
   const porEscenario = !shots.some((s) => "papel" in s) && shots.every((s) => s.sitio?.trim());
   if (porEscenario) {
-    shots.forEach((s, i) => { if (!options.wan && s.continuesFrom === i - 1 && i > 0) s.sitio = shots[i - 1].sitio; });
+    shots.forEach((s, i) => { if (!options.historia && !options.wan && s.continuesFrom === i - 1 && i > 0) s.sitio = shots[i - 1].sitio; });
     escenasPorSitio(shots);
   }
   const ids = new Set(answer.people.map((p) => p.id));
@@ -180,10 +189,12 @@ export function toAnalysis(answer: DesdeCeroAnswer, segmentMs: number | null, cu
   const places: ShotPlace[] = normalizeScenes(shots.map((shot, i) => ({
     // Desglose nuevo sin escenas marcadas: cada toma es su propia escena (nunca vuelve a la imagen única).
     sceneIndex: shot.sceneIndex ?? (shots.some((s) => s.sceneIndex !== undefined) ? undefined : i),
+    ...(options.historia ? { historia: true as const, clipPropio: i === 0 && !!shot.clipPropio, golpe: i === golpe,
+      estado: shot.estado, continuidad: shot.continuidad || answer.continuidad } : {}),
     ...(porEscenario ? { sitio: shot.sitio } : {}),
     // Con Wan nunca hay parejas: cada toma es un plano continuo con su propio clip.
-    ...(shot.continuesFrom !== undefined && !options.wan ? { continuesFrom: shot.continuesFrom } : {}),
-    ...(options.wan && referenceTakes && shot.actionFromReference ? { actionFromReference: true } : {}),
+    ...(shot.continuesFrom !== undefined && !options.historia && !options.wan ? { continuesFrom: shot.continuesFrom } : {}),
+    ...(options.wan && !options.historia && referenceTakes && shot.actionFromReference ? { actionFromReference: true } : {}),
     startS: shot.startS,
     endS: shot.endS,
     place: shot.place,
@@ -191,7 +202,7 @@ export function toAnalysis(answer: DesdeCeroAnswer, segmentMs: number | null, cu
     keepObjects: shot.keepObjects,
     ownerEnvironment: shot.ownerEnvironment ?? false,
     imagePrompt: shot.imagePrompt,
-    videoPrompt: referenceTakes ? `${shot.videoPrompt}\nThis scene only, local action window 0–${referenceTakes[i].duracionS} s. Reference shot framing and movement (structure only): ${referenceTakes[i].camara}. Do not import the reference scene or another shot. Keep the exact product from its supplied photos.` : shot.videoPrompt,
+    videoPrompt: referenceTakes && !options.historia ? `${shot.videoPrompt}\nThis scene only, local action window 0–${referenceTakes[i].duracionS} s. Reference shot framing and movement (structure only): ${referenceTakes[i].camara}. Do not import the reference scene or another shot. Keep the exact product from its supplied photos.` : shot.videoPrompt,
     description: shot.description,
     peopleIds: shot.peopleIds.filter((id) => ids.has(id)),
     productVisible: shot.productVisible,
@@ -203,6 +214,7 @@ export function toAnalysis(answer: DesdeCeroAnswer, segmentMs: number | null, cu
   })));
   const main = people[0];
   return {
+    ...(conceptTakes ? { conceptTakes } : {}),
     ...(referenceTakes ? { referenceTakes } : {}),
     ...(referenceTakes ? { internalNotes: [...(answer.internalNotes ?? []), ...(referenceTakes.length !== answer.shots.length ? [`Reparto en orden de ${answer.shots.length} escenas sobre ${referenceTakes.length} tomas reales; se conservan todos los límites y duraciones de referencia.`] : [])] } : {}),
     conceptLogic: answer.conceptLogic,
@@ -237,6 +249,21 @@ No escribas «image 3», «@Image2» ni ningún número: solo los marcadores. Un
 
 /** Instrucciones del desglose de «Desde cero». */
 /** Lo que cambia en el desglose con Wan 3.0 Prime (método aprobado el 07/12/2026; arreglos del vídeo 297). */
+export function historiaDesgloseRules(libre: boolean): string {
+  return `
+
+CÓMO SE RUEDA CON MUSE VIDEO 2.0 (método aprobado del dueño el 20/12/2026; manda sobre las instrucciones de videoPrompt, continuesFrom y número de tomas de arriba): todas las tomas del mismo sitio salen de UN SOLO clip con cortes duros dentro, así que cuentan UNA historia con la misma persona, la misma ropa, el mismo coche o la misma habitación. No uses continuesFrom.
+- Historia: gancho (la idea del concepto) → el problema se ve → sale el producto → se usa paso a paso → el producto funciona (golpe) → resultado tan llamativo como el de la referencia → la persona disfruta del resultado. Antes y después tienen que ser opuestos y entenderse sin sonido (sucio/limpio, frío/calor, vacío/lleno, desordenado/ordenado), según lo que el producto hace de verdad.${libre ? `
+- Entre 8 y 10 tomas y de 10 a 14 s en total, salvo que el dueño pida otro número de tomas u otra duración (máximo 10 tomas): cada toma de 0,6 a 1,5 s; el gancho puede durar de 2 a 5,5 s y la última hasta 2,2 s. Ninguna toma repite el mismo momento desde otro ángulo.` : ""}
+- sitio: casi siempre 1 o 2. El interior y el exterior del mismo coche, o dos rincones de la misma casa, son el mismo sitio. Un sitio nuevo solo si la historia cambia de verdad de lugar (tienda → aparcamiento).
+- clipPropio: true solo en la primera toma y solo si el gancho es una acción larga de un solo plano (3 s o más) que necesita sus propios tiempos.
+- continuidad: en inglés, una frase por sitio con lo que no cambia nunca: quién es la persona (edad, pelo, complexión), el coche con modelo, color y matrícula alemana inventada, los objetos grandes, el lugar exacto, el tiempo y la luz. Igual, palabra por palabra, en todas las tomas de ese sitio.
+- estado: en inglés, la ropa completa, la limpieza y el estado de la persona y del producto en ESA toma. Palabra por palabra igual en las tomas que comparten estado; cambia una sola vez, cuando la historia lo cambia, y el cambio tiene que verse o pasar con sentido.
+- golpe: true en una sola toma: aquella en la que el producto se despliega, se enciende o hace su efecto.
+- videoPrompt: en inglés, de 150 a 450 caracteres: encuadre y ángulo + la acción exacta ya en marcha + el resultado visible. Di con qué mano o con qué gesto real se usa el producto, según sus fotos y su ficha. Sin estilo, sin duración, sin cortes, sin repetir la ropa ni el lugar: eso lo pone la app. Los planos alternan general, primer plano, primera persona y perfil.
+- imagePrompt: el primer fotograma del vídeo en ese sitio, con la persona en su estado inicial y el producto sin usar (o sin salir todavía).`;
+}
+
 export function wanDesgloseRules(noReference: boolean): string {
   return `
 
@@ -332,11 +359,11 @@ export function blockedWay(n: number): string {
 /** Desde el 6.º intento, el prompt de la toma va acortado a su primer párrafo (la 6.ª y la 10.ª maneras). */
 export const shortForBlock = (text: string, n: number) => (n === 6 || n >= 10 ? text.split(/\n\s*\n/)[0] : text);
 
-export function desdeCeroInstructions(brief: Brief, market: Market, noReference = false): string {
-  const referenceIntro = noReference
+export function desdeCeroInstructions(brief: Brief, market: Market, noReference = false, historiaLibre = false): string {
+  const referenceIntro = historiaLibre ? (noReference ? "NO HAY vídeo de referencia, cortes ni duración heredados. Crea la historia desde la idea." : "Crea una historia desde la idea. De la referencia conserva el concepto y el escenario del gancho, y adapta sus rótulos traducidos al producto y al público.") : noReference
     ? "NO HAY vídeo de referencia, cortes ni duración heredados. Crea un reel vertical desde la idea: planos cortos de aproximadamente 1–2 s y 8–15 s en total por defecto. Si el dueño especifica duración, ritmo o número de tomas, su idea manda. Decide startS/endS consecutivos desde 0, sin huecos ni solapes, con tiempo suficiente para acciones y frases habladas. La canción la elige el dueño de su biblioteca; nunca inventes audio de referencia. Rótulos con el estilo fijo por defecto de la app."
     : "El vídeo de referencia NO se copia: solo aporta el ritmo y la edición (cuántos planos, cuánto dura cada uno, dónde caen los cortes y con ellos el drop de la canción, y el estilo de los rótulos). Nada de lo que se ve en sus fotogramas (personas, producto, sitio, objetos, textos) pasa a nuestro vídeo.\n\nADAPTAR EL CONCEPTO (orden del dueño): cuando pide adaptar el concepto, el concepto es SOLO la idea del gancho (p. ej. «recoger el producto en un McDonald's»), no el vídeo. Conserva esa idea y su escenario, y después enseña NUESTRO producto haciendo lo suyo donde se usa de verdad, paso a paso y con su resultado. Nunca copies los demás escenarios, personas, mascotas ni acciones de la referencia si no tienen sentido para nuestro producto (caso real: un anuncio de un juguete para perros acabó en una mujer corriendo por un jardín nevado con la máquina de helados). Comprueba cada toma: ¿alguien haría esto con este producto? Si no, cámbiala por un paso real de uso. El ritmo y las duraciones sí siguen la referencia.";
-  const timing = noReference
+  const timing = historiaLibre ? "Decide startS/endS consecutivos desde cero según la idea, sin heredar número de planos, duración ni cortes." : noReference
     ? "Decide sus duraciones desde la idea, sin ajustar a ningún corte de referencia. Por defecto 1–2 s por plano y 8–15 s totales; respeta cualquier duración explícita del dueño. Ninguna toma dura menos de 0,8 s."
     : "Usa el desglose referenceTakes verificado que se entrega: UNA toma de la idea por cada toma real de referencia, en orden, con EXACTAMENTE su desdeS/hastaS y duración. Si ambos números coinciden, correspondencia uno a uno. Si no, reparte las acciones en orden lo más parecido posible sobre esos planos, sin inventar cortes ni duraciones, sin acortar ninguna toma y sin preguntar; anota el ajuste internamente. En cada videoPrompt describe exclusivamente esa escena adaptada, con sujeto, acción física completa, sitio, producto exacto por sus fotos y el tipo de plano y movimiento de cámara de SU toma de referencia, a la velocidad real de esa toma (en los anuncios virales casi siempre rápida y enérgica). No copies el contenido de referencia. Usa una ventana local 0–duración de esa toma, acción inmediata y estado final visible.";
   return `Tipo de vídeo: DESDE CERO. El dueño ha escrito su idea entera en <adaptacion> (dentro de <indicaciones_del_encargo>): es el guion del vídeo y se cumple TAL CUAL, toma a toma, sin quitar, añadir ni cambiar nada de lo que pide (personas, sitio, acción, orden, número de tomas, momento del día). ${referenceIntro}
@@ -383,7 +410,8 @@ export async function desdeCeroContent(
   frames: Array<{ timeMs: number; mime: string; data: Buffer }>,
   notes: string | null,
 ): Promise<LlmContent> {
-  void brief;
+  const libre = video.kind === "desde_cero" && resolveVideoClipModel(video) === MUSE_VIDEO &&
+    (withoutReference(video) || soloConcepto([brief.adaptation, brief.note].join(" ")));
   const chosen = variants.find((variant) => variant.id === video.variantId);
   const cuts = video.cutsMs ?? [];
   const content: Exclude<LlmContent, string> = [
@@ -398,7 +426,7 @@ export async function desdeCeroContent(
     ),
     ...(notes === null ? [] : [textPart(notes)]),
     textPart(
-      withoutReference(video) ? "No hay referencia de vídeo. Decide las tomas y sus segundos desde la idea: por defecto planos de 1–2 s y 8–15 s totales, salvo duración indicada por el dueño. No hay cortes a los que ajustarse." : [
+      libre ? "Decide el ritmo desde la idea. Si hay fotogramas de referencia, sirven para entender el concepto del gancho." : withoutReference(video) ? "No hay referencia de vídeo. Decide las tomas y sus segundos desde la idea: por defecto planos de 1–2 s y 8–15 s totales, salvo duración indicada por el dueño. No hay cortes a los que ajustarse." : [
         video.kind === "adaptar_referencia" ? "Copia el gancho desde 0 y usa el cuerpo indicado." : `Ritmo de la referencia (solo el ritmo; no se copia nada de lo que se ve):`,
         `Duración del tramo: ${secondsText(video.segmentDurationMs ?? 0)}.`,
         `Cortes de plano: ${cuts.length > 0 ? cuts.map(secondsText).join(", ") : "ninguno (es un solo plano: reparte las tomas a un ritmo natural)"}.`,
@@ -409,7 +437,7 @@ export async function desdeCeroContent(
   const sample = withoutReference(video) ? [] : frames.length <= 12 ? frames : Array.from({ length: 12 }, (_, i) => frames[Math.round((i * (frames.length - 1)) / 11)]);
   for (const frame of sample) {
     const jpeg = await makeThumbnail(frame.data, "image", 512).catch(() => null);
-    if (jpeg) content.push(textPart(`Fotograma de la referencia (solo para ver el ritmo y el estilo de los rótulos) — ${secondsText(frame.timeMs)}`), imagePart(jpeg, "image/jpeg"));
+    if (jpeg) content.push(textPart(`Fotograma de la referencia (${libre ? "concepto del gancho" : "solo para ver el ritmo y el estilo de los rótulos"}) — ${secondsText(frame.timeMs)}`), imagePart(jpeg, "image/jpeg"));
   }
   const roles: Array<[PhotoInfo["role"], string]> = [["articulo", "{ARTICLE}/{ARTICLES} — el producto"], ["embalaje", "{PACKAGING} — su caja"], ["funcionamiento", "{WORKING} — funcionando"]];
   for (const [role, label] of roles) {
@@ -875,14 +903,25 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     if (fallos.length) throw new HttpError(409, fallos.join(" "), PROMPT_ERROR);
   }
   const shotIndex = base === "frame" ? sceneStartIndex(shots, index) : index;
+  if (base === "clip" && !isolated && shots[index]?.historia && shotSourceIndex(shots, index) !== index) {
+    throw new HttpError(409, "Esta toma se genera en el clip compartido de su lugar.");
+  }
   const seen = shotVideo(video, shots, shotIndex);
   const originalShot = seen.shot!;
   const model = isDesdeCero(video) ? resolveVideoClipModel(video) : generatedModel(video.clipModel, cardPlanOf(result, video.seedanceConfirmed)?.segments ?? []);
-  if (model !== SEEDANCE && !isWan(model)) throw new HttpError(409, "Este modelo necesita vídeo fuente.");
+  if (!isSeedance(model) && !isWan(model)) throw new HttpError(409, "Este modelo necesita vídeo fuente.");
   const wan = isWan(model);
   // Con Wan nunca hay parejas (vídeo 297): cada toma, un plano continuo con su propio clip.
   const pair = isDesdeCero(video) && base !== "frame" && !isolated && !wan ? pairAt(shots, index) : undefined;
-  const shot = pair ? { ...originalShot, productVisible: originalShot.productVisible || pair.productVisible, packagingVisible: originalShot.packagingVisible || pair.packagingVisible, workingVisible: true } : originalShot;
+  const ventanas = originalShot.historia && base === "clip" && !isolated ? ventanasDeHistoria(shots, index) : [];
+  const grupo = ventanas.map(v => shots[v.index]);
+  const historia = grupo.length > 1;
+  const shot = historia ? { ...originalShot,
+    peopleIds: [...new Set(grupo.flatMap(t => t.peopleIds ?? []))],
+    productVisible: grupo.some(t => t.productVisible !== false),
+    packagingVisible: grupo.some(t => withProductBoxes(t).packagingVisible),
+    workingVisible: grupo.some(t => t.workingVisible),
+  } : pair ? { ...originalShot, productVisible: originalShot.productVisible || pair.productVisible, packagingVisible: originalShot.packagingVisible || pair.packagingVisible, workingVisible: true } : originalShot;
   const { manifestRefsFor } = await import("@/server/videos/videos");
   const refs = await manifestRefsFor(user, video);
   const cast = (result.people as ReferencePerson[] | undefined) ?? [];
@@ -1016,7 +1055,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const clipSeconds = shotClipSeconds(durationMs);
   const used = durationMs / 1000;
   // Los segundos que se piden a Wan y que dice el prompt; Muse Video 2.0 pide 4 s como mínimo.
-  const wanSeconds = model === MUSE_VIDEO ? wanDurationSeconds(durationMs, model) : wanClipSeconds(durationMs);
+  const wanSeconds = ventanas.at(-1)?.endS ?? (model === MUSE_VIDEO ? wanDurationSeconds(durationMs, model) : wanClipSeconds(durationMs));
   const timing = !wan && !scenes && clipSeconds * 1000 > durationMs + 400
     ? ` Only the first ${used.toFixed(1)} s of this clip are used in the edit: the whole action happens within those ${used.toFixed(1)} seconds, starting already in motion; after that the shot only holds the final state.`
     : "";
@@ -1031,7 +1070,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
       .where(and(eq(schema.generations.videoId, video.id), inArray(schema.generations.kind, [kind, shotKind("clip", root)]), eq(schema.generations.status, "done"), eq(schema.generationResults.ok, true)))
       .orderBy(desc(schema.generations.id)).limit(1);
     if (previous?.url) {
-      const localStart = previous.kind === kind ? 0 : Math.round((shot.startS - shots[root].startS) * 1000);
+      const localStart = previous.kind === kind ? 0 : shot.historia ? Math.round(ventanasDeHistoria(shots, index).find(v => v.index === index)!.startS * 1000) : Math.round((shot.startS - shots[root].startS) * 1000);
       startJob = await (await import("./correction-opening")).correctionOpening(user, video,
         { startMs: localStart, endMs: localStart + durationMs }, reason,
         { generationId: previous.generationId, jobId: previous.jobId, url: previous.url }, deps,
@@ -1056,25 +1095,25 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     ? "@Image1 is an identity reference only; do not show this place, these people or this framing unless listed in this shot. Use only the identities explicitly listed for this shot; never recreate the opening scene. " : "";
   const cardPlan = cardPlanOf(result, video.seedanceConfirmed);
   const generatedPart = !isDesdeCero(video) && (cardPlan?.segments ?? []).some(s => s.part === "tail" && s.startS < shot.endS && s.endS > shot.startS) ? "tail" : "body";
-  const segments = (cardPlan?.segments ?? []).filter((segment) => !segment.reuse && (isDesdeCero(video) ? segment.startS < shot.endS && segment.endS > shot.startS : segment.part === generatedPart || segment.part === "whole"));
+  const segments = (cardPlan?.segments ?? []).filter((segment) => !segment.reuse && (historia ? grupo.some(t => segment.startS < t.endS && segment.endS > t.startS) : isDesdeCero(video) ? segment.startS < shot.endS && segment.endS > shot.startS : segment.part === generatedPart || segment.part === "whole"));
   const audioProblem = segmentAudioProblem(isDesdeCero(video) ? segments.map((segment) => ({ ...segment, effectiveModel: model })) : segments);
   if (audioProblem) throw new HttpError(409, audioProblem, "SEGMENT_AUDIO_CONFLICT");
   // Los modelos de planes antiguos no sustituyen la selección actual de la tarjeta.
   const bodyOrderIds = new Set(segments.flatMap((segment) => segment.requirementIds));
-  const scopedPlan = cardPlan ? { ...cardPlan, ...(shot.papel ? { referenceDialogue: [] } : {}), segments: [], orders: cardPlan.orders.filter((order) => !segments.length || bodyOrderIds.has(order.id)) } : undefined;
+  const scopedPlan = cardPlan ? { ...cardPlan, ...(shot.papel || shot.historia ? { referenceDialogue: [] } : {}), segments: [], orders: cardPlan.orders.filter((order) => historia || !segments.length || bodyOrderIds.has(order.id)) } : undefined;
   const baseTime = isDesdeCero(video) ? shot.startS : !opening && segments.length ? Math.min(...segments.map((segment) => segment.startS)) : 0;
   // «Desde cero»: la canción va en el montaje y la frase es la de la toma (una sola fuente, vídeos 299 y 301).
-  const bodyContract = segmentPrompt(segments.map((segment) => ({ ...segment, startS: (Math.round(segment.startS * 1000) - Math.round(baseTime * 1000)) / 1000, endS: (Math.round(segment.endS * 1000) - Math.round(baseTime * 1000)) / 1000 })), isDesdeCero(video) ? undefined : generatedPart, isDesdeCero(video) ? { songInEdit: true, spokenByShot: true } : {});
+  const bodyContract = shot.historia ? "" : segmentPrompt(segments.map((segment) => ({ ...segment, startS: (Math.round(segment.startS * 1000) - Math.round(baseTime * 1000)) / 1000, endS: (Math.round(segment.endS * 1000) - Math.round(baseTime * 1000)) / 1000 })), isDesdeCero(video) ? undefined : generatedPart, isDesdeCero(video) ? { songInEdit: true, spokenByShot: true } : {});
   // Wan: cada clip lleva las órdenes de la tarjeta y SOLO el segmento de su toma, no el plan entero con todas las tomas
   // (vídeo 80: cada clip llevaba las 8 tomas y Wan mezclaba acciones de otras), ni otra duración de clip del desglose.
-  const cardOrders = shot.papel || scenes || wan ? `${phaseOrders(scopedPlan, "clip")}\n${bodyContract}` : `\n${bodyContract}`;
+  const cardOrders = shot.historia ? phaseOrders(scopedPlan, "clip") : shot.papel || scenes || wan ? `${phaseOrders(scopedPlan, "clip")}\n${bodyContract}` : `\n${bodyContract}`;
   // Ritmo rápido y enérgico (orden del dueño, 08/12/2026), salvo que la tarjeta o SU toma de la referencia pidan algo lento.
   const takes = (result as { referenceTakes?: import("./tomas").ReferenceTake[] } | null)?.referenceTakes;
   const energetic = isDesdeCero(video) && !slowRequested(video.adaptation, video.note, reason, ...owned, takes?.[index]?.camara, takes?.[index]?.queSeVe);
   const energize = (text: string) => (energetic ? withEnergy(text) : text);
-  const shotPrompt = energize(shortForBlock(wan ? withoutClipLength(withoutCardPlan(shot.videoPrompt)) : shot.videoPrompt, blocks));
+  const shotPrompt = historia ? "" : energize(shortForBlock(wan ? withoutClipLength(withoutCardPlan(shot.videoPrompt)) : shot.videoPrompt, blocks));
   const single = `${withoutMissingImages(resolvePlaceholders(shotPrompt, manifest, personTag).trim(), manifest.length, true)}${timing}${isDesdeCero(video) ? "" : spoken}${energetic ? ` ${ENERGY_PACING}` : ""}`;
-  const action = shot.papel ? `${frasesFijas} ${rangoGancho(shot) ? "Copy Video 1 from zero, including every gesture, camera move and cut at the same time. Use the new product, people and place from the images." : ""}\n${resolvePlaceholders(withoutCardPlan(shot.videoPrompt), manifest, personTag)}${cardOrders}` : pair ? pairShotPrompt({ ...originalShot, videoPrompt: energize(originalShot.videoPrompt) }, { ...pair, videoPrompt: energize(pair.videoPrompt) }, manifest, personTag) + (energetic ? `\n\n${ENERGY_PACING}` : "") + cardOrders : scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${wan ? wanTimedAction(withoutCuts(single), used, wanSeconds, (shot.peopleIds ?? []).length > 0) : single}${cardOrders}`;
+  const action = historia ? "" : shot.papel ? `${frasesFijas} ${rangoGancho(shot) ? "Copy Video 1 from zero, including every gesture, camera move and cut at the same time. Use the new product, people and place from the images." : ""}\n${resolvePlaceholders(withoutCardPlan(shot.videoPrompt), manifest, personTag)}${cardOrders}` : pair ? pairShotPrompt({ ...originalShot, videoPrompt: energize(originalShot.videoPrompt) }, { ...pair, videoPrompt: energize(pair.videoPrompt) }, manifest, personTag) + (energetic ? `\n\n${ENERGY_PACING}` : "") + cardOrders : scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${wan ? wanTimedAction(withoutCuts(single), used, wanSeconds, (shot.peopleIds ?? []).length > 0) : single}${cardOrders}`;
   // La corrección del dueño pide Genjutsu para esta toma (vídeo 75 de EisWerk, 08/12/2026: «vuelve a generar el gancho
   // usando gentjutsu motion transfer, el resto déjalo igual»): esa toma sale con Genjutsu desde su imagen aprobada y el
   // tramo de la referencia sin sonido (la canción de la referencia nunca entra en el montaje); las demás no se tocan.
@@ -1084,7 +1123,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     ? segments.find((segment) => segment.startS <= middle && segment.endS > middle && (segment.effectiveModel === MOTION_TRANSFER || segment.effectiveModel === OBJECT_SWAP))?.effectiveModel as typeof MOTION_TRANSFER | typeof OBJECT_SWAP | undefined ?? null
     : null;
   const askedModel = (isDesdeCero(video) && reason ? requestedShotModel(reason) : null) ?? plannedModel;
-  if (askedModel && video.kind !== "adaptar_referencia") {
+  if (!historia && askedModel && video.kind !== "adaptar_referencia") {
     if (withoutReference(video) || !video.referenceStorageKey) throw new HttpError(409, "Genjutsu copia el movimiento del vídeo de referencia y este vídeo no tiene. ¿Con qué modelo rehago la toma?", "GENJUTSU_NO_REFERENCE");
     const range = { startMs: Math.round(shot.startS * 1000), endMs: Math.round(shot.startS * 1000) + durationMs };
     const { referenceWithoutCaptions } = await import("./referencia-sin-rotulos");
@@ -1106,8 +1145,11 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   });
   const actionVideo = shot.papel ? guia?.value : wan && model !== MUSE_VIDEO ? await wanActionReference(video, deps, shot, index, takes) : null;
   const actionWindow = actionVideo && !shot.papel ? wanActionRange(shot, video.cutsMs ?? [], video.segmentDurationMs ?? null)?.action ?? null : null;
-  const wanAudio = wan ? { language: wanLanguage(await productLanguage(video)) } : undefined;
-  const rawPrompt = withoutBlacklist(`${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME && !shot.papel ? `${wan ? wanSceneBlock(manifest, !!actionVideo, actionWindow, laterShot) : "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below."}\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true, laterShot)} ${physicalReferences.join(" ")}\n\n${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag, wanAudio)}` : ""}${wan && pair ? `\n\n${wanAmbientAudio(wanAudio!.language, (shot.peopleIds ?? []).length > 0)}` : ""}`);
+  const wanAudio = wan && !historia ? { language: wanLanguage(await productLanguage(video)) } : undefined;
+  const rawPrompt = withoutBlacklist(historia ? [
+    correction, historiaPrompt(shots, index, manifest, cast, laterShot), ...physicalReferences,
+    cardOrders, extra, await learnedSuffix("clip", video.productId),
+  ].filter(Boolean).join("\n\n") : `${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME && !shot.papel ? `${wan ? wanSceneBlock(manifest, !!actionVideo, actionWindow, laterShot) : "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below."}\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true, laterShot)} ${physicalReferences.join(" ")}\n\n${shot.historia ? [shot.continuidad, shot.estado, ""].join("\n") : ""}${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag, wanAudio)}` : ""}${wan && pair ? `\n\n${wanAmbientAudio(wanAudio!.language, (shot.peopleIds ?? []).length > 0)}` : ""}`);
   const prompt = applyStoreIdentity(rawPrompt, await storeIdentityForVideo(video.id));
   const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
   if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
@@ -1134,7 +1176,7 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     prompt,
     aspectRatio: "9:16",
     duration: clipSeconds,
-    resolution: video.clipResolution as HfVideoRequest["resolution"],
+    resolution: clipResolutionFor(model, video.clipResolution as HfVideoRequest["resolution"]),
     generateAudio: true,
     bitrateMode: "high",
     medias,
@@ -1214,7 +1256,14 @@ export function ritmoDelVideo(video: Pick<Video, "kind" | "adaptation" | "note">
 }
 
 /** Para el montaje: cada toma con lo que dura (el clip de cada una se corta a eso al empalmar). */
-export async function splicePlan(video: Video): Promise<Array<{ index: number; sourceIndex?: number; startMs?: number; speed?: number; slow?: boolean; description?: string; context?: string; durationMs: number; speech?: { text: string; gender: "hombre" | "mujer" } }> | null> {
+export interface ParteHistoria {
+  historia?: true;
+  ventana?: { startMs: number; endMs: number };
+  golpe?: boolean;
+  golpeMs?: number;
+}
+
+export async function splicePlan(video: Video): Promise<Array<ParteHistoria & { index: number; sourceIndex?: number; startMs?: number; speed?: number; slow?: boolean; description?: string; context?: string; durationMs: number; speech?: { text: string; gender: "hombre" | "mujer" } }> | null> {
   const shots = await currentShots(video);
   if (!shots) return null;
   const { latestDoneAnalysis } = await import("@/server/videos/videos");
@@ -1234,6 +1283,16 @@ export async function splicePlan(video: Video): Promise<Array<{ index: number; s
     const sourceIndex = latest?.kind === shotKind("clip", auxiliary) ? auxiliary : normalSource;
     const context = sourceIndex >= ISOLATED_SHOT_BASE ? undefined : shot.continuesFrom !== undefined ? "Segundo plano de pareja: resultado después del corte" : pairAt(shots, index) ? "Primer plano de pareja: antes del corte" : undefined;
     const durationMs = duraciones[index];
+    if (shot.historia) {
+      const ventanas = sourceIndex >= ISOLATED_SHOT_BASE
+        ? [{ index, startS: 0, endS: wanDurationSeconds(durationMs, MUSE_VIDEO) }] : ventanasDeHistoria(shots, index);
+      const k = ventanas.findIndex(v => v.index === index);
+      const { startS, endS } = ventanas[k];
+      return { index, sourceIndex, durationMs, historia: true as const, golpe: shot.golpe,
+        ventana: { startMs: Math.round(startS * 1000), endMs: Math.round(endS * 1000) },
+        description: withoutCardPlan(shot.videoPrompt), context: `Plano ${k + 1} de ${ventanas.length} de un clip con cortes; previsto entre ${startS} y ${endS} s`,
+        ...(text ? { speech: { text, gender: speaker?.gender === "mujer" ? "mujer" as const : "hombre" as const } } : {}) };
+    }
     let window = { startMs: 0, speed: 1 };
     if (isDesdeCero(video)) {
       try {
@@ -1248,18 +1307,43 @@ export async function splicePlan(video: Video): Promise<Array<{ index: number; s
   }));
 }
 
-/**
- * Lo que el montaje necesita saber de la idea para escribir los rótulos sobre la edición de la referencia: el texto de
- * cada rótulo es nuevo (de esta idea y de la toma que se ve), no el de la referencia.
- */
+/** En historia se traducen los rótulos de referencia. Los demás desgloses conservan el criterio original. */
 export async function captionContext(video: Video): Promise<{ indications: string; scene: string } | null> {
   const shots = await currentShots(video);
   if (!shots) return null;
   const timeline = shots.map((shot, i) => `Toma ${i + 1} (${shot.startS.toFixed(1)}–${shot.endS.toFixed(1)} s): ${shot.description ?? shot.action}`).join(" ");
   return {
-    indications: `Este vídeo es «Desde cero»: ${withoutReference(video) ? "sin referencia de edición, con el estilo fijo por defecto de la app y la canción elegida de la biblioteca." : "la referencia SOLO da el ritmo, el momento y el estilo de los rótulos (cuántos, cuándo cambian, mayúsculas, emojis y saltos de línea)."} El TEXTO de cada rótulo se escribe nuevo para nuestra idea y para la toma que se ve en ese momento; nunca se copia lo que dice la referencia si habla de otra cosa. Los textos que el dueño fija en su idea (entre comillas o diciendo que es el texto) van tal cual. Idea del dueño: «${video.adaptation ?? ""}».${video.note ? ` Cambios del dueño: «${video.note}».` : ""}`,
+    indications: shots[0]?.historia && !withoutReference(video) ? `Traduce los rótulos de la REFERENCIA al idioma del anuncio con la misma estructura y emojis, cambiando solo el producto y el público. Nunca inventes texto. El texto fijado por el dueño manda: ${video.adaptation ?? ""} ${video.note ?? ""}` : `Este vídeo es «Desde cero»: ${withoutReference(video) ? "sin referencia de edición, con el estilo fijo por defecto de la app y la canción elegida de la biblioteca." : "la referencia SOLO da el ritmo, el momento y el estilo de los rótulos (cuántos, cuándo cambian, mayúsculas, emojis y saltos de línea)."} El TEXTO de cada rótulo se escribe nuevo para nuestra idea y para la toma que se ve en ese momento; nunca se copia lo que dice la referencia si habla de otra cosa. Los textos que el dueño fija en su idea (entre comillas o diciendo que es el texto) van tal cual. Idea del dueño: «${video.adaptation ?? ""}».${video.note ? ` Cambios del dueño: «${video.note}».` : ""}`,
     scene: timeline,
   };
+}
+
+/** Un único rodaje por sitio. Los tiempos son locales al archivo que recibe Muse. */
+export function historiaPrompt(shots: ShotPlace[], index: number, manifest: ManifestItem[] = [], cast: ReferencePerson[] = [],
+  posterior = sceneStartIndex(shots, sceneIndexOf(shots, index)) !== index): string {
+  const ventanas = ventanasDeHistoria(shots, index);
+  const grupo = ventanas.map(v => shots[v.index]);
+  const personas = new Map(manifest.filter(m => m.person).map(m => [m.person!.id, m.tag]));
+  const numero = "zero one two three four five six seven eight nine ten eleven twelve".split(" ")[grupo.length];
+  const estados: Array<{ texto: string; inicio: number; fin: number }> = [];
+  const planos = ventanas.map(({ startS, endS }, i) => {
+    const toma = grupo[i], texto = toma.estado?.trim();
+    const anterior = estados.at(-1);
+    if (texto && anterior?.texto === texto && anterior.fin === i) anterior.fin++;
+    else if (texto) estados.push({ texto, inicio: i + 1, fin: i + 1 });
+    const frase = toma.speech?.trim();
+    const quien = toma.speakers?.map(id => personas.get(id) ?? id).join(" and ") || "The person filming";
+    const accion = withoutMissingImages(resolvePlaceholders(withoutCardPlan(toma.videoPrompt), manifest, personas), manifest.length, true);
+    return `Shot ${i + 1} (${startS}–${endS} s): ${frase ? accion.replaceAll(frase, "").trim() + ` ${quien} must say exactly once, lips in sync: "${frase}".` : accion}`;
+  });
+  return [
+    `${ventanas.at(-1)!.endS} seconds, ${numero} shots with hard cuts, ONE story. Absolute continuity is the most important thing: the same people, the same objects and ONE place from the first to the last frame. No other car, person or room appears. ${grupo.find(t => t.continuidad)?.continuidad ?? ""}`,
+    `@Image1 ${posterior ? SCENARIO_REFERENCE : "is the exact opening frame."} ${rolesParagraph(manifest.filter(m => !["approved_frame", "functional_frame"].includes(m.source.kind)), cast, true)}`,
+    estados.length > 1 ? estados.map((e, i) => `STATE ${String.fromCharCode(65 + i)} in shots ${e.inicio} to ${e.fin}: ${e.texto}`).join(" ") + " Never mix them." : estados[0]?.texto,
+    ...planos,
+    `Audio: natural ambience and physical sounds of the action. ${grupo.some(t => t.speech?.trim()) ? "Only the specified lines." : "No speech."} No music.`,
+    "Real unedited handheld iPhone footage, vertical 9:16, real-time speed, quick and decisive, every shot starts with the action already under way, nobody stands still. Natural skin, correct hands with five fingers, every person keeps the same face, clothes and number of limbs in all shots. No captions, no subtitles, no emojis, no watermark anywhere.",
+  ].filter(Boolean).join("\n");
 }
 
 export const PAIR_SHOT_BLOCK = "This must be a clearly edited sequence of exactly two shots with one visible hard cut between them. Do not generate one continuous take.";

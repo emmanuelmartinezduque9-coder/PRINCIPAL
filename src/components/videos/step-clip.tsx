@@ -1,5 +1,6 @@
 "use client";
 
+import { clipResolutionFor } from "@/lib/clip-models";
 import { CorrectionSpliceLabel, GenerationHistory } from "./generation-history";
 
 import { useMutation, useQueryClient } from "@tanstack/react-query";
@@ -47,15 +48,16 @@ function useSaveResolution(video: VideoJson) {
  * los demás clics se ignoran (así no se cruzan dos guardados).
  */
 function ResolutionPicker({ video, save }: { video: VideoJson; save: ReturnType<typeof useSaveResolution> }) {
-  const shown = save.isPending && save.variables ? save.variables : video.clipResolution;
-  const selected = Math.max(0, RESOLUTIONS.findIndex((r) => r.value === shown));
+  const resolutions = RESOLUTIONS.filter(r => r.value === clipResolutionFor(video.clipModel, r.value));
+  const shown = save.isPending && save.variables ? save.variables : clipResolutionFor(video.clipModel, video.clipResolution);
+  const selected = Math.max(0, resolutions.findIndex((r) => r.value === shown));
   const choose = (value: ClipResolution) => {
     if (save.isPending || value === shown) return;
     save.mutate(value);
   };
   return (
-    <div role="radiogroup" aria-label="Resolución" aria-busy={save.isPending} className="grid grid-cols-3 gap-1 rounded-lg bg-muted p-1">
-      {RESOLUTIONS.map(({ value, note }, index) => {
+    <div role="radiogroup" aria-label="Resolución" aria-busy={save.isPending} className="grid grid-flow-col auto-cols-fr gap-1 rounded-lg bg-muted p-1">
+      {resolutions.map(({ value, note }, index) => {
         const on = index === selected;
         return (
           <button
@@ -65,7 +67,7 @@ function ResolutionPicker({ video, save }: { video: VideoJson; save: ReturnType<
             aria-checked={on}
             tabIndex={radioTabIndex(index, selected)}
             onClick={() => choose(value)}
-            onKeyDown={(event) => onRadioKeyDown(event, (next) => choose(RESOLUTIONS[next].value))}
+            onKeyDown={(event) => onRadioKeyDown(event, (next) => choose(resolutions[next].value))}
             className={cn(
               "flex min-h-12 flex-col items-center justify-center rounded-md px-2 py-1.5 text-sm transition-colors outline-none focus-visible:ring-3 focus-visible:ring-ring/50",
               on ? "bg-background font-semibold shadow-sm" : "text-muted-foreground hover:text-foreground",
@@ -89,7 +91,7 @@ export function ClipResolutionField({ video, readOnly }: { video: VideoJson; rea
   return (
     <div className="flex flex-col gap-2">
       <span className="text-sm font-semibold">Resolución del clip</span>
-      {readOnly ? <span className="text-sm tabular-nums">{video.clipResolution}</span> : <ResolutionPicker video={video} save={save} />}
+      {readOnly ? <span className="text-sm tabular-nums">{clipResolutionFor(video.clipModel, video.clipResolution)}</span> : <ResolutionPicker video={video} save={save} />}
     </div>
   );
 }

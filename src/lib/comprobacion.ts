@@ -68,6 +68,7 @@ const MODEL_LABEL: Record<string, string> = {
   wan3_0_prime: "Wan 3.0 Prime",
   happy_wan_prime: "Happy Wan Prime",
   muse_video_2_0: "Muse Video 2.0",
+  seedance_2_6: "Seedance 2.6",
   seedance_2_5: "Seedance 2.5",
   nano_banana_3: "Nano Banana 3",
   nano_banana_2_1: "Nano Banana",
@@ -82,7 +83,8 @@ const MODEL_MENTIONS: Array<{ model: string; re: RegExp }> = [
   { model: "happy_wan_prime", re: /happ?y[\s_-]*(wan|one)/i },
   { model: "muse_video_2_0", re: /muse[\s_-]*(video|v[ií]deo)|muse[\s_-]*2(?:[.,]0)?\b|muse_video_2_0/i },
   { model: "wan3_0_prime", re: /(?<!happ?y[\s_-]*)\bwan\b|wan3/i },
-  { model: "seedance_2_5", re: /seedance|(?:modelo|con(?: el)?|en)\s+2[.,]5\b/i },
+  { model: "seedance_2_6", re: /seedance[\s_-]*2[.,_]6\b/i },
+  { model: "seedance_2_5", re: /seedance(?![\s_-]*2[.,_]6\b)|(?:modelo|con(?: el)?|en)\s+2[.,]5\b/i },
 ];
 
 export function mentionedModels(text: string): string[] {
@@ -94,13 +96,13 @@ const fmt = (s: number) => s.toLocaleString("es-ES", { maximumFractionDigits: 1 
 const latestDone = (rows: GenerationRow[]) => [...rows].filter((r) => r.status === "done").sort((a, b) => b.round - a.round || b.id - a.id)[0] ?? null;
 
 /** Lo que de verdad se generó y se pagó: el último resultado bueno de cada clip, con su modelo y su tramo. */
-export function producedOf(video: { segmentDurationMs: number | null }, gens: GenerationRow[]): Produced {
+export function producedOf(video: { segmentDurationMs: number | null; historia?: boolean }, gens: GenerationRow[]): Produced {
   const request = (g: GenerationRow) => (g.request && typeof g.request === "object" ? (g.request as Record<string, unknown>) : {});
   const credits = (g: GenerationRow) => g.creditsSpent ?? 0;
   const segmentS = (video.segmentDurationMs ?? 0) / 1000;
   const main = latestDone(gens.filter((g) => g.kind === "clip"));
   let replica: Produced["replica"] = null;
-  if (main) {
+  if (main && !video.historia) {
     const req = request(main);
     const prompt = typeof req.prompt === "string" ? req.prompt : "";
     // El prompt de la réplica dice el tramo que se manda («WHOLE reference (0 s to 13.1 s)», «from 0 s to 4.2 s»).
@@ -111,6 +113,7 @@ export function producedOf(video: { segmentDurationMs: number | null }, gens: Ge
     replica = { generationId: main.id, kind: main.kind, model, modelLabel: modelLabel(model), durationS: toS - fromS, credits: credits(main), fromS, toS, segmentS, whole: segmentS > 0 && fromS <= 0.05 && toS >= segmentS - 0.25 };
   }
   const shotKinds = [...new Set(gens.filter((g) => /^clip:\d+$/.test(g.kind)).map((g) => g.kind))].sort((a, b) => Number(a.split(":")[1]) - Number(b.split(":")[1]));
+  if (video.historia && main) shotKinds.unshift("clip");
   const shots = shotKinds.flatMap((kind) => {
     const g = latestDone(gens.filter((x) => x.kind === kind));
     if (!g) return [];
