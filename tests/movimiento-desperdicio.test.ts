@@ -75,13 +75,21 @@ beforeEach(() => {
 describe("prompts con energía (los movimientos eran lentos)", () => {
   it("cambia las palabras de movimiento lento por su versión rápida, sin tocar texturas ni el producto", () => {
     expect(withEnergy("The camera drifts slowly along the boxes. One slow, gentle push-in. Smooth pan to her. Slowly turning.")).toBe(
-      "The camera sweeps quickly along the boxes. One fast, quick push-in. Fast pan to her. Quickly turning.",
+      "The camera sweeps quickly along the boxes. One slow, gentle push-in. Fast pan to her. Quickly turning.",
     );
     expect(withEnergy("She pedals smoothly; a steady handheld shot; calmly she smiles; slow-motion splash.")).toBe(
       "She pedals swiftly; a fast-moving handheld shot; energetically she smiles; real-time speed splash.",
     );
     // Lo que no es movimiento se queda: el pelo suave, la fórmula suave, la mano que sujeta firme.
     expect(withEnergy("Smooth fur, a gentle formula, she holds it steady.")).toBe("Smooth fur, a gentle formula, she holds it steady.");
+  });
+  it("suaviza los acercamientos sin alterar los que el dueño escribe literalmente", () => {
+    for (const accion of ["fast zoom", "quick push-in", "snap dolly in", "rapid punch-in", "crash zoom"]) {
+      expect(withEnergy(accion)).toBe("very slight, soft push-in");
+    }
+    expect(withEnergy("gentle zoom, slow push-in, soft zoom")).toBe("gentle zoom, slow push-in, soft zoom");
+    expect(withEnergy("Extreme close-up until it fills the frame")).toBe("close-up");
+    expect(withEnergy("Extreme close-up", "Quiero extreme close-up")).toBe("Extreme close-up");
   });
   it("respeta lo lento si lo pide la tarjeta, su corrección o la toma de la referencia", () => {
     expect(slowRequested("Toma en cámara lenta del producto")).toBe(true);
@@ -97,8 +105,8 @@ describe("prompts con energía (los movimientos eran lentos)", () => {
     state.jobs.push([{ jobId: "approved-scene" }]);
     const built = await buildDesdeCeroRequest(user, { ...video, clipModel }, "clip", {});
     expect(built.request.prompt).toContain(ENERGY_PACING);
-    expect(built.request.prompt).toContain("The camera quickly pushes in while her hand briskly opens");
-    expect(built.request.prompt).not.toMatch(/slowly|gently/);
+    expect(built.request.prompt).toContain("The camera slowly pushes in while her hand briskly opens");
+    expect(built.request.prompt).not.toMatch(/quickly pushes in|gently opens/);
   });
   it("con «cámara lenta» en la tarjeta no se toca", async () => {
     state.jobs.push([{ jobId: "approved-scene" }]);
