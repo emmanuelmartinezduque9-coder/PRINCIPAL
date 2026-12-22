@@ -1743,6 +1743,25 @@ describe("un enlace que la app ya tiene guardado no se vuelve a descargar (lotes
     expect(cola.map(t => t.availableAt)).toEqual([1, 2].map(i => later(5 * MINUTE + i * LINK_STAGGER_MS)));
   });
 
+  it("un fallo pasajero de la nube se reintenta pasadas seis horas (vídeo 560)", async () => {
+    vi.stubEnv("SCRAPECREATORS_API_KEY", "prueba");
+    try {
+      const { taskId } = await requestLinkDownload(dueno, v.id, REEL, T0);
+      const fila = (await ensureLinkMedia(REEL))!;
+      await getDb().update(schema.linkMedia).set({ status: "failed", error: "Mac: HTTP Error 429: Too Many Requests", cloudTriedAt: T0 }).where(eq(schema.linkMedia.id, fila.id));
+      const api = vi.fn(async () => Response.json({ data: { xdt_shortcode_media: { video_url: "https://cdn.test/v" } } }));
+      const deps = (now: Date) => ({
+        store: { ...store, putFile: async () => {} } as ObjectStore, isPrivate: async () => false, now: () => now,
+        fetch: async (url: RequestInfo | URL) => String(url).includes("scrapecreators.com") ? api() : new Response(new Uint8Array(samples.tres)),
+      });
+      await descargarEnlaces(deps(later(5 * 60 * MINUTE)));
+      expect(api).not.toHaveBeenCalled();
+      await descargarEnlaces(deps(later(7 * 60 * MINUTE)));
+      expect(api).toHaveBeenCalledTimes(1);
+      expect(await taskOf(taskId)).toMatchObject({ status: "done" });
+    } finally { vi.unstubAllEnvs(); }
+  });
+
   it("un 404 deja la referencia fallida sin pedir nada al Mac", async () => {
     vi.stubEnv("SCRAPECREATORS_API_KEY", "prueba");
     try {

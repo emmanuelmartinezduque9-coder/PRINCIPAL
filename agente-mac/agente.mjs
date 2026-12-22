@@ -35,6 +35,11 @@ import { CLAUDE_CHECK_MS, CLAUDE_CONFIG_DIR, CLAUDE_SLOTS, checkClaude, runClaud
 
 import { checkCodex } from "./codex.mjs";
 
+// Siempre desde la carpeta personal. Instalado en el SSD, si el disco se desconecta y vuelve, la carpeta de arranque deja
+// de existir para este proceso y `claude auth status` y `codex login status` fallan: parecía que no había sesión y los
+// desgloses quedaban en pausa hasta reiniciar el agente (22/12/2026).
+process.chdir(os.homedir());
+
 const CONFIG_RETRY_MS = 30_000;
 const LOCK_FILE = path.join(os.tmpdir(), "principal-agente.lock");
 
