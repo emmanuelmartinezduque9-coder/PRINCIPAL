@@ -2,6 +2,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { SOLO_ADULTOS, scrapeCreatorsReady } from "@/connectors/scrapecreators/client";
 import { getDb, schema } from "@/db/client";
 import { LINK_FAILED } from "@/server/agent-tasks";
+import { definitivo } from "@/server/espera-instagram";
 import { cubierto, ensureLinkMedia, fetchInCloud, linkMediaById, type FetchDeps } from "@/server/link-media";
 import { entregarEnlacesGuardados } from "./referencia-muse";
 import { failLinkReference, lockVideoReference } from "./upload";
@@ -10,11 +11,20 @@ const t = schema.agentTasks;
 const v = schema.videos;
 /** Motivos que no cambian por esperar: el vídeo se cierra y los enseña. */
 const DEFINITIVOS = [LINK_FAILED, SOLO_ADULTOS];
+/** Un fallo pasajero de la nube no deja el vídeo solo en manos del Mac: pasado este rato, la nube lo vuelve a intentar. */
+export const REINTENTO_NUBE_MS = 6 * 3600_000;
 
 async function traer(id: number, tarea: number, url: string, deps: FetchDeps) {
   if (!cubierto(url)) return;
-  const fila = await ensureLinkMedia(url);
+  let fila = await ensureLinkMedia(url);
   if (!fila) return;
+  const ahora = deps.now?.() ?? new Date();
+  if (fila.status !== "ready" && fila.cloudTriedAt && ahora.getTime() - fila.cloudTriedAt.getTime() > REINTENTO_NUBE_MS
+    && !DEFINITIVOS.includes(fila.error ?? "") && !definitivo(fila.error)) {
+    const m = schema.linkMedia;
+    await getDb().update(m).set({ status: "pending", cloudTriedAt: null, error: null, updatedAt: ahora }).where(eq(m.id, fila.id));
+    fila = (await linkMediaById(fila.id)) ?? fila;
+  }
   if (await fetchInCloud(fila, deps)) {
     await entregarEnlacesGuardados({ store: deps.store, tarea });
   } else {
