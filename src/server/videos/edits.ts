@@ -11,7 +11,7 @@ import { getDb, getSetting, schema, setSetting } from "@/db/client";
 import { MAX_EDIT_BYTES, MAX_EDIT_TEXT } from "@/db/schema";
 import { getActiveUser, type AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
-import { getProductFor, productIdentity, songProducts, type Product } from "@/server/products";
+import { getVideoProduct, productIdentity, songProducts, type Product } from "@/server/products";
 import { parseRange, songSummaries } from "@/server/songs";
 import type { Analysis } from "@/server/videos/analysis";
 import { bodiesOfVideo, productBodyIds } from "@/server/videos/bodies";
@@ -581,7 +581,7 @@ export async function currentSpec(videoId: number): Promise<EditSpec> {
   const [video] = await getDb().select().from(videos).where(eq(videos.id, videoId));
   const creator = video ? await getActiveUser(video.createdBy) : null;
   if (!video || !creator) throw new HttpError(404, "Vídeo no encontrado.");
-  return buildSpec(video, await getProductFor(creator, video.productId));
+  return buildSpec(video, await getVideoProduct(creator, video));
 }
 
 /**
@@ -606,7 +606,7 @@ export async function remountForTranslation(before: Video, after: Video, now: Da
   const creator = await getActiveUser(after.createdBy);
   if (!creator) return false;
   try {
-    await queueEdit(after, await getProductFor(creator, after.productId), creator.id, now);
+    await queueEdit(after, await getVideoProduct(creator, after), creator.id, now);
     console.log(`[montaje] Vídeo ${after.id}: «Traducción» ${after.dubDialogue === true ? "encendida" : "apagada"}; se vuelve a montar (solo el montaje).`);
     return true;
   } catch (error) {
@@ -679,7 +679,7 @@ export async function queueEdit(video: Video, product: Product, requestedBy: num
 export async function startEdit(user: AuthUser, videoId: number, now: Date = new Date()): Promise<{ runId: number }> {
   const video = await getVideoFor(user, videoId);
   if (!canChooseSong(user, video)) throw new HttpError(403, CANNOT_START);
-  const product = await getProductFor(user, video.productId);
+  const product = await getVideoProduct(user, video);
   return queueEdit(video, product, user.id, now);
 }
 
@@ -717,7 +717,7 @@ export async function startBatchEdits(batchId: number, now: Date = new Date()): 
       continue;
     }
     try {
-      const product = await getProductFor(creator, video.productId);
+      const product = await getVideoProduct(creator, video);
       await queueEdit(video, product, creator.id, now);
     } catch (error) {
       if (!(error instanceof HttpError)) throw error;
@@ -759,7 +759,7 @@ export async function redubTodaysEdits(now: Date = new Date()): Promise<number> 
     const creator = video ? await getActiveUser(video.createdBy) : null;
     if (!video || !creator) continue;
     try {
-      await queueEdit(video, await getProductFor(creator, video.productId), creator.id, now);
+      await queueEdit(video, await getVideoProduct(creator, video), creator.id, now);
       queued += 1;
     } catch (error) {
       console.warn(`[montaje] No se pudo volver a montar el vídeo ${id} para doblarlo: ${error instanceof Error ? error.message : error}`);
@@ -793,7 +793,7 @@ export async function reclassifyDubbedEdits(now: Date = new Date()): Promise<num
     const creator = video ? await getActiveUser(video.createdBy) : null;
     if (!video || !creator) continue;
     try {
-      await queueEdit(video, await getProductFor(creator, video.productId), creator.id, now);
+      await queueEdit(video, await getVideoProduct(creator, video), creator.id, now);
       queued += 1;
     } catch (error) {
       console.warn(`[montaje] No se pudo volver a montar el vídeo ${id} para revisar su doblaje: ${error instanceof Error ? error.message : error}`);
@@ -822,7 +822,7 @@ export async function recheckDubbedEdits(now: Date = new Date()): Promise<number
     const creator = video ? await getActiveUser(video.createdBy) : null;
     if (!video || !creator || generatesAudio(resolveVideoClipModel(video)) || video.dubDialogue !== true) continue;
     try {
-      await queueEdit(video, await getProductFor(creator, video.productId), creator.id, now);
+      await queueEdit(video, await getVideoProduct(creator, video), creator.id, now);
       queued += 1;
     } catch (error) {
       console.warn(`[montaje] No se pudo volver a montar el vídeo ${id} para comprobar su doblaje: ${error instanceof Error ? error.message : error}`);
@@ -849,7 +849,7 @@ export async function remountDubbedWithoutEdit(now: Date = new Date()): Promise<
     const creator = video ? await getActiveUser(video.createdBy) : null;
     if (!video || !creator || generatesAudio(resolveVideoClipModel(video)) || video.dubDialogue !== true) continue;
     try {
-      await queueEdit(video, await getProductFor(creator, video.productId), creator.id, now);
+      await queueEdit(video, await getVideoProduct(creator, video), creator.id, now);
       queued += 1;
     } catch (error) {
       console.warn(`[montaje] No se pudo volver a montar el vídeo ${video_id} con su doblaje: ${error instanceof Error ? error.message : error}`);
@@ -888,7 +888,7 @@ export async function relaunchEditsWithoutClaude(now: Date = new Date()): Promis
     const creator = video ? await getActiveUser(video.createdBy) : null;
     if (!video || !creator) continue;
     try {
-      await queueEdit(video, await getProductFor(creator, video.productId), creator.id, now);
+      await queueEdit(video, await getVideoProduct(creator, video), creator.id, now);
       queued += 1;
     } catch (error) {
       console.warn(`[montaje] No se pudo volver a montar el vídeo ${id}: ${error instanceof Error ? error.message : error}`);
@@ -911,7 +911,7 @@ export async function remountEditsOnce(key: string, videoIds: number[], now: Dat
     const creator = video ? await getActiveUser(video.createdBy) : null;
     if (!video || !creator) continue;
     try {
-      await queueEdit(video, await getProductFor(creator, video.productId), creator.id, now);
+      await queueEdit(video, await getVideoProduct(creator, video), creator.id, now);
       queued += 1;
     } catch (error) {
       console.warn(`[montaje] No se pudo volver a montar el vídeo ${id}: ${error instanceof Error ? error.message : error}`);
@@ -934,7 +934,7 @@ export async function relaunchFailedEditsOnce(key: string, videoIds: number[], n
     const creator = video ? await getActiveUser(video.createdBy) : null;
     if (!video || !creator || video.editStatus !== "fallido") continue;
     try {
-      await queueEdit(video, await getProductFor(creator, video.productId), creator.id, now);
+      await queueEdit(video, await getVideoProduct(creator, video), creator.id, now);
       queued += 1;
     } catch (error) {
       console.warn(`[montaje] No se pudo volver a montar el vídeo ${id}: ${error instanceof Error ? error.message : error}`);
@@ -981,7 +981,7 @@ export async function settleEditedBatches(): Promise<void> {
       const creator = await getActiveUser(video.createdBy);
       if (!creator) continue;
       try {
-        await queueEdit(video, await getProductFor(creator, video.productId), creator.id, new Date());
+        await queueEdit(video, await getVideoProduct(creator, video), creator.id, new Date());
       } catch (error) {
         if (!(error instanceof HttpError) || error.message !== ALREADY_RUNNING) throw error;
       }
@@ -1225,7 +1225,7 @@ export async function editViews(user: AuthUser, list: Array<Video & { clipReady:
 
 /** Los rótulos del montaje de un vídeo que `user` ve (los guardados o los que llevaría) y si los puede cambiar. */
 export async function editTextsView(user: AuthUser, video: Video): Promise<{ main: string; cta: string; editable: boolean }> {
-  const product = await getProductFor(user, video.productId);
+  const product = await getVideoProduct(user, video);
   return { ...editTextsFor(video, product, await latestAnalysisResult(video.id)), editable: canChooseSong(user, video) };
 }
 
@@ -1290,7 +1290,7 @@ export async function editVideoResponse(
   };
   let filename: string | null = null;
   if (options.download) {
-    const product = await getProductFor(user, video.productId);
+    const product = await getVideoProduct(user, video);
     filename = editFileName(product.name, await videoNumber(video), edit.createdAt);
     common["Content-Disposition"] = `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
   }

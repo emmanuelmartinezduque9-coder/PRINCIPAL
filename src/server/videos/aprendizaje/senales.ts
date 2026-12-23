@@ -33,7 +33,7 @@ export async function collectSignals(filter: { videoId?: number; batchId?: numbe
     for (const v of videos) {
       const market = markets.get(v.productId);
       const shotTypes = await shotTypesFor(v.id);
-      const base = { shotType: shotTypes[0] ?? null, videoId: v.id, batchId: v.batchId, productId: v.productId, userId: v.createdBy, country: market ? marketOf(market).code : "", occurredAt: v.updatedAt };
+      const base = { shotType: shotTypes[0] ?? null, videoId: v.id, batchId: v.batchId, productId: v.productId, userId: v.createdBy, country: v.targetCountry ?? (market ? marketOf(market).code : ""), occurredAt: v.updatedAt };
       const add = (sourceKey: string, kind: string, stage: string, polarity: number, text = "", value: unknown = null, occurredAt = v.updatedAt, shotType = base.shotType) => candidates.push({ ...base, sourceKey, kind, stage, polarity, text: text.slice(0, 4000), value, occurredAt, shotType });
       const gens = await db.select().from(schema.generations).where(eq(schema.generations.videoId, v.id));
       const results = gens.length ? await db.select().from(schema.generationResults).where(inArray(schema.generationResults.generationId, gens.map((g) => g.id))) : [];

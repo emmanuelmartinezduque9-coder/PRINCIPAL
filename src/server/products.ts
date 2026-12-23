@@ -1,3 +1,4 @@
+import { enMercado } from "@/lib/mercados";
 import type { ProductPhysicalFacts } from "@/lib/product-physical-facts";
 import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
@@ -26,6 +27,11 @@ export async function getProductFor(user: AuthUser, productId: number): Promise<
   const [product] = await scopedProducts(user, eq(schema.products.id, productId));
   if (!product) throw new HttpError(404, NOT_FOUND);
   return product;
+}
+
+/** El producto de un vídeo, con el país y el idioma elegidos al activar «Traducción» en su lote (`lib/mercados.ts`). */
+export async function getVideoProduct(user: AuthUser, video: { productId: number; targetCountry: string | null }): Promise<Product> {
+  return enMercado(await getProductFor(user, video.productId), video.targetCountry);
 }
 
 /**

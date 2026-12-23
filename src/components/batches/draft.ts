@@ -1,3 +1,4 @@
+import { mercadoDe } from "@/lib/mercados";
 import { porTomas } from "@/lib/video-por-tomas";
 import type { ConceptVersion } from "@/server/concept-library/catalog";
 import { ADAPTATION_OPERATIONS, type AdaptationOperation } from "@/lib/adaptation-summary";
@@ -76,6 +77,8 @@ export interface Row {
   refs?: ReferenceImage[];
   /** «Traducción» (29/11/2026): el diálogo en el idioma del producto. Sin tocar, lo que toca a su modelo (`translationOn`). */
   dubDialogue?: boolean;
+  /** País de la «Traducción»; sin elegir, el del producto. */
+  targetCountry?: string;
   /** «Más opciones» abierto. */
   open: boolean;
   error: string | null;
@@ -111,6 +114,8 @@ export interface Draft {
   batchId: number | null;
   /** «Traducción» de todo el lote: la reciben todas las tarjetas (y las nuevas). Apagada por defecto. */
   dubDialogue?: boolean;
+  /** País de la «Traducción» de todo el lote: lo reciben todas las tarjetas (y las nuevas). */
+  targetCountry?: string;
 }
 
 export const DRAFT_STORAGE_KEY = "principal:borrador-lote";
@@ -158,6 +163,7 @@ export function serializeDraft(draft: Draft): unknown {
     autoAnalyze: draft.autoAnalyze,
     batchId: draft.batchId,
     ...(draft.dubDialogue === true ? { dubDialogue: true } : draft.dubDialogue === false ? { sinTraducir: true } : {}),
+    ...(draft.targetCountry ? { targetCountry: draft.targetCountry } : {}),
     groups: draft.groups.map((group) => ({
       ...group,
       rows: group.rows.map((row) => ({
@@ -253,6 +259,7 @@ function parseRow(value: unknown): Row | null {
     clipModel: isClipModelChoice(value.clipModel) && value.clipModel !== "auto" ? value.clipModel : DEFAULT_CLIP_MODEL_CHOICE,
     ...(Array.isArray(value.refs) ? { refs: parseRefs(value.refs) } : {}),
     ...(value.dubDialogue === true ? { dubDialogue: true } : value.sinTraducir === true ? { dubDialogue: false } : {}),
+    ...(mercadoDe(value.targetCountry) ? { targetCountry: value.targetCountry as string } : {}),
     open: value.open === true,
     error: null,
   };
@@ -304,6 +311,7 @@ export function parseDraft(value: unknown): Draft | null {
     groups: groups.length > 0 ? groups : [newGroup()],
     batchId: isId(value.batchId) ? value.batchId : null,
     ...(value.dubDialogue === true ? { dubDialogue: true } : value.sinTraducir === true ? { dubDialogue: false } : {}),
+    ...(mercadoDe(value.targetCountry) ? { targetCountry: value.targetCountry as string } : {}),
   };
   return hasContent(draft) ? draft : null;
 }

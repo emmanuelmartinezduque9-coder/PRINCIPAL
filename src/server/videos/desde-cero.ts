@@ -1,3 +1,4 @@
+import { mercadoDe } from "@/lib/mercados";
 import { escenasPorSitio, referenciaGancho, revisarAdaptacion, rangoGancho, frasesFijas } from "./adaptar-control";
 import { porTomas } from "@/lib/video-por-tomas";
 import { applyStoreIdentity } from "./localization";
@@ -777,7 +778,7 @@ export function wanActionRange(shot: Pick<ShotPlace, "startS" | "endS">, cutsMs:
 async function productLanguage(video: Video): Promise<string | null> {
   try {
     const { productMarketsByIds } = await import("@/server/products");
-    return (await productMarketsByIds([video.productId])).get(video.productId)?.language ?? null;
+    return mercadoDe(video.targetCountry)?.idioma ?? (await productMarketsByIds([video.productId])).get(video.productId)?.language ?? null;
   } catch { return null; }
 }
 
@@ -969,9 +970,9 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     const { reason, blocked: frameBlocked } = await lastReject(video.id, kind);
     const frameBlocks = frameBlocked ? await blockedInARow(video, kind) : 0;
     const articleTags = manifest.filter((m) => m.role === "articulo").map((m) => m.tag);
-    const { getProductFor } = await import("@/server/products");
+    const { getVideoProduct } = await import("@/server/products");
     const { physicalFactsFor } = await import("@/server/videos/product-physics");
-    const facts = physicalFactsFor(await getProductFor(user, video.productId).catch(() => ({ physicalFacts: null })), result as never);
+    const facts = physicalFactsFor(await getVideoProduct(user, video).catch(() => ({ physicalFacts: null })), result as never);
     const ownerReason = reason ? withoutAddresses(reason.replace(/^Corrección automática: (del dueño: )?/, "")) : "";
     const productFix = ownerReason ? productCorrectionSentence(ownerReason, articleTags, facts) : "";
     const correction = reason ? `Correction from the owner for this new image (it overrides everything else, including appearance and continuity): ${ownerReason}${productFix ? ` ${productFix}` : ""}\n\n` : "";

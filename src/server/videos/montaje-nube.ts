@@ -22,7 +22,7 @@ import { pipeline } from "node:stream/promises";
 import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { getActiveUser } from "@/server/auth";
-import { getProductFor } from "@/server/products";
+import { getVideoProduct } from "@/server/products";
 import type { ElevenLabsPort } from "@/connectors/elevenlabs";
 import type { HiggsfieldPort } from "@/connectors/higgsfield";
 import { getObjectStore, type ObjectStore } from "@/lib/object-store";
@@ -1603,7 +1603,7 @@ async function remountIfTranslationChanged(spec: EditSpec, now: Date): Promise<v
     const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, spec.videoId));
     const creator = video ? await getActiveUser(video.createdBy) : null;
     if (!video || !creator) return;
-    await queueEdit(video, await getProductFor(creator, video.productId), creator.id, now);
+    await queueEdit(video, await getVideoProduct(creator, video), creator.id, now);
     console.log(`[montaje] Vídeo ${spec.videoId}: la «Traducción» cambió durante el montaje; se vuelve a montar con ella.`);
   } catch (error) {
     console.warn(`[montaje] Vídeo ${spec.videoId}: no se pudo volver a montar con la «Traducción» nueva: ${messageOf(error)}`);

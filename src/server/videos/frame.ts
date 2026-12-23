@@ -3,7 +3,7 @@ import { prioritizeCorrection } from "./correccion-tramo";
 import { withoutReference } from "./reference-state";
 import { isCountdownTemplate } from "./concept-execution";
 import { countdownOpeningConstraint } from "./adaptation-rules";
-import { getProductFor } from "@/server/products";
+import { getVideoProduct } from "@/server/products";
 import { productPhysicsPrompt, physicalFactsFor, checkProductPhysicsPrompt, type PhysicalAnalysis } from "@/server/videos/product-physics";
 import { adaptationCheckOptions } from "@/server/videos/adaptation-validation";
 import { cardPlanOf, phaseOrders } from "@/server/videos/card-plan";
@@ -246,7 +246,7 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
   // bloqueara los clips. Toda imagen inicial lo prohíbe, escriba lo que escriba el desglose.
   const countdown = isCountdownTemplate(video.conceptSnapshot) ? countdownOpeningConstraint() : video.adaptedFrom ? await (await import("@/server/videos/adaptation-context")).adaptationCountdownRule(video, "frame") : "";
   const physicalAnalysis = (await latestDoneAnalysis(video))?.result as PhysicalAnalysis | null;
-  const physicalProduct = await getProductFor(user, video.productId);
+  const physicalProduct = await getVideoProduct(user, video);
   const physicalFacts = physicalFactsFor(physicalProduct, physicalAnalysis);
   const physics = physicalProduct.kind === "cancion" ? "" : productPhysicsPrompt(physicalFacts, "image");
   const core = withoutBlacklist(`${written}${physics}${countdown ? ` ${countdown}` : ""}${tv ? ` ${tv}` : ""} ${ownerRoom ? NO_PEOPLE_PICTURES_OWNER_ROOM : NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}`);

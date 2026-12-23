@@ -1,3 +1,4 @@
+import { enMercado } from "@/lib/mercados";
 import { NO_SONG } from "@/lib/sin-cancion";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -144,7 +145,7 @@ export async function ensurePersonalizedSong(videoId: number, deps: CancionDeps 
   const [video] = await db.select().from(schema.videos).where(eq(schema.videos.id, videoId));
   const product = video && (await songProducts()).find(product => product.id === video.productId);
   if (!video || !product) return null;
-  const row = { video, product };
+  const row = { video, product: enMercado(product, video.targetCountry) };
   if (row.video.songId !== null) return row.video.songId;
   if (row.video.audioMode === NO_SONG) return null;
   if (row.video.referenceStatus !== "ready") throw new Error("La referencia aún no está lista para crear la canción.");

@@ -31,7 +31,7 @@ import { readAvatarImage } from "@/server/avatars";
 import { readProductPhoto } from "@/server/photos";
 import { christmasTvSeen, correctionsPrompt, OWNER_CORRECTION_PREFIX, ownerCorrections, readPinterestImage, readyPinterestRefs, requirePinterestRefs, storeIdentityForVideo, ownerEnvironmentParagraph } from "@/server/videos/pinterest";
 import { isSeedance, clipResolutionFor, musePadding, isWan, MUSE_VIDEO, resolveVideoClipModel, SOURCE_LIMITS, sourceProblem, wanDurationSeconds, type ClipModel, replicaLimitMs } from "@/lib/clip-models";
-import { getProductFor } from "@/server/products";
+import { getVideoProduct } from "@/server/products";
 import { listReferences } from "@/server/videos/referencias";
 import { fileSlug } from "@/server/videos/filename";
 import { registerRequestBuilder, type GenDeps, type RequestBuilder } from "@/server/videos/generations";
@@ -245,7 +245,7 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   if (openingPlan && !openingOnly) video = { ...video, segmentDurationMs: range.endMs - range.startMs };
   const model = openingPlan ? (openingOnly ? openingPlan.model : openingPlan.bodyModel) : modelForPart(segments, "opening", resolveVideoClipModel(video));
   if (openingOnly) video = { ...video, segmentDurationMs: openingPlan!.endMs };
-  const conceptProduct = video.conceptSnapshot ? await getProductFor(user, video.productId) : null;
+  const conceptProduct = video.conceptSnapshot ? await getVideoProduct(user, video) : null;
   const conceptProblem = conceptPreflight({ snapshot: video.conceptSnapshot, kind: video.kind, hookSeconds: video.hookSeconds, model, language: conceptProduct?.language ?? "", notes: [video.note, video.adaptation].filter(Boolean).join("\n"), productName: conceptProduct?.name, hasReference: !!video.referenceMediaId });
   if (conceptProblem) throw new HttpError(409, conceptProblem, "CONCEPT_CONFLICT");
   // El último rechazo delimita ESTA corrección; las anteriores siguen en el prompt, no amplían el rango.
@@ -400,11 +400,11 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
     seen: await christmasTvSeen(video.id),
   });
   const ownerOrders = `${await learnedSuffix("clip", video.productId)}${(await preferencesFor("clip", { videoId: video.id, tramo: 0 })).text}${phaseOrders(cardPlanOf(analysis.result, video.seedanceConfirmed), "clip", openingPlan ? (openingOnly ? "opening" : "body") : limit == null ? undefined : "opening")}`;
-  const language = isSeedance(model) || video.adaptedFrom ? await getProductFor(user, video.productId).then((p) => p.language, () => "") : "";
+  const language = isSeedance(model) || video.adaptedFrom ? await getVideoProduct(user, video).then((p) => p.language, () => "") : "";
   const sound = isSeedance(model) ? `\n\n${seedanceSound(language)}` : "";
   const countdown = isCountdownTemplate(video.conceptSnapshot) ? countdownClipConstraint(language, revealCorrection([video.note, video.adaptation].filter(Boolean).join("\n"))) : video.adaptedFrom ? await (await import("@/server/videos/adaptation-context")).adaptationCountdownRule(video, "clip", language) : "";
   const physicalAnalysis = analysis.result as PhysicalAnalysis | null;
-  const physicalProduct = await getProductFor(user, video.productId);
+  const physicalProduct = await getVideoProduct(user, video);
   if (manifest.some(item => item.backgroundExtras?.length)) basePrompt += ` Background extras must look local to ${physicalProduct.countries.join(", ")}.`;
   const physicalFacts = physicalFactsFor(physicalProduct, physicalAnalysis);
   const physics = physicalProduct.kind === "cancion" ? "" : productPhysicsPrompt(physicalFacts, "clip", physicalAnalysis?.installationShots);
@@ -624,7 +624,7 @@ export function servableClipUrl(url: string | null): url is string {
  */
 export async function clipDownload(user: AuthUser, videoId: number): Promise<{ url: string; jobId: string | null; filename: string }> {
   const video = await getVideoFor(user, videoId);
-  const product = await getProductFor(user, video.productId);
+  const product = await getVideoProduct(user, video);
   const chosen = await downloadableClip(video);
   if (!chosen) throw new HttpError(404, NO_CLIP);
   const { url, jobId } = chosen;
