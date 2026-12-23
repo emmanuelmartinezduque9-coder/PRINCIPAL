@@ -469,7 +469,8 @@ class MontajeDeVerdad(unittest.TestCase):
         code, result, work = self.montar('nativo-cancion', spec)
         self.assertEqual(code, 0, result)
         applied = json.loads((work / 'revision' / 'salida - plan-aplicado.json').read_text())
-        self.assertTrue(applied['audio']['ducking'])
+        self.assertFalse(applied['audio']['ducking'])
+        self.assertEqual(applied['audio']['tramos_con_voz'], 1)
 
     def test_replica_sin_cancion_ni_audio_queda_en_silencio(self):
         spec = dict(SPEC, kind='replicar', hookMs=None, song=None, clips=[dict(role='clip', path=str(self.body))])

@@ -31,7 +31,9 @@ it("diálogo ausente: sintetiza ambas frases con ElevenLabs, mezcla en su ventan
   const calls = vi.mocked(runProgram).mock.calls;
   expect(calls[0][1].join(" ")).toContain("atempo=1.5");
   expect(calls[0][1].join(" ")).toContain("adelay=2000|2000");
-  expect(calls[1][1].join(" ")).toContain("sidechaincompress");
+  // La canción no baja cuando hablan (Emmanuel, 23/12/2026).
+  expect(calls[1][1].join(" ")).not.toContain("sidechaincompress");
+  expect(calls[1][1].join(" ")).toContain("[base][vo]amix");
   expect(input.notes.at(-1)).toContain("recuperado");
 });
 it("conserva el montaje con voz nativa válida sin sintetizar ni mezclar", async () => {

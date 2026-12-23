@@ -277,7 +277,7 @@ export async function wanMethodClips(
     }
     const found = await find(source);
     if (!found) throw new HttpError(409, NO_CLIP);
-    // `speech`: la toma tiene diálogo; en la mezcla la canción baja mientras hablan (ducking, `montador.wan_mix_graph`).
+    // `speech`: la toma tiene diálogo; en la mezcla se sube su voz, sin bajar la canción (`montador.wan_mix_graph`).
     const clip: EditSpec["clips"][number] = { role: clips.length === 0 ? "hook" : "body", jobId: found.jobId, url: found.url, ...(options.referenceTakes && part.durationMs ? { durationMs: part.durationMs } : {}), ...(part.speech?.text.trim() ? { speech: part.speech } : {}) };
     bySource.set(source, clip);
     clips.push(clip);
