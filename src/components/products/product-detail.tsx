@@ -23,6 +23,7 @@ import { DefaultAvatar } from "./default-avatar";
 import { VariantsPanel } from "./variants-panel";
 import { EmojiButton } from "./emoji-picker";
 import { FocusPanel } from "./focus-panel";
+import { MemoryPanel } from "./memory-panel";
 import { IntakePanel } from "./intake-panel";
 
 const CHIP = "inline-flex h-7 items-center gap-1.5 rounded-md border bg-card px-2.5 text-sm";
@@ -279,6 +280,7 @@ export function ProductDetail({ id, initialTab = "fotos" }: { id: string; initia
             <PhotoManager productId={product.id} onCount={setPhotoCount} />
           </Panel>
           {product.kind !== "cancion" ? <VariantsPanel productId={product.id} /> : null}
+          {product.kind !== "cancion" ? <MemoryPanel product={product} /> : null}
         </TabsContent>
         <TabsContent value="videos">
           <VideoList productId={product.id} />
