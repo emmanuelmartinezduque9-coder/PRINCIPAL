@@ -25,6 +25,8 @@ type Pedidos = Serialized<Awaited<ReturnType<typeof pedidosVisibles>>>;
 type Eleccion = { id: number; nota: string; cancion: SongChoice; titulo: string };
 type Borrador = { productoId: number; varianteId: number | null; tienda: string; nota: string; conceptos: Eleccion[]; clave: string };
 const tiendas = ["La que mejor encaje", "Lidl", "Aldi", "Kaufland", "dm", "Action", "MediaMarkt", "Sephora", "Louis Vuitton"];
+const tiendasFrancia = [tiendas[0], "Carrefour", "Lidl", "Aldi", "Leclerc", "Monoprix", "Action", "Fnac", "Sephora", "Louis Vuitton"];
+const tiendasDe = (pais?: string) => pais === "FR" ? tiendasFrancia : tiendas;
 const nombreTienda = (t: string) => t === tiendas[0] ? "La que encaje con el ángulo" : t;
 const ruta = "/api/conceptos/panel";
 const pedidos = "/api/conceptos/pedidos";
@@ -170,7 +172,7 @@ function Testear({ datos, refrescar }: { datos: Datos; refrescar: () => void }) 
       <div className="flex gap-3 overflow-x-auto px-1 py-1">
         {datos.productos.map(p => <button key={p.id} aria-pressed={p.id === b.productoId}
           className="w-24 shrink-0 overflow-hidden rounded-xl border text-sm aria-pressed:ring-2 aria-pressed:ring-primary"
-          onClick={() => guardar({ productoId: p.id, varianteId: null })}>
+          onClick={() => guardar({ productoId: p.id, varianteId: null, ...(tiendasDe(p.pais).includes(b.tienda) ? {} : { tienda: tiendas[0] }) })}>
           <ProductCover photoId={p.foto} className="aspect-square w-full" />
           <span className="block truncate p-2">{p.nombre}</span>
         </button>)}
@@ -185,7 +187,7 @@ function Testear({ datos, refrescar }: { datos: Datos; refrescar: () => void }) 
         </label>
         <label className="min-w-0">Tienda
           <select className={selector} value={b.tienda} onChange={e => guardar({ tienda: e.target.value })}>
-            {tiendas.map(t => <option key={t} value={t}>{nombreTienda(t)}</option>)}
+            {tiendasDe(producto?.pais).map(t => <option key={t} value={t}>{nombreTienda(t)}</option>)}
           </select>
         </label>
         <label className="min-w-0 [overflow-wrap:anywhere]">Ángulo de {producto?.nombre ?? "venta"}

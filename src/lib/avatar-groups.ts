@@ -24,6 +24,7 @@ export const COUNTRY_TRAITS: Record<string, string[]> = {
   AT: ["aleman"],
   CH: ["aleman"],
   IT: ["italiano"],
+  FR: ["frances"],
 };
 
 export function countryTraits(countries: readonly string[]): string[] {
