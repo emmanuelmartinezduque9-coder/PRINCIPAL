@@ -24,5 +24,5 @@ se oía la música de la referencia; la letra de la canción se tomó por habla 
 4. El revisor oye la canción elegida de la biblioteca (Whisper sobre la canción sola) y una frase cuenta como letra si
    ≥ 70 % de sus palabras están en ella.
 
-Complementa a los PR #146 (diálogo por toma, respaldo solo donde no habla nadie) y #149 (ducking de la canción con la voz
+Complementa a los PR #146 (diálogo por toma, respaldo solo donde no habla nadie) y #149 (la voz sobre la canción; desde el 23/12/2026 la canción ya no baja, orden de Emmanuel; antes ducking con la voz
 de Wan, cortes en el beat).
