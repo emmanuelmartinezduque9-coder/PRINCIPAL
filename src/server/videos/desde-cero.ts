@@ -11,7 +11,7 @@ import os from "node:os";
 import path from "node:path";
 import { getObjectStore } from "@/lib/object-store";
 import { functionalEvidenceFrames } from "@/server/videos/estilo-competencia";
-import { MAX_IMAGE_REFS } from "@/server/videos/manifest";
+import { fitImageRefs, MAX_IMAGE_REFS, NANO_BANANA_MAX_REFS } from "@/server/videos/manifest";
 import { cardPlanOf, phaseOrders } from "@/server/videos/card-plan";
 import { segmentAudioProblem, segmentPrompt } from "@/server/videos/segment-plan";
 import { and, asc, desc, eq, inArray } from "drizzle-orm";
@@ -964,7 +964,8 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     const pinterest = manualEnvironment ? [] : await readyPinterestRefs(video.id, index);
     const list = shotRefs(wan ? withProductBoxes(shot) : shot, refs, video, pinterest, false);
     if (manualEnvironment) list.push({ source: { kind: "photo", photoId: video.environmentPhotoId! }, role: "pinterest" });
-    const manifest: ManifestItem[] = list.map((ref, i) => ({ index: i + 1, tag: `image ${i + 1}`, source: ref.source, role: ref.role, ...(ref.personId ? { person: cast.find((p) => p.id === ref.personId) } : {}) }) as ManifestItem);
+    // Se guardan dos sitios: el encuadre del gancho y la escena anterior se añaden después.
+    const manifest: ManifestItem[] = fitImageRefs(list, NANO_BANANA_MAX_REFS - 2).map((ref, i) => ({ index: i + 1, tag: `image ${i + 1}`, source: ref.source, role: ref.role, ...(ref.personId ? { person: cast.find((p) => p.id === ref.personId) } : {}) }) as ManifestItem);
     if (manifest.some((m) => m.source.kind === "avatar_pending")) throw new HttpError(409, "Aún no está elegida la persona real de esta toma.");
     const personTag = new Map(manifest.filter((m) => m.person).map((m) => [m.person!.id, m.tag]));
     const { reason, blocked: frameBlocked } = await lastReject(video.id, kind);
