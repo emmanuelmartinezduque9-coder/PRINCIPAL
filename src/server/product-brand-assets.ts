@@ -35,7 +35,7 @@ export const BRAND_SWEEP = "producto.recursos";
 export const BRAND_NORMAL_CREDITS = 6;
 const MAX_ATTEMPTS = 2;
 const MAX_RESULT_BYTES = 40 * 1024 * 1024;
-const LANGUAGE_NAME: Record<string, string> = { de: "German", it: "Italian", en: "American English" };
+const LANGUAGE_NAME: Record<string, string> = { de: "German", it: "Italian", en: "American English", fr: "French" };
 
 const assets = schema.productBrandAssets;
 type Row = typeof assets.$inferSelect;

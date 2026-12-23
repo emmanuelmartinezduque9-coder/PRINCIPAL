@@ -299,8 +299,8 @@ describe("importar productos", () => {
 
   it("omite el producto que la app no admite (idioma o país) y el que no tiene frase", async () => {
     writePackage([
-      product({ slug: "frances", name: "Français", language: "fr", countries: ["FR"], photos: [{ role: "articulo", label: "a", bytes: image("png") }] }),
-      product({ slug: "francia", name: "Frankreich", countries: ["DE", "FR"] }),
+      product({ slug: "frances", name: "Français", language: "es", countries: ["ES"], photos: [{ role: "articulo", label: "a", bytes: image("png") }] }),
+      product({ slug: "francia", name: "Frankreich", countries: ["DE", "ES"] }),
       product({ slug: "muda", name: "Muda", summary: null, photos: [{ role: "articulo", label: "a", bytes: image("png") }] }),
       product({ slug: "sinidioma", name: "Ohne Sprache", language: null }),
     ]);

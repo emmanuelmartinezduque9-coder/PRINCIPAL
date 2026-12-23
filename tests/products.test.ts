@@ -16,8 +16,8 @@ beforeEach(async () => {
 
 describe("productos", () => {
   it("idiomas y países disponibles", () => {
-    expect(LANGUAGES).toEqual(["de", "it", "en"]);
-    expect(COUNTRIES).toEqual(["DE", "AT", "CH", "IT", "US"]);
+    expect(LANGUAGES).toEqual(["de", "it", "en", "fr"]);
+    expect(COUNTRIES).toEqual(["DE", "AT", "CH", "IT", "FR", "US"]);
   });
 
   it("guarda y permite corregir medidas, comparación y montaje sin perderlas al editar el nombre", async () => {
@@ -66,7 +66,7 @@ describe("productos", () => {
 
   it("rechaza nombre vacío, idioma desconocido y lista de países vacía con mensaje en español", async () => {
     await expect(createProduct(dueno, { name: " ", summary: "x" })).rejects.toThrow("Escribe el nombre del producto.");
-    await expect(createProduct(dueno, { name: "x", summary: "x", language: "fr" })).rejects.toThrow(
+    await expect(createProduct(dueno, { name: "x", summary: "x", language: "es" })).rejects.toThrow(
       "Idioma no disponible.",
     );
     await expect(createProduct(dueno, { name: "x", summary: "x", countries: [] })).rejects.toThrow(
@@ -80,7 +80,7 @@ describe("productos", () => {
       status: 400,
       message: "Escribe en una frase qué hace el producto.",
     });
-    await expect(createProduct(dueno, { name: "x", summary: "x", countries: ["FR"] })).rejects.toMatchObject({
+    await expect(createProduct(dueno, { name: "x", summary: "x", countries: ["ES"] })).rejects.toMatchObject({
       status: 400,
       message: "País no disponible.",
     });
@@ -119,7 +119,7 @@ describe("editar un producto", () => {
     const p = await makeProduct(dueno, { name: "Eismaschine", summary: "Hace helado" });
     await expect(updateProduct(dueno, p.id, { name: " " })).rejects.toMatchObject({ status: 400, message: "Escribe el nombre del producto." });
     await expect(updateProduct(dueno, p.id, { countries: [] })).rejects.toMatchObject({ status: 400, message: "Elige al menos un país." });
-    await expect(updateProduct(dueno, p.id, { language: "fr" })).rejects.toMatchObject({ status: 400, message: "Idioma no disponible." });
+    await expect(updateProduct(dueno, p.id, { language: "es" })).rejects.toMatchObject({ status: 400, message: "Idioma no disponible." });
     expect(await getProductFor(dueno, p.id)).toMatchObject({ name: "Eismaschine", summary: "Hace helado" });
   });
 

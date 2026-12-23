@@ -149,6 +149,17 @@ export const REFERENCE_EDIT_INSTRUCTIONS = `Eres el editor de anuncios en vídeo
 10. FASES NARRATIVAS: recibe conceptLogic y planos del desglose junto a los fotogramas. Si es problema → solución o contraste, identifica la PRIMERA aparición del producto/solución (también caja o instalación) y devuelve narrativa.transitionS en segundos de referencia y reason con evidencia del plano. Clasifica cada rótulo con fase (problem/solution/other) y motivo. El problema NO puede seguir sobre el producto o resultado. Escribe en ESTE MISMO PASO narrativa.solutionText y solutionEs: una solución breve en el idioma del mercado, basada solo en la función demostrada y la ficha, sin promesas inventadas. Si la referencia ya cambia de texto ahí, adapta ese texto. Para otros conceptos narrativa=null. Nunca alteres la transcripción original para disimular el problema.
 Responde solo con el JSON pedido.`;
 
+/** Las mismas instrucciones para el mercado del producto. Los demás idiomas siguen con el texto aprobado de siempre. */
+export function referenceEditInstructions(language: string): string {
+  if (language !== "fr") return REFERENCE_EDIT_INSTRUCTIONS;
+  return REFERENCE_EDIT_INSTRUCTIONS
+    .replace("TikTok/Reels para Alemania", "TikTok/Reels para Francia")
+    .replace("alemán natural de Alemania", "francés natural de Francia, en tuteo")
+    .replace("Si el original ya está en alemán", "Si el original ya está en francés")
+    .replace("entre comillas alemanas (p. ej. «Kommentiere, wenn du auch eins willst!» → «Kommentiere „{PRODUCTO}“, wenn du auch eins willst!»)", "entre comillas francesas (p. ej. «Comment if you want one too!» → «Commente « {PRODUCTO} » si tu en veux un aussi !»)")
+    .replace("(🇺🇸 → 🇩🇪)", "(🇺🇸 → 🇫🇷)");
+}
+
 const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 /**
@@ -179,8 +190,8 @@ const FOREIGN_NAMES = [
 ];
 
 /** Ciudades de los mercados del dueño, como se escriben en las indicaciones (es/de/en) → en el idioma del anuncio. */
-type AdLanguage = "de" | "it" | "en";
-const CITIES: Array<{ match: RegExp; de: string; it: string; en?: string }> = [
+type AdLanguage = "de" | "it" | "en" | "fr";
+const CITIES: Array<{ match: RegExp; de: string; it: string; en?: string; fr?: string }> = [
   { match: /\bberl[ií]n\b/i, de: "Berlin", it: "Berlino" },
   { match: /\b(m[uú]nich|m[üu]nchen)\b/i, de: "München", it: "Monaco di Baviera" },
   { match: /\b(hamburgo|hamburg)\b/i, de: "Hamburg", it: "Amburgo" },
@@ -203,14 +214,21 @@ const CITIES: Array<{ match: RegExp; de: string; it: string; en?: string }> = [
   { match: /\b(tur[ií]n|torino|turin)\b/i, de: "Turin", it: "Torino" },
   { match: /\b(florencia|firenze|florenz)\b/i, de: "Florenz", it: "Firenze" },
 ];
+/** Ciudades francesas: solo cuentan en un anuncio en francés («París» en una tarjeta alemana puede ser un estilo). */
+const FRENCH_CITIES: Array<{ match: RegExp; name: string }> = [
+  { match: /(?<!\p{L})par[ií]s(?!\p{L})/iu, name: "Paris" },
+  { match: /\blyon\b/i, name: "Lyon" },
+  { match: /\b(marsella|marseille)\b/i, name: "Marseille" },
+];
 const COUNTRIES: Record<string, Record<AdLanguage, string>> = {
-  DE: { de: "Deutschland", it: "Germania", en: "Germany" },
-  AT: { de: "Österreich", it: "Austria", en: "Austria" },
-  CH: { de: "der Schweiz", it: "Svizzera", en: "Switzerland" },
-  IT: { de: "Italien", it: "Italia", en: "Italy" },
-  US: { de: "den USA", it: "Stati Uniti", en: "the US" },
+  DE: { de: "Deutschland", it: "Germania", en: "Germany", fr: "Allemagne" },
+  AT: { de: "Österreich", it: "Austria", en: "Austria", fr: "Autriche" },
+  CH: { de: "der Schweiz", it: "Svizzera", en: "Switzerland", fr: "Suisse" },
+  IT: { de: "Italien", it: "Italia", en: "Italy", fr: "Italie" },
+  FR: { de: "Frankreich", it: "Francia", en: "France", fr: "France" },
+  US: { de: "den USA", it: "Stati Uniti", en: "the US", fr: "États-Unis" },
 };
-const DEFAULT_COUNTRY: Record<AdLanguage, string> = { de: "DE", it: "IT", en: "US" };
+const DEFAULT_COUNTRY: Record<AdLanguage, string> = { de: "DE", it: "IT", en: "US", fr: "FR" };
 /** Nombres de Estados Unidos: para un anuncio que pasa allí no son de otro mercado. */
 const US_NAMES = new Set(FOREIGN_NAMES.slice(0, FOREIGN_NAMES.indexOf("Kanada")));
 
@@ -219,12 +237,14 @@ const US_NAMES = new Set(FOREIGN_NAMES.slice(0, FOREIGN_NAMES.indexOf("Kanada"))
  * lote: «las calles de Berlín, Alemania» → «Berlin»); si no nombran ninguna, el primer país del producto.
  */
 export function targetPlace(indications: string, countries: string[], language: string): string {
-  const lang: AdLanguage = language === "it" || language === "en" ? language : "de";
+  const lang: AdLanguage = language === "it" || language === "en" || language === "fr" ? language : "de";
+  if (lang === "fr") for (const city of FRENCH_CITIES) if (city.match.test(indications)) return city.name;
   for (const city of CITIES) if (city.match.test(indications)) return city[lang] ?? city.de;
   // Sin ciudad en las indicaciones: la ciudad más reconocible del país del producto (regla de localización
   // del dueño, 24/11/2026: «in den USA» → «in Berlin»), como en `localization.ts`.
   const market = marketOf({ countries, language });
   for (const city of CITIES) if (city.match.test(market.city)) return city[lang] ?? city.de;
+  if (lang === "fr" && market.code === "FR") return market.city;
   const country = COUNTRIES[market.code] ?? COUNTRIES[DEFAULT_COUNTRY[lang]];
   return country[lang];
 }
@@ -375,9 +395,9 @@ export async function referenceEdit(ctx: ReferenceEditContext): Promise<Referenc
     userId: ctx.userId,
     productId: ctx.product.id,
     rules: [],
-    instructions: REFERENCE_EDIT_INSTRUCTIONS.replaceAll("{PRODUCTO}", ctx.product.name).replaceAll("{LUGAR}", place).replaceAll("{TIENDA}", ctx.shop ?? "la misma tienda de la referencia si existe en Alemania (si no, su equivalente alemana)").replaceAll("{INDICACIONES}", ctx.indications?.trim() || "ninguna").replaceAll("{ESCENA}", ctx.scene?.trim() || "la de la referencia, localizada al país").replaceAll("{CANCION}", ctx.song?.trim() || "el audio original de la referencia").replaceAll("{DESCRIPCION}", ctx.product.description?.trim() || ctx.product.name) + learned.text,
+    instructions: referenceEditInstructions(ctx.product.language).replaceAll("{PRODUCTO}", ctx.product.name).replaceAll("{LUGAR}", place).replaceAll("{TIENDA}", ctx.shop ?? (ctx.product.language === "fr" ? "la misma tienda de la referencia si existe en Francia (si no, su equivalente francesa)" : "la misma tienda de la referencia si existe en Alemania (si no, su equivalente alemana)")).replaceAll("{INDICACIONES}", ctx.indications?.trim() || "ninguna").replaceAll("{ESCENA}", ctx.scene?.trim() || "la de la referencia, localizada al país").replaceAll("{CANCION}", ctx.song?.trim() || "el audio original de la referencia").replaceAll("{DESCRIPCION}", ctx.product.description?.trim() || ctx.product.name) + learned.text,
     content: [
-      textPart(`Nuestro producto: ${ctx.product.name}. Idioma del anuncio: ${ctx.product.language === "it" ? "italiano" : ctx.product.language === "en" ? "inglés americano" : "alemán"}. Nuestro anuncio pasa en: ${place}. La referencia dura ${durationS.toFixed(2)} s.`),
+      textPart(`Nuestro producto: ${ctx.product.name}. Idioma del anuncio: ${ctx.product.language === "it" ? "italiano" : ctx.product.language === "en" ? "inglés americano" : ctx.product.language === "fr" ? "francés" : "alemán"}. Nuestro anuncio pasa en: ${place}. La referencia dura ${durationS.toFixed(2)} s.`),
       textPart(`Desglose narrativo: ${JSON.stringify(ctx.narrative ?? null)}. Ficha funcional del producto: ${ctx.product.description ?? ctx.product.name}`),
       ...shots.flatMap((s) => [textPart(`t = ${s.t.toFixed(2)} s`), imagePart(s.jpeg, "image/jpeg")]),
     ],
