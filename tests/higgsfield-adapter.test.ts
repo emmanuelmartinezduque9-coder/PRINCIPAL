@@ -187,7 +187,7 @@ describe("subir un archivo a Higgsfield", () => {
   const FILE = { bytes: Buffer.from("hola!"), filename: "ref.mp4", contentType: "video/mp4", type: "video" as const };
 
   /** Caller con respuestas por herramienta y un `fetch` falso que anota los PUT. */
-  function uploadSetup(opts: { putStatus?: number; uploadReply?: Reply; putThrows?: boolean } = {}) {
+  function uploadSetup(opts: { putStatus?: number; putStatuses?: number[]; uploadReply?: Reply; putThrows?: boolean } = {}) {
     const mcpCalls: Array<{ name: string; args: unknown }> = [];
     const putRequests: Array<{ url: string; method: string; bytes: number; contentType: string | null }> = [];
     const caller: McpCaller = {
@@ -211,10 +211,11 @@ describe("subir un archivo a Higgsfield", () => {
         contentType: new Headers(init?.headers).get("content-type"),
       });
       if (opts.putThrows) throw new TypeError("fetch failed");
-      return new Response(null, { status: opts.putStatus ?? 200 });
+      return new Response(null, { status: opts.putStatuses?.[putRequests.length - 1] ?? opts.putStatus ?? 200 });
     }) as typeof fetch;
-    const port = createHiggsfieldPort({ open: async () => caller, refresh: vi.fn(), fetch: fetchImpl });
-    return { port, mcpCalls, putRequests };
+    const waits: number[] = [];
+    const port = createHiggsfieldPort({ open: async () => caller, refresh: vi.fn(), fetch: fetchImpl, sleep: async (ms) => void waits.push(ms) });
+    return { port, mcpCalls, putRequests, waits };
   }
 
   it("uploadMedia pide la dirección, sube con PUT y confirma", async () => {
@@ -231,8 +232,15 @@ describe("subir un archivo a Higgsfield", () => {
     for (const opts of [{ putStatus: 403 }, { putStatus: 500 }, { putThrows: true }]) {
       const { port, mcpCalls } = uploadSetup(opts);
       await expect(port.uploadMedia(ANA, FILE)).rejects.toBeInstanceOf(HiggsfieldUnavailableError);
-      expect(mcpCalls.map((c) => c.name)).toEqual(["media_upload"]);
+      expect(new Set(mcpCalls.map((c) => c.name))).toEqual(new Set(["media_upload"]));
     }
+  });
+
+  it("un 520 pasajero no pierde la subida: pide otra dirección y sigue", async () => {
+    const { port, putRequests, waits } = uploadSetup({ putStatuses: [520, 520, 200] });
+    expect(await port.uploadMedia(ANA, FILE)).toEqual({ mediaId: "m1" });
+    expect(putRequests).toHaveLength(3);
+    expect(waits).toEqual([2_000, 5_000]);
   });
 
   it("una respuesta sin identificador o sin dirección https no sube nada", async () => {
