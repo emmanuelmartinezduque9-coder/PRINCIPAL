@@ -16,6 +16,7 @@ import {
   type HfHistoryPage,
   type HfImageRequest,
   type HfJob,
+  type HfMediaFile,
   type HfQuote,
   type HfSubmitResult,
   type HfVideoRequest,
@@ -108,6 +109,8 @@ export function readBalance(data: unknown): HfBalance | null {
 
 /** Tope para subir un archivo a la dirección firmada (hasta 100 MB). */
 const UPLOAD_TIMEOUT_MS = 10 * 60_000;
+/** Esperas entre intentos de una subida que Higgsfield corta (23/12/2026: dos referencias de un colaborador perdidas por un 520). */
+const UPLOAD_RETRY_DELAYS_MS = [2_000, 5_000, 15_000, 30_000];
 
 const firstString = (layer: Record<string, unknown>, keys: string[]): string | null => {
   for (const key of keys) {
@@ -534,8 +537,11 @@ export function createHiggsfieldPort(
     open?: (userId: number) => Promise<McpCaller>;
     refresh?: (userId: number) => Promise<void>;
     fetch?: typeof fetch;
+    /** Espera entre intentos de subida (en las pruebas no se espera). */
+    sleep?: (ms: number) => Promise<void>;
   } = {},
 ): HiggsfieldPort {
+  const sleep = deps.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   const oauthDeps = deps.fetch ? { fetch: deps.fetch } : undefined;
   const open = deps.open ?? (async (userId: number) => openMcp(await accessTokenFor((deps.account ?? await requireHiggsfieldAccount(userId)), oauthDeps), oauthDeps));
   const refresh =
@@ -648,6 +654,41 @@ export function createHiggsfieldPort(
     }
   }
 
+  async function uploadOnce(userId: number, file: HfMediaFile): Promise<{ mediaId: string }> {
+    return withCaller(userId, async (caller) => {
+      const requested = await caller.callTool("media_upload", {
+        files: [{ filename: filenameFor(file.filename, file.contentType), content_type: file.contentType }],
+        method: "upload_url",
+      });
+      const target = requested.isError ? null : readUploadTarget(requested.data);
+      if (!target) {
+        console.warn("[higgsfield] Respuesta de `media_upload` que no se entiende.");
+        throw new HiggsfieldUnavailableError();
+      }
+      // Solo se confirma lo que de verdad ha llegado: sin un 2xx del PUT, no hay `media_confirm`.
+      const response = await (deps.fetch ?? fetch)(target.uploadUrl, {
+        method: "PUT",
+        body: new Uint8Array(file.bytes),
+        headers: { "Content-Type": file.contentType },
+        redirect: "error",
+        signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
+      }).catch((error: unknown) => {
+        console.warn(`[higgsfield] La subida del archivo falló: ${error instanceof Error ? error.name : "desconocido"}`);
+        return null;
+      });
+      if (!response?.ok) {
+        if (response) console.warn(`[higgsfield] La subida del archivo respondió ${response.status}.`);
+        throw new HiggsfieldUnavailableError();
+      }
+      const confirmed = await caller.callTool("media_confirm", { media_ids: [target.mediaId], type: file.type });
+      if (confirmed.isError) {
+        console.warn("[higgsfield] `media_confirm` respondió con error.");
+        throw new HiggsfieldUnavailableError();
+      }
+      return { mediaId: target.mediaId };
+    });
+  }
+
   return {
     async transactions(userId, since, maxPages = 50) {
       return withCaller(userId, async (caller) => {
@@ -688,38 +729,16 @@ export function createHiggsfieldPort(
       });
     },
     async uploadMedia(userId, file) {
-      return withCaller(userId, async (caller) => {
-        const requested = await caller.callTool("media_upload", {
-          files: [{ filename: filenameFor(file.filename, file.contentType), content_type: file.contentType }],
-          method: "upload_url",
-        });
-        const target = requested.isError ? null : readUploadTarget(requested.data);
-        if (!target) {
-          console.warn("[higgsfield] Respuesta de `media_upload` que no se entiende.");
-          throw new HiggsfieldUnavailableError();
+      // Subir no gasta créditos y la dirección es de un solo uso: ante un corte pasajero (520 de su almacén), se pide otra.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          return await uploadOnce(userId, file);
+        } catch (error) {
+          const delay = UPLOAD_RETRY_DELAYS_MS[attempt];
+          if (!(error instanceof HiggsfieldUnavailableError) || delay === undefined) throw error;
+          await sleep(delay);
         }
-        // Solo se confirma lo que de verdad ha llegado: sin un 2xx del PUT, no hay `media_confirm`.
-        const response = await (deps.fetch ?? fetch)(target.uploadUrl, {
-          method: "PUT",
-          body: new Uint8Array(file.bytes),
-          headers: { "Content-Type": file.contentType },
-          redirect: "error",
-          signal: AbortSignal.timeout(UPLOAD_TIMEOUT_MS),
-        }).catch((error: unknown) => {
-          console.warn(`[higgsfield] La subida del archivo falló: ${error instanceof Error ? error.name : "desconocido"}`);
-          return null;
-        });
-        if (!response?.ok) {
-          if (response) console.warn(`[higgsfield] La subida del archivo respondió ${response.status}.`);
-          throw new HiggsfieldUnavailableError();
-        }
-        const confirmed = await caller.callTool("media_confirm", { media_ids: [target.mediaId], type: file.type });
-        if (confirmed.isError) {
-          console.warn("[higgsfield] `media_confirm` respondió con error.");
-          throw new HiggsfieldUnavailableError();
-        }
-        return { mediaId: target.mediaId };
-      });
+      }
     },
     async diagnostics(userId) {
       return withCaller(userId, async (caller) => {

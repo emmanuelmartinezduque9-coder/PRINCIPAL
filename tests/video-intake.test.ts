@@ -191,22 +191,22 @@ describe("preparar la referencia", () => {
     expect((await videoView(ana, v.id)).frames).toEqual([]);
   });
 
-  it("si Higgsfield no responde, lo intenta hasta tres veces separadas 5 s", async () => {
+  it("si Higgsfield no responde, insiste hasta seis rondas separadas 30 s", async () => {
     const uploadId = await upload(samples.seis);
     fake.failNext("uploadMedia", new HiggsfieldUnavailableError());
     fake.failNext("uploadMedia", new HiggsfieldUnavailableError());
     const waits: number[] = [];
     await processReference(v.id, uploadId, { higgsfield: fake.port, sleep: async (ms) => void waits.push(ms) });
-    expect(waits).toEqual([5000, 5000]);
+    expect(waits).toEqual([30_000, 30_000]);
     expect(uploads()).toHaveLength(3);
     expect(await getVideoFor(ana, v.id)).toMatchObject({ referenceStatus: "ready", referenceMediaId: "media-1" });
   });
 
-  it("tras tres fallos de Higgsfield queda en error", async () => {
+  it("tras seis rondas fallidas de Higgsfield queda en error", async () => {
     const uploadId = await upload(samples.seis);
-    for (let i = 0; i < 3; i++) fake.failNext("uploadMedia", new HiggsfieldUnavailableError());
+    for (let i = 0; i < 6; i++) fake.failNext("uploadMedia", new HiggsfieldUnavailableError());
     await expect(processReference(v.id, uploadId, { higgsfield: fake.port, ...noWait })).rejects.toBeInstanceOf(StepFailedError);
-    expect(uploads()).toHaveLength(3);
+    expect(uploads()).toHaveLength(6);
     expect(await getVideoFor(ana, v.id)).toMatchObject({
       referenceStatus: "failed",
       referenceError: "Higgsfield no responde. Inténtalo dentro de unos minutos.",
