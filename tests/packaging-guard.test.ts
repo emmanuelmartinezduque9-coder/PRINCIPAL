@@ -4,7 +4,7 @@ import type { Video } from "@/server/videos/videos";
 
 const mocks = vi.hoisted(() => ({ product: vi.fn(), refs: vi.fn(), analysis: vi.fn(), variants: vi.fn(), photos: vi.fn() }));
 vi.mock("@/server/photos", () => ({ listProductPhotos: mocks.photos }));
-vi.mock("@/server/products", () => ({ getProductFor: mocks.product }));
+vi.mock("@/server/products", () => ({ getProductFor: mocks.product, getVideoProduct: mocks.product }));
 vi.mock("@/server/variants", () => ({ listVariants: mocks.variants }));
 vi.mock("@/server/videos/videos", () => ({ manifestRefsFor: mocks.refs, latestDoneAnalysis: mocks.analysis }));
 import { packagingPhotosChanged, videoMissingPackaging } from "@/server/videos/packaging";

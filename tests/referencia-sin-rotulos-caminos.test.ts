@@ -34,7 +34,10 @@ vi.mock("@/server/videos/mejoras/corrections", () => ({ learnedSuffix: async () 
 vi.mock("@/server/videos/aprendizaje/preferencias", () => ({ preferencesFor: async () => ({ text: "" }) }));
 vi.mock("@/server/higgsfield", () => ({ ensureMedia: async (_u: unknown, file: { filename: string }) => file.filename, accountChangedSince: async () => false }));
 vi.mock("@/server/avatars", () => ({ readAvatarImage: async () => ({ data: Buffer.from("fake"), mime: "image/jpeg" }) }));
-vi.mock("@/server/products", () => ({ getProductFor: async () => ({ id: 1, kind: "fisico", physicalFacts: null }) }));
+vi.mock("@/server/products", () => {
+  const getProductFor = async () => ({ id: 1, kind: "fisico", physicalFacts: null });
+  return { getProductFor, getVideoProduct: getProductFor };
+});
 vi.mock("@/server/photos", () => ({ readProductPhoto: async () => ({ data: Buffer.from("fake"), mime: "image/jpeg" }) }));
 
 import { buildClipRequest } from "@/server/videos/clip";

@@ -2,7 +2,7 @@ import { releaseStopPatch, stopPatch, repairAnalysis } from "./paradas";
 import { and, asc, eq, inArray, isNotNull, isNull, like } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { getActiveUser } from "@/server/auth";
-import { getProductFor } from "@/server/products";
+import { getVideoProduct } from "@/server/products";
 import { requestAnalysis } from "@/server/videos/analysis";
 import { queueEdit } from "@/server/videos/edits";
 import { BLOCKED, MAX_REGENERATIONS, rejectRound, SYSTEM_REJECT_PREFIX, type GenerationKind } from "@/server/videos/generations";
@@ -73,7 +73,7 @@ async function recover(run: Run, decision: Decision, now: Date): Promise<void> {
   });
   if (!visual) {
     const [fresh] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, video.id));
-    await queueEdit(fresh, await getProductFor(user, video.productId), user.id, now);
+    await queueEdit(fresh, await getVideoProduct(user, video), user.id, now);
   }
 }
 

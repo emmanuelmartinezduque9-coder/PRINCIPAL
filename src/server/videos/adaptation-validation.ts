@@ -1,6 +1,6 @@
 import { getAdaptationSnapshot, resolveAdaptationProductPhotos } from "@/server/videos/adaptacion-cuentas";
 import { getActiveUser } from "@/server/auth";
-import { getProductFor } from "@/server/products";
+import { getVideoProduct } from "@/server/products";
 import type { ReferencePerson } from "@/lib/video-people";
 import type { AdaptationCheckOptions } from "@/server/videos/prompt-check";
 import { HttpError } from "@/server/http";
@@ -10,7 +10,7 @@ export async function adaptationCheckOptions(video: Video, people?: ReferencePer
   const snapshot = await getAdaptationSnapshot(video.id);
   const user = await getActiveUser(video.createdBy);
   if (!snapshot || !user) throw new HttpError(409, "Falta la procedencia de la adaptación.");
-  const target = await getProductFor(user, video.productId);
+  const target = await getVideoProduct(user, video);
   const resolved = await resolveAdaptationProductPhotos(user, video.productId, video.variantId);
   const forbidden = [snapshot.sourceProduct.name, snapshot.sourceProduct.instagramAccount, snapshot.sourceProduct.facebookAccount]
     .filter((term): term is string => Boolean(term) && ![target.name, target.instagramAccount, target.facebookAccount].includes(term!));

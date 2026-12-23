@@ -23,7 +23,7 @@ import { HttpError } from "@/server/http";
 import { makeThumbnail } from "@/server/media/ffmpeg";
 import type { PinCandidate, searchPins } from "@/server/pinterest-searches";
 import { listProductPhotos, readProductPhoto } from "@/server/photos";
-import { getProductFor } from "@/server/products";
+import { getVideoProduct } from "@/server/products";
 import { getVariantFor, listVariants } from "@/server/variants";
 import { MAX_VARIANT_REWRITES, variantMismatch } from "@/server/videos/variante-check";
 import { loadRules, RULE_SLUGS } from "@/server/rules";
@@ -239,7 +239,7 @@ async function runOf(videoId: number, analysisId: number, tramo = 0): Promise<Ru
 
 async function enqueue(run: Pick<Run, "id" | "videoId">): Promise<void> {
   const [video] = await getDb()
-    .select({ createdBy: schema.videos.createdBy, productId: schema.videos.productId })
+    .select({ createdBy: schema.videos.createdBy, productId: schema.videos.productId, targetCountry: schema.videos.targetCountry })
     .from(schema.videos)
     .where(eq(schema.videos.id, run.videoId));
   if (!video) return;
@@ -595,10 +595,10 @@ export async function addApprovedToBank(user: AuthUser, videoId: number): Promis
   const manual = (await manualReferences(videoId)).filter((ref) => ref.role === "fondo" || ref.role === "ambiente");
   if (manual.length > 0) {
     const [owner] = await getDb()
-      .select({ productId: schema.videos.productId })
+      .select({ productId: schema.videos.productId, targetCountry: schema.videos.targetCountry })
       .from(schema.videos)
       .where(eq(schema.videos.id, videoId));
-    const product = owner ? await getProductFor(user, owner.productId) : null;
+    const product = owner ? await getVideoProduct(user, owner) : null;
     for (const ref of manual) {
       await getDb()
         .insert(schema.referenceBank)
@@ -613,11 +613,11 @@ export async function addApprovedToBank(user: AuthUser, videoId: number): Promis
     }
   }
   const [video] = await getDb()
-    .select({ environmentPhotoId: schema.videos.environmentPhotoId, productId: schema.videos.productId })
+    .select({ environmentPhotoId: schema.videos.environmentPhotoId, productId: schema.videos.productId, targetCountry: schema.videos.targetCountry })
     .from(schema.videos)
     .where(eq(schema.videos.id, videoId));
   if (!video || video.environmentPhotoId === null) return;
-  const product = await getProductFor(user, video.productId);
+  const product = await getVideoProduct(user, video);
   const photo = await readProductPhoto(user, video.environmentPhotoId);
   const row = { photo: { id: video.environmentPhotoId, data: photo.data }, productName: product.name };
   let jpeg: Buffer;
@@ -1029,7 +1029,7 @@ async function composeFramePrompt(
   christmasTv: boolean;
 } | null> {
   const [video] = await getDb()
-    .select({ imagePrompt: schema.videos.imagePrompt, segmentDurationMs: schema.videos.segmentDurationMs })
+    .select({ imagePrompt: schema.videos.imagePrompt, segmentDurationMs: schema.videos.segmentDurationMs, targetCountry: schema.videos.targetCountry })
     .from(schema.videos)
     .where(eq(schema.videos.id, run.videoId));
   const base = video?.imagePrompt ?? null;
@@ -1040,7 +1040,7 @@ async function composeFramePrompt(
   const room = await makeThumbnail((await readPinterestImage(refs[0].sha256)).data, "image", 1024);
   const owner = await getActiveUser(ctx.userId);
   if (!owner || ctx.productId === null) throw new StepFailedError("No se puede leer el producto del vídeo.");
-  const product = await getProductFor(owner, ctx.productId);
+  const product = await getVideoProduct(owner, { productId: ctx.productId, targetCountry: video?.targetCountry ?? null });
   const [personAnalysis] = await getDb().select({ result: schema.videoAnalyses.result }).from(schema.videoAnalyses).where(eq(schema.videoAnalyses.id, run.analysisId));
   const people = personAnalysis?.result as Record<string, unknown> | null;
   const isSong = product.kind === "cancion";
@@ -1317,7 +1317,7 @@ async function runPinterestOnce(runId: number, deps: PinterestDeps): Promise<voi
 
   const ctx: JobContext = { jobName: PINTEREST_JOB, userId: video.createdBy, productId: video.productId };
   const gateway = deps.gateway ?? getGateway();
-  const product = await getProductFor(user, video.productId);
+  const product = await getVideoProduct(user, video);
   const rules = await loadRules([RULE_SLUG]);
   // El primer fotograma de la referencia (o, en un sitio extra, el primero de ese sitio).
   const [frame] = await getDb()
@@ -1707,7 +1707,7 @@ export async function findRealAvatar(input: {
   const { countryTraits } = await import("@/lib/avatar-groups");
   const { storeRealAvatar } = await import("@/server/avatars");
   const sex = input.target.group === "mujer" ? "Frau woman" : input.target.group === "hombre" ? "Mann man" : input.target.group === "nina" ? "girl" : "boy";
-  const country = input.countries.some((c) => ["DE", "AT", "CH"].includes(c)) ? "deutsche German" : input.countries.join(" ");
+  const country = input.countries.some((c) => ["DE", "AT", "CH"].includes(c)) ? "deutsche German" : input.countries.map((c) => ({ FR: "française French", IT: "italiana Italian", US: "American" })[c] ?? c).join(" ");
   const search = deps.search ?? (await import("@/server/pinterest-searches")).searchPins;
   const fetchImage = deps.fetchImage ?? fetchBytes;
   const query = `${country} ${sex} ${input.target.age ?? 30}${input.target.style ? " " + input.target.style : ""}${input.target.hardRequirements?.length ? " " + input.target.hardRequirements.join("; ") : ""} selfie iphone candid portrait`;

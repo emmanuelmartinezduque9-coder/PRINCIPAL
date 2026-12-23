@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Pruebas del frente «montaje, ritmo y canciones» (auditoría del 08/12/2026): cortes fijos en el beat de la canción,
-la voz de Wan por encima de la canción (ducking), la réplica con Wan recortada como su referencia, el difuminado de las
+la voz de Wan por encima de la canción (sin bajar la canción), la réplica con Wan recortada como su referencia, el difuminado de las
 franjas con texto del clip antes de nuestros rótulos y la canción corta (una pregunta). Sin red; las de montaje de
 verdad se saltan si faltan ffmpeg, numpy, Pillow, librosa o una fuente TTF.
 Se lanza con `python3 -I -B montador/test_montaje_ritmo.py`."""
@@ -8,6 +8,7 @@ import importlib.util
 import json
 import os
 import shutil
+import re
 import subprocess
 import sys
 import tempfile
@@ -78,13 +79,23 @@ class CancionEnLosCortes(unittest.TestCase):
 
 
 class VozDeWanSobreLaCancion(unittest.TestCase):
-    """Arreglo 6: en el método Wan la canción va ×2,6; si una toma tiene diálogo, la canción baja mientras hablan."""
+    """La canción nunca baja cuando hablan (Emmanuel, 23/12/2026): volumen fijo y se sube la voz."""
 
-    def test_con_voz_la_cancion_se_comprime_con_la_voz(self):
+    def test_con_voz_la_cancion_no_se_comprime(self):
         graph = ';'.join(mo.wan_mix_graph(3.2, [(1, 0.0, 2.0, 1.0, 0.0, True), (2, 0.0, 3.0, 1.0, 2.0, False)], 0.8, 0.95, 5.0))
-        self.assertIn('[c0][k0]', graph)
-        self.assertIn('[ms][control]sidechaincompress=', graph)
-        self.assertIn('[msd][c0][c1]amix=inputs=3', graph)
+        self.assertNotIn('sidechaincompress', graph)
+        self.assertIn('[ms][c0][c1]amix=inputs=3', graph)
+
+    @unittest.skipUnless(FFMPEG, "Falta FFmpeg")
+    def test_la_cancion_suena_igual_con_voz_y_sin_voz(self):
+        """Canción a 200 Hz y voz a 2000 Hz: el nivel de los 200 Hz es el mismo mientras hablan que después."""
+        graph = ['[0:a]volume=18dB[m]'] + mo.wan_mix_graph(8.3, [(1, 0, 3, 1, 0, True)], .8, .95, 6)
+        def nivel(desde):
+            salida = subprocess.run(['ffmpeg', '-hide_banner', '-f', 'lavfi', '-i', 'sine=f=200:d=6', '-f', 'lavfi', '-i', 'sine=f=2000:d=3',
+                                     '-filter_complex', ';'.join(graph) + f';[mix]atrim={desde}:{desde + 1},lowpass=f=300:p=2,lowpass=f=300:p=2,volumedetect[o]',
+                                     '-map', '[o]', '-f', 'null', '-'], capture_output=True, text=True).stderr
+            return float(re.search(r'mean_volume: (-?[\d.]+)', salida).group(1))
+        self.assertAlmostEqual(nivel(1), nivel(4), delta=.4)
 
     @unittest.skipUnless(FFMPEG, "Falta FFmpeg")
     def test_cancion_despues_del_unico_dialogo(self):

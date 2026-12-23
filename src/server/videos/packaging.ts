@@ -1,7 +1,7 @@
 import { and, desc, eq, isNull, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import type { AuthUser } from "@/server/auth";
-import { getProductFor, type ProductTx } from "@/server/products";
+import { getVideoProduct, type ProductTx } from "@/server/products";
 import { assignVariantPackaging, firstProductVariant, listVariants } from "@/server/variants";
 import { listProductPhotos } from "@/server/photos";
 import type { Video } from "@/server/videos/videos";
@@ -38,7 +38,7 @@ export function sceneShowsPackaging(result: unknown): boolean {
 
 export async function videoMissingPackaging(user: AuthUser, video: Video, result?: unknown) {
   const { latestDoneAnalysis, manifestRefsFor } = await import("@/server/videos/videos");
-  if ((await getProductFor(user, video.productId)).kind === "cancion") return null;
+  if ((await getVideoProduct(user, video)).kind === "cancion") return null;
   const analysis = result === undefined ? (await latestDoneAnalysis(video))?.result : result;
   if (!sceneShowsPackaging(analysis)) return null;
   const refs = await manifestRefsFor(user, video, { forAnalysis: true });

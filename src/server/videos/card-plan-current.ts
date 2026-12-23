@@ -5,7 +5,7 @@ import { analysisStaleness, briefOf, type Brief } from "@/server/videos/brief";
 import { cardPlanOf, cardText, ensureCardPlan, type CardPlan } from "@/server/videos/card-plan";
 import { withProductNotes, type Video } from "@/server/videos/videos";
 import { getActiveUser } from "@/server/auth";
-import { getProductFor } from "@/server/products";
+import { getVideoProduct } from "@/server/products";
 import { HttpError } from "@/server/http";
 
 /** Lo que decide el plan: el texto de la tarjeta y, sin texto, el tipo (el cuerpo por defecto). */
@@ -37,7 +37,7 @@ export async function currentCardPlan(video: Video, gateway?: LlmGateway): Promi
   const ctx = { jobName: "video.plan-tarjeta", userId: video.createdBy, productId: video.productId };
   const owner = video.conceptSnapshot ? await getActiveUser(video.createdBy) : null;
   if (video.conceptSnapshot && !owner) throw new HttpError(403, "La persona que encargó el vídeo ya no tiene acceso.");
-  const product = owner ? await getProductFor(owner, video.productId) : null;
+  const product = owner ? await getVideoProduct(owner, video) : null;
   // Mismo brief que el desglose cuando el plan no cambió: la clave coincide y no hay otra llamada.
   const plan = await ensureCardPlan(ctx, { ...video, ...(product ? { conceptLanguage: product.language, conceptDestination: { name: product.name, language: product.language, countries: product.countries } } : {}) }, sameInputs ? used : now, gateway);
   if (!stored && sameInputs && stale !== "reference") {

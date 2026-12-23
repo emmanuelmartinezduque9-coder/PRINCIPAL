@@ -40,7 +40,7 @@ import { avatarTarget, closestAvatarNames, pickAvatar, type AngleAudience, type 
 import { fold } from "@/lib/avatar-groups";
 import { activeAvatarSummaries, readAvatarImage } from "@/server/avatars";
 import { readProductPhoto } from "@/server/photos";
-import { getProductFor, type Product } from "@/server/products";
+import { getProductFor, getVideoProduct, type Product } from "@/server/products";
 import { listVariants, type VariantInfo } from "@/server/variants";
 import { MAX_VARIANT_REWRITES, variantMismatch } from "@/server/videos/variante-check";
 import { isSeedance, SEEDANCE_26, CLIP_MODEL_LABEL, isWan, MUSE_VIDEO, resolveVideoClipModel, SEEDANCE, wanDurationSeconds, type ClipModel } from "@/lib/clip-models";
@@ -98,7 +98,7 @@ const MAX_TOKENS = 40_000;
 
 /** Pide el desglose a Claude (con `extra` al final del contenido, para una reescritura). */
 async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, callKey: string, user: AuthUser, video: Video, extra: LlmContent) {
-  const product = await getProductFor(user, video.productId);
+  const product = await getVideoProduct(user, video);
   const brief = briefOf(await withProductNotes(video));
   const conceptNotes = [brief.note, brief.adaptation, brief.answers, brief.productNotes].filter(Boolean).join("\n");
   const conceptProblem = conceptPreflight({ snapshot: video.conceptSnapshot, kind: video.kind, hookSeconds: video.hookSeconds, model: brief.clipModel, language: product.language, notes: conceptNotes, productName: product.name, hasReference: !!video.referenceMediaId });
@@ -367,7 +367,7 @@ async function checkVariant(deps: { gateway?: LlmGateway }, ctx: JobContext, key
   const user = await getActiveUser(ctx.userId);
   if (!user) return step;
   const video = await getVideoFor(user, videoId);
-  if (video.variantId === null || (await getProductFor(user, video.productId)).kind === "cancion") return step;
+  if (video.variantId === null || (await getVideoProduct(user, video)).kind === "cancion") return step;
   const variant = (await listVariants(user, video.productId)).find((one) => one.id === video.variantId);
   const photoId = variant?.articlePhotoIds[0];
   if (!variant || photoId === undefined) return step;
@@ -1167,7 +1167,7 @@ export async function missingForAnalysis(user: AuthUser, video: Video, brief: Br
   const manifest = imageManifest(video, await manifestRefsFor(user, video, { forAnalysis: true }));
   const needsAvatar = video.avatarMode === "elegido" || video.avatarMode === "biblioteca";
   if (needsAvatar && !manifest.some((item) => item.role === "avatar")) return NO_AVATAR;
-  const product = await getProductFor(user, video.productId);
+  const product = await getVideoProduct(user, video);
   if (product.kind !== "cancion" && !manifest.some((item) => item.role === "articulo")) return NO_ARTICLE;
   if (brief.kind === "adaptacion_concepto" && brief.adaptation === null && !video.adaptedFrom && !video.conceptSnapshot) return NO_ADAPTATION;
   if (brief.kind === "desde_cero" && brief.adaptation === null) return NO_IDEA;
@@ -1473,6 +1473,7 @@ async function executeAnalysis(analysisId: number, deps: { gateway?: LlmGateway 
       referenceMediaId: analyses.referenceMediaId,
       createdBy: schema.videos.createdBy,
       productId: schema.videos.productId,
+      targetCountry: schema.videos.targetCountry,
     })
     .from(analyses)
     .innerJoin(schema.videos, eq(schema.videos.id, analyses.videoId))
@@ -1567,7 +1568,7 @@ async function executeAnalysis(analysisId: number, deps: { gateway?: LlmGateway 
   // Fuera del paso: si esto falla, la cola lo repite y el paso devuelve lo guardado (Claude no cobra otra vez).
   if (!step.result.personaRef && step.result.people?.[0]) step.result.personaRef = { ...step.result.people[0], present: true };
   const owner = await getActiveUser(row.createdBy);
-  const product = owner ? await getProductFor(owner, row.productId) : null;
+  const product = owner ? await getVideoProduct(owner, row) : null;
   const allVariants = owner && product?.kind !== "cancion" ? await listVariants(owner, row.productId) : [];
   // Sin variante elegida manda el producto principal (su foto de artículo sin variante): no se pregunta «¿Qué variante sale?».
   const { defaultVariant } = await import("@/server/videos/manifest");

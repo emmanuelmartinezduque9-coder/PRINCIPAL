@@ -20,6 +20,10 @@ interface DraftContext {
   setBatchId(id: number | null): void;
   /** «Traducción» de todo el lote: se pone igual en todas las tarjetas. */
   setDubDialogue(value: boolean): void;
+  /** País de la «Traducción» de todo el lote (`undefined`: el de cada producto). */
+  setTargetCountry(country: string | undefined): void;
+  /** País de la «Traducción» de todo el lote (`undefined`: el de cada producto). */
+  setTargetCountry: (country: string | undefined) => void;
   setGroups(change: (groups: Group[]) => Group[]): void;
   /** Vista previa de un archivo soltado; se suelta al quitar la tarjeta o al vaciar el borrador. */
   preview(file: File): string;
@@ -103,6 +107,8 @@ export function NewBatchDraftProvider({ children, initial, storageKey = DRAFT_ST
       setBatchId: (batchId) => setDraft((d) => ({ ...d, batchId })),
       setDubDialogue: (dubDialogue) =>
         setDraft((d) => ({ ...d, dubDialogue, groups: d.groups.map((g) => ({ ...g, rows: g.rows.map((row) => ({ ...row, dubDialogue })) })) })),
+      setTargetCountry: (targetCountry) =>
+        setDraft((d) => ({ ...d, targetCountry, groups: d.groups.map((g) => ({ ...g, rows: g.rows.map((row) => ({ ...row, targetCountry })) })) })),
       setGroups: (change) => setDraft((d) => ({ ...d, groups: change(d.groups) })),
       preview,
       release,

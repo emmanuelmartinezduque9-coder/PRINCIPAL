@@ -6,7 +6,7 @@ import { and, asc, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { getActiveUser, type AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
-import { getProductFor } from "@/server/products";
+import { getVideoProduct } from "@/server/products";
 import { getVideoFor, requireVideoOwner } from "@/server/videos/videos";
 import { BLOCKED, MAX_REASON, NO_CREDITS, generationLock, rejectRound, requestGeneration, SYSTEM_REJECT_PREFIX, type GenDeps, type GenerationGuard, type GenerationKind } from "@/server/videos/generations";
 import { ALREADY_RUNNING, queueEdit } from "@/server/videos/edits";
@@ -198,7 +198,7 @@ export async function advanceOwnerRedo(videoId: number, deps: GenDeps = {}) {
     }
     if (upscale.status !== "done" && failed < MAX_UPSCALE_ATTEMPTS) return;
     if (pending.clipIndices && incompleteIndex !== undefined) return;
-    if (video.editStatus === null) await queueEdit(video, await getProductFor(user, video.productId), user.id, new Date(), { ownerOverride: true });
+    if (video.editStatus === null) await queueEdit(video, await getVideoProduct(user, video), user.id, new Date(), { ownerOverride: true });
     if (video.editStatus === "hecho" || video.editStatus === "fallido") await getDb().update(schema.videos).set({ ...completedRedoPatch(pending, generation) }).where(and(eq(schema.videos.id, videoId), eq(schema.videos.ownerRedo, pending)));
   } catch (error) {
     if (error instanceof HttpError && ["CLIP_PEOPLE_CAPACITY", "CORRECTION_OPENING_PENDING"].includes(error.code ?? "")) return;
