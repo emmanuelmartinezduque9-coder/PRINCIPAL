@@ -1,3 +1,4 @@
+import { enMercado } from "@/lib/mercados";
 import type { ProductPhysicalFacts } from "@/lib/product-physical-facts";
 import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
@@ -9,8 +10,8 @@ import { HttpError } from "@/server/http";
 
 export type Product = typeof schema.products.$inferSelect;
 
-export const LANGUAGES = ["de", "it", "en"] as const;
-export const COUNTRIES = ["DE", "AT", "CH", "IT", "US"] as const;
+export const LANGUAGES = ["de", "it", "en", "fr"] as const;
+export const COUNTRIES = ["DE", "AT", "CH", "IT", "FR", "US"] as const;
 
 const MAX_NAME = 200;
 const MAX_SUMMARY = 1000;
@@ -26,6 +27,11 @@ export async function getProductFor(user: AuthUser, productId: number): Promise<
   const [product] = await scopedProducts(user, eq(schema.products.id, productId));
   if (!product) throw new HttpError(404, NOT_FOUND);
   return product;
+}
+
+/** El producto de un vídeo, con el país y el idioma elegidos al activar «Traducción» en su lote (`lib/mercados.ts`). */
+export async function getVideoProduct(user: AuthUser, video: { productId: number; targetCountry: string | null }): Promise<Product> {
+  return enMercado(await getProductFor(user, video.productId), video.targetCountry);
 }
 
 /**

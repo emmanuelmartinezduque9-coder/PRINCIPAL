@@ -15,6 +15,7 @@ const isId = (value: unknown): value is number => Number.isSafeInteger(value) &&
  * `editReferenceUrl`: la «Referencia de edición» (un enlace admitido o `null`; solo se guarda).
  * `clipModel`: cómo se genera la réplica (`auto`, por defecto, o un modelo).
  * `dubDialogue`: «Traducción» (`true` dobla el diálogo al idioma del producto con ElevenLabs; sin enviar, apagada).
+ * `targetCountry`: país de la «Traducción» (`lib/mercados.ts`); sin enviar, el del producto.
  * `source: { type: "scratch" }`: crea un desde_cero sin referencia; exige idea escrita, sin enlace ni origen.
  * `references`: las imágenes de referencia subidas a mano (`{ sha256, role }[]`).
  * `regenerateFrom`: «Regenerar un vídeo» (id de un vídeo anterior del producto con la referencia
@@ -29,11 +30,11 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
   return handle(async (user) => {
     const { id } = await params;
     const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
-    const { source, conceptVersion, conceptScope, productId, avatarPhotoId, avatarLibraryId, avatarMode, variantId, kind, adaptation, hookSeconds, bodyClipIds, bodyClipTrims, note, linkUrl, songId, editReferenceUrl, clipModel, seedanceConfirmed, references, regenerateFrom, adaptFrom, adaptationTramos, adaptationShots, adaptationSnapshotSha256, adaptationOperation, preserveSourceSong, dubDialogue, environmentPhotoId, frameCount, clipResolution, editMainText, editCtaText } = body ?? {};
+    const { source, conceptVersion, conceptScope, productId, avatarPhotoId, avatarLibraryId, avatarMode, variantId, kind, adaptation, hookSeconds, bodyClipIds, bodyClipTrims, note, linkUrl, songId, editReferenceUrl, clipModel, seedanceConfirmed, references, regenerateFrom, adaptFrom, adaptationTramos, adaptationShots, adaptationSnapshotSha256, adaptationOperation, preserveSourceSong, dubDialogue, targetCountry, environmentPhotoId, frameCount, clipResolution, editMainText, editCtaText } = body ?? {};
     if (!isId(productId)) return badRequest("Elige el producto.");
     if (avatarPhotoId !== null && !isId(avatarPhotoId)) return badRequest("Elige una foto con papel «Avatar» de este producto.");
     // El tipo, la adaptación, el gancho, los cuerpos, los cambios, quién sale y el enlace los comprueba `addVideoToBatch` (400).
-    const video = await addVideoToBatch(user!, parseId(id), { source, conceptVersion, conceptScope, productId, avatarPhotoId, avatarLibraryId, avatarMode, variantId, kind, adaptation, hookSeconds, bodyClipIds, bodyClipTrims, note, linkUrl, songId, editReferenceUrl, clipModel, seedanceConfirmed, references, regenerateFrom, adaptFrom, adaptationTramos, adaptationShots, adaptationSnapshotSha256, adaptationOperation, preserveSourceSong, dubDialogue, environmentPhotoId, frameCount, clipResolution, editMainText, editCtaText });
+    const video = await addVideoToBatch(user!, parseId(id), { source, conceptVersion, conceptScope, productId, avatarPhotoId, avatarLibraryId, avatarMode, variantId, kind, adaptation, hookSeconds, bodyClipIds, bodyClipTrims, note, linkUrl, songId, editReferenceUrl, clipModel, seedanceConfirmed, references, regenerateFrom, adaptFrom, adaptationTramos, adaptationShots, adaptationSnapshotSha256, adaptationOperation, preserveSourceSong, dubDialogue, targetCountry, environmentPhotoId, frameCount, clipResolution, editMainText, editCtaText });
     return Response.json({ video }, { status: 201 });
   });
 }

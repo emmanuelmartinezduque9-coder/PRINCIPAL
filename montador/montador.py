@@ -802,37 +802,29 @@ def clip_has_audio(path):
     return bool(out.strip())
 
 
-# La canción baja mientras alguien habla en un clip de Wan (la voz por encima de la canción ×2,6).
-DUCKING = dict(threshold=0.02, ratio=8, attack=20, release=400, makeup=1)
+# Orden de Emmanuel (23/12/2026: «la música de fondo no se baja, simplemente se deja normal»): la canción NUNCA baja
+# cuando hablan. Con diálogo se reparte el margen con ganancias FIJAS para todo el vídeo: la canción hasta 0,57 de pico
+# y la voz, subida y con su propio limitador, hasta 0,38. Suman 0,95: el limitador final no llega a tocar la canción.
+VOZ = dict(cancion=0.6, voz_x=3.0, voz_limite=0.38)
 
 
 def wan_mix_graph(song_gain_db, clip_tracks, clips_gain, limit, dur):
     """Grafo de la mezcla del método Wan: [0] canción (ya colocada en `[m]`) × su ganancia y cada tramo de clip
     `(entrada, desde_s, hasta_s, velocidad, en_s[, voz])` × `clips_gain`, sumados sin normalizar y con `alimiter`. Si
-    algún tramo es de una toma con diálogo (`voz`), la canción se comprime con esa voz de llave (ducking): baja cuando
-    hablan y vuelve sola; los tramos sin diálogo (risas, ambiente) no la tocan."""
-    graph = [f'[m]volume={song_gain_db:.4f}dB[ms]']
-    labels, keys = [], []
+    algún tramo es de una toma con diálogo (`voz`), se sube la voz; la canción va al mismo volumen de principio a fin."""
+    hay_voz = any(len(t) > 5 and bool(t[5]) for t in clip_tracks)
+    fija = f",alimiter=limit={limit}:level=false,volume={VOZ['cancion']}" if hay_voz else ''
+    graph = [f'[m]volume={song_gain_db:.4f}dB{fija}[ms]']
+    labels = ['[ms]']
     for k, track in enumerate(clip_tracks):
         idx, a, b, speed, at = track[:5]
         voz = len(track) > 5 and bool(track[5])
         tempo = f',atempo={speed:.6f}' if abs(speed - 1) > 1e-6 else ''
-        tail = f'asplit=2[c{k}][k{k}]' if voz else f'anull[c{k}]'
+        nivel = (f"volume={clips_gain * VOZ['voz_x']:.4f},alimiter=limit={VOZ['voz_limite']}:level=false" if voz
+                 else f'volume={clips_gain:.4f}')
         graph.append(f'[{idx}:a]aresample=44100,aformat=channel_layouts=stereo,atrim=start={a:.6f}:end={b:.6f},'
-                     f'asetpts=PTS-STARTPTS{tempo},volume={clips_gain:.4f},adelay={int(round(at * 1000))}:all=1,{tail}')
+                     f'asetpts=PTS-STARTPTS{tempo},{nivel},adelay={int(round(at * 1000))}:all=1,anull[c{k}]')
         labels.append(f'[c{k}]')
-        if voz:
-            keys.append(f'[k{k}]')
-    song = '[ms]'
-    if keys:
-        d = DUCKING
-        key = keys[0] if len(keys) == 1 else '[llave]'
-        if len(keys) > 1:
-            graph.append(f"{''.join(keys)}amix=inputs={len(keys)}:normalize=0:duration=longest[llave]")
-        graph.append(f"[ms]{key}sidechaincompress=threshold={d['threshold']}:ratio={d['ratio']}:attack={d['attack']}:"
-                     f"release={d['release']}:makeup={d['makeup']}[msd]")
-        song = '[msd]'
-    labels = [song] + labels
     graph.append(f"{''.join(labels)}amix=inputs={len(labels)}:normalize=0:duration=first,atrim=end={dur:.6f},"
                  f'alimiter=limit={limit}[mix]')
     return graph
@@ -860,7 +852,7 @@ def build_wan_mix(au, mz, song_chain, inputs, info, segs, dur, work):
          '-c:a', 'pcm_f32le', '-ar', '44100', mix])
     info.update(metodo_wan=True, cancion_x=float(mz['cancion']), clips_x=float(mz['clips']), limitador=float(mz['limite']),
                 song_peak_dbfs=r4(song_peak), song_gain_db=r4(song_gain), tramos_con_sonido=len(tracks),
-                ducking=dict(DUCKING, tramos_con_voz=sum(1 for t in tracks if t[5])) if any(t[5] for t in tracks) else False,
+                ducking=False, tramos_con_voz=sum(1 for t in tracks if t[5]),
                 mix_peak_dbfs=max_volume(mix), master_gain_db=0.0)
     return mix, 0.0, info
 

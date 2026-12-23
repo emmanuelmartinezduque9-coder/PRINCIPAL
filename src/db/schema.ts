@@ -740,6 +740,8 @@ export const videos = pgTable(
      * solo el montaje (`remountForTranslation`).
      */
     dubDialogue: boolean("dub_dialogue"),
+    /** País elegido al activar «Traducción» en el lote (`lib/mercados.ts`); `null`: el país y el idioma del producto. */
+    targetCountry: text("target_country"),
     /**
      * Desde cuándo el vídeo va solo (`autopilot.ts`): desglose → imagen → clip → montaje sin botones.
      * Los vídeos nuevos nacen con la fecha; los de antes del 23/11/2026 quedan `null` hasta que quien
@@ -756,6 +758,7 @@ export const videos = pgTable(
   (t) => [
     index("videos_product").on(t.productId, t.createdAt),
     index("videos_song").on(t.songId),
+    check("videos_target_country_valid", sql`${t.targetCountry} is null or ${t.targetCountry} in ('DE', 'FR', 'IT', 'AT', 'CH', 'US')`),
     check("videos_audio_mode_valid", sql`${t.audioMode} in ('cancion', 'original', 'sin_cancion')`),
     check("videos_audio_mode_song", sql`(${t.songId} is null) = (${t.audioMode} <> 'cancion')`),
     index("videos_reference_status").on(t.referenceStatus),

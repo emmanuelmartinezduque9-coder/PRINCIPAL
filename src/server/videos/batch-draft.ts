@@ -60,7 +60,7 @@ export function buildBatchDraft(batch: Pick<Batch, "name" | "frameCount" | "auto
       adaptationOperation: v.adaptedFrom?.operation,
       hookSeconds: v.hookSeconds ?? group.hookSeconds, bodies: v.bodyClipIds, bodyClipTrims: v.bodyClipTrims,
       note: v.note ?? "", editReference: v.editReferenceUrl === group.editReference ? "" : v.editReferenceUrl ?? "",
-      song, ...(v.audioMode === NO_SONG ? { noSong: true } : {}), refs, dubDialogue: v.dubDialogue ?? undefined, environmentPhotoId: v.environmentPhotoId,
+      song, ...(v.audioMode === NO_SONG ? { noSong: true } : {}), refs, dubDialogue: v.dubDialogue ?? undefined, ...(v.targetCountry ? { targetCountry: v.targetCountry } : {}), environmentPhotoId: v.environmentPhotoId,
       frameCount: v.frameCount, clipResolution: v.clipResolution, editMainText: manualText(v, "main"), editCtaText: manualText(v, "cta"),
       clipModel: isClipModelChoice(v.clipModel) && v.clipModel !== SEEDANCE && v.clipModel !== "auto" ? v.clipModel : MUSE_VIDEO,
       clipModelExplicit: isClipModelChoice(v.clipModel), open: false, error: null,

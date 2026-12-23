@@ -33,8 +33,8 @@ import { getVideoFor, segmentMsFor } from "@/server/videos/videos";
  */
 
 const TOO_SHORT = "El vídeo de referencia es demasiado corto (mínimo 2 segundos).";
-const UPLOAD_ATTEMPTS = 3;
-const UPLOAD_RETRY_MS = 5000;
+const UPLOAD_ATTEMPTS = 6;
+const UPLOAD_RETRY_MS = 30_000;
 
 /** Un problema de la referencia que se puede decir tal cual a la persona. */
 class ReferenceProblem extends Error {}
@@ -94,7 +94,7 @@ async function referenceAudio(file: string, out: string, durationMs: number): Pr
   }
 }
 
-/** Sube el recorte; solo si Higgsfield no responde lo vuelve a intentar (3 veces en total, cada 5 s). */
+/** Sube el recorte; solo si Higgsfield no responde lo vuelve a intentar (6 rondas, cada 30 s; cada ronda ya insiste por su cuenta en el adaptador). */
 async function uploadWithRetries(higgsfield: HiggsfieldPort, userId: number, file: HfMediaFile, sleep: (ms: number) => Promise<void>) {
   for (let attempt = 1; ; attempt++) {
     try {

@@ -42,7 +42,7 @@ export async function packagingRequest(user: AuthUser, product: Product, variant
   if (!brand) throw new HttpError(409, "Falta la foto de marca o logo web del producto.");
   // El diseño de referencia: la caja más reciente de la marca (la línea vigente), nunca la de esta variante ni la del logo.
   const design = [...photos].reverse().find((p) => p.role === "embalaje" && p.id !== variant?.packagingPhotoId && p.id !== brand.id);
-  const language = ({ de: "German", it: "Italian", en: "English" } as Record<string, string>)[product.language];
+  const language = ({ de: "German", it: "Italian", en: "English", fr: "French" } as Record<string, string>)[product.language];
   if (!language) throw new HttpError(409, "Idioma del producto no disponible.");
   const refs = [articles[0], brand.id, ...(design ? [design.id] : []), ...articles.slice(1)];
   const ownerDesign = boxDesignClause(await latestDesignOf(product.id));

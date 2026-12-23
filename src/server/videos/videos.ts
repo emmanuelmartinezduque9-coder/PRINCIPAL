@@ -11,7 +11,7 @@ import { HttpError } from "@/server/http";
 import { MAX_SEGMENT_MS } from "@/server/media/ffmpeg";
 import { avatarSummaries, isChoosableAvatar } from "@/server/avatars";
 import { listProductPhotos, type PhotoRole } from "@/server/photos";
-import { getProductFor } from "@/server/products";
+import { getProductFor, getVideoProduct } from "@/server/products";
 import { songSummaries, type SongSummary } from "@/server/songs";
 import type { Analysis, AnalysisQuestion } from "@/server/videos/analysis";
 import { startingAvatar } from "@/lib/default-avatar";
@@ -273,7 +273,7 @@ export async function getVideoFor(user: AuthUser, videoId: number): Promise<Vide
   const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
   if (!video) throw new HttpError(404, NOT_FOUND);
   try {
-    await getProductFor(user, video.productId);
+    await getVideoProduct(user, video);
   } catch (error) {
     // Mismo mensaje que si el vídeo no existiera.
     if (error instanceof HttpError && error.status === 404) throw new HttpError(404, NOT_FOUND);
@@ -709,7 +709,7 @@ async function castSource(video: Video): Promise<{ autoAvatarId: number | null; 
 }
 
 export async function manifestRefsFor(user: AuthUser, video: Video, options: { forAnalysis?: boolean } = {}): Promise<ManifestRefs> {
-  const product = await getProductFor(user, video.productId);
+  const product = await getVideoProduct(user, video);
   const allPhotos = await listProductPhotos(user, video.productId);
   let photos = product.kind === "cancion" ? allPhotos.filter((photo) => !["articulo", "embalaje", "funcionamiento"].includes(photo.role)) : allPhotos;
   let variant: ManifestRefs["variant"] = null;
@@ -893,7 +893,7 @@ export async function videoView(user: AuthUser, videoId: number): Promise<VideoV
     redo: await (await import("@/server/videos/redo-progress")).redoProgressOf(video),
     costs: await costsOfVideo(video),
     ...(await editParts(user, video)),
-    translationLanguage: (await getProductFor(user, video.productId)).language,
+    translationLanguage: (await getVideoProduct(user, video)).language,
     ...(await autoParts(user, video)),
   };
 }

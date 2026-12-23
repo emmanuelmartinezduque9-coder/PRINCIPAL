@@ -517,8 +517,14 @@ describe("canciones", () => {
     };
   }
 
-  it("el Mac es de la versión 1.15.1 (sin ninguna cuenta del dueño, resuelve los enlaces de compartir de Instagram, publica en el móvil, trae enlaces, lee perfiles, busca en Pinterest, mide datos de mercado y hace las llamadas del dueño con Claude Code o Codex)", () => {
-    expect(VERSION).toBe("1.15.1");
+  it("trabaja desde la carpeta personal: si el SSD se desconecta y vuelve, Claude y Codex no parecen sin sesión", () => {
+    const code = fsSync.readFileSync("agente-mac/agente.mjs", "utf8");
+    expect(code.indexOf("process.chdir(os.homedir());")).toBeGreaterThan(0);
+    expect(code.indexOf("process.chdir(os.homedir());")).toBeLessThan(code.indexOf("await checkTools(deps)"));
+  });
+
+  it("el Mac es de la versión 1.15.2 (sin ninguna cuenta del dueño, resuelve los enlaces de compartir de Instagram, publica en el móvil, trae enlaces, lee perfiles, busca en Pinterest, mide datos de mercado y hace las llamadas del dueño con Claude Code o Codex)", () => {
+    expect(VERSION).toBe("1.15.2");
   });
 
   it("saca el audio como MP3 con una lista de argumentos fija y el enlace detrás de `--`", () => {

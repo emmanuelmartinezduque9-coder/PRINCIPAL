@@ -39,7 +39,7 @@ export async function panel(user: AuthUser) {
       ...x, portada: !!x.portada,
       reintentar: !!x.error || Date.now() - x.actualizado.getTime() > 300000
     })), productos: productos.map(p => ({
-      id: p.id, nombre: p.name, foto: fotos.get(p.id), variantes: variantes.filter(x => x.productoId === p.id),
+      id: p.id, nombre: p.name, pais: p.countries[0] ?? "DE", foto: fotos.get(p.id), variantes: variantes.filter(x => x.productoId === p.id),
       angulo: angulos.find(x => x.productoId === p.id)?.texto ?? "",
     }))
   };

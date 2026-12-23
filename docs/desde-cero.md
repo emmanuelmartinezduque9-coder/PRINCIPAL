@@ -428,3 +428,11 @@ tocador que no existe en la referencia y el salón. El desglose ponía un `sitio
 Los desgloses nuevos de «Desde cero» con Muse llevan `historia: true`. Cada lugar tiene una imagen y comparte clip aunque se vuelva a él. Un gancho largo puede ir aparte. Si el material no cabe en 15 s con la holgura mínima, se reparte entre clips equilibrados.
 
 Sin referencia o si se pide solo el concepto, la idea marca 8–10 planos en 10–14 s. Las tomas verificadas de la referencia quedan como información en `conceptTakes`. En los demás casos se conservan sus planos y segundos. El montaje ajusta cada ventana a los cortes reales, sincroniza el efecto del producto con la música y reserva los dos últimos planos para el CTA. Las correcciones por segundos pueden sustituir un plano sin regenerar sus vecinos.
+
+## Lote 189 · Cámara, cortes y sonido (20/12/2026)
+
+Cada clip de historia recibe solo las órdenes de los segmentos que solapa y las que ningún segmento reclama. El cuerpo arranca en su primer plano. Las personas siguen rápidas y el acercamiento es suave, hasta un 10 % por toma, con mano y entorno visibles. Sin medición fiable de zoom, el montaje limita a 1,15× las tomas cuyo prompt pide acercamiento.
+
+Al remontar, incluso con ventanas guardadas, se reparte cada archivo sin solapar tiempo fuente. Se priorizan golpe, voz y ajuste al tiempo previsto. Se buscan huecos entre cortes reales y se descartan tomas opcionales si no caben 0,4 s. Se conservan inicio, final, voz y golpe. Los tramos resultantes determinan tiempos, rótulos, CTA en los dos últimos planos y sincronización musical.
+
+El compresor recibe silencio tras la última voz hasta el final de la canción. Antes de guardar, se rechaza el MP4 si el audio acaba más de 300 ms antes que la imagen.

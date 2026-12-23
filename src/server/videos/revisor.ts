@@ -26,7 +26,7 @@ import { withProductNotes } from "./videos";
 import { requiredDialogue } from "./dialogue-contract";
 import { openEditStream, queueEdit, settleBatch, type EditSpec } from "./edits";
 import type { GenerationKind } from "./generations";
-import { getProductFor } from "@/server/products";
+import { getVideoProduct } from "@/server/products";
 import { getVariantFor } from "@/server/variants";
 
 export const findingSchema = z.object({
@@ -390,7 +390,7 @@ async function repairVideo(videoId: number, kind: Repair, correction: string): P
     if (newer) return;
     const override = { ...(video.editOverride ?? { rotulos: null, cambios: [] }), pendiente: { automaticReview: true, texto: correction, por: user.id, reportId: null, at: video.review.at } };
     await getDb().update(schema.videos).set({ editOverride: override }).where(eq(schema.videos.id, videoId));
-    await queueEdit({ ...video, editOverride: override }, await getProductFor(user, video.productId), user.id, new Date(), { reviewRunId: video.review.action.sourceRunId });
+    await queueEdit({ ...video, editOverride: override }, await getVideoProduct(user, video), user.id, new Date(), { reviewRunId: video.review.action.sourceRunId });
   } else if (kind === "clip") {
     // Un solo intento por clip (orden de Emmanuel, 10/12/2026): el revisor nunca lo rehace, tampoco una reparación
     // que quedó guardada antes de este cambio. El fallo queda anotado y él decide con «¿Qué corrijo?».
@@ -459,7 +459,7 @@ export async function afterReviewAnalysis(videoId: number): Promise<boolean> {
   const user = await getActiveUser(video.createdBy);
   if (!user) { await failReviewRepair(videoId, "El creador del vídeo ya no está activo"); return true; }
   if (video.ownerRedo || video.editStatus === "en_marcha") return true;
-  await queueEdit(video, await getProductFor(user, video.productId), user.id, new Date(), { reviewRunId: video.review.action.sourceRunId });
+  await queueEdit(video, await getVideoProduct(user, video), user.id, new Date(), { reviewRunId: video.review.action.sourceRunId });
   return true;
 }
 
@@ -509,5 +509,5 @@ export async function advanceReviewClip(videoId: number): Promise<void> {
     return;
   }
   if (!["done", "failed", "not_sent"].includes(upscale.status)) return;
-  await queueEdit(video, await getProductFor(user, video.productId), user.id, new Date(), { reviewRunId: action.sourceRunId });
+  await queueEdit(video, await getVideoProduct(user, video), user.id, new Date(), { reviewRunId: action.sourceRunId });
 }

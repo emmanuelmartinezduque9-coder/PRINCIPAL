@@ -24,7 +24,10 @@ vi.mock("@/db/client", async (original) => {
 vi.mock("@/server/videos/analysis", async (original) => ({ ...await original<typeof import("@/server/videos/analysis")>(), requestAnalysis: state.requestAnalysis }));
 vi.mock("@/server/videos/videos", async (original) => ({ ...await original<typeof import("@/server/videos/videos")>(), getVideoFor: async () => state.video }));
 vi.mock("@/server/videos/batches", () => ({ getBatchFor: async () => state.batch }));
-vi.mock("@/server/products", () => ({ getProductFor: async () => ({ kind: "fisico" }) }));
+vi.mock("@/server/products", () => {
+  const getProductFor = async () => ({ kind: "fisico" });
+  return { getProductFor, getVideoProduct: getProductFor };
+});
 vi.mock("@/server/photos", () => ({ listProductPhotos: async () => [] }));
 vi.mock("@/server/variants", () => ({ listVariants: async () => [] }));
 vi.mock("@/server/avatars", () => ({ activeAvatarSummaries: async () => [] }));
