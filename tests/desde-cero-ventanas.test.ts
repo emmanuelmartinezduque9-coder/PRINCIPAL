@@ -4,8 +4,8 @@ import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { describe, expect, it, vi } from "vitest";
-import { validateShotWindow, safeShotWindow } from "@/server/videos/shot-window";
-import { spliceClips, probeVideo, spliceWindowFilters } from "@/server/media/ffmpeg";
+import { sinRepetir, validateShotWindow, safeShotWindow } from "@/server/videos/shot-window";
+import { comprobarAudioFinal, spliceClips, probeVideo, spliceWindowFilters } from "@/server/media/ffmpeg";
 import { pairShotPrompt, splicePlan } from "@/server/videos/desde-cero";
 import { pairAt, shotSourceIndex, type ShotPlace } from "@/server/videos/tomas";
 
@@ -84,5 +84,37 @@ it("ffmpeg real empalma dos ventanas del mismo clip con audio y duración fija",
     expect(Math.abs((await probeVideo(output)).durationMs - 2000)).toBeLessThanOrEqual(50);
     const audio = await exec("ffprobe", ["-v", "error", "-select_streams", "a", "-show_entries", "stream=codec_name", "-of", "csv=p=0", output]);
     expect(audio.stdout.trim()).toBe("aac");
+    await comprobarAudioFinal(output);
+    await exec("ffmpeg", ["-v", "error", "-y", "-i", source, "-c:v", "copy", "-af", "atrim=end=3.5", output]);
+    await expect(comprobarAudioFinal(output)).rejects.toThrow(/audio termina .* antes/);
   } finally { await fs.rm(dir, { recursive: true, force: true }); }
+});
+
+describe("Un único uso de cada milisegundo fuente", () => {
+  const toma = (startMs: number, previsto = startMs) => ({
+    startMs, durationMs: 600, speed: 1.5, ventana: { startMs: previsto, endMs: previsto + 1000 },
+  });
+  it("conserva el mejor acierto, recoloca en cortes libres y limita la cámara", () => {
+    const originales = [toma(3040, 0), toma(1040), toma(1080, 2000), { ...toma(3040, 3000), description: "gentle push-in" }];
+    const r = sinRepetir(originales, [1000, 2000, 3000], 4000);
+    expect(r.map(t => t.startMs)).toEqual([40, 1040, 2040, 3040]);
+    expect(r[3].speed).toBe(1.15);
+    expect(originales[0].startMs).toBe(3040);
+  });
+  it("mantiene el golpe medido al frenar un zoom y reparte dos extremos si solo hay un plano", () => {
+    const [golpe] = sinRepetir([{ ...toma(40), description: "zoom", golpe: true, golpeMs: 890 }], [], 1000);
+    expect(golpe.golpeMs).toBe(890);
+    expect(golpe.startMs + golpe.durationMs * golpe.speed).toBeGreaterThan(890);
+    const [a, b] = sinRepetir([toma(40), toma(40)], [], 1000);
+    expect(a.startMs + a.durationMs * a.speed).toBeLessThanOrEqual(b.startMs);
+    expect(Math.min(a.durationMs, b.durationMs)).toBeGreaterThanOrEqual(400);
+  });
+  it("acorta sin relleno y conserva extremos, voz y golpe", () => {
+    const r = sinRepetir([toma(40), toma(1040), { ...toma(1040), speech: "Hallo" },
+      { ...toma(2040), golpe: true, golpeMs: 2400 }, toma(2040, 3000)], [1000, 2000, 3000], 3600);
+    expect(r.map(t => t.startMs)).toEqual([40, 1040, 2040, 3040]);
+    expect(r[1]).toHaveProperty("speech");
+    expect(r[2]).toHaveProperty("golpeMs", 2400);
+    expect(r[3].durationMs).toBe(520);
+  });
 });

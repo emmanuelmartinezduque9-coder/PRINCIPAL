@@ -1,3 +1,4 @@
+import { mercadoDe } from "@/lib/mercados";
 import { NO_SONG } from "@/lib/sin-cancion";
 import { porTomas } from "@/lib/video-por-tomas";
 import { variantProductMap } from "@/server/variants";
@@ -400,6 +401,8 @@ export async function addVideoToBatch(
     seedanceConfirmed?: unknown;
     /** «Traducción» (29/11/2026): `true` dobla el diálogo al idioma del producto desde el primer montaje; sin enviar, apagada. */
     dubDialogue?: unknown;
+    /** País de la «Traducción» (`lib/mercados.ts`); sin enviar o `null`, el del producto. */
+    targetCountry?: unknown;
     /** Referencias de imagen subidas a mano (`{ sha256, role }[]`, ya subidas con `/api/referencias`). */
     references?: unknown;
     /**
@@ -453,6 +456,8 @@ export async function addVideoToBatch(
   if (selectedOnly && snapshot && clipModel != null && !["auto", MUSE_VIDEO, SEEDANCE_26, SEEDANCE].includes(clipModel)) throw new HttpError(409, "Para adaptar solo algunos tramos elige Muse Video 2.0. Este modelo usa el vídeo fuente entero y aún no hay un recorte seguro de su referencia, audio y montaje; no se enviarán tomas que no has elegido.");
   const references = await checkReferences(input.references);
   if (input.dubDialogue !== undefined && input.dubDialogue !== null && typeof input.dubDialogue !== "boolean") throw new HttpError(400, "Elige si se traduce el diálogo.");
+  if (input.targetCountry != null && !mercadoDe(input.targetCountry)) throw new HttpError(400, "Ese país no está disponible.");
+  const targetCountry = input.dubDialogue === false ? null : (input.targetCountry as string | null | undefined) ?? null;
   const { kind, adaptation, hookSeconds } = checkKindInput(concept?.scope === "completo" ? { ...input, adaptation: input.adaptation || "Adaptar el prompt literal seleccionado conservando su mecánica al producto, variante y mercado de destino." } : snapshot ? { ...input, kind: "adaptacion_concepto", adaptation: input.adaptation || input.note || "Adaptar la mecánica del vídeo de origen al producto, variante y mercado de destino." } : input);
   if (!isAvatarMode(input.avatarMode)) throw new HttpError(400, "Valor no válido.");
   const avatarMode = input.avatarMode;
@@ -522,13 +527,14 @@ export async function addVideoToBatch(
     // «Sin canción» solo existe en los vídeos por tomas; en los demás, el audio original.
     ...audioColumns(songId === NO_SONG && !porTomas(input.kind) ? null : songId),
     editReferenceUrl,
+    targetCountry,
     ...(input.clipModel === SEEDANCE && input.seedanceConfirmed === true ? { seedanceConfirmed: true } : {}),
     ...(clipModel !== null || kind === "adaptacion_concepto" ? { clipModel } : {}),
     // `false` solo se guarda con un modelo con voz propia: ahí es una elección suya (por defecto sale traducido).
     ...(input.dubDialogue === true || (input.dubDialogue === false && generatesAudio(resolveVideoClipModel({ kind, clipModel, segmentDurationMs: null }))) ? { dubDialogue: input.dubDialogue } : {}),
   };
   // Los fondos y la operación no forman parte de analysisStaleness, pero sí afectan al prompt.
-  const copyAnalysis = source && !snapshot && source.productId === input.productId && source.variantId === variantId
+  const copyAnalysis = source && !snapshot && source.productId === input.productId && source.variantId === variantId && source.targetCountry === targetCountry
     && source.environmentPhotoId === environmentPhotoId
     && source.adaptedFrom?.operation === adaptedFrom?.operation
     && JSON.stringify(await listReferences(source.id)) === JSON.stringify(references);
@@ -859,7 +865,7 @@ export async function batchView(user: AuthUser, batchId: number): Promise<BatchV
         productId: video.productId,
         productName: products.get(video.productId) ?? "",
         dubDialogue: translationOn(resolveVideoClipModel(video), video.dubDialogue),
-        translationLanguage: markets.get(video.productId)?.language ?? "",
+        translationLanguage: mercadoDe(video.targetCountry)?.idioma ?? markets.get(video.productId)?.language ?? "",
         note: video.note,
         adaptation: video.adaptation,
         editReferenceUrl: video.editReferenceUrl,
@@ -1024,6 +1030,7 @@ async function copyBatchVideo(
     songId: video.songId,
     audioMode: video.audioMode,
     dubDialogue: video.dubDialogue,
+    targetCountry: video.targetCountry,
     ownerAnswers: video.ownerAnswers,
     ...(ready
       ? {

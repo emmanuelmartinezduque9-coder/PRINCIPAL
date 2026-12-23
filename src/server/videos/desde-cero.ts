@@ -1,3 +1,4 @@
+import { mercadoDe } from "@/lib/mercados";
 import { escenasPorSitio, referenciaGancho, revisarAdaptacion, rangoGancho, frasesFijas } from "./adaptar-control";
 import { porTomas } from "@/lib/video-por-tomas";
 import { applyStoreIdentity } from "./localization";
@@ -253,6 +254,7 @@ export function historiaDesgloseRules(libre: boolean): string {
   return `
 
 CÓMO SE RUEDA CON MUSE VIDEO 2.0 (método aprobado del dueño el 20/12/2026; manda sobre las instrucciones de videoPrompt, continuesFrom y número de tomas de arriba): todas las tomas del mismo sitio salen de UN SOLO clip con cortes duros dentro, así que cuentan UNA historia con la misma persona, la misma ropa, el mismo coche o la misma habitación. No uses continuesFrom.
+- ${CAMERA_RULE}
 - Historia: gancho (la idea del concepto) → el problema se ve → sale el producto → se usa paso a paso → el producto funciona (golpe) → resultado tan llamativo como el de la referencia → la persona disfruta del resultado. Antes y después tienen que ser opuestos y entenderse sin sonido (sucio/limpio, frío/calor, vacío/lleno, desordenado/ordenado), según lo que el producto hace de verdad.${libre ? `
 - Entre 8 y 10 tomas y de 10 a 14 s en total, salvo que el dueño pida otro número de tomas u otra duración (máximo 10 tomas): cada toma de 0,6 a 1,5 s; el gancho puede durar de 2 a 5,5 s y la última hasta 2,2 s. Ninguna toma repite el mismo momento desde otro ángulo.` : ""}
 - sitio: casi siempre 1 o 2. El interior y el exterior del mismo coche, o dos rincones de la misma casa, son el mismo sitio. Un sitio nuevo solo si la historia cambia de verdad de lugar (tienda → aparcamiento).
@@ -270,19 +272,25 @@ export function wanDesgloseRules(noReference: boolean): string {
 CON WAN 3.0 PRIME (método aprobado del dueño): cada toma es UN SOLO PLANO CONTINUO de cámara, sin cortes dentro. No uses continuesFrom (nunca parejas antes/después) y no escribas en videoPrompt cortes, «cut to», «hard cut», secuencias editadas, varios planos ni cambios de ángulo: una acción continua de principio a fin. No escribas en videoPrompt cuánto dura el clip ni rellenos («the clip lasts 4 s», «the rest continues…»): cada toma dura lo que SU toma de la referencia y la app pone esa duración. Si en la toma se ven cajas del producto (una estantería llena, cajas apiladas, una caja en la mesa), packagingVisible es true y el prompt dice que son las cajas exactas de {PACKAGING}.${noReference ? "" : " actionFromReference: true SOLO si la acción de esta toma copia un gesto concreto que se ve en SU toma de la referencia (p. ej. presionar la cabeza del muñeco → levanta las dos manos → risas), también en el gancho y en las tomas cortas; false en aperturas, revelaciones, sacar algo de la caja y planos de ambiente."}`;
 }
 
-/**
- * Orden del dueño (08/12/2026): «los movimientos son lentos y poco dopamínicos». Los desgloses escribían «slowly»,
- * «gentle push-in», «drifts» o «smooth pan» en 162 de 332 clips de Seedance y la mitad de los de Wan (vídeos 233, 253,
- * 256, 264, 299, 314), aunque la toma de la referencia fuera rápida. El desglose pide ahora la velocidad real y, al
- * pedir el clip, esas palabras se cambian por su versión rápida, salvo que la tarjeta o SU toma de la referencia pidan
- * algo lento.
- */
-export const ENERGY_RULE =
-  "Ritmo: rápido y enérgico, a la velocidad real de la toma (anuncio viral, dopamínico): la acción empieza ya en marcha y ocurre deprisa y con decisión, las personas se mueven con energía y la cámara del móvil se mueve rápida y con intención (push-in rápido, giro rápido, barrido). Nunca escribas slowly, slow, gently, gentle, calm, smoothly, steady ni drifts para el movimiento, salvo que la idea del dueño o SU toma de la referencia sean de verdad lentas.";
+// La acción sigue enérgica, pero los acercamientos son suaves (20/12/2026).
+const CAMERA_RULE = "Cámara: zoom o acercamiento siempre suave y corto (máximo 10 % en toda la toma), nunca rápido ni salto a primerísimo plano. Producto como máximo a media altura del cuadro, con la mano y el entorno visibles.";
+const CAMERA = "Keep zooms and push-ins soft and short (10% max per shot), never fast or jumping to macro. Keep product at most half the frame height with hand and surroundings visible.";
+const DIRECT = "Start directly with Shot 1 of this clip. Never recreate any earlier scene or the hook.";
 
-/** La frase de ritmo que va en cada clip de «Desde cero» (salvo que se pida algo lento). */
+export const ENERGY_RULE =
+  "Ritmo: rápido y enérgico, a la velocidad real de la toma (anuncio viral, dopamínico): la acción empieza ya en marcha y ocurre deprisa y con decisión, las personas se mueven con energía salvo que el dueño o la referencia pidan lentitud. " + CAMERA_RULE;
+
 export const ENERGY_PACING =
-  "Pacing: energetic, dopamine-driven short-form rhythm at real-time speed. The action is already in motion from the first frame and happens fast and decisively; people move with quick, lively energy; the handheld phone camera moves quickly and purposefully. Never slow motion, never a slow drift or a lingering push-in.";
+  "Pacing: energetic, dopamine-driven short-form rhythm at real-time speed. The action is already in motion from the first frame and happens fast and decisively; people move with quick, lively energy. Never slow motion.";
+
+export function camaraSuave(text: string, literal = "") {
+  const cambio = (nuevo: string) => (match: string) => literal.toLowerCase().includes(match.trim().toLowerCase()) ? match : nuevo;
+  return text
+    .replace(/\b(?:(?:fast|quick|rapid|snap)[ -]+(?:crash[ -]+)?(?:push[ -]?in|zoom(?:[ -]in)?|dolly[ -]in|punch[ -]?in)|crash[ -]zoom)\b/gi, cambio("very slight, soft push-in"))
+    .replace(/\b(?:quickly|rapidly|fast) (pushes in|zooms in|dollies in)\b/gi, (match, move) => cambio(`softly ${move} just slightly`)(match))
+    .replace(/\bextreme close[ -]up\b/gi, cambio("close-up"))
+    .replace(/ *\buntil it fills (?:half (?:of )?)?the frame\b/gi, cambio(""));
+}
 
 /** ¿La tarjeta o la toma de la referencia piden de verdad algo lento? Entonces no se fuerza el ritmo rápido. */
 const SLOW_ASKED = /\b(?:slow(?:ly|[- ]motion)?|lent[oa]s?|lentamente|despacio|zeitlupe|langsam|con calma)\b/i;
@@ -309,10 +317,12 @@ const SLOW_WORDS: Array<[RegExp, string]> = [
 ];
 
 /** Cambia las palabras de movimiento lento de un prompt por su versión rápida (conserva la mayúscula inicial). */
-export function withEnergy(text: string): string {
-  let out = text;
-  for (const [pattern, fast] of SLOW_WORDS) out = out.replace(pattern, (word) => (word[0] === word[0].toUpperCase() ? fast[0].toUpperCase() + fast.slice(1) : fast));
-  return out;
+export function withEnergy(text: string, literal = ""): string {
+  return camaraSuave(text, literal).split(/(\b(?:(?:slowly|slow|gently|gentle|softly|soft|smoothly|smooth|steadily|steady),?\s+)+(?:push(?:es|ing)?[ -]?in|zoom(?:s|ing)?|dolly[ -]in)\b)/gi).map((out, i) => {
+    if (i % 2) return out;
+    for (const [pattern, fast] of SLOW_WORDS) out = out.replace(pattern, (word) => (word[0] === word[0].toUpperCase() ? fast[0].toUpperCase() + fast.slice(1) : fast));
+    return out;
+  }).join("");
 }
 
 /**
@@ -768,7 +778,7 @@ export function wanActionRange(shot: Pick<ShotPlace, "startS" | "endS">, cutsMs:
 async function productLanguage(video: Video): Promise<string | null> {
   try {
     const { productMarketsByIds } = await import("@/server/products");
-    return (await productMarketsByIds([video.productId])).get(video.productId)?.language ?? null;
+    return mercadoDe(video.targetCountry)?.idioma ?? (await productMarketsByIds([video.productId])).get(video.productId)?.language ?? null;
   } catch { return null; }
 }
 
@@ -960,9 +970,9 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     const { reason, blocked: frameBlocked } = await lastReject(video.id, kind);
     const frameBlocks = frameBlocked ? await blockedInARow(video, kind) : 0;
     const articleTags = manifest.filter((m) => m.role === "articulo").map((m) => m.tag);
-    const { getProductFor } = await import("@/server/products");
+    const { getVideoProduct } = await import("@/server/products");
     const { physicalFactsFor } = await import("@/server/videos/product-physics");
-    const facts = physicalFactsFor(await getProductFor(user, video.productId).catch(() => ({ physicalFacts: null })), result as never);
+    const facts = physicalFactsFor(await getVideoProduct(user, video).catch(() => ({ physicalFacts: null })), result as never);
     const ownerReason = reason ? withoutAddresses(reason.replace(/^Corrección automática: (del dueño: )?/, "")) : "";
     const productFix = ownerReason ? productCorrectionSentence(ownerReason, articleTags, facts) : "";
     const correction = reason ? `Correction from the owner for this new image (it overrides everything else, including appearance and continuity): ${ownerReason}${productFix ? ` ${productFix}` : ""}\n\n` : "";
@@ -1100,7 +1110,9 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   if (audioProblem) throw new HttpError(409, audioProblem, "SEGMENT_AUDIO_CONFLICT");
   // Los modelos de planes antiguos no sustituyen la selección actual de la tarjeta.
   const bodyOrderIds = new Set(segments.flatMap((segment) => segment.requirementIds));
-  const scopedPlan = cardPlan ? { ...cardPlan, ...(shot.papel || shot.historia ? { referenceDialogue: [] } : {}), segments: [], orders: cardPlan.orders.filter((order) => historia || !segments.length || bodyOrderIds.has(order.id)) } : undefined;
+  const scopedPlan = cardPlan ? { ...cardPlan, ...(shot.papel || shot.historia ? { referenceDialogue: [] } : {}), segments: [], orders: cardPlan.orders.filter((order) => shot.historia
+    ? bodyOrderIds.has(order.id) || !cardPlan.segments?.some(s => s.requirementIds.includes(order.id))
+    : !segments.length || bodyOrderIds.has(order.id)) } : undefined;
   const baseTime = isDesdeCero(video) ? shot.startS : !opening && segments.length ? Math.min(...segments.map((segment) => segment.startS)) : 0;
   // «Desde cero»: la canción va en el montaje y la frase es la de la toma (una sola fuente, vídeos 299 y 301).
   const bodyContract = shot.historia ? "" : segmentPrompt(segments.map((segment) => ({ ...segment, startS: (Math.round(segment.startS * 1000) - Math.round(baseTime * 1000)) / 1000, endS: (Math.round(segment.endS * 1000) - Math.round(baseTime * 1000)) / 1000 })), isDesdeCero(video) ? undefined : generatedPart, isDesdeCero(video) ? { songInEdit: true, spokenByShot: true } : {});
@@ -1110,10 +1122,11 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   // Ritmo rápido y enérgico (orden del dueño, 08/12/2026), salvo que la tarjeta o SU toma de la referencia pidan algo lento.
   const takes = (result as { referenceTakes?: import("./tomas").ReferenceTake[] } | null)?.referenceTakes;
   const energetic = isDesdeCero(video) && !slowRequested(video.adaptation, video.note, reason, ...owned, takes?.[index]?.camara, takes?.[index]?.queSeVe);
-  const energize = (text: string) => (energetic ? withEnergy(text) : text);
+  const literal = [video.note, video.adaptation, cardPlan?.sourceText, reason, ...owned, ...shots.map(t => t.speech)].join("\n");
+  const energize = (text: string) => energetic ? withEnergy(text, literal) : isDesdeCero(video) ? camaraSuave(text, literal) : text;
   const shotPrompt = historia ? "" : energize(shortForBlock(wan ? withoutClipLength(withoutCardPlan(shot.videoPrompt)) : shot.videoPrompt, blocks));
   const single = `${withoutMissingImages(resolvePlaceholders(shotPrompt, manifest, personTag).trim(), manifest.length, true)}${timing}${isDesdeCero(video) ? "" : spoken}${energetic ? ` ${ENERGY_PACING}` : ""}`;
-  const action = historia ? "" : shot.papel ? `${frasesFijas} ${rangoGancho(shot) ? "Copy Video 1 from zero, including every gesture, camera move and cut at the same time. Use the new product, people and place from the images." : ""}\n${resolvePlaceholders(withoutCardPlan(shot.videoPrompt), manifest, personTag)}${cardOrders}` : pair ? pairShotPrompt({ ...originalShot, videoPrompt: energize(originalShot.videoPrompt) }, { ...pair, videoPrompt: energize(pair.videoPrompt) }, manifest, personTag) + (energetic ? `\n\n${ENERGY_PACING}` : "") + cardOrders : scenes ? multiShotPrompt(scenes, manifest, personTag) + cardOrders : `${wan ? wanTimedAction(withoutCuts(single), used, wanSeconds, (shot.peopleIds ?? []).length > 0) : single}${cardOrders}`;
+  const action = historia ? "" : shot.papel ? `${frasesFijas} ${rangoGancho(shot) ? "Copy Video 1 from zero, including every gesture, camera move and cut at the same time. Use the new product, people and place from the images." : ""}\n${resolvePlaceholders(withoutCardPlan(shot.videoPrompt), manifest, personTag)}${cardOrders}` : pair ? pairShotPrompt({ ...originalShot, videoPrompt: energize(originalShot.videoPrompt) }, { ...pair, videoPrompt: energize(pair.videoPrompt) }, manifest, personTag) + (energetic ? `\n\n${ENERGY_PACING}` : "") + cardOrders : scenes ? multiShotPrompt(scenes, manifest, personTag, literal) + cardOrders : `${wan ? wanTimedAction(withoutCuts(single), used, wanSeconds, (shot.peopleIds ?? []).length > 0) : single}${cardOrders}`;
   // La corrección del dueño pide Genjutsu para esta toma (vídeo 75 de EisWerk, 08/12/2026: «vuelve a generar el gancho
   // usando gentjutsu motion transfer, el resto déjalo igual»): esa toma sale con Genjutsu desde su imagen aprobada y el
   // tramo de la referencia sin sonido (la canción de la referencia nunca entra en el montaje); las demás no se tocan.
@@ -1147,9 +1160,9 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const actionWindow = actionVideo && !shot.papel ? wanActionRange(shot, video.cutsMs ?? [], video.segmentDurationMs ?? null)?.action ?? null : null;
   const wanAudio = wan && !historia ? { language: wanLanguage(await productLanguage(video)) } : undefined;
   const rawPrompt = withoutBlacklist(historia ? [
-    correction, historiaPrompt(shots, index, manifest, cast, laterShot), ...physicalReferences,
+    correction, historiaPrompt(shots, index, manifest, cast, laterShot, literal, energetic), ...physicalReferences,
     cardOrders, extra, await learnedSuffix("clip", video.productId),
-  ].filter(Boolean).join("\n\n") : `${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME && !shot.papel ? `${wan ? wanSceneBlock(manifest, !!actionVideo, actionWindow, laterShot) : "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below."}\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true, laterShot)} ${physicalReferences.join(" ")}\n\n${shot.historia ? [shot.continuidad, shot.estado, ""].join("\n") : ""}${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag, wanAudio)}` : ""}${wan && pair ? `\n\n${wanAmbientAudio(wanAudio!.language, (shot.peopleIds ?? []).length > 0)}` : ""}`);
+  ].filter(Boolean).join("\n\n") : `${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME && !shot.papel ? `${wan ? wanSceneBlock(manifest, !!actionVideo, actionWindow, laterShot) : "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below."}\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true, laterShot)} ${physicalReferences.join(" ")}\n\n${shot.historia ? [shot.continuidad, shot.estado, ""].join("\n") : ""}${isDesdeCero(video) ? CAMERA + (shot.historia && index !== 0 ? " " + DIRECT : "") + "\n" : ""}${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag, wanAudio)}` : ""}${wan && pair ? `\n\n${wanAmbientAudio(wanAudio!.language, (shot.peopleIds ?? []).length > 0)}` : ""}`);
   const prompt = applyStoreIdentity(rawPrompt, await storeIdentityForVideo(video.id));
   const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
   if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
@@ -1209,17 +1222,17 @@ const MAX_SCENE_PLACES = 4;
  * Codex, `reglas/video-seedance.md`, «Varios planos y tiempos en una generación» y «Plantilla del prompt»): el bloque
  * contra el plano único continuo al principio y cada plano con su ventana de tiempo y su frase dicha, en orden.
  */
-export function multiShotPrompt(scenes: BodyScene[], manifest: ManifestItem[], personTag: Map<string, string>): string {
+export function multiShotPrompt(scenes: BodyScene[], manifest: ManifestItem[], personTag: Map<string, string>, literal = ""): string {
   const total = scenes.at(-1)!.endS;
   const lines = scenes.map((scene, i) => {
     const who = (scene.speakers ?? []).map((id) => personTag.get(id)).filter(Boolean) as string[];
     const said = scene.speech?.trim()
       ? ` In this shot ${who.length ? `${join(who)} ${who.length > 1 ? "say together" : "says"}` : "the person filming says"} out loud, clearly, with mouths in sync: "${scene.speech.trim()}".`
       : "";
-    return `Shot ${i + 1}, ${secs(scene.startS)}–${secs(scene.endS)} s: ${resolvePlaceholders(scene.videoPrompt, manifest, personTag).trim()}${said}`;
+    return `Shot ${i + 1}, ${secs(scene.startS)}–${secs(scene.endS)} s: ${resolvePlaceholders(camaraSuave(scene.videoPrompt, literal), manifest, personTag).trim()}${said}`;
   });
   return [
-    MULTI_SHOT_BLOCK,
+    MULTI_SHOT_BLOCK, CAMERA,
     `A vertical UGC product video of ${secs(total)} seconds and ${scenes.length} shots, with hard cuts at ${scenes.slice(1).map((scene) => `${secs(scene.startS)} s`).join(", ") || "none"}. Each time window is the budget of that shot: its whole action happens inside it.`,
     ...lines,
   ].join("\n\n");
@@ -1320,7 +1333,7 @@ export async function captionContext(video: Video): Promise<{ indications: strin
 
 /** Un único rodaje por sitio. Los tiempos son locales al archivo que recibe Muse. */
 export function historiaPrompt(shots: ShotPlace[], index: number, manifest: ManifestItem[] = [], cast: ReferencePerson[] = [],
-  posterior = sceneStartIndex(shots, sceneIndexOf(shots, index)) !== index): string {
+  posterior = sceneStartIndex(shots, sceneIndexOf(shots, index)) !== index, literal = "", energetic = true): string {
   const ventanas = ventanasDeHistoria(shots, index);
   const grupo = ventanas.map(v => shots[v.index]);
   const personas = new Map(manifest.filter(m => m.person).map(m => [m.person!.id, m.tag]));
@@ -1333,16 +1346,17 @@ export function historiaPrompt(shots: ShotPlace[], index: number, manifest: Mani
     else if (texto) estados.push({ texto, inicio: i + 1, fin: i + 1 });
     const frase = toma.speech?.trim();
     const quien = toma.speakers?.map(id => personas.get(id) ?? id).join(" and ") || "The person filming";
-    const accion = withoutMissingImages(resolvePlaceholders(withoutCardPlan(toma.videoPrompt), manifest, personas), manifest.length, true);
-    return `Shot ${i + 1} (${startS}–${endS} s): ${frase ? accion.replaceAll(frase, "").trim() + ` ${quien} must say exactly once, lips in sync: "${frase}".` : accion}`;
+    const accion = withoutMissingImages(resolvePlaceholders(camaraSuave(withoutCardPlan(toma.videoPrompt), literal), manifest, personas), manifest.length, true);
+    return `Shot ${i + 1} (${startS}–${endS} s): ${frase ? accion.replaceAll(frase, "").replace(/\bsays? exactly,? in [\w -]+,?\s*["“]\s*["”](?: with synced lips)?/gi, "").trim() + ` ${quien} must say exactly once, lips in sync: "${frase}".` : accion}`;
   });
   return [
     `${ventanas.at(-1)!.endS} seconds, ${numero} shots with hard cuts, ONE story. Absolute continuity is the most important thing: the same people, the same objects and ONE place from the first to the last frame. No other car, person or room appears. ${grupo.find(t => t.continuidad)?.continuidad ?? ""}`,
     `@Image1 ${posterior ? SCENARIO_REFERENCE : "is the exact opening frame."} ${rolesParagraph(manifest.filter(m => !["approved_frame", "functional_frame"].includes(m.source.kind)), cast, true)}`,
     estados.length > 1 ? estados.map((e, i) => `STATE ${String.fromCharCode(65 + i)} in shots ${e.inicio} to ${e.fin}: ${e.texto}`).join(" ") + " Never mix them." : estados[0]?.texto,
+    CAMERA, ventanas.some(v => v.index === 0) ? "" : DIRECT,
     ...planos,
     `Audio: natural ambience and physical sounds of the action. ${grupo.some(t => t.speech?.trim()) ? "Only the specified lines." : "No speech."} No music.`,
-    "Real unedited handheld iPhone footage, vertical 9:16, real-time speed, quick and decisive, every shot starts with the action already under way, nobody stands still. Natural skin, correct hands with five fingers, every person keeps the same face, clothes and number of limbs in all shots. No captions, no subtitles, no emojis, no watermark anywhere.",
+    `Real unedited handheld iPhone footage, vertical 9:16, ${energetic ? "real-time speed, quick and decisive, " : ""}every shot starts with the action already under way, nobody stands still. Natural skin, correct hands with five fingers, every person keeps the same face, clothes and number of limbs in all shots. No captions, no subtitles, no emojis, no watermark anywhere.`,
   ].filter(Boolean).join("\n");
 }
 

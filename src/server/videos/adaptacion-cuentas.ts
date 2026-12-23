@@ -4,7 +4,7 @@ import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import type { AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
-import { getProductFor, listProductsFor, productDisplayName, productPhotosWithRoles, type Product } from "@/server/products";
+import { getVideoProduct, listProductsFor, productDisplayName, productPhotosWithRoles, type Product } from "@/server/products";
 import { listProductPhotos } from "@/server/photos";
 import { defaultVariant, implicitVariant } from "@/server/videos/manifest";
 import { getVariantFor, listVariants } from "@/server/variants";
@@ -124,7 +124,7 @@ async function adaptationClips(video: Video) {
 
 export async function adaptationSource(user: AuthUser, sourceVideoId: number, selected?: unknown): Promise<AdaptationSnapshot> {
   const sourceVideo = await getVideoFor(user, sourceVideoId);
-  const sourceProduct = await getProductFor(user, sourceVideo.productId);
+  const sourceProduct = await getVideoProduct(user, sourceVideo);
   if (sourceVideo.referenceStatus !== "ready" || !sourceVideo.referenceMediaId) throw new HttpError(409, "La referencia del origen aún no está preparada.");
   const db = getDb();
   const [analysis] = await db.select().from(schema.videoAnalyses).where(and(eq(schema.videoAnalyses.videoId, sourceVideo.id), eq(schema.videoAnalyses.status, "done"))).orderBy(desc(schema.videoAnalyses.version)).limit(1);

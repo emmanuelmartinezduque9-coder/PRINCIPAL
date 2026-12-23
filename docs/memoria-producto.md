@@ -16,5 +16,5 @@ Hasta ahora lo único que valía para todos los vídeos de un producto eran las 
 - **Cambiarla** cambia las indicaciones del vídeo, así que los desgloses hechos antes salen como desactualizados
   y los vídeos que se rehagan ya la llevan.
 - **Código:** `src/server/products.ts` (`memoryText`), `src/app/api/productos/[id]/route.ts`,
-  `src/components/products/memory-panel.tsx`, `drizzle/0103_memoria_producto.sql`.
+  `src/components/products/memory-panel.tsx`, `drizzle/0104_memoria_producto.sql`.
 - **Pruebas:** `tests/memoria-producto.test.ts`.

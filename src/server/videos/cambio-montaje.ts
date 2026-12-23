@@ -9,7 +9,7 @@ import { textPart } from "@/llm/content";
 import { getGateway, type LlmGateway } from "@/llm/gateway";
 import type { AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
-import { getProductFor } from "@/server/products";
+import { getVideoProduct } from "@/server/products";
 import { listSongs, type SongInfo } from "@/server/songs";
 import type { ReferenceCue } from "@/server/videos/edicion-referencia";
 import { queueEdit } from "@/server/videos/edits";
@@ -119,7 +119,7 @@ export async function requestEditChange(user: AuthUser, videoId: number, instruc
   // Volver a generar el clip es de quien creó el vídeo (se paga con su Higgsfield), dueño o colaborador.
   const owner = user.id === video.createdBy;
   if (options.regenerate) requireVideoOwner(user, video);
-  const product = await getProductFor(user, video.productId);
+  const product = await getVideoProduct(user, video);
   // El reporte primero: queda ligado a la versión que se vio (la última montada).
   const report = await createReport(user, { stage: "montaje", body: `Cambio pedido en el montaje: ${text}`.slice(0, MAX_REPORT_CHARS), videoId, page: `/videos/${videoId}` });
   // Volver a generar: lo pide a mano quien creó el vídeo o el cambio toca lo que se ve dentro del clip.
@@ -515,7 +515,7 @@ export async function undoEditChangesOnce(key: string, videoId: number, runId: n
     .set({ editOverride: null, ...(texts ? { editMainText: texts.main, editCtaText: texts.cta } : {}) })
     .where(eq(schema.videos.id, videoId));
   try {
-    const { runId: next } = await queueEdit({ ...video, editOverride: null, ...(texts ? { editMainText: texts.main, editCtaText: texts.cta } : {}) }, await getProductFor(user, video.productId), user.id, now);
+    const { runId: next } = await queueEdit({ ...video, editOverride: null, ...(texts ? { editMainText: texts.main, editCtaText: texts.cta } : {}) }, await getVideoProduct(user, video), user.id, now);
     console.log(`[montaje] Vídeo ${videoId}: cambios pedidos deshechos (${key}), se monta otra vez como el montaje ${runId}: montaje ${next}.`);
   } catch (error) {
     console.warn(`[montaje] No se pudo volver a montar el vídeo ${videoId} (${key}): ${error instanceof Error ? error.message : error}`);

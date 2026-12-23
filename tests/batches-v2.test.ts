@@ -7,7 +7,7 @@ import { setAssignments } from "@/server/access";
 import { login, resetLoginAttempts, type AuthUser } from "@/server/auth";
 import { setPersonDisabled } from "@/server/people";
 import { addProductPhoto } from "@/server/photos";
-import { updateProduct, type Product } from "@/server/products";
+import { getVideoProduct, updateProduct, type Product } from "@/server/products";
 import { seedRules } from "@/server/rules";
 import { autoAnalyzePending, autoRequestAnalysis, ownerNotes } from "@/server/videos/analysis";
 import {
@@ -196,6 +196,23 @@ describe("«Edición de referencia» del grupo", () => {
   const GRUPO = "https://www.instagram.com/reel/GRUPO1/";
   const OTRA = "https://www.instagram.com/reel/GRUPO2/";
   const PROPIA = "https://www.tiktok.com/@marca/video/7301234567890";
+
+  it("el país de la «Traducción» se guarda en el vídeo, manda sobre el del producto y viaja al duplicar (23/12/2026)", async () => {
+    const lote = await createBatch(ana, "Francia");
+    const francia = await batchVideo(lote.id, { dubDialogue: true, targetCountry: "FR" });
+    const normal = await batchVideo(lote.id);
+    const apagada = await batchVideo(lote.id, { dubDialogue: false, targetCountry: "IT" });
+    expect([francia.targetCountry, normal.targetCountry, apagada.targetCountry]).toEqual(["FR", null, null]);
+    expect(await getVideoProduct(ana, francia)).toMatchObject({ id: lampara.id, language: "fr", countries: ["FR"] });
+    expect(await getVideoProduct(ana, normal)).toMatchObject({ language: lampara.language, countries: lampara.countries });
+    const rows = (await batchView(ana, lote.id)).rows;
+    expect(rows.find((row) => row.id === francia.id)!.translationLanguage).toBe("fr");
+    expect(rows.find((row) => row.id === normal.id)!.translationLanguage).toBe(lampara.language);
+    await expect(batchVideo(lote.id, { dubDialogue: true, targetCountry: "XX" })).rejects.toMatchObject({ status: 400 });
+    const copia = await duplicateBatch(ana, lote.id, { name: "Copia", items: [{ videoId: francia.id, variantId: null }] });
+    expect((await batchView(ana, copia.id)).rows[0].translationLanguage).toBe("fr");
+    expect((await batchDraftFor(ana, lote.id)).groups[0].rows.map((row) => row.targetCountry)).toEqual(["FR", undefined, undefined]);
+  });
 
   it("se guarda por lote y producto, pasa a los vídeos sin una propia y el tablero la enseña", async () => {
     const lote = await createBatch(ana, "A");

@@ -53,7 +53,6 @@ export function Descargas() {
       </select>
       {/* De todas las cuentas juntas serían cientos de vídeos y varios GB: se bajan cuenta a cuenta. */}
       <Descargar key={"nuevos-" + cuenta} lista={cuenta || nuevos.length <= 24 ? nuevos : []} texto={nuevos.length === 1 ? "Descargar 1 nuevo" : "Descargar los " + nuevos.length + " nuevos"} actualizar={actualizar} />
-      <Descargar key={"seleccion-" + cuenta} lista={seleccion} texto={"Descargar selección (" + seleccion.length + ")"} actualizar={actualizar} />
     </div>
     {!visibles.length && <p>No hay vídeos terminados.</p>}
     {visibles.some(v => !v.disponible) && <p role="alert">Falta configurar el almacén para algunos archivos.</p>}
@@ -87,5 +86,12 @@ export function Descargas() {
       })}
     </div>
     {visibles.length > limite && <Button variant="outline" onClick={() => ampliar(limite + 24)}>Ver más</Button>}
+    {/* Los vídeos marcados se bajan juntos. La barra sigue a la vista al bajar por la lista (Emmanuel, 21/12/2026). */}
+    {seleccion.length > 0 && <div className="sticky bottom-[calc(4.75rem+env(safe-area-inset-bottom))] z-20 flex justify-center md:bottom-4">
+      <div className="flex max-w-full flex-wrap items-center justify-center gap-2 rounded-xl border bg-background/95 p-2 shadow-lg backdrop-blur">
+        <Descargar key={"seleccion-" + cuenta} lista={seleccion} texto={seleccion.length === 1 ? "Descargar el vídeo marcado" : "Descargar los " + seleccion.length + " marcados juntos"} actualizar={actualizar} />
+        <Button variant="ghost" onClick={() => marcar([])}>Quitar marcas</Button>
+      </div>
+    </div>}
   </section>;
 }

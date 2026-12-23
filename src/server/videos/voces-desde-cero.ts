@@ -90,7 +90,8 @@ async function nativeVoice(part: SpokenPart, i: number, input: { dir: string; la
   return path.join(sep, "speech.wav");
 }
 
-/** Mezcla las voces sobre el vídeo montado: la canción baja mientras alguien habla (sidechain) y vuelve después. */
+/** Mezcla las voces sobre el vídeo montado: la canción va a volumen fijo de principio a fin y se sube la voz
+ * (Emmanuel, 23/12/2026: «la música de fondo no se baja, simplemente se deja normal»). */
 export async function mixVoices(video: string, voices: string, dir: string): Promise<boolean> {
   const out = path.join(dir, "salida-con-voces.mp4");
   const audio = await runProgramOutput("ffprobe", ["-v", "error", "-select_streams", "a:0", "-show_entries", "stream=index", "-of", "csv=p=0", video], { timeoutMs: 30_000 });
@@ -104,7 +105,7 @@ export async function mixVoices(video: string, voices: string, dir: string): Pro
     ...(!hasAudio ? ["-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo"] : []),
     // La pista de voces se alarga con silencio hasta el final del vídeo: con «-shortest» y una pista de voces corta el
     // vídeo entero se cortaba ahí (PlusterMaler vídeo 8, 04/12/2026: 16 s montados se quedaron en 6,5 s).
-    "-filter_complex", `[1:a]volume=1.6,apad=whole_dur=${duration},asplit=2[sc][vo];[${hasAudio ? "0" : "2"}:a]apad=whole_dur=${duration}[base];[base][sc]sidechaincompress=threshold=0.02:ratio=8:attack=20:release=300[duck];[duck][vo]amix=inputs=2:normalize=0:duration=first[a]`,
+    "-filter_complex", `[1:a]volume=2.4,alimiter=limit=0.38:level=false,apad=whole_dur=${duration}[vo];[${hasAudio ? "0" : "2"}:a]volume=0.6,apad=whole_dur=${duration}[base];[base][vo]amix=inputs=2:normalize=0:duration=first[a]`,
     "-map", "0:v", "-map", "[a]", "-c:v", "copy", "-c:a", "aac", "-b:a", "192k", "-t", String(duration), "-movflags", "+faststart", out,
   ]);
   if (ran.code !== 0) return false;

@@ -22,14 +22,14 @@ import { pipeline } from "node:stream/promises";
 import { and, desc, eq, inArray, lt, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { getActiveUser } from "@/server/auth";
-import { getProductFor } from "@/server/products";
+import { getVideoProduct } from "@/server/products";
 import type { ElevenLabsPort } from "@/connectors/elevenlabs";
 import type { HiggsfieldPort } from "@/connectors/higgsfield";
 import { getObjectStore, type ObjectStore } from "@/lib/object-store";
 import { LlmCapReachedError } from "@/llm/gateway";
 import { macOnline } from "@/server/agent-tasks";
 import { esperaNube, downloadLinkMedia, ensureLinkMedia, fetchInCloud, macTaskStatus, requestFromMac, saveBreakdown, type FetchDeps } from "@/server/link-media";
-import { detectCuts, extractAudio, MediaError, probeVideo, spliceClips } from "@/server/media/ffmpeg";
+import { comprobarAudioFinal, detectCuts, extractAudio, MediaError, probeVideo, spliceClips } from "@/server/media/ffmpeg";
 import { killPrograms, lastLine, runProgram } from "@/server/media/programs";
 import { latestSongWithDrop, readSongFile } from "@/server/songs";
 import { storedOriginalKey } from "@/server/videos/archive";
@@ -281,7 +281,7 @@ async function fetchClip(clip: EditSpec["clips"][number], target: string, store:
     await restoreUpscaledAudio(videoId, clip, target, store, deps);
     return;
   }
-  const files: Array<{ path: string; durationMs: number; startMs?: number; speed?: number }> = [];
+  const rutas = new Map<typeof clip.parts[number], string>();
   const fuentes = new Map<string, { file: string; cortes: number[]; ms: number }>();
   for (const [i, part] of clip.parts.entries()) {
     const clave = part.jobId || part.url;
@@ -290,7 +290,7 @@ async function fetchClip(clip: EditSpec["clips"][number], target: string, store:
       const file = `${target.replace(/\.mp4$/, "")}-toma-${i}.mp4`;
       await fetchOne(part, file, store, deps);
       await restoreUpscaledAudio(videoId, { ...clip, ...part, parts: undefined }, file, store, deps);
-      fuente = { file, cortes: part.historia ? await detectCuts(file) : [], ms: part.historia ? (await probeVideo(file)).durationMs : 0 };
+      fuente = { file, cortes: part.historia ? await detectCuts(file) : [], ms: part.historia ? (await probeVideo(file, true)).durationMs : 0 };
       if (part.historia) fuentes.set(clave, fuente);
     }
     const { file, cortes, ms } = fuente;
@@ -311,8 +311,29 @@ async function fetchClip(clip: EditSpec["clips"][number], target: string, store:
         } else Object.assign(part, validateShotWindow(window, part.durationMs, (await probeVideo(file)).durationMs, !!part.speech, pace));
       }
     }
-    files.push({ path: file, durationMs: part.durationMs, startMs: part.startMs ?? 0, speed: part.speed });
+    rutas.set(part, file);
   }
+  if (fuentes.size || desdeCero) {
+    const { sinRepetir, velocidadCamara } = await import("./shot-window");
+    const partes = clip.parts;
+    const quitar = new Set<typeof partes[number]>();
+    for (const { file, cortes, ms } of fuentes.values()) {
+      const grupo = partes.filter(p => rutas.get(p) === file);
+      const extremos = [grupo.indexOf(partes[0]), grupo.indexOf(partes[partes.length - 1])];
+      const elegidas = sinRepetir(grupo.map((p, i) => ({ ...p, i })), cortes, ms, extremos);
+      for (const p of grupo) quitar.add(p);
+      for (const { i, ...ajuste } of elegidas) {
+        Object.assign(grupo[i], ajuste);
+        quitar.delete(grupo[i]);
+      }
+    }
+    clip.parts = partes.filter(p => !quitar.has(p));
+    if (fuentes.size) clip.durationMs = clip.parts.reduce((s, p) => s + p.durationMs, 0);
+    if (desdeCero) for (const p of clip.parts) {
+      if (!p.historia && p.speed) p.speed = velocidadCamara(p.description, p.speed);
+    }
+  }
+  const files = clip.parts.map(p => ({ path: rutas.get(p)!, durationMs: p.durationMs, startMs: p.startMs ?? 0, speed: p.speed }));
   await spliceClips(files, target, desdeCero);
   console.log(`[montaje] Empalme de ${files.length} tomas: ${files.map((f) => `${(f.durationMs / 1000).toFixed(2)} s`).join(" + ")}.`);
 }
@@ -611,7 +632,8 @@ export async function runEdit(run: Run, deps: MontajeDeps = {}): Promise<"done" 
       try {
         await fetchClip(clip, target, store, deps, spec.videoId, spec.kind === "desde_cero");
       } catch (error) {
-        await finishFailed(run, montajeFailure("no se pudo descargar un clip"), messageOf(error), nowOf(deps), notes);
+        const motivo = messageOf(error);
+        await finishFailed(run, montajeFailure(motivo.startsWith("No hay espacio sin repetir") ? motivo : "no se pudo descargar un clip"), motivo, nowOf(deps), notes);
         return "failed";
       }
       let trim = clip.trim;
@@ -1503,6 +1525,13 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       await finishFailed(run, montajeFailure("el vídeo montado pesa más de 200 MB"), `tamaño ${size}`, nowOf(deps), notes);
       return "failed";
     }
+    // Con canción la pista tiene que llegar al final (vídeo 592). Sin canción manda el sonido del propio clip.
+    if (spec.song) try {
+      await comprobarAudioFinal(output);
+    } catch (error) {
+      await finishFailed(run, montajeFailure(messageOf(error)), messageOf(error), nowOf(deps), notes);
+      return "failed";
+    }
     const { durationMs } = await probeVideo(output);
     const key = store ? `montajes/${spec.videoId}/${run.id}.mp4` : null;
     if (store && key) await store.putFile(key, output, { contentType: "video/mp4" });
@@ -1574,7 +1603,7 @@ async function remountIfTranslationChanged(spec: EditSpec, now: Date): Promise<v
     const [video] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, spec.videoId));
     const creator = video ? await getActiveUser(video.createdBy) : null;
     if (!video || !creator) return;
-    await queueEdit(video, await getProductFor(creator, video.productId), creator.id, now);
+    await queueEdit(video, await getVideoProduct(creator, video), creator.id, now);
     console.log(`[montaje] Vídeo ${spec.videoId}: la «Traducción» cambió durante el montaje; se vuelve a montar con ella.`);
   } catch (error) {
     console.warn(`[montaje] Vídeo ${spec.videoId}: no se pudo volver a montar con la «Traducción» nueva: ${messageOf(error)}`);

@@ -13,7 +13,7 @@ import { collectMarketData, youtubeFrom, youtubeSearchArgs } from "./datos.mjs";
  * Este Mac NUNCA usa una sesión de Instagram, Facebook, TikTok ni YouTube (orden de Emmanuel, 15/12/2026: le bloqueaban
  * las cuentas). Ni archivos de cookies, ni las de Brave o Chrome: todo se lee como un visitante sin cuenta.
  */
-export const VERSION = "1.15.1";
+export const VERSION = "1.15.2";
 
 /** Sitios de los que se descarga, con sus subdominios. La misma lista que el servidor. */
 export const LINK_HOSTS = ["instagram.com", "tiktok.com", "youtube.com", "youtu.be", "facebook.com", "fb.watch"];

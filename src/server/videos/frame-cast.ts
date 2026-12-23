@@ -10,7 +10,7 @@ import { eq, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import type { AuthUser } from "@/server/auth";
 import { avatarSummaries, isChoosableAvatar } from "@/server/avatars";
-import { getProductFor } from "@/server/products";
+import { getVideoProduct } from "@/server/products";
 import { latestDoneAnalysis, readVideoFrame, withProductNotes, type Video } from "@/server/videos/videos";
 import type { Analysis } from "@/server/videos/analysis";
 import { analysisExtras } from "@/server/videos/analysis";
@@ -96,7 +96,7 @@ export async function ensureAutomaticCast(user: AuthUser, video: Video): Promise
     people = await personRequirements(people, [brief.note, brief.answers, brief.adaptation, brief.productNotes], context);
   }
   if (!people?.length) throw new Error("Falta el reparto para buscar fotos reales.");
-  const product = await getProductFor(user, video.productId);
+  const product = await getVideoProduct(user, video);
   const { extras, autoAvatarId } = await analysisExtras({ ...result, people, questions: result.questions?.filter((q) => !q.id.startsWith("persona:")) }, brief, product, [], context);
   const missing = extras.questions?.find((q) => q.id.startsWith("persona:"));
   if (missing) {

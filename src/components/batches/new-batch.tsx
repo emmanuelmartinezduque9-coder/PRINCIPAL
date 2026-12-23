@@ -17,6 +17,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
+import { MERCADOS } from "@/lib/mercados";
 import { translationHint } from "@/lib/translation-language";
 import { Textarea } from "@/components/ui/textarea";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
@@ -509,8 +510,13 @@ function RowCard({
                 label={`Traducción de ${name}`}
                 checked={translationOn(ownClipModel(row), row.dubDialogue)}
                 language={translationLanguage}
+                country={row.targetCountry}
+                onCountry={(targetCountry) => onChange({ targetCountry })}
+                disabled={busy}
                 onChange={(dubDialogue) => onChange({ dubDialogue })}
               />
+            ) : porTomas(row.kind) ? (
+              <CountrySelect label={`Idioma de ${name}`} value={row.targetCountry} language={translationLanguage} disabled={busy} onChange={(targetCountry) => onChange({ targetCountry, ...(targetCountry ? { dubDialogue: undefined } : {}) })} />
             ) : null}
             <span title={porTomas(row.kind) ? undefined : CLIP_MODEL_HINT[ownClipModel(row)]}>
               <ClipModelSelect compact fromScratch={porTomas(row.kind)} allowedChoices={porTomas(row.kind) ? DESDE_CERO_CLIP_MODELS : row.source.type === "library" ? [DEFAULT_CLIP_MODEL_CHOICE, SEEDANCE_26, SEEDANCE] : undefined} label={`Modelo de ${name}`} value={ownClipModel(row)} onChange={(clipModel) => clipModel && onChange({ clipModel, clipModelExplicit: true, seedanceConfirmed: clipModel === SEEDANCE })} />
@@ -624,14 +630,35 @@ function RowCard({
   );
 }
 
-/** «Traducción · al alemán»: el diálogo de la referencia, en el idioma del producto. */
-function TranslationSwitch({ label, checked, language, onChange, disabled }: { label: string; checked: boolean; language: string; onChange: (next: boolean) => void; disabled?: boolean }) {
+/** País e idioma de un vídeo (orden de Emmanuel, 23/12/2026); sin elegir, los del producto. */
+function CountrySelect({ label, value, language, onChange, disabled }: { label: string; value: string | undefined; language: string; onChange: (country: string | undefined) => void; disabled?: boolean }) {
+  return (
+    <select
+      aria-label={label}
+      value={value ?? ""}
+      disabled={disabled}
+      onChange={(event) => onChange(event.target.value || undefined)}
+      className="h-8 max-w-56 rounded-md border bg-background px-2 text-sm"
+    >
+      <option value="">{language ? `Del producto (${translationHint(language).replace("al ", "")})` : "El de cada producto"}</option>
+      {MERCADOS.map((mercado) => (
+        <option key={mercado.pais} value={mercado.pais}>{`${mercado.bandera} ${mercado.nombre} · ${translationHint(mercado.idioma).replace("al ", "")}`}</option>
+      ))}
+    </select>
+  );
+}
+
+/** «Traducción» y a qué país: el diálogo, los textos y la localización del vídeo van en ese idioma. */
+function TranslationSwitch({ label, checked, language, country, onCountry, onChange, disabled }: { label: string; checked: boolean; language: string; country: string | undefined; onCountry: (country: string | undefined) => void; onChange: (next: boolean) => void; disabled?: boolean }) {
   const id = useId();
   return (
-    <label htmlFor={id} className="flex h-8 items-center gap-2 rounded-md border bg-muted/30 px-2.5 text-sm font-medium">
-      <Switch id={id} aria-label={label} checked={checked} disabled={disabled} onCheckedChange={onChange} />
-      Traducción <span className="text-xs font-normal text-muted-foreground">· {language ? translationHint(language) : "al idioma de cada producto"}</span>
-    </label>
+    <span className="flex flex-wrap items-center gap-1.5">
+      <label htmlFor={id} className="flex h-8 items-center gap-2 rounded-md border bg-muted/30 px-2.5 text-sm font-medium">
+        <Switch id={id} aria-label={label} checked={checked} disabled={disabled} onCheckedChange={onChange} />
+        Traducción
+      </label>
+      {checked ? <CountrySelect label={`País de la ${label.charAt(0).toLowerCase()}${label.slice(1)}`} value={country} language={language} disabled={disabled} onChange={onCountry} /> : null}
+    </span>
   );
 }
 
@@ -803,7 +830,7 @@ export function NewBatch() {
   const mac = useMac();
   const editReference = true; // el servidor ya guarda `editReferenceUrl`
   // Todo el formulario vive en el borrador del diseño: salir y volver no pierde nada.
-  const { draft, setFrameCount, setAutoAnalyze, hasDraft, setName, setGroups, setBatchId, setDubDialogue, preview, release, clear } = useNewBatchDraft();
+  const { draft, setFrameCount, setAutoAnalyze, hasDraft, setName, setGroups, setBatchId, setDubDialogue, setTargetCountry, preview, release, clear } = useNewBatchDraft();
   const { name, autoAnalyze, groups, batchId } = draft;
   const [busy, setBusy] = useState(false);
 
@@ -863,6 +890,7 @@ export function NewBatch() {
     refs: [],
     // La «Traducción» de todo el lote, si está marcada.
     dubDialogue: draft.dubDialogue,
+    targetCountry: draft.targetCountry,
     open: false,
     error: null,
   });
@@ -1019,6 +1047,8 @@ export function NewBatch() {
                 seedanceConfirmed: row.seedanceConfirmed === true,
                 // «Traducción»: la voz del propio clip (Muse, Wan, Seedance) o ElevenLabs en el montaje (Genjutsu).
                 dubDialogue: translationOn(ownClipModel(row), row.dubDialogue),
+                // El país de la «Traducción»; apagada, el del producto.
+                targetCountry: translationOn(ownClipModel(row), row.dubDialogue) ? row.targetCountry ?? null : null,
                 // Las imágenes de referencia subidas a mano: las de la tarjeta o, si no tiene, las de su grupo.
                 references: effectiveRefs(group, row),
                 // La «Edición de referencia»: la de la tarjeta o, si no tiene, la de su grupo.
@@ -1175,6 +1205,8 @@ export function NewBatch() {
               label="Traducción de todo el lote"
               checked={translatable.length > 0 ? translatable.every((row) => translationOn(ownClipModel(row), row.dubDialogue)) : draft.dubDialogue === true}
               language={lotLanguage}
+              country={draft.targetCountry}
+              onCountry={setTargetCountry}
               disabled={busy}
               onChange={setDubDialogue}
             />

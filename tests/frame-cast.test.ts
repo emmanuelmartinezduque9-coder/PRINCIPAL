@@ -6,7 +6,10 @@ vi.mock("@/db/client", async () => ({ schema: await import("@/db/schema"), getDb
 vi.mock("@/jobs/steps", () => ({ runStep: async (_ctx: unknown, _key: string, fn: () => unknown) => fn() }));
 vi.mock("@/llm/gateway", () => ({ getGateway: () => ({ call: mock.call }) }));
 vi.mock("@/server/media/ffmpeg", () => ({ makeThumbnail: async (b: Buffer) => b }));
-vi.mock("@/server/products", () => ({ getProductFor: async () => ({ countries: ["DE"] }) }));
+vi.mock("@/server/products", () => {
+  const getProductFor = async () => ({ countries: ["DE"] });
+  return { getProductFor, getVideoProduct: getProductFor };
+});
 vi.mock("@/server/videos/analysis", () => ({ analysisExtras: mock.extras }));
 vi.mock("@/server/videos/videos", () => ({ latestDoneAnalysis: mock.done, withProductNotes: async (v: unknown) => v, readVideoFrame: async () => ({ data: Buffer.from("first-frame") }) }));
 vi.mock("@/server/avatars", () => ({ isChoosableAvatar: mock.choosable, avatarSummaries: async () => new Map() }));

@@ -1,3 +1,4 @@
+import { enMercado } from "@/lib/mercados";
 import { captureVideoSignals } from "@/server/videos/aprendizaje/senales";
 import { and, asc, desc, eq, inArray, lte, ne, sql } from "drizzle-orm";
 import { z } from "zod";
@@ -6,7 +7,7 @@ import { textPart } from "@/llm/content";
 import { getGateway } from "@/llm/gateway";
 import type { AuthUser } from "@/server/auth";
 import { HttpError } from "@/server/http";
-import { getProductFor, productDelegation, productNamesByIds } from "@/server/products";
+import { getProductFor, getVideoProduct, productDelegation, productNamesByIds } from "@/server/products";
 import { getVideoFor } from "@/server/videos/videos";
 import { requestEditChange } from "@/server/videos/cambio-montaje";
 import { marketOf } from "@/server/videos/localization";
@@ -35,7 +36,7 @@ export function nextPublicationSlot(booked: Date[], now: Date, gapHours = DEFAUL
 }
 export async function approveEdit(user: AuthUser, videoId: number) {
   const video = await getVideoFor(user, videoId);
-  const product = await getProductFor(user, video.productId);
+  const product = await getVideoProduct(user, video);
   if (!product.phoneId) throw new HttpError(400, "Este producto no está delegado a un móvil.");
   if (video.editReview !== "pendiente" || video.editStatus !== "hecho") return;
   const [edit] = await getDb().select({ id: schema.edits.id }).from(schema.edits).where(eq(schema.edits.videoId, videoId)).orderBy(desc(schema.edits.version)).limit(1);
@@ -78,7 +79,7 @@ export async function approveEdits(user: AuthUser, batchId: number) {
 }
 export async function rejectEdit(user: AuthUser, videoId: number, reason: string) {
   const video = await getVideoFor(user, videoId);
-  const product = await getProductFor(user, video.productId);
+  const product = await getVideoProduct(user, video);
   if (!product.phoneId || video.editReview !== "pendiente") throw new HttpError(409, "Este vídeo no está pendiente de revisión.");
   if (!reason.trim()) throw new HttpError(400, "Escribe qué quieres cambiar.");
   const changed = await getDb().update(schema.videos).set({ editReview: "rechazado", editReviewReason: reason.trim(), updatedAt: new Date() }).where(and(eq(schema.videos.id, videoId), eq(schema.videos.editReview, "pendiente"))).returning({ id: schema.videos.id });
@@ -136,7 +137,7 @@ export async function reviewBatch(user: AuthUser, batchId: number) {
   const result = [];
   for (const video of rows) {
     await getVideoFor(user, video.id);
-    const product = await getProductFor(user, video.productId);
+    const product = await getVideoProduct(user, video);
     if (!product.phoneId) continue;
     const [edit] = await getDb().select({ id: schema.edits.id }).from(schema.edits).where(eq(schema.edits.videoId, video.id)).orderBy(desc(schema.edits.version)).limit(1);
     result.push({ id: video.id, title: video.title, productName: product.name, editReview: video.editReview, reason: video.editReviewReason, editId: edit?.id, publications: await getDb().select({ status: schema.publications.status, network: schema.publications.network, scheduledFor: schema.publications.scheduledFor, resultUrl: schema.publications.resultUrl }).from(schema.publications).where(eq(schema.publications.videoId, video.id)) });
@@ -167,8 +168,9 @@ export async function publicationEditForTask(agentId: number, taskId: number): P
 export async function descripcionAdaptada(videoId: number, runId: number, textos: { main: string; cta: string }, gateway = getGateway()) {
   const [video] = await getDb().select().from(schema.videos).where(and(eq(schema.videos.id, videoId), eq(schema.videos.editRunId, runId)));
   if (!video || video.kind !== "adaptar_referencia") return;
-  const producto = await (await import("@/server/products")).productForDescription(video.productId);
-  if (!producto) return;
+  const guardado = await (await import("@/server/products")).productForDescription(video.productId);
+  if (!guardado) return;
+  const producto = enMercado(guardado, video.targetCountry);
   const { palabraComentario } = await import("./adaptar-control");
   const respuesta = await gateway.call({
     tier: "small", stepKey: `descripcion:${runId}`, userId: video.createdBy, productId: producto.id, rules: [],
