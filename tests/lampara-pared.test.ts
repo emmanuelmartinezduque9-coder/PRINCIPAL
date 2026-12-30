@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { validSwitchOn } from "@/server/videos/encendido";
 import { isWallLamp, wallLampClip, withoutSourceMentions } from "@/server/videos/lampara-pared";
 
 const facts = (mountingPoint: string) => ({ lengthCm: null, widthCm: null, heightCm: null, comparisonObject: null, source: null, mountingPoint });
@@ -31,5 +32,15 @@ describe("Lámparas de pared (Emmanuel, 30/12/2026)", () => {
   it("quita del guion lo que recuerda al original y conserva lo que se ve", () => {
     const out = withoutSourceMentions("The source video is the authority for camera. Keep that size against the hands, never the size of the source map lamp. Warm off-white plaster instead of a sage wall, a dark wood doorway.");
     expect(out).toBe("The shot plan is the authority for camera. Keep that size against the hands. Warm off-white plaster, a dark wood doorway.");
+  });
+
+  it("con solo la foto encendida, la lámpara apagada es la misma sin luz ni sombra", () => {
+    expect(wallLampClip(["image [3]"], { on: ["image [3]"] })).toContain("leave out the light and the shadow until the moment it is switched on");
+  });
+
+  it("el encendido solo vale con dos fotogramas seguidos y en orden", () => {
+    expect(validSwitchOn({ apagadoMs: 6000, encendidoMs: 6250 }, 12000)).toEqual({ apagadoMs: 6000, encendidoMs: 6250 });
+    expect(validSwitchOn({ apagadoMs: 1000, encendidoMs: 6250 }, 12000)).toEqual({ apagadoMs: 6000, encendidoMs: 6250 });
+    expect(validSwitchOn({ apagadoMs: null, encendidoMs: null }, 12000)).toBeNull();
   });
 });

@@ -32,6 +32,7 @@ import { esperaNube, downloadLinkMedia, ensureLinkMedia, fetchInCloud, macTaskSt
 import { comprobarAudioFinal, detectCuts, extractAudio, MediaError, probeVideo, spliceClips } from "@/server/media/ffmpeg";
 import { killPrograms, lastLine, runProgram } from "@/server/media/programs";
 import { latestSongWithDrop, readSongFile } from "@/server/songs";
+import { isLampProduct, lampSwitchOn } from "@/server/videos/encendido";
 import { storedOriginalKey } from "@/server/videos/archive";
 import { openClipStream } from "@/server/videos/clip";
 import { checkFinalDialogue, dubbedAudio, referencePhrasesFor, requireRedub, restoreOriginal } from "@/server/videos/doblaje";
@@ -1089,6 +1090,17 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       spec.historia = { tramos, golpeS };
       spec.dialogueRequired = (await import("./dialogue-contract")).dialogueFromShots(partes, spec.product.language);
       await getDb().update(runs).set({ spec: { ...spec, cardPlan: storedPlan } }).where(eq(runs.id, run.id));
+    }
+    // Lámpara de pared con canción: se monta como los vídeos aprobados, con el golpe en el encendido.
+    if (song && !spec.dubDialogue && !spec.originalReplica && owner && (spec.historia || (spec.kind === "replicar" && clips.length === 1)) &&
+        (!spec.dialogueRequired?.length || spec.nativeAudio)) {
+      const lampara = spec.historia?.golpeS != null
+        ? { apagadoMs: 0, encendidoMs: Math.round(spec.historia.golpeS * 1000) }
+        : spec.historia ? null : await lampSwitchOn({ file: clips[0].path, productId: owner.productId, userId: owner.userId, videoId: spec.videoId, jobId: spec.clips[0]?.jobId ?? null, gateway: deps.gateway });
+      if (lampara && (!spec.historia || await isLampProduct(owner.productId))) {
+        spec.lampara = lampara;
+        await getDb().update(runs).set({ spec: { ...spec, cardPlan: storedPlan } }).where(eq(runs.id, run.id));
+      }
     }
     const specPath = path.join(dir, "ficha.json");
     await fs.writeFile(
