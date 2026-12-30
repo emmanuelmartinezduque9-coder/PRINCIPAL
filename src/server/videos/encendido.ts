@@ -6,12 +6,12 @@
  * al fotograma por el salto de luz (`montador/montaje_lampara.py`). Se guarda por clip: volver a montar no pregunta otra
  * vez. Si no se ve el encendido, se monta como cualquier réplica.
  */
-import { eq } from "drizzle-orm";
 import { z } from "zod";
-import { getDb, getSetting, schema, setSetting } from "@/db/client";
-import { imagePart, textPart, type LlmContent } from "@/llm/content";
+import { getSetting, setSetting } from "@/db/client";
+import { imagePart, textPart } from "@/llm/content";
 import { getGateway, type LlmGateway } from "@/llm/gateway";
 import { extractFrames, probeVideo } from "@/server/media/ffmpeg";
+import { productKindFacts } from "@/server/products";
 import { isWallLamp } from "@/server/videos/lampara-pared";
 
 export interface SwitchOn { apagadoMs: number; encendidoMs: number }
@@ -32,8 +32,7 @@ export function validSwitchOn(answer: z.infer<typeof answerSchema> | null | unde
 }
 
 export async function isLampProduct(productId: number): Promise<boolean> {
-  const [product] = await getDb().select({ kind: schema.products.kind, name: schema.products.name, summary: schema.products.summary, physicalFacts: schema.products.physicalFacts })
-    .from(schema.products).where(eq(schema.products.id, productId));
+  const product = await productKindFacts(productId);
   return !!product && product.kind !== "cancion" && isWallLamp(product);
 }
 
@@ -45,7 +44,7 @@ export async function lampSwitchOn(input: { file: string; productId: number; use
   try {
     const clip = await probeVideo(input.file);
     const frames = await extractFrames(input.file, Array.from({ length: Math.ceil(clip.durationMs / STEP_MS) }, (_, i) => i * STEP_MS));
-    const content: Exclude<LlmContent, string> = [];
+    const content: ReturnType<typeof textPart>[] = [];
     for (const frame of frames) content.push(textPart(`Fotograma ${frame.timeMs} ms`), imagePart(frame.jpeg, "image/jpeg"));
     const answer = await (input.gateway ?? getGateway()).call({
       tier: "medium", stepKey: `video:${input.videoId}:encendido:${input.jobId ?? "clip"}`, userId: input.userId, productId: input.productId,
