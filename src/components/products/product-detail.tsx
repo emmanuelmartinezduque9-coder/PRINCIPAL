@@ -17,6 +17,7 @@ import { ApiError, api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import { countryLabels, isProductTab, languageLabel, type ProductTab, type ProductView } from "./labels";
 import { PhotoCount, PhotoManager } from "./photo-uploader";
+import { WorkModePanel } from "./work-mode";
 import { ProductFields, type ProductValues } from "./product-fields";
 import { VideoList } from "@/components/videos/video-list";
 import { DefaultAvatar } from "./default-avatar";
@@ -275,6 +276,7 @@ export function ProductDetail({ id, initialTab = "fotos" }: { id: string; initia
           </TabsTrigger>
         </TabsList>
         <TabsContent value="fotos" className="flex flex-col gap-6">
+          {product.kind !== "cancion" ? <Panel><WorkModePanel product={product} /></Panel> : null}
           <Panel>
             <PhotoManager productId={product.id} onCount={setPhotoCount} />
           </Panel>

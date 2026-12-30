@@ -276,7 +276,7 @@ async function imagenesDeProducto(rango: Rango): Promise<ImagenProducto[]> {
     select id, product_id, kind, updated_at, credits, photo_id from product_brand_assets
     where status = 'hecho' and credits is not null and updated_at >= ${rango.desde} and updated_at < ${rango.hasta}`);
   const productos = await productNamesByIds([...new Set([...mockups.rows, ...marca.rows].map((r) => Number(r.product_id)))]);
-  const KIND: Record<string, string> = { marca: "Imagen de marca", logo_web: "Logo de la web", caja: "Caja" };
+  const KIND: Record<string, string> = { marca: "Imagen de marca", logo_web: "Logo de la web", caja: "Caja", apagado: "Versión apagada" };
   return [
     ...mockups.rows.map((r) => ({
       id: `mockup-${r.id}`,

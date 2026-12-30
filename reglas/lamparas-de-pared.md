@@ -1,0 +1,32 @@
+# Lámparas de pared con sombra
+
+Orden de Emmanuel (30/12/2026): «Mete ese conocimiento para que sepa hacer este tipo de lámparas y utilice mi producto y la sombra de mi producto y no los videos de referencia.» Vale para cualquier lámpara que se cuelga en la pared y, encendida, proyecta un dibujo grande. Sale de los vídeos de lámparas aprobados.
+
+## Qué se copia de la referencia y qué no
+- De la referencia solo se copian la idea, el orden de las tomas, los tiempos, los gestos y la cámara.
+- La lámpara y la sombra de la referencia no salen nunca, en ninguna toma. Tampoco en las últimas, donde no hay manos y solo se ve la pared.
+- Antes de escribir, mira las fotos del producto y separa dos cosas: el contorno de la lámpara apagada y el dibujo de la sombra encendida. Pueden ser distintos (la lámpara es un mapa y la sombra, un animal). La sombra se describe por lo que se ve en su foto encendida.
+
+## Cómo se escribe el clip
+Muse y Wan NO reciben el vídeo fuente con estos productos: con él, copiaban la sombra del original. Por eso `videoPrompt` tiene que bastarse solo:
+- Todas las tomas en orden, con su segundo de inicio y de fin, y en cada una: sitio, encuadre, qué manos o personas salen, qué hacen segundo a segundo y cómo se mueve la cámara.
+- Nada de «como en la referencia», «same as the source» ni «instead of…»: se describe lo que se ve, no lo que se quita.
+- En cada toma se dice si la lámpara está apagada o encendida y, si está encendida, se nombra SU sombra con su motivo real.
+
+## La lámpara
+- Apagada: silueta oscura y plana, sin brillo ni sombra. Así está mientras se desempaqueta, se enseña y se cuelga.
+- Una pieza rígida, separada unos centímetros de la pared, al tamaño real de su ficha frente a la mano.
+- Encender: un dedo pulsa el módulo una vez y en ese instante sale la luz cálida, la pared se pone dorada y aparece de golpe la sombra gigante. Las manos se van y el móvil retrocede hasta que se ve entera.
+- La sombra: completa, nítida, quieta y varias veces mayor que la lámpara. Nunca cortada por el encuadre.
+
+## La pared y el sitio
+- Pared clara y vacía: crema, blanco roto, gris claro o madera clara. Nunca negra ni oscura, porque la lámpara y la sombra son oscuras y no destacan. Sin tele, cuadros ni letras detrás.
+- Al cambiar el entorno, cada toma es un sitio distinto del mismo tipo (pasillo, dormitorio, salón, rincón con sillón, taller) con objetos propios del público del producto y del país. Todos parecen de la misma casa y las personas son las mismas.
+
+## Estructura que funciona
+1. Gancho: el de la referencia, con la lámpara apagada.
+2. Colgarla con las dos manos y enderezarla.
+3. Encenderla: es el momento fuerte y coincide con el golpe de la canción.
+4. Dos o tres sitios más con la lámpara ya encendida y una reacción, con tomas de 2 a 3 s.
+
+Las órdenes de la tarjeta mandan sobre todo lo que aquí es ejemplo.

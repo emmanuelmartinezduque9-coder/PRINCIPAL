@@ -343,6 +343,25 @@ describe("modelo del clip: las opciones de Codex", () => {
     expect(videoParams(request as HfVideoRequest)).toMatchObject({ model: "wan3_0_prime", duration: 13, aspect_ratio: "auto", generate_audio: true, enable_thinking: false, use_unlim: false });
   });
 
+  it("lámpara de pared con Muse (vídeo 626): sin el vídeo fuente, con su lámpara y su sombra al principio", async () => {
+    const approvedJobId = await readyForClip();
+    await getPool().query("update products set summary = 'Lámpara de pared que proyecta una sombra gigante' where id = $1", [producto.id]);
+    await withModel("muse_video_2_0", "muse_video_2_0", GENJUTSU_PROMPT);
+    const { request } = await buildClipRequest(ana, await fresh(), deps);
+    expect(request.medias.map((m) => m.role)).not.toContain("video_references");
+    expect(request.medias[0]).toEqual({ role: "image_references", value: approvedJobId });
+    const prompt = (request as HfVideoRequest).prompt;
+    expect(prompt.startsWith("There is NO source video")).toBe(true);
+    expect(prompt).toContain("OUR LAMP AND ITS SHADOW");
+    expect(prompt).not.toContain(WAN_NEW_LOOK);
+    expect(prompt).not.toContain("NEW DESIGN IN EVERY SHOT");
+    expect(prompt).not.toContain("The source video is the WHOLE reference");
+    await withModel("hf_mult_motion_control", "hf_mult_motion_control", GENJUTSU_PROMPT);
+    const genjutsu = (await buildClipRequest(ana, await fresh(), deps)).request;
+    expect(genjutsu.medias[0]).toEqual({ role: "video_references", value: "ref-media" });
+    expect(genjutsu.prompt).toContain("belong to another product");
+  });
+
   it("Muse Video 2.0: réplica como Happy Wan (vídeo entero + imagen aprobada), 9:16, 720p y los parámetros cotizados", async () => {
     const approvedJobId = await readyForClip();
     await getPool().query("update videos set segment_duration_ms = 11400, reference_duration_ms = 11400 where id = $1", [v.id]);

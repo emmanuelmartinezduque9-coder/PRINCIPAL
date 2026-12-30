@@ -216,5 +216,13 @@
     "sources": [
       "docs/estilo-desde-cero-bellyjet.md"
     ]
+  },
+  {
+    "slug": "lamparas-de-pared",
+    "title": "Lámparas de pared con sombra",
+    "description": "Cómo hacer vídeos de cualquier lámpara de pared: su diseño y su sombra salen de sus fotos, nunca de la referencia; encendido, pared clara y tomas.",
+    "file": "lamparas-de-pared.md",
+    "source": "docs/lamparas-de-pared.md",
+    "sources": ["docs/lamparas-de-pared.md"]
   }
 ]

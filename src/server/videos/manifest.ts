@@ -21,6 +21,31 @@ export const MAX_ARTICLE_REFS = 4;
 export const MAX_PACKAGING_REFS = 2;
 /** Fotos del producto funcionando o de su efecto (`funcionamiento`), solo en la imagen inicial. */
 export const MAX_WORKING_REFS = 2;
+/** Nano Banana 3 admite 14 imágenes por petición (SchichtSeufzer, lote 216, 24/12/2026: «at most 14 items, not 16»). */
+export const NANO_BANANA_MAX_REFS = 14;
+/** Una menos: la corrección de un tramo añade después el fotograma anterior. */
+export const MAX_FRAME_REFS = NANO_BANANA_MAX_REFS - 1;
+
+/**
+ * Quita lo que menos aporta hasta que quepa: fotos de solo textura, vistas repetidas del producto o la caja y, al final,
+ * los avatares del fondo (el reparto va de delante a atrás). Nunca la composición, la primera foto del producto, su caja,
+ * el sitio, lo que puso el dueño ni la primera persona. El orden de lo que queda no cambia.
+ */
+export function fitImageRefs<T extends Pick<ManifestItem, "role"> & { ownerSelected?: boolean }>(items: T[], max: number): T[] {
+  const kept = [...items];
+  for (const role of ["pinterest", "funcionamiento", "articulo", "embalaje", "avatar"] as const) {
+    while (kept.length > max) {
+      const same = kept.filter((item) => item.role === role);
+      const last = same.filter((item) => !item.ownerSelected).at(-1);
+      if (same.length <= 1 || !last) break;
+      kept.splice(kept.lastIndexOf(last), 1);
+    }
+  }
+  return kept;
+}
+
+const fitManifest = (items: ManifestItem[]): ManifestItem[] =>
+  items.length <= MAX_FRAME_REFS ? items : fitImageRefs(items, MAX_FRAME_REFS).map((item, i) => ({ ...item, index: i + 1, tag: `image ${i + 1}` }));
 
 /**
  * Si `start_image` cuenta como @Image1 al numerar. Supuesto; se confirma en la PUERTA de la
@@ -198,7 +223,7 @@ export function imageManifest(video: Video, input: ManifestRefs | PhotoInfo[]): 
   const refs = refsOf(input);
   const environment = chosen(refs.photos, video.environmentPhotoId, "entorno");
   const bank = environment.length === 0 ? (refs.pinterest ?? []) : [];
-  if (bank.length > 0 && refs.approvedMethod) return markOwner(withoutReference(video) ? withoutComposition(codexOrder(video, refs, bank)) : codexOrder(video, refs, bank), refs);
+  if (bank.length > 0 && refs.approvedMethod) return fitManifest(markOwner(withoutReference(video) ? withoutComposition(codexOrder(video, refs, bank)) : codexOrder(video, refs, bank), refs));
   const working = firstOf(refs.photos, "funcionamiento", MAX_WORKING_REFS);
   const all = [...productRefs(video, refs), ...working, ...environment];
   const items: ManifestItem[] = [
@@ -212,7 +237,7 @@ export function imageManifest(video: Video, input: ManifestRefs | PhotoInfo[]): 
       items.push({ index, tag: `image ${index}`, source: { kind: "pinterest", sha256 }, role: "pinterest" });
     }
   }
-  return markOwner(withoutReference(video) ? withoutComposition(items) : items, refs);
+  return fitManifest(markOwner(withoutReference(video) ? withoutComposition(items) : items, refs));
 }
 
 function withoutComposition(items: ManifestItem[]): ManifestItem[] {
@@ -456,15 +481,18 @@ export function remapPeopleReferences(prompt: string, before: ManifestItem[], af
 export const ROLE_CLOTHES = " Clothing fits this person's role and place in the scene (office clothes in an office, for example); never carry over a helmet, cycling or sports gear, a uniform or a costume from the avatar photo unless this role needs it.";
 
 /** La frase de una persona del reparto: su avatar, su sitio en la referencia, sus requisitos y su ropa (solo la de la tarjeta). */
-export function personSentence(person: ReferencePerson, tag: string): string {
+export function personSentence(person: ReferencePerson, tag: string | null): string {
+  if (tag === null) return `${person.id}: no portrait attached; the person at this source position/role: ${person.notes} (source notes locate the person only) is a different ordinary adult${person.gender === "mujer" ? " woman" : person.gender === "hombre" ? " man" : ""} of about ${person.approxAge}, typical of the video's target country, with an own face unlike image 1 and unlike every attached portrait.${person.hardRequirements?.length ? ` Mandatory visible requirements: ${person.hardRequirements.join("; ")}.` : ""}${person.wardrobe?.length ? ` Dress and present this person exactly as: ${person.wardrobe.join("; ")}.` : ""}${ROLE_CLOTHES}`;
   return `${person.id}: ${tag}; replace the person at this source position/role: ${person.notes} (source notes locate the person only; do not copy the described appearance). Face, hair and identity come exclusively from ${tag}, never from image 1.${person.hardRequirements?.length ? ` Mandatory visible requirements: ${person.hardRequirements.join("; ")}.` : ""}${person.wardrobe?.length ? ` Dress and present this person exactly as: ${person.wardrobe.join("; ")}.` : ""}${ROLE_CLOTHES}`;
 }
 
 /** El avatar de cada persona de la apertura en el manifiesto (sin él, error: nunca se copia la cara de la referencia). */
-export function openingCastTag(manifest: ManifestItem[], person: ReferencePerson): string {
+export function openingCastTag(manifest: ManifestItem[], person: ReferencePerson): string | null {
   // El avatar elegido en la tarjeta vale para la persona principal: una foto subida o uno de la biblioteca
   // (vídeo 173, lote 23, 30/11/2026: elegido de la biblioteca y el lote fallaba cada minuto sin decir nada).
   const item = manifest.find((m) => m.person?.id === person.id) ?? manifest.find((m) => m.role === "avatar" && !m.person && (m.source.kind === "photo" || m.source.kind === "avatar"));
+  // Con la petición llena (más gente que fotos caben) los del fondo van sin retrato, descritos en el texto.
+  if (!item && manifest.length >= MAX_FRAME_REFS && manifest.some((m) => m.role === "avatar" && m.person)) return null;
   if (!item) throw new Error(`Falta un avatar real para la persona ${person.id}; no se copia la cara de la referencia.`);
   return item.tag;
 }
