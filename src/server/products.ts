@@ -212,6 +212,11 @@ export async function setProductFacts(
   await getDb().update(schema.products).set(changes).where(eq(schema.products.id, productId));
 }
 
+/** Todos los productos sin archivar, para repasos automáticos que no hace ninguna persona. */
+export async function activeProducts(): Promise<Product[]> {
+  return getDb().select().from(schema.products).where(isNull(schema.products.archivedAt));
+}
+
 /** Nombres de todos los productos (para no repetir raíces al elegir una marca nueva). */
 export async function allProductNames(): Promise<string[]> {
   const rows = await getDb().select({ name: schema.products.name }).from(schema.products);

@@ -8,13 +8,15 @@
  * «Desde cero». Nunca deja el producto sin foto de artículo ni toca un producto que ya tiene su foto encendida, y lo
  * que la persona cambie después a mano se queda como lo deje.
  */
-import { and, asc, eq, inArray, isNull } from "drizzle-orm";
+import { and, asc, eq, inArray } from "drizzle-orm";
 import { z } from "zod";
 import { getDb, getSetting, schema, setSetting } from "@/db/client";
 import type { WorkMode } from "@/lib/product-physical-facts";
 import { imagePart, textPart, type LlmContent } from "@/llm/content";
 import { getGateway, type LlmGateway } from "@/llm/gateway";
+import { getActiveUser } from "@/server/auth";
 import { makeThumbnail } from "@/server/media/ffmpeg";
+import { activeProducts, getProductFor, setProductFacts } from "@/server/products";
 import { isWallLamp } from "@/server/videos/lampara-pared";
 
 const MAX_PHOTOS = 8;
@@ -41,10 +43,12 @@ export function litPhotos(ids: number[], answer: z.infer<typeof answerSchema>): 
 
 /** Separa la foto encendida de la apagada. `true` si cambió algo. Se mira una vez por cada juego de fotos. */
 export async function ensureProductModes(userId: number, productId: number, deps: { gateway?: LlmGateway } = {}): Promise<boolean> {
-  const { products, productPhotos, productVariants } = schema;
+  const { productPhotos, productVariants } = schema;
   const db = getDb();
-  const [product] = await db.select().from(products).where(eq(products.id, productId));
-  if (!product || product.kind === "cancion" || product.physicalFacts?.workMode === "normal") return false;
+  const user = await getActiveUser(userId);
+  if (!user) return false;
+  const product = await getProductFor(user, productId);
+  if (product.kind === "cancion" || product.physicalFacts?.workMode === "normal") return false;
   const photos = await db.select({ id: productPhotos.id, role: productPhotos.role }).from(productPhotos)
     .where(and(eq(productPhotos.productId, productId), inArray(productPhotos.role, ["articulo", "funcionamiento"]))).orderBy(asc(productPhotos.id));
   if (photos.some((photo) => photo.role === "funcionamiento")) return false;
@@ -70,7 +74,7 @@ export async function ensureProductModes(userId: number, productId: number, deps
     if (!product.physicalFacts?.workMode) {
       const workMode: WorkMode = isWallLamp(product) ? "lampara_pared" : "dos_modos";
       const empty = { lengthCm: null, widthCm: null, heightCm: null, comparisonObject: null, mountingPoint: null, source: null };
-      await db.update(products).set({ physicalFacts: { ...(product.physicalFacts ?? empty), workMode } }).where(eq(products.id, productId));
+      await setProductFacts(productId, { physicalFacts: { ...(product.physicalFacts ?? empty), workMode } });
     }
     console.log(`[modos] ${product.name}: foto(s) ${lit.join(", ")} = encendido. ${result.data!.motivo}`);
   }
@@ -89,7 +93,7 @@ export async function tryProductModes(userId: number, productId: number, deps: {
 
 /** Al arrancar: las lámparas de pared ya creadas (WappenSchatten y SegensSchein tenían la encendida como artículo). */
 export async function reviewExistingLamps(): Promise<void> {
-  for (const product of await getDb().select().from(schema.products).where(isNull(schema.products.archivedAt))) {
-    if (product.kind !== "cancion" && product.createdBy && isWallLamp(product)) await tryProductModes(product.createdBy, product.id);
+  for (const product of await activeProducts()) {
+    if (product.kind !== "cancion" && isWallLamp(product)) await tryProductModes(product.createdBy, product.id);
   }
 }
