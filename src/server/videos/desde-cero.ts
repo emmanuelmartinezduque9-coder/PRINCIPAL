@@ -6,6 +6,7 @@ import { storeIdentityForVideo } from "./pinterest";
 import { changesAppearance } from "./correccion-tramo";
 import { withoutReference } from "./reference-state";
 import { CONTINUITY_NOT_PRODUCT, productCorrectionSentence, productFirstParagraph } from "./producto-fiel";
+import { isWallLamp, wallLampClip, WALL_LAMP_IMAGE } from "./lampara-pared";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -977,7 +978,9 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     const ownerReason = reason ? withoutAddresses(reason.replace(/^Corrección automática: (del dueño: )?/, "")) : "";
     const productFix = ownerReason ? productCorrectionSentence(ownerReason, articleTags, facts) : "";
     const correction = reason ? `Correction from the owner for this new image (it overrides everything else, including appearance and continuity): ${ownerReason}${productFix ? ` ${productFix}` : ""}\n\n` : "";
-    const productFirst = productFirstParagraph(articleTags, facts);
+    const lampProduct = await getVideoProduct(user, video).catch(() => null);
+    const lampImage = lampProduct && lampProduct.kind !== "cancion" && isWallLamp(lampProduct) ? WALL_LAMP_IMAGE : "";
+    const productFirst = [productFirstParagraph(articleTags, facts), lampImage].filter(Boolean).join(" ");
     const { NO_PEOPLE_PICTURES } = await import("@/server/videos/frame");
     // Las palabras vetadas se cambian por su equivalente permitido: rehacer el desglose no las quita (vídeo 77 de
     // EisWerk, 08/12/2026: 20 desgloses por «shallow depth of field» y la toma 6 sin pedir nunca).
@@ -1160,10 +1163,14 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const actionVideo = shot.papel ? guia?.value : wan && model !== MUSE_VIDEO ? await wanActionReference(video, deps, shot, index, takes) : null;
   const actionWindow = actionVideo && !shot.papel ? wanActionRange(shot, video.cutsMs ?? [], video.segmentDurationMs ?? null)?.action ?? null : null;
   const wanAudio = wan && !historia ? { language: wanLanguage(await productLanguage(video)) } : undefined;
+  const lampProduct = await (await import("@/server/products")).getVideoProduct(user, video).catch(() => null);
+  const lampTags = manifest.filter((item) => (item.role === "articulo" || item.role === "funcionamiento") && item.source.kind === "photo").map((item) => item.tag);
+  // Solo en las tomas que llevan las fotos de la lámpara: las demás no la enseñan.
+  const lamp = lampTags.length && lampProduct && lampProduct.kind !== "cancion" && isWallLamp(lampProduct) ? wallLampClip(lampTags, { sourceVideo: !!(guia || actionVideo) }) : "";
   const rawPrompt = withoutBlacklist(historia ? [
-    correction, historiaPrompt(shots, index, manifest, cast, laterShot, literal, energetic), ...physicalReferences,
+    correction, lamp, historiaPrompt(shots, index, manifest, cast, laterShot, literal, energetic), ...physicalReferences,
     cardOrders, extra, await learnedSuffix("clip", video.productId),
-  ].filter(Boolean).join("\n\n") : `${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${model === WAN_PRIME && !shot.papel ? `${wan ? wanSceneBlock(manifest, !!actionVideo, actionWindow, laterShot) : "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below."}\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true, laterShot)} ${physicalReferences.join(" ")}\n\n${shot.historia ? [shot.continuidad, shot.estado, ""].join("\n") : ""}${isDesdeCero(video) ? CAMERA + (shot.historia && index !== 0 ? " " + DIRECT : "") + "\n" : ""}${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag, wanAudio)}` : ""}${wan && pair ? `\n\n${wanAmbientAudio(wanAudio!.language, (shot.peopleIds ?? []).length > 0)}` : ""}`);
+  ].filter(Boolean).join("\n\n") : `${correction ? `${correction}\nThe owner correction overrides any conflicting appearance, continuity and shot instructions below.\n\n` : ""}${lamp ? `${lamp}\n\n` : ""}${model === WAN_PRIME && !shot.papel ? `${wan ? wanSceneBlock(manifest, !!actionVideo, actionWindow, laterShot) : "@Image1 is the first frame of this clip: start exactly from it (same people, place, framing and product) and continue the action described below."}\n\n` : ""}${pair ? PAIR_SHOT_BLOCK + "\n\n" : ""}${openingRole}${rolesParagraph(manifest.filter((item) => item.source.kind !== "functional_frame" && (!pair || item.role !== "funcionamiento")), cast, true, laterShot)} ${physicalReferences.join(" ")}\n\n${shot.historia ? [shot.continuidad, shot.estado, ""].join("\n") : ""}${isDesdeCero(video) ? CAMERA + (shot.historia && index !== 0 ? " " + DIRECT : "") + "\n" : ""}${action}\n\n${VIDEO_PHONE_LOOK} Realistic hands with five fingers; the product stays in the hand and never passes through the fingers. Pure video, no subtitles, no text overlays, no music. ${NO_FLOATING_LOGOS}${extra ? `\n\n${extra}` : ""}${await learnedSuffix("clip", video.productId)}${isDesdeCero(video) && !pair ? `\n\nAuthoritative shot contract (except changes required by the owner correction above): ${shotClipContract(shot, personTag, wanAudio)}` : ""}${wan && pair ? `\n\n${wanAmbientAudio(wanAudio!.language, (shot.peopleIds ?? []).length > 0)}` : ""}`);
   const prompt = applyStoreIdentity(rawPrompt, await storeIdentityForVideo(video.id));
   const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
   if (error) throw new HttpError(400, error.message, PROMPT_ERROR);

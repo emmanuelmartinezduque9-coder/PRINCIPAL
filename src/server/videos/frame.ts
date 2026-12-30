@@ -9,6 +9,7 @@ import { adaptationCheckOptions } from "@/server/videos/adaptation-validation";
 import { cardPlanOf, phaseOrders } from "@/server/videos/card-plan";
 import { missingImageOrders } from "@/server/videos/ordenes-imagen";
 import { christmasTvLine, lastWasBlocked } from "@/server/videos/tele-navidad";
+import { isWallLamp, WALL_LAMP_IMAGE } from "@/server/videos/lampara-pared";
 import { tramoKind } from "@/server/videos/tramos";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
 import { and, eq, gt, inArray, isNull, notInArray, sql } from "drizzle-orm";
@@ -249,7 +250,7 @@ export const buildFrameRequest: RequestBuilder = async (user, video, deps) => {
   const physicalProduct = await getVideoProduct(user, video);
   const physicalFacts = physicalFactsFor(physicalProduct, physicalAnalysis);
   const physics = physicalProduct.kind === "cancion" ? "" : productPhysicsPrompt(physicalFacts, "image");
-  const core = withoutBlacklist(`${written}${physics}${countdown ? ` ${countdown}` : ""}${tv ? ` ${tv}` : ""} ${ownerRoom ? NO_PEOPLE_PICTURES_OWNER_ROOM : NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}`);
+  const core = withoutBlacklist(`${written}${physics}${countdown ? ` ${countdown}` : ""}${tv ? ` ${tv}` : ""}${physicalProduct.kind !== "cancion" && isWallLamp(physicalProduct) ? ` ${WALL_LAMP_IMAGE}` : ""} ${ownerRoom ? NO_PEOPLE_PICTURES_OWNER_ROOM : NO_PEOPLE_PICTURES} ${NO_FLOATING_LOGOS}`);
   // Después, las correcciones aprendidas de los reportes («Mejoras»), literales, y las órdenes del plan de la tarjeta.
   // Todas sus correcciones a esta imagen, en orden (la última manda si se contradicen), no solo la última.
   const system = await lastSystemReason(video.id, tramoKind("frame", tramo));
