@@ -41,7 +41,8 @@ const shadowRule = (on: string[]) => `The shadow is copied from ${on.length ? li
 /** Qué foto enseña cada estado: la app las distingue por su papel (`articulo` = apagado, `funcionamiento` = encendido). */
 const twoStates = (tags: string[], on: string[], what: string) => {
   const off = tags.filter((tag) => !on.includes(tag));
-  if (!on.length || !off.length) return "";
+  // Solo hay una foto (casi siempre la encendida): la apagada sale de ella, quitando la luz y la sombra.
+  if (!on.length || !off.length) return `If ${list(tags) || "the only product photo"} shows ${what} already SWITCHED ON, take the object from it and leave out the light and the shadow until the moment it is switched on: switched off it is the same object, same size and same outline, unlit, on a plain wall. The big shadow on the wall is its effect, never a second object nor its real size.`;
   return `${list(off)} ${off.length === 1 ? "shows" : "show"} ${what} SWITCHED OFF and ${list(on)} ${on.length === 1 ? "shows" : "show"} the same ${what.replace(/^the /, "")} SWITCHED ON: one single object in two states, never two objects. Before the moment it is switched on it looks only like ${list(off)}, with nothing of the light or effect of ${list(on)}; from that moment it looks like ${list(on)}. Only the object and its effect are taken from ${list(on)}, not its room or furniture.`;
 };
 

@@ -413,6 +413,12 @@ export async function productIdentity(productId: number): Promise<Pick<Product, 
   return product;
 }
 
+/** Lo que hace falta para saber qué clase de producto es (p. ej. una lámpara de pared) al montar su vídeo. */
+export async function productKindFacts(productId: number): Promise<Pick<Product, "kind" | "name" | "summary" | "physicalFacts"> | undefined> {
+  const [row] = await getDb().select({ kind: schema.products.kind, name: schema.products.name, summary: schema.products.summary, physicalFacts: schema.products.physicalFacts }).from(schema.products).where(eq(schema.products.id, productId));
+  return row;
+}
+
 /** Autor del producto para encaminar tareas internas al Mac, sin conceder visibilidad. */
 export async function productMacRequester(productId: number): Promise<{ createdBy: number } | undefined> {
   const [product] = await getDb().select({ createdBy: schema.products.createdBy }).from(schema.products)

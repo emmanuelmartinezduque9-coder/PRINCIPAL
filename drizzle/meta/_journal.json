@@ -727,7 +727,14 @@
       "idx": 103,
       "version": "7",
       "when": 1798700000000,
-      "tag": "0105_memoria_producto",
+      "tag": "0106_numerar_canciones",
+      "breakpoints": true
+    },
+    {
+      "idx": 104,
+      "version": "7",
+      "when": 1798800000000,
+      "tag": "0107_memoria_producto",
       "breakpoints": true
     }
   ]
