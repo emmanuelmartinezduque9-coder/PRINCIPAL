@@ -31,9 +31,10 @@ import { cubierto, esperaNube, downloadLinkMedia, ensureLinkMedia, fetchInCloud,
 import { ensureLinkProfile, linkProfileById, resetLinkProfile, MAX_PROFILE_FAILURES, profileDataOf, profileTaskStatus, requestProfile, topReels, type ProfileData } from "@/server/link-profiles";
 import { extractFrames, imageMimeOf, makeThumbnail, probeVideo } from "@/server/media/ffmpeg";
 import { addProductPhoto, listProductPhotos, readProductPhoto } from "@/server/photos";
+import { isWallLamp } from "@/server/videos/lampara-pared";
 import { tryProductModes } from "@/server/videos/modos-producto";
 import { advanceBrandAssets, brandAssetsOf, requestBrandAssets } from "@/server/product-brand-assets";
-import { allProductNames, createProduct, getProductFor, setProductFacts, type Product } from "@/server/products";
+import { activeProducts, allProductNames, createProduct, getProductFor, setProductFacts, type Product } from "@/server/products";
 import { loadRules } from "@/server/rules";
 import { JobPausedError, runStep, StepFailedError } from "@/jobs/steps";
 import { getImageModel, IMAGE_MODELS, type ImageModel } from "@/server/videos/frame";
@@ -76,6 +77,10 @@ const SHOP_IMAGES = 3;
 const UPLOADED_IMAGES = 3;
 /** Miniaturas de reels de la cuenta que ve Claude. */
 const THUMBS = 2;
+/** Productos suyos que se enseñan a Claude por si pide «el estilo del último». */
+const OWN_EXAMPLES = 8;
+/** Fotos que se adjuntan al dibujar el producto: la referencia, las que subió la persona y el producto de ejemplo. */
+const MOCKUP_REFS = 5;
 const MAX_SHOP_PAGE_BYTES = 3 * 1024 * 1024;
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 const MAX_RESULT_BYTES = 40 * 1024 * 1024;
@@ -569,6 +574,8 @@ const intakeSchema = z.object({
    */
   disenoPedido: z.string().optional(),
   cajaEstilo: z.string().optional(),
+  /** Si pide el estilo de otro producto suyo («como el último que dimos de alta»): su número en la lista. */
+  productoEjemplo: z.number().int().nullable().optional(),
   fuentes: z.array(z.object({ url: z.string(), que: z.string() })),
 });
 export type IntakeAnswer = z.infer<typeof intakeSchema>;
@@ -761,6 +768,8 @@ export function designNotesInstructions(notes: string | null | undefined): strin
     `ESPECIFICACIONES DE DISEÑO DEL DUEÑO (mandan sobre la referencia y sobre cualquier otra indicación de diseño): «${text}».`,
     "La referencia solo dice QUÉ artículo es (tipo, forma, tamaño, función). Su diseño, estampado, colores o marca se sustituyen por lo que pide el dueño. Ejemplo: un bolso de la competencia con monograma de Louis Vuitton y el dueño pide Gucci → el artículo sale con el diseño de Gucci (lona con monograma GG, franja verde-roja-verde, herrajes dorados) y la caja también va con estética de Gucci. Lo que el dueño no mencione se queda como en la referencia.",
     "`disenoPedido`: en inglés, el diseño pedido descrito en concreto para generar la imagen (patrón, colores, materiales, herrajes, logotipos, texto). `promptMockup` describe el artículo con ese diseño; aquí sí puedes nombrar la marca o el estilo que pide el dueño, y descríbelo además por formas y colores por si el filtro de Higgsfield bloquea el nombre.",
+    "Las fotos subidas por la persona son el diseño que quiere, con sus formas, letras y colores exactos: `disenoPedido` describe lo que se ve en ellas y lo que él pide, sin añadir piezas, colores, varillas, bombillas ni adornos que nadie ha pedido.",
+    "`productoEjemplo`: si pide el estilo de otro producto suyo («como el último que dimos de alta», «igual que el del…»), su número en la lista de productos ya creados; entonces la construcción, el material, el color y el acabado son los de ese producto, no los de la competencia. Si no, null.",
     "`cajaEstilo`: en inglés, cómo debe verse la caja según lo pedido (colores, materiales, acabado, estética de la marca pedida); si el dueño no dice nada de la caja, la caja va a juego con el diseño pedido del artículo. `ideaMarca` y `descriptorCaja` coherentes con lo pedido.",
   ];
 }
@@ -802,6 +811,10 @@ async function stepAnalyze(row: Intake, owner: AuthUser, deps: IntakeDeps): Prom
       if (inputs.shop.title || inputs.shop.description) content.push(textPart(`Datos de la página: ${[inputs.shop.title, inputs.shop.description].filter(Boolean).join(" — ")}`));
       inputs.shop.images.forEach((image, i) => content.push(textPart(`Foto de la tienda ${i + 1}`), imagePart(image.bytes, image.mime)));
       inputs.uploaded.forEach((image, i) => content.push(textPart(`Foto subida ${i + 1} (la puso la persona: es el producto)`), imagePart(image.jpeg, "image/jpeg")));
+      if (row.designNotes?.trim()) {
+        const own = (await activeProducts()).filter((p) => p.id !== product.id && p.kind !== "cancion" && p.createdBy === owner.id).sort((a, b) => b.id - a.id).slice(0, OWN_EXAMPLES);
+        if (own.length) content.push(textPart(["Productos suyos ya creados, del más reciente al más antiguo (para `productoEjemplo`):", ...own.map((p) => `${p.id}. ${p.name} — ${p.summary}`)].join("\n")));
+      }
       const result = await (deps.gateway ?? getGateway()).call({
         tier: "medium",
         stepKey: `${INTAKE_JOB}:${row.id}`,
@@ -982,14 +995,18 @@ async function stepMockup(row: Intake, owner: AuthUser, deps: IntakeDeps): Promi
   if (!photoId) return finish({ mockupStatus: "omitido", mockupNote: "No hay una foto del producto para el mockup: sube una y pulsa «Generar mockup»." });
 
   try {
-    const photo = await readProductPhoto(owner, photoId);
-    const mediaId = await ensureMedia(owner.id, { bytes: photo.data, filename: `referencia-${photoId}.jpg`, contentType: photo.mime, type: "image" }, { higgsfield: hf });
+    const { refs, clause } = await mockupReferences(row, owner, photoId, result);
+    const medias: HfImageRequest["medias"] = [];
+    for (const id of refs) {
+      const photo = await readProductPhoto(owner, id);
+      medias.push({ role: "image_references", value: await ensureMedia(owner.id, { bytes: photo.data, filename: `referencia-${id}.jpg`, contentType: photo.mime, type: "image" }, { higgsfield: hf }) });
+    }
     const request: HfImageRequest = {
       model: mockupTry(result) === 1 ? otherImageModel(await getImageModel()) : await getImageModel(),
-      prompt: ((mockupTry(result) > 0 ? MOCKUP_BLOCKED_PROMPTS[mockupTry(result) - 1] : result?.promptMockup?.trim() || MOCKUP_FALLBACK_PROMPT) + printedTextClause(result) + designClause(result)).slice(0, 3000),
+      prompt: ((mockupTry(result) > 0 ? MOCKUP_BLOCKED_PROMPTS[mockupTry(result) - 1] : result?.promptMockup?.trim() || MOCKUP_FALLBACK_PROMPT)).slice(0, 3000) + printedTextClause(result) + designClause(result) + clause,
       aspectRatio: "1:1",
       resolution: "2k",
-      medias: [{ role: "image_references", value: mediaId }],
+      medias,
     };
     const quote = await hf.quoteImages(owner.id, request, 1);
     const allowed = Math.max(MOCKUP_NORMAL_CREDITS, row.mockupOkCredits ?? 0);
@@ -1048,6 +1065,32 @@ export function printedTextClause(result: IntakeResult | null): string {
 
 /** El otro Nano Banana (para reintentar un mockup que el filtro bloqueó). */
 const otherImageModel = (model: ImageModel): ImageModel => IMAGE_MODELS.find((m) => m !== model) ?? model;
+
+/**
+ * Todo lo que el producto nuevo tiene que respetar, no solo la foto de la competencia (RautenLicht, 30/12/2026: se subió
+ * el diseño y se pidió el estilo del producto anterior, pero al dibujar solo iba una miniatura y salió otra cosa).
+ */
+async function mockupReferences(row: Intake, owner: AuthUser, first: number, result: IntakeResult | null): Promise<{ refs: number[]; clause: string }> {
+  const own = (await listProductPhotos(owner, row.productId))
+    .filter((p) => p.id !== first && p.id !== row.mockupPhotoId && (p.role === "articulo" || p.role === "funcionamiento")).map((p) => p.id);
+  let example: number[] = [];
+  if (result?.productoEjemplo && result.productoEjemplo !== row.productId) {
+    try {
+      const photos = await listProductPhotos(owner, result.productoEjemplo);
+      example = (["articulo", "funcionamiento"] as const).flatMap((role) => photos.filter((p) => p.role === role).slice(0, 1).map((p) => p.id));
+    } catch {
+      // Un ejemplo que ya no existe o que no puede ver no impide dibujar el producto.
+    }
+  }
+  const mine = own.slice(-(MOCKUP_REFS - 1 - example.length));
+  const list = (from: number, count: number) => Array.from({ length: count }, (_, i) => `image ${from + i}`).join(" and ");
+  const clause = [
+    mine.length ? ` The product's other pictures (${list(2, mine.length)}) define its design: reproduce their outline, drawing, lettering, proportions and colours exactly, without inventing or redrawing anything.` : "",
+    example.length ? ` An earlier product of the same owner is shown in ${list(2 + mine.length, example.length)}: same construction, material, thickness and finish, but with the new design and never its drawing or lettering. Where its construction differs from image 1, the earlier product wins.` : "",
+    result && isWallLamp({ name: result.producto, summary: result.queHace, physicalFacts: result.physicalFacts }) ? " The lamp is shown switched off, as one single rigid piece: no glow and no projected shadow." : "",
+  ].join("");
+  return { refs: [first, ...mine, ...example], clause };
+}
 
 async function firstArticlePhoto(productId: number): Promise<number | null> {
   const [photo] = await getDb()

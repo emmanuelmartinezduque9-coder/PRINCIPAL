@@ -2,6 +2,7 @@ import { defineJob, defineSchedule } from "@/jobs/registry";
 import { StepFailedError } from "@/jobs/steps";
 import { advanceIntake, INTAKE_JOB, INTAKE_SWEEP, intakeSweep } from "@/server/product-intake";
 import { BRAND_SWEEP, brandAssetsSweep } from "@/server/product-brand-assets";
+import { PHOTO_REVIEW_JOB, reviewUploadedPhoto } from "@/server/foto-subida";
 import { RESEARCH_JOB, RESEARCH_SWEEP, researchSweep, runResearch } from "@/server/product-research";
 
 /**
@@ -17,6 +18,16 @@ defineJob<{ intakeId: number }>(
     await advanceIntake(intakeId);
   },
   "Alta de producto desde un enlace",
+);
+
+/** Al subir una foto del producto: es el diseño bueno; aparta lo que la app dibujó distinto y pide la versión apagada. */
+defineJob<{ userId: number; productId: number; photoId: number }>(
+  PHOTO_REVIEW_JOB,
+  async ({ userId, productId, photoId }) => {
+    if (![userId, productId, photoId].every((id) => typeof id === "number")) throw new StepFailedError("Datos del trabajo no válidos.");
+    await reviewUploadedPhoto(userId, productId, photoId);
+  },
+  "Revisar la foto que subió la persona",
 );
 
 /** Cada minuto: las altas que esperan al Mac, a Claude o al mockup de Higgsfield. */
