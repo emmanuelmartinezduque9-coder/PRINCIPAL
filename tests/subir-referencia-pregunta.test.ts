@@ -11,6 +11,8 @@ it("la pregunta de la referencia deja subir el vídeo allí mismo (Emmanuel, 30/
       createElement(ReferenceUploadsProvider, null, createElement(UploadReference, { videoId: 7 }))),
   );
   expect(html).toContain("Subir vídeo");
+  expect(html).toContain("data-dropzone");
+  expect(html).toContain("arrastra el vídeo hasta aquí");
   expect(html.match(/<input[^>]*>/)?.[0]).toMatch(/type="file".*video\/mp4/);
   expect(html.match(/<button[^>]*>/)?.[0]).not.toContain('disabled=""');
 });
