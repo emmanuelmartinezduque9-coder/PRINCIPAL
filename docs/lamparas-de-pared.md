@@ -14,3 +14,17 @@ Petición de Emmanuel: que la aplicación sepa hacer vídeos de cualquier lámpa
 **Coste del cambio.** Sin el vídeo, el movimiento sale del guion y puede no calcar cada gesto del original.
 
 Pruebas: `tests/lampara-pared.test.ts` y `tests/video-clip.test.ts`.
+
+## Dos modos: apagado y encendido (30/12/2026)
+
+Petición de Emmanuel: «corrígelo para que la aplicación sepa diferenciar cuando un producto está como en dos modos».
+
+**Qué falló.** El alta de WappenSchatten guardó como «Artículo» tanto la foto encendida, con su sombra, como la apagada. La app las trataba como dos vistas de lo mismo.
+
+**Qué se hace** (`src/server/videos/modos-producto.ts`):
+- Con dos o más fotos de artículo y ninguna encendida, Claude las mira una vez y la encendida pasa a «Encendido / funcionando». Se hace al crear el producto, antes de cada desglose y, para las lámparas ya creadas, al arrancar.
+- Nunca deja el producto sin foto de artículo, no toca las fotos de las variantes y respeta los cambios hechos a mano.
+- La imagen, el clip y «Desde cero» dicen con su número qué foto es la apagada y cuál la encendida.
+- En la ficha, pestaña «Fotos», «Cómo funciona» permite elegir: normal, dos modos o lámpara de pared con sombra (`physical_facts.workMode`). Lo elegido manda sobre lo que deduzca la app.
+
+Pruebas: `tests/modos-producto.test.ts`.

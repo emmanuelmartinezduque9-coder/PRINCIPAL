@@ -31,6 +31,7 @@ import { cubierto, esperaNube, downloadLinkMedia, ensureLinkMedia, fetchInCloud,
 import { ensureLinkProfile, linkProfileById, resetLinkProfile, MAX_PROFILE_FAILURES, profileDataOf, profileTaskStatus, requestProfile, topReels, type ProfileData } from "@/server/link-profiles";
 import { extractFrames, imageMimeOf, makeThumbnail, probeVideo } from "@/server/media/ffmpeg";
 import { addProductPhoto, listProductPhotos, readProductPhoto } from "@/server/photos";
+import { tryProductModes } from "@/server/videos/modos-producto";
 import { advanceBrandAssets, brandAssetsOf, requestBrandAssets } from "@/server/product-brand-assets";
 import { allProductNames, createProduct, getProductFor, setProductFacts, type Product } from "@/server/products";
 import { loadRules } from "@/server/rules";
@@ -955,6 +956,8 @@ async function stepMockup(row: Intake, owner: AuthUser, deps: IntakeDeps): Promi
       if (!file) return row;
       const jpeg = await makeThumbnail(file.bytes, "image", 2048);
       const photo = await addProductPhoto(owner, row.productId, jpeg, "articulo");
+      // La foto encendida y la apagada, cada una con su papel (WappenSchatten, 30/12/2026).
+      await tryProductModes(owner.id, row.productId, { gateway: deps.gateway });
       // Con el artículo listo, los recursos de marca (logo, logo web y cajas) se generan solos.
       await requestBrandAssets(row.productId, owner.id);
       return save(row.id, { status: "mockup", message: "Generando el logo de la marca…", mockupStatus: "hecho", mockupPhotoId: photo.id, mockupNote: null }, now);

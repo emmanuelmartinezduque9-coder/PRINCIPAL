@@ -1,5 +1,5 @@
 import { enMercado } from "@/lib/mercados";
-import type { ProductPhysicalFacts } from "@/lib/product-physical-facts";
+import { isWorkMode, type ProductPhysicalFacts } from "@/lib/product-physical-facts";
 import { and, desc, eq, inArray, isNotNull, isNull } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
 import { productScope, scopedProducts } from "@/server/access";
@@ -96,6 +96,8 @@ export function validateEmoji(value: unknown): string | null {
   return emoji;
 }
 
+const EMPTY_FACTS: ProductPhysicalFacts = { lengthCm: null, widthCm: null, heightCm: null, comparisonObject: null, mountingPoint: null, source: null };
+
 /** Valida medidas reales sin convertir valores vacíos en centímetros inventados. */
 export function validatePhysicalFacts(value: unknown): ProductPhysicalFacts | null {
   if (value === null) return null;
@@ -113,7 +115,12 @@ export function validatePhysicalFacts(value: unknown): ProductPhysicalFacts | nu
     if (typeof t !== "string" || t.length > 1000) throw new HttpError(400, "Descripción física no válida (máximo 1000 caracteres).");
     return t.trim() || null;
   };
-  return { lengthCm: dimension("lengthCm"), widthCm: dimension("widthCm"), heightCm: dimension("heightCm"), comparisonObject: text("comparisonObject"), mountingPoint: text("mountingPoint"), source: text("source") };
+  return { lengthCm: dimension("lengthCm"), widthCm: dimension("widthCm"), heightCm: dimension("heightCm"), comparisonObject: text("comparisonObject"), mountingPoint: text("mountingPoint"), source: text("source"), ...(input.workMode == null ? {} : { workMode: workMode(input.workMode) }) };
+
+  function workMode(mode: unknown) {
+    if (!isWorkMode(mode)) throw new HttpError(400, "Forma de funcionar no válida.");
+    return mode;
+  }
 }
 
 /**
@@ -194,7 +201,13 @@ export async function setProductFacts(
     }
   }
   if (facts.sourceUrl) changes.sourceUrl = facts.sourceUrl;
-  if (facts.physicalFacts !== undefined) changes.physicalFacts = validatePhysicalFacts(facts.physicalFacts);
+  if (facts.physicalFacts !== undefined) {
+    const next = validatePhysicalFacts(facts.physicalFacts);
+    // Volver a analizar el producto no borra la forma de funcionar elegida en la ficha.
+    const [current] = await getDb().select({ facts: schema.products.physicalFacts }).from(schema.products).where(eq(schema.products.id, productId));
+    const workMode = next?.workMode ?? current?.facts?.workMode;
+    changes.physicalFacts = workMode ? { ...(next ?? EMPTY_FACTS), workMode } : next;
+  }
   if (Object.keys(changes).length === 0) return;
   await getDb().update(schema.products).set(changes).where(eq(schema.products.id, productId));
 }
