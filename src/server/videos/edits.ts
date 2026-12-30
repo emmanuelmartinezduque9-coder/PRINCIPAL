@@ -109,6 +109,11 @@ export interface EditSpec {
   musicOnly?: boolean;
   /** «Sin canción», elegida por el dueño: suena solo el propio clip. */
   noSong?: boolean;
+  /**
+   * Lámpara de pared: el instante en que se enciende en el clip (`encendido.ts`). El montador acelera los planos y pone
+   * ahí el golpe de la canción (`montador/montaje_lampara.py`).
+   */
+  lampara?: { apagadoMs: number; encendidoMs: number };
   /** Voz obligatoria por segmento; música siempre por debajo. */
   historia?: { tramos: Array<{ desdeS: number; hastaS: number; voz: boolean }>; golpeS?: number };
   dialogueRequired?: RequiredDialogue[];
