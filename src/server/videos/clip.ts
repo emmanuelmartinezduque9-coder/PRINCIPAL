@@ -15,6 +15,7 @@ import { correctionOpening } from "./correction-opening";
 import type { CorrectionSplice } from "./correction-splice";
 import { referenceWithoutCaptions } from "./referencia-sin-rotulos";
 import { christmasTvLine, lastWasBlocked } from "@/server/videos/tele-navidad";
+import { isWallLamp, SHOT_PLAN_ONLY, wallLampClip, withoutSourceMentions } from "@/server/videos/lampara-pared";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
 import { and, asc, desc, eq } from "drizzle-orm";
 import {
@@ -409,17 +410,23 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   const physicalFacts = physicalFactsFor(physicalProduct, physicalAnalysis);
   const physics = physicalProduct.kind === "cancion" ? "" : productPhysicsPrompt(physicalFacts, "clip", physicalAnalysis?.installationShots);
   const openingSegments = segmentPrompt(openingPlan && !openingOnly ? segments.filter(s => s.startS * 1000 >= range.startMs && s.endS * 1000 <= range.endMs).map(s => ({ ...s, startS: (Math.round(s.startS * 1000) - range.startMs) / 1000, endS: (Math.round(s.endS * 1000) - range.startMs) / 1000 })) : segments, openingPlan && !openingOnly ? "body" : "opening");
-  const generated = `${countdown ? countdown + "\n\n" : ""}${openingPlan ? `Generate ONLY ${openingOnly ? `the opening 0–${openingPlan.endMs / 1000}` : `the replicated body ${range.startMs / 1000}–${range.endMs / 1000}`}s. Local time 0 corresponds to that range start. Ignore all shots outside this range.\n\n` : ""}${!openingPlan && limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${openingPlan ? "" : wholeVideoPreamble(model, video.segmentDurationMs)}${basePrompt + settingPrompt}${openingSegments ? `\n${openingSegments}` : ""}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}${physics}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}${sound}`;
+  // Lámpara de pared (30/12/2026, vídeo 626): con el vídeo fuente adjunto, Muse copiaba la sombra de la lámpara del
+  // original. Los modelos que admiten ir solo con imágenes van sin él, con el guion escrito, como los vídeos aprobados.
+  const lamp = physicalProduct.kind !== "cancion" && isWallLamp(physicalProduct);
+  const lampWithoutSource = lamp && isWan(model) && manifest.some((item) => item.source.kind === "reference_video");
+  const lampIntro = lamp ? `${lampWithoutSource ? `${SHOT_PLAN_ONLY}\n\n` : ""}${wallLampClip(manifest.filter((item) => item.role === "articulo" || item.role === "funcionamiento").filter((item) => item.source.kind === "photo").map((item) => item.tag), { sourceVideo: !lampWithoutSource && manifest.some((item) => item.source.kind === "reference_video") })}\n\n` : "";
+  const shotPlan = `${basePrompt + settingPrompt}${openingSegments ? `\n${openingSegments}` : ""}`;
+  const generated = `${lampIntro}${countdown ? countdown + "\n\n" : ""}${openingPlan ? `Generate ONLY ${openingOnly ? `the opening 0–${openingPlan.endMs / 1000}` : `the replicated body ${range.startMs / 1000}–${range.endMs / 1000}`}s. Local time 0 corresponds to that range start. Ignore all shots outside this range.\n\n` : ""}${!openingPlan && limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${openingPlan || lampWithoutSource ? "" : wholeVideoPreamble(model, video.segmentDurationMs)}${lampWithoutSource ? withoutSourceMentions(shotPlan) : shotPlan}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}${physics}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}${sound}`;
   // Seedance bloqueado por el filtro de Higgsfield con el vídeo de referencia adjunto (vídeo 34, lote 21, 30/11/2026:
   // los 4 intentos con @Video1 bloqueados, los que no lo llevaban pasaron): el reintento va SIN el vídeo de
   // referencia; los [Planos] ya describen cada toma, sus tiempos, la cámara y la acción.
   const withoutSourceVideo = isSeedance(model) && limit == null && (await lastWasBlocked(video.id, generationKind));
-  const scoped = splice ? `Generate ONLY the supplied cropped shot (${splice.startMs / 1000}–${splice.endMs / 1000}s in the full video). Local time 0 is original time ${splice.startMs / 1000}s. Ignore all instructions for shots outside this range. The rest is preserved by splicing. Any frozen tail in the supplied source only meets the provider minimum: finish the requested action within the original shot duration and hold the last frame afterwards.\n\n${generated.replace(wholeVideoPreamble(model, video.segmentDurationMs), "")}` : generated;
+  const scoped = splice && lampWithoutSource ? `Generate ONLY the shot of ${splice.startMs / 1000}–${splice.endMs / 1000}s of the plan. Local time 0 is plan time ${splice.startMs / 1000}s. Ignore every other shot. Finish the action within that duration and hold the last frame afterwards.\n\n${generated}` : splice ? `Generate ONLY the supplied cropped shot (${splice.startMs / 1000}–${splice.endMs / 1000}s in the full video). Local time 0 is original time ${splice.startMs / 1000}s. Ignore all instructions for shots outside this range. The rest is preserved by splicing. Any frozen tail in the supplied source only meets the provider minimum: finish the requested action within the original shot duration and hold the last frame afterwards.\n\n${generated.replace(wholeVideoPreamble(model, video.segmentDurationMs), "")}` : generated;
   const rawPrompt = prioritizeCorrection(withoutBlacklist(withoutSourceVideo ? withoutVideoReference(`${scoped}${ownerOrders}`) : `${scoped}${ownerOrders}`), [currentReason, correction].filter(Boolean).join("\n\n"));
   const prompt = applyStoreIdentity(rawPrompt, await storeIdentityForVideo(video.id));
   const physicalErrors = checkProductPhysicsPrompt(prompt, physicalFacts, physicalAnalysis?.installationShots);
   if (physicalErrors.length) throw new HttpError(400, physicalErrors.map(issue => issue.message).join(" "), PROMPT_ERROR);
-  if (withoutSourceVideo) manifest.splice(0, manifest.length, ...manifest.filter((item) => item.source.kind !== "reference_video"));
+  if (withoutSourceVideo || lampWithoutSource) manifest.splice(0, manifest.length, ...manifest.filter((item) => item.source.kind !== "reference_video"));
   if (isSeedance(model)) {
     const error = checkVideoPrompt(prompt, manifest).find((issue) => issue.level === "error");
     if (error) throw new HttpError(400, error.message, PROMPT_ERROR);
@@ -452,7 +459,7 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   // Solo en réplicas enteras: un plano corregido se empalma con el clip ya hecho y tiene que seguir casando con él.
   const newDesign = model === MUSE_VIDEO && !splice && medias.some((media) => media.role === "video_references")
     ? museNewDesign((video.cutsMs ?? []).map((ms) => ms - (openingPlan && !openingOnly ? range.startMs : 0)), video.segmentDurationMs!) : "";
-  const request = clipRequest(model, splice ? { ...video, segmentDurationMs: correctionSourceMs! } : video, prompt, medias, newDesign);
+  const request = clipRequest(model, splice ? { ...video, segmentDurationMs: correctionSourceMs! } : video, prompt, medias, newDesign, lampWithoutSource);
   return { request: Object.assign(request, splice ? { correctionSplice: splice } : {}), count: 1, snapshot };
 }
 
@@ -538,12 +545,12 @@ export function wanPrompt(prompt: string, extra = ""): string {
 }
 
 /** La petición del modelo, con los parámetros que enviaba Codex para cada uno. */
-function clipRequest(model: ClipModel, video: Video, prompt: string, medias: HfMediaRef[], newDesign = ""): HfVideoRequest {
+function clipRequest(model: ClipModel, video: Video, prompt: string, medias: HfMediaRef[], newDesign = "", withoutSource = false): HfVideoRequest {
   const resolution = model === MUSE_VIDEO ? "720p" : video.clipResolution as HfVideoRequest["resolution"];
   if (isWan(model)) {
     // Muse Video 2.0 no admite `auto`: los reels son verticales (9:16); sale a 720p (lo fija `videoParams`).
     const aspectRatio = model === MUSE_VIDEO ? "9:16" : "auto";
-    return { model, prompt: fitPrompt(wanPrompt(prompt, newDesign)), resolution, duration: wanDurationSeconds(video.segmentDurationMs!, model), aspectRatio, generateAudio: true, enableThinking: false, medias };
+    return { model, prompt: fitPrompt(withoutSource ? prompt : wanPrompt(prompt, newDesign)), resolution, duration: wanDurationSeconds(video.segmentDurationMs!, model), aspectRatio, generateAudio: true, enableThinking: false, medias };
   }
   if (model === "hf_mult_motion_control" || model === "hf_mult_replace_object") return { model, prompt, resolution, medias };
   return {
