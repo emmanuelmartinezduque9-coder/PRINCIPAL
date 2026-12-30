@@ -152,6 +152,14 @@ describe("quién puede cambiar las canciones", () => {
 });
 
 describe("idempotente por sha256", () => {
+  it("una canción que llega sin número recibe el siguiente, también si llegan varias a la vez", async () => {
+    await uploadSong(dueno, mp3, { title: "Con número", number: 57 });
+    const nuevas = await Promise.all([uploadSong(dueno, otherMp3, { title: "A" }), uploadSong(dueno, m4a, { title: "B" }), uploadSong(dueno, wav, { title: "C" })]);
+    expect(nuevas.map((n) => n.song.number).sort()).toEqual([58, 59, 60]);
+    // Volver a subirla no le cambia el número.
+    expect((await uploadSong(dueno, otherMp3, { title: "A2" })).song.number).toBe(nuevas[0].song.number);
+  });
+
   it("subir la misma canción otra vez solo cambia sus datos: sigue habiendo una", async () => {
     const first = await uploadSong(dueno, mp3, { title: "Uno", number: 1, dropMs: 1000 });
     expect(first.created).toBe(true);
