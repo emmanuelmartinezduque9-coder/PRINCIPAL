@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Pruebas del montaje de lámparas: planos acelerados, la luz en el golpe y los rótulos en los cortes."""
+import shutil
 import sys
 import tempfile
 import unittest
@@ -10,6 +11,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import montaje_lampara as ml  # noqa: E402
 
 FPS = ml.FPS
+# En la aplicación los localiza `montar_auto.py`; aquí, igual, desde el PATH.
+for nombre in ('FFMPEG', 'FFPROBE'):
+    setattr(ml.m, nombre, shutil.which(nombre.lower()) or getattr(ml.m, nombre))
 
 
 def cancion(path, tramos):
