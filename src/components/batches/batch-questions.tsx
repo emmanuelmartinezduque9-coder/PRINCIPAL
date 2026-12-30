@@ -28,15 +28,37 @@ const message = (error: unknown, fallback: string) => (error instanceof Error ? 
 
 /**
  * «Subir vídeo» en la propia pregunta: si la referencia no se pudo traer (Instagram la marca solo para
- * adultos, enlace caído…), se elige aquí el archivo y el lote sigue solo (Emmanuel, 30/12/2026).
+ * adultos, enlace caído…), se arrastra o se elige aquí el archivo y el lote sigue solo (Emmanuel, 30/12/2026).
  */
 export function UploadReference({ videoId }: { videoId: number }) {
   const { uploads, enqueue } = useReferenceUploads();
   const input = useRef<HTMLInputElement>(null);
   const upload = uploads[videoId];
   const uploading = upload?.kind === "uploading";
+  const [over, setOver] = useState(false);
   return (
-    <div className="flex flex-col items-start gap-1.5">
+    <div
+      data-dropzone
+      onDragOver={(event) => {
+        if (!event.dataTransfer.types.includes("Files")) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = uploading ? "none" : "copy";
+        setOver(!uploading);
+      }}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
+      }}
+      onDrop={(event) => {
+        event.preventDefault();
+        setOver(false);
+        const file = event.dataTransfer.files[0];
+        if (file && !uploading) enqueue(videoId, file);
+      }}
+      className={cn(
+        "flex min-h-32 flex-col items-center justify-center gap-2.5 rounded-xl border-2 border-dashed p-5 text-center transition-colors",
+        over ? "border-brand bg-brand/10" : "border-border",
+      )}
+    >
       <input
         ref={input}
         type="file"
@@ -53,6 +75,7 @@ export function UploadReference({ videoId }: { videoId: number }) {
         {uploading ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Upload data-icon="inline-start" />}
         {uploading ? (upload.queued ? "En cola" : `Subiendo ${Math.round(upload.fraction * 100)} %`) : "Subir vídeo"}
       </Button>
+      {uploading ? null : <p className="text-sm text-muted-foreground">{over ? "Suéltalo aquí" : "o arrastra el vídeo hasta aquí"}</p>}
       {upload?.kind === "failed" ? <p role="alert" className="text-sm text-destructive">{upload.message}</p> : null}
     </div>
   );
