@@ -4,10 +4,10 @@ import { NO_SONG_CHOICE, SongList } from "@/components/songs/song-list";
 import { NO_SONG } from "@/lib/sin-cancion";
 import { avatarImageUrl } from "@/components/avatars/labels";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowUpRight, Check, CornerDownLeft, Loader2, PartyPopper, Search, SearchX } from "lucide-react";
+import { ArrowUpRight, Check, CornerDownLeft, Loader2, PartyPopper, Search, SearchX, Upload } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
 import { EmptyState } from "@/components/shell/empty-state";
 import { PageHeader } from "@/components/shell/page-header";
@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { useReferenceUploads } from "@/components/videos/upload-provider";
 import { videoHref, type BatchQuestionJson, type BatchRowJson, type BatchViewJson } from "./labels";
 import { RowThumb } from "./row-thumb";
 
@@ -24,6 +25,38 @@ const SKIP = "__saltar__";
 const SEARCH_FROM = 8;
 const fold = (text: string) => text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const message = (error: unknown, fallback: string) => (error instanceof Error ? error.message : fallback);
+
+/**
+ * «Subir vídeo» en la propia pregunta: si la referencia no se pudo traer (Instagram la marca solo para
+ * adultos, enlace caído…), se elige aquí el archivo y el lote sigue solo (Emmanuel, 30/12/2026).
+ */
+export function UploadReference({ videoId }: { videoId: number }) {
+  const { uploads, enqueue } = useReferenceUploads();
+  const input = useRef<HTMLInputElement>(null);
+  const upload = uploads[videoId];
+  const uploading = upload?.kind === "uploading";
+  return (
+    <div className="flex flex-col items-start gap-1.5">
+      <input
+        ref={input}
+        type="file"
+        accept="video/mp4,video/quicktime,video/webm,.mp4,.mov,.webm"
+        className="hidden"
+        aria-label="Vídeo de referencia"
+        onChange={(event) => {
+          const file = event.target.files?.[0];
+          if (file) enqueue(videoId, file);
+          event.target.value = "";
+        }}
+      />
+      <Button type="button" className="h-10 px-4 tabular-nums" disabled={uploading} onClick={() => input.current?.click()}>
+        {uploading ? <Loader2 className="animate-spin" data-icon="inline-start" /> : <Upload data-icon="inline-start" />}
+        {uploading ? (upload.queued ? "En cola" : `Subiendo ${Math.round(upload.fraction * 100)} %`) : "Subir vídeo"}
+      </Button>
+      {upload?.kind === "failed" ? <p role="alert" className="text-sm text-destructive">{upload.message}</p> : null}
+    </div>
+  );
+}
 
 /** Una pregunta: la miniatura del vídeo, la pregunta y sus respuestas (botones, fotos o texto). */
 function QuestionItem({ batchId, question, row }: { batchId: number; question: BatchQuestionJson; row: BatchRowJson | undefined }) {
@@ -160,6 +193,7 @@ function QuestionItem({ batchId, question, row }: { batchId: number; question: B
             </Button>
           </form>
         ) : null}
+        {question.kind === "referencia" ? <UploadReference videoId={question.videoId} /> : null}
         {question.href || skip ? (
           <div className="flex flex-wrap items-center gap-2">
             {question.href ? (
