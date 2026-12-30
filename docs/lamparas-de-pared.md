@@ -28,3 +28,11 @@ Petición de Emmanuel: «corrígelo para que la aplicación sepa diferenciar cua
 - En la ficha, pestaña «Fotos», «Cómo funciona» permite elegir: normal, dos modos o lámpara de pared con sombra (`physical_facts.workMode`). Lo elegido manda sobre lo que deduzca la app.
 
 Pruebas: `tests/modos-producto.test.ts`.
+
+## La foto que sube la persona manda (30/12/2026)
+
+Orden de Emmanuel: «organiza la aplicación» tras el alta de RautenLicht, donde el dibujo salió mal y su diseño subido a mano no sirvió de nada.
+
+- **Al dibujar el producto** (`mockupReferences` en `product-intake.ts`) van todas las fotos que subió, no solo la elegida, y si pide «como el último producto», también las de ese producto (`productoEjemplo`). `disenoPedido` ya no puede añadir piezas que nadie pidió.
+- **Al subir una foto de artículo o encendida** (`foto-subida.ts`, trabajo `producto.foto-subida`) Claude la mira una vez. Si el dibujo que hizo la app tiene otro diseño, pasa a «Otro»; la caja que hizo la app con él se rehace; y si la foto es del producto encendido y no hay apagada, se genera la apagada desde ella (recurso `apagado`). Después la suya pasa a «Encendido / funcionando».
+- Solo se apartan cosas que hizo la app, nunca borradas, y nunca fotos que subió una persona. No actúa mientras el alta está en marcha ni en productos con variantes. No repasa productos anteriores: solo fotos nuevas.

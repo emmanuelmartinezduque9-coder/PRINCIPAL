@@ -207,6 +207,22 @@ describe("alta desde un enlace", () => {
     expect((await brandAssetsOf(product.id)).map((r) => r.kind).sort()).toEqual(["caja", "logo_web", "marca"]);
   });
 
+  // RautenLicht (30/12/2026): subió su diseño y pidió el estilo del último producto, y al dibujar solo iba una miniatura.
+  it("al dibujar lleva todas las fotos que subió y las del producto suyo que puso de ejemplo", async () => {
+    const example = await createProductFromLink(dueno, { url: "https://www.aliexpress.com/item/9.html", country: "DE" });
+    await addProductPhoto(dueno, example.product.id, PNG, "articulo");
+    const { product, intake } = await createProductFromLink(dueno, { url: "https://www.aliexpress.com/item/1.html", country: "DE", designNotes: "Como el último producto que dimos de alta" });
+    await addProductPhoto(dueno, product.id, PNG, "articulo");
+    await addProductPhoto(dueno, product.id, Buffer.concat([PNG, Buffer.from([0])]), "articulo");
+    const { d, calls } = deps([claudeReply({ ...ANSWER, productoEjemplo: example.product.id, referencia: { tipo: "foto_subida", numero: 1 } })]);
+    await advanceIntake(intake.id, d);
+    expect(JSON.stringify(calls[0].messages)).toContain(`${example.product.id}. `);
+    const { request } = mockupSubmits()[0].args as { request: { prompt: string; medias: unknown[] } };
+    expect(request.medias).toHaveLength(3);
+    expect(request.prompt).toContain("other pictures (image 2) define its design");
+    expect(request.prompt).toContain("An earlier product of the same owner is shown in image 3");
+  });
+
   it("si el filtro de Higgsfield bloquea el mockup, se reintenta una vez solo con el otro modelo y un prompt neutro", async () => {
     const { product, intake } = await createProductFromLink(dueno, { url: "https://www.aliexpress.com/item/1.html", country: "DE" });
     const { d } = deps([claudeReply()]);

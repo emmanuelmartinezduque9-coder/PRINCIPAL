@@ -1854,7 +1854,7 @@ export const productBrandAssets = pgTable(
     updatedAt: instant("updated_at").notNull().defaultNow(),
   },
   (t) => [
-    check("product_brand_assets_kind_valid", sql`${t.kind} in ('marca', 'logo_web', 'caja')`),
+    check("product_brand_assets_kind_valid", sql`${t.kind} in ('marca', 'logo_web', 'caja', 'apagado')`),
     check("product_brand_assets_status_valid", sql`${t.status} in ('pendiente', 'enviado', 'hecho', 'fallido')`),
     uniqueIndex("product_brand_assets_one").on(t.productId, t.kind, sql`coalesce(${t.variantId}, 0)`),
   ],

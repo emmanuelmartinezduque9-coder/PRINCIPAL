@@ -1,3 +1,6 @@
+import "@/jobs/product-jobs"; // define `producto.foto-subida`
+import { enqueueJob } from "@/jobs/boss";
+import { PHOTO_REVIEW_JOB } from "@/server/foto-subida";
 import { badRequest, handle, HttpError } from "@/server/http";
 import { addProductPhoto, isPhotoRole, listProductPhotos, MAX_PHOTO_BYTES } from "@/server/photos";
 
@@ -25,6 +28,12 @@ export async function POST(request: Request, { params }: { params: Promise<{ id:
     const papel = form?.get("papel") ?? undefined;
     if (papel !== undefined && !isPhotoRole(papel)) return badRequest("Papel de foto no válido.");
     const photo = await addProductPhoto(user!, parseId(id), Buffer.from(await file.arrayBuffer()), papel);
+    // La foto ya está guardada: si la cola falla, se queda como estaba y no se pierde la subida.
+    if (photo.role === "articulo" || photo.role === "funcionamiento") {
+      const productId = parseId(id);
+      await enqueueJob(PHOTO_REVIEW_JOB, { userId: user!.id, productId }, { userId: user!.id, productId, photoId: photo.id })
+        .catch((error) => console.error(`[foto] No se pudo encolar la revisión de la foto ${photo.id}:`, error));
+    }
     return Response.json({ photo }, { status: 201 });
   });
 }
