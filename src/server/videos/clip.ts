@@ -15,7 +15,7 @@ import { correctionOpening } from "./correction-opening";
 import type { CorrectionSplice } from "./correction-splice";
 import { referenceWithoutCaptions } from "./referencia-sin-rotulos";
 import { christmasTvLine, lastWasBlocked } from "@/server/videos/tele-navidad";
-import { isWallLamp, SHOT_PLAN_ONLY, wallLampClip, withoutSourceMentions } from "@/server/videos/lampara-pared";
+import { isWallLamp, modeTags, SHOT_PLAN_ONLY, twoModesParagraph, wallLampClip, withoutSourceMentions } from "@/server/videos/lampara-pared";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
 import { and, asc, desc, eq } from "drizzle-orm";
 import {
@@ -414,7 +414,9 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   // original. Los modelos que admiten ir solo con imágenes van sin él, con el guion escrito, como los vídeos aprobados.
   const lamp = physicalProduct.kind !== "cancion" && isWallLamp(physicalProduct);
   const lampWithoutSource = lamp && isWan(model) && manifest.some((item) => item.source.kind === "reference_video");
-  const lampIntro = lamp ? `${lampWithoutSource ? `${SHOT_PLAN_ONLY}\n\n` : ""}${wallLampClip(manifest.filter((item) => item.role === "articulo" || item.role === "funcionamiento").filter((item) => item.source.kind === "photo").map((item) => item.tag), { sourceVideo: !lampWithoutSource && manifest.some((item) => item.source.kind === "reference_video") })}\n\n` : "";
+  const modes = modeTags(manifest);
+  const twoModes = physicalProduct.kind === "cancion" || lamp ? "" : twoModesParagraph(physicalProduct, modes.tags, modes.on);
+  const lampIntro = lamp ? `${lampWithoutSource ? `${SHOT_PLAN_ONLY}\n\n` : ""}${wallLampClip(modes.tags, { on: modes.on, sourceVideo: !lampWithoutSource && manifest.some((item) => item.source.kind === "reference_video") })}\n\n` : twoModes ? `${twoModes}\n\n` : "";
   const shotPlan = `${basePrompt + settingPrompt}${openingSegments ? `\n${openingSegments}` : ""}`;
   const generated = `${lampIntro}${countdown ? countdown + "\n\n" : ""}${openingPlan ? `Generate ONLY ${openingOnly ? `the opening 0–${openingPlan.endMs / 1000}` : `the replicated body ${range.startMs / 1000}–${range.endMs / 1000}`}s. Local time 0 corresponds to that range start. Ignore all shots outside this range.\n\n` : ""}${!openingPlan && limit != null ? `The source has been trimmed to the requested prefix, 0 to ${limit}s. Replicate ONLY this prefix; ignore instructions for later shots.\n\n` : ""}${openingPlan || lampWithoutSource ? "" : wholeVideoPreamble(model, video.segmentDurationMs)}${lampWithoutSource ? withoutSourceMentions(shotPlan) : shotPlan}${tv ? `\n\n${tv}` : ""}${productEverywhere(model, manifest, video.variantId !== null)}${physics}\n\n${NO_FLOATING_LOGOS}\n\n${NO_SOURCE_TEXT}${sound}`;
   // Seedance bloqueado por el filtro de Higgsfield con el vídeo de referencia adjunto (vídeo 34, lote 21, 30/11/2026:

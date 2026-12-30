@@ -6,7 +6,7 @@ import { storeIdentityForVideo } from "./pinterest";
 import { changesAppearance } from "./correccion-tramo";
 import { withoutReference } from "./reference-state";
 import { CONTINUITY_NOT_PRODUCT, productCorrectionSentence, productFirstParagraph } from "./producto-fiel";
-import { isWallLamp, wallLampClip, WALL_LAMP_IMAGE } from "./lampara-pared";
+import { isWallLamp, modeTags, twoModesParagraph, wallLampClip, wallLampImage } from "./lampara-pared";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -979,7 +979,8 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
     const productFix = ownerReason ? productCorrectionSentence(ownerReason, articleTags, facts) : "";
     const correction = reason ? `Correction from the owner for this new image (it overrides everything else, including appearance and continuity): ${ownerReason}${productFix ? ` ${productFix}` : ""}\n\n` : "";
     const lampProduct = await getVideoProduct(user, video).catch(() => null);
-    const lampImage = lampProduct && lampProduct.kind !== "cancion" && isWallLamp(lampProduct) ? WALL_LAMP_IMAGE : "";
+    const modes = modeTags(manifest);
+    const lampImage = !lampProduct || lampProduct.kind === "cancion" ? "" : isWallLamp(lampProduct) ? wallLampImage(modes.tags, modes.on) : twoModesParagraph(lampProduct, modes.tags, modes.on);
     const productFirst = [productFirstParagraph(articleTags, facts), lampImage].filter(Boolean).join(" ");
     const { NO_PEOPLE_PICTURES } = await import("@/server/videos/frame");
     // Las palabras vetadas se cambian por su equivalente permitido: rehacer el desglose no las quita (vídeo 77 de
@@ -1164,9 +1165,10 @@ export async function buildDesdeCeroRequest(user: AuthUser, video: Video, kind: 
   const actionWindow = actionVideo && !shot.papel ? wanActionRange(shot, video.cutsMs ?? [], video.segmentDurationMs ?? null)?.action ?? null : null;
   const wanAudio = wan && !historia ? { language: wanLanguage(await productLanguage(video)) } : undefined;
   const lampProduct = await (await import("@/server/products")).getVideoProduct(user, video).catch(() => null);
-  const lampTags = manifest.filter((item) => (item.role === "articulo" || item.role === "funcionamiento") && item.source.kind === "photo").map((item) => item.tag);
+  const modes = modeTags(manifest);
   // Solo en las tomas que llevan las fotos de la lámpara: las demás no la enseñan.
-  const lamp = lampTags.length && lampProduct && lampProduct.kind !== "cancion" && isWallLamp(lampProduct) ? wallLampClip(lampTags, { sourceVideo: !!(guia || actionVideo) }) : "";
+  const lamp = !modes.tags.length || !lampProduct || lampProduct.kind === "cancion" ? "" : isWallLamp(lampProduct)
+    ? wallLampClip(modes.tags, { on: modes.on, sourceVideo: !!(guia || actionVideo) }) : twoModesParagraph(lampProduct, modes.tags, modes.on);
   const rawPrompt = withoutBlacklist(historia ? [
     correction, lamp, historiaPrompt(shots, index, manifest, cast, laterShot, literal, energetic), ...physicalReferences,
     cardOrders, extra, await learnedSuffix("clip", video.productId),
