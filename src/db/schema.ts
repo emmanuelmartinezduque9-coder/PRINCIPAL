@@ -533,7 +533,7 @@ export const songs = pgTable(
   {
     id: bigserial("id", { mode: "number" }).primaryKey(),
     title: text("title").notNull(),
-    /** El número de la biblioteca antigua («canción 12»); `null` si no tiene. */
+    /** El número con el que se pide («canción 12»). Si no viene, la base de datos pone el siguiente (0106_numerar_canciones). */
     number: integer("number"),
     /** Secciones o carpetas de la biblioteca («navideñas», «eiswerk»…). */
     sections: text("sections").array().notNull().default(sql`'{}'::text[]`),

@@ -43,7 +43,8 @@ from pathlib import Path
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
-import montador as m  # noqa: E402
+import montador as m
+import montaje_lampara as ml  # noqa: E402
 
 FPS = m.FPS
 SALIDA = 'salida.mp4'
@@ -599,6 +600,27 @@ def rotulos_historia(spec, edicion, tramos):
             for i, texto in enumerate([r['texto'] for r in cuerpo] + [cta])]
 
 
+def montaje_de_lampara(spec, path, edicion, work):
+    """Una réplica de lámpara de pared, montada como los vídeos aprobados (`montaje_lampara.py`)."""
+    marca = spec['lampara']
+    rgb = ml.fotogramas_rgb(path)
+    frames = min(len(rgb), m.video_frames(path))
+    luz = min(frames - 2, ml.fotograma_encendido(rgb, marca['apagadoMs'] / 1000, marca['encendidoMs'] / 1000))
+    habla = [(float(d['startS']), float(d['endS'])) for d in spec.get('dialogueRequired') or []]
+    lista = ml.planos(frames, ml.cortes(rgb, luz), luz, habla)
+    song = spec['song']
+    drop = song.get('dropMs')
+    lista, ruta, golpe, nota = ml.colocar(lista, luz, song['path'], None if drop is None else drop / 1000, work)
+    textos = spec.get('texts') or {}
+    filas = [r for r in (edicion or {}).get('rotulos') or [] if str(r.get('texto') or '').strip()]
+    cta = next((r['texto'] for r in filas if r.get('cta')), None) or textos.get('cta') or cta_standard(spec)
+    if not any(not r.get('cta') for r in filas):
+        filas = [dict(texto=textos.get('main') or (spec.get('product') or {}).get('name') or ' ', desde_s=0)]
+    ref = float((edicion or {}).get('duracion_s') or 0) or frames / FPS
+    return dict(clips=[dict(role='replica', path=path, lampara=True, **p) for p in lista], song=ruta, drop=round(golpe, 4), nota=nota,
+                t=round(ml.segundo_encendido(lista, luz), 4), rotulos=ml.rotulos(filas, lista, frames, ref, cta))
+
+
 def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=False):
     """El plan del montador v1 para la ficha. `clips`: [(papel, ruta normalizada)]; `gancho`: (in, out) del
     gancho; `con_audio`: si el único clip trae audio (réplica sin canción)."""
@@ -658,12 +680,18 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
     if exacta and not float((edicion or {}).get('duracion_s') or 0):
         # Réplica con Wan sin lectura de la edición: los segundos y cortes de la referencia de la tarjeta.
         edicion = dict(edicion or {}, duracion_s=float(exacta['duracionS']), cortes_s=list(exacta.get('cortesS') or []))
+    lampara = None
     copia = None  # réplica editada como su referencia (Codex): clip entero, rótulos y drop de la referencia
     historia = spec.get('historia')
     if historia:
         plan_clips = [dict(role='replica', path=clips[0][1], speed=1, voz=bool(t.get('voz')),
                            in_frame=round(t['desdeS'] * FPS), out_frame=round(t['hastaS'] * FPS))
                       for t in historia['tramos']]
+    elif spec.get('lampara') and spec.get('song') and not spec.get('fullMotionMs') and tipo == 'replica' and len(clips) == 1:
+        lampara = montaje_de_lampara(spec, clips[0][1], edicion, work)
+        plan_clips = lampara['clips']
+        copia = dict(rotulos=lampara['rotulos'], drop_t=lampara['t'], modo='lámpara',
+                     tramos=[(p['in_frame'], p['out_frame']) for p in plan_clips], franjas=[])
     elif spec.get('fullMotionMs') and tipo == 'replica' and len(clips) == 1:
         # La transferencia ya está sincronizada. Solo importan los rótulos, en su segundo original.
         frames = m.video_frames(clips[0][1])
@@ -712,6 +740,10 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
             audio = dict(mode='cancion', song=song['path'], drop=float(drop_ms) / 1000, product_shown=shown)
         # Con cortes fijos (los de la referencia), la canción se mueve hasta ½ beat para que caigan en su beat.
         audio.update(music_gain_db=0, peak_limit=0.94, alinear_beats=True)
+        if lampara:
+            # El drop, en el fotograma en que se enciende: nada lo mueve después.
+            audio.pop('alinear_beats', None)
+            audio.update(song=lampara['song'], drop=lampara['drop'], product_shown={'t': lampara['t']})
         if spec.get('metodoWan'):
             # La mezcla aprobada: canción ×2,6 y sonido de los clips ×0,8, con limitador (montador.build_wan_mix).
             audio['mezcla_clips'] = dict(WAN_MEZCLA)
@@ -737,14 +769,24 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
             audio['song_shift_s'] = max(0, golpe - audio['drop'])
         else:
             audio['product_shown'] = {'t': 0}
+        if golpe is not None and spec.get('lampara'):
+            # «Desde cero» con una lámpara: el mismo cuidado, el golpe en el fotograma en que se enciende.
+            rgb = ml.fotogramas_rgb(clips[0][1])
+            luz = ml.fotograma_encendido(rgb, max(0, golpe - 0.35), golpe + 0.35)
+            drop = song.get('dropMs')
+            _, ruta, marca, nota = ml.colocar([dict(p, voz=True) for p in plan_clips], luz, song['path'],
+                                              None if drop is None else drop / 1000, work)
+            audio.pop('song_shift_s', None)
+            audio.update(song=ruta, drop=round(marca, 4), product_shown={'t': round(luz / FPS, 4)})
         if not any(t['voz'] for t in plan_clips) and not spec.get('dialogueRequired'):
             audio['mezcla_clips'] = dict(cancion=1.0, clips=0.35, limite=0.95)
         elif spec.get('nativeAudio'):
             audio['mezcla_clips'] = dict(WAN_MEZCLA, cancion=0.35, clips=1.0)
     elif spec.get('nativeAudio') and song and not sin_dialogo:
         audio['mezcla_clips'] = dict(WAN_MEZCLA, cancion=0.35, clips=1.0)
-        for clip in plan_clips:
-            clip['voz'] = True
+        if not lampara:
+            for clip in plan_clips:
+                clip['voz'] = True
     # El contrato viaja hasta el render y su informe; audio_propio añade la voz con la canción debajo.
     if spec.get('dialogueRequired'):
         audio['dialogue_required'] = spec['dialogueRequired']
@@ -756,7 +798,10 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
         # El CTA entra un corte antes: el último plano «no cabe» si dura menos que esto.
         ritmo['cta_min_s'] = round(float((ritmo.get('final') or m.PATRON['final'])[2]) + 0.1, 3)
     notas = [f"Montaje automático del vídeo {spec.get('videoId')} ({spec.get('kind')})."]
-    if copia:
+    if lampara:
+        notas.append(f"Montaje de lámpara: se enciende en {lampara['t']} s y ahí cae la canción ({lampara['nota']}); "
+                     f"velocidades {[p['speed'] for p in plan_clips]}.")
+    elif copia:
         notas.append(f"Edición copiada de la referencia (Codex): tramos {copia['modo']} {copia['tramos']}, "
                      f"{len(copia['rotulos'])} rótulo(s) en el tiempo de la referencia, drop en {copia['drop_t']} s.")
     elif edicion and (main_ref or cta_ref):
@@ -801,6 +846,9 @@ def construir_plan(spec, clips, work, font, gancho=None, pistas=None, con_audio=
         **({'planos_por_tramo': True} if spec.get('tomasReferencia') and spec.get('metodoWan') else {}),
         work_dir=str(Path(work) / 'montador'), revision_dir=str(Path(work) / 'revision'),
         output=str(Path(work) / SALIDA))
+    if lampara:
+        plan['planos_por_tramo'] = True
+        plan['ritmo']['cta_min_s'] = 0
     if historia:
         plan['planos_por_tramo'] = True
         plan['ritmo']['cta_min_s'] = 0

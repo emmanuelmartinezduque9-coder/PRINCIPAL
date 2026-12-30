@@ -181,7 +181,7 @@ describe("el Mac trae la canción", () => {
     await finishTask(agentId, taskId, { ok: true, uploadId: task.uploadId, totalBytes: bigMp3.length, title: "  Mi   canción (remix)  " }, T0);
 
     const [song] = await listSongs();
-    expect(song).toMatchObject({ title: "Mi canción (remix)", dropMs: null, startMs: 0, mime: "audio/mpeg", size: bigMp3.length, number: null, sections: [] });
+    expect(song).toMatchObject({ title: "Mi canción (remix)", dropMs: null, startMs: 0, mime: "audio/mpeg", size: bigMp3.length, number: 1, sections: [] });
     expect(song.durationMs).toBeGreaterThan(2500);
     expect(await taskOf(taskId)).toMatchObject({ status: "done", songId: song.id, uploadId: null, leaseExpiresAt: null });
     expect(fileExists(task.uploadId)).toBe(false);

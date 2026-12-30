@@ -36,3 +36,20 @@ Orden de Emmanuel: «organiza la aplicación» tras el alta de RautenLicht, dond
 - **Al dibujar el producto** (`mockupReferences` en `product-intake.ts`) van todas las fotos que subió, no solo la elegida, y si pide «como el último producto», también las de ese producto (`productoEjemplo`). `disenoPedido` ya no puede añadir piezas que nadie pidió.
 - **Al subir una foto de artículo o encendida** (`foto-subida.ts`, trabajo `producto.foto-subida`) Claude la mira una vez. Si el dibujo que hizo la app tiene otro diseño, pasa a «Otro»; la caja que hizo la app con él se rehace; y si la foto es del producto encendido y no hay apagada, se genera la apagada desde ella (recurso `apagado`). Después la suya pasa a «Encendido / funcionando».
 - Solo se apartan cosas que hizo la app, nunca borradas, y nunca fotos que subió una persona. No actúa mientras el alta está en marcha ni en productos con variantes. No repasa productos anteriores: solo fotos nuevas.
+
+## Montaje: el golpe de la canción en el encendido (30/12/2026)
+
+Orden de Emmanuel: «alimenta la aplicación para que edite como has estado editando tú los vídeos: no está sincronizando el boom de la canción cuando se enciende la lámpara».
+
+**Qué fallaba.** Una réplica ponía el golpe en el primer corte de la referencia y dejaba el clip a velocidad normal.
+
+**Qué se hace ahora** (`src/server/videos/encendido.ts` y `montador/montaje_lampara.py`), con los valores de los vídeos aprobados de AdlerGlanz del 25 al 29/12:
+- Claude mira el clip una vez y dice entre qué dos fotogramas se enciende; el montador lo afina al fotograma por el salto de luz.
+- Velocidades: primer plano 1,25×, el del encendido 1,3×, el resto 1,5×. Donde se habla, 1,1×. Después del encendido, ningún plano pasa de 2,6 s.
+- El golpe cae en ese fotograma. Si el marcado llega demasiado pronto: se acelera un poco lo anterior (hasta 1,9×), se busca otro golpe claro de la misma canción o se repite su entrada por compases.
+- Los rótulos cambian en un corte y la llamada a la acción ocupa los dos últimos planos.
+- El revisor ya no compara la duración ni los cortes con la referencia y recibe también la foto encendida.
+
+No se aplica con traducción del diálogo, sin canción o si el encendido no se ve en el clip: ahí se monta como cualquier réplica.
+
+Pruebas: `montador/test_montaje_lampara.py` y `tests/lampara-pared.test.ts`.
