@@ -37,6 +37,10 @@ startWorker().then(
   () => {
     console.log("[worker] en marcha");
     startEditLoop();
+    // Lámparas ya creadas con la foto encendida guardada como artículo (30/12/2026): se mira una vez por juego de fotos.
+    void import("@/server/videos/modos-producto")
+      .then(({ reviewExistingLamps }) => reviewExistingLamps())
+      .catch((error) => console.error("[modos] No se pudieron mirar las lámparas ya creadas:", error));
     // Una vez (24/11/2026): correcciones de Emmanuel a imágenes del lote 6.
     void import("@/server/videos/importar-imagen")
       .then(({ applyOwnerCorrections }) =>

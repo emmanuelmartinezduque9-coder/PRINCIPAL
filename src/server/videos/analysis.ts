@@ -45,6 +45,8 @@ import { listVariants, type VariantInfo } from "@/server/variants";
 import { MAX_VARIANT_REWRITES, variantMismatch } from "@/server/videos/variante-check";
 import { isSeedance, SEEDANCE_26, CLIP_MODEL_LABEL, isWan, MUSE_VIDEO, resolveVideoClipModel, SEEDANCE, wanDurationSeconds, type ClipModel } from "@/lib/clip-models";
 import { loadRules, RULE_SLUGS, VIDEO_RULE_SLUGS } from "@/server/rules";
+import { isWallLamp } from "@/server/videos/lampara-pared";
+import { tryProductModes } from "@/server/videos/modos-producto";
 import { analysisStaleness, answersText, briefOf, type AvatarMode, type Brief, type VideoKind } from "@/server/videos/brief";
 import { clipManifest, FRAME_USES, imageManifest, type FrameUse, type ManifestItem, type ManifestRefs } from "@/server/videos/manifest";
 import { type ShotPlace, soloConcepto, lugaresCambiados, ritmoDeTomas } from "@/server/videos/tomas";
@@ -122,9 +124,15 @@ async function askDesglose(deps: { gateway?: LlmGateway }, ctx: JobContext, call
     ? { ...cardPlan, segments: [], referenceDialogue: [] } : cardPlan;
   const planContent = textPart(phaseOrders(planDesglose, "desglose") + "\nPlan completo: " + JSON.stringify(planDesglose) + (product.kind === "cancion" ? "" : productPhysicsPrompt(product.physicalFacts ?? null, "clip") + "\nLa escala y el punto de montaje del DESTINO mandan sobre el original en cada toma. Si falta un dato, pídelo al conocimiento_funcional suministrado con su fuente; sin evidencia, tamaño desconocido sin exagerarlo. Escribe cm y relación con mano, rueda y caja en cada aparición."));
   extra = [...(typeof extra === "string" ? [textPart(extra)] : extra), planContent];
+  // Lámparas de pared: su diseño y su sombra, nunca los de la referencia (30/12/2026, `lampara-pared.ts`).
+  if (product.kind !== "cancion" && isWallLamp(product)) extra = [...extra, textPart(`REGLA DE ESTE PRODUCTO (lámpara de pared):\n${(await loadRules([RULE_SLUGS.lamparas]))[0].body}`)];
   if (brief.kind === "adaptacion_concepto" || brief.kind === "desde_cero") extra = [...extra, ...await (await import("@/server/videos/estilo-competencia")).competitorStyleContent(ctx, { variantId: video.variantId, corrections: [brief.note, brief.adaptation, brief.answers, brief.productNotes].filter(Boolean).join("\n") })];
   const variants = product.kind === "cancion" ? [] : await listVariants(user, video.productId);
   const refs = await manifestRefsFor(user, video, { forAnalysis: true });
+  // Dos modos (30/12/2026): la foto «funcionamiento» es el MISMO producto encendido, no otra vista ni otro producto.
+  if (product.kind !== "cancion" && (isWallLamp(product) || product.physicalFacts?.workMode === "dos_modos") && refs.photos.some((photo) => photo.role === "funcionamiento")) {
+    extra = [...extra, textPart("ESTE PRODUCTO TIENE DOS MODOS: las fotos con papel de artículo lo enseñan APAGADO y la foto del producto funcionando enseña el MISMO producto ENCENDIDO, con su efecto. Di en cada toma en cuál de los dos está. Hasta que alguien lo enciende se ve como en las de artículo, sin luz ni efecto; desde ese momento, como en la encendida. Nunca son dos productos. En las tomas en las que se ve encendido, workingVisible (si existe) es true; en las demás, false.")];
+  }
   if (porTomas(brief.kind)) {
     const answer = await askDesdeCero(deps, ctx, callKey, user, video, extra, { product, brief, variants, refs, dialogue: cardPlan.referenceDialogue, indicacionesVoz: requiredDialogue({ segments: cardPlan.segments }, product.language) });
     // La transcripción completa queda en la tarjeta. Cada clip recibe solo lo dicho durante su toma.
@@ -1498,6 +1506,7 @@ async function executeAnalysis(analysisId: number, deps: { gateway?: LlmGateway 
         await trySetStatus(analysisId, "failed", REFERENCE_CHANGED);
         throw new StepFailedError(REFERENCE_CHANGED);
       }
+      await tryProductModes(ctx.userId, row.productId, deps);
       try {
         const answer = await askDesglose(deps, ctx, key, user, video, []);
         return { result: answer.data!, brief: answer.brief, ruleVersions: answer.ruleVersions, spendEntryId: answer.spendEntryId, exampleIds: answer.exampleIds };

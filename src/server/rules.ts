@@ -22,6 +22,7 @@ export const RULE_SLUGS = {
   genjutsu: "video-genjutsu",
   localizacion: "localizacion-por-pais",
   estiloDesdeCero: "estilo-desde-cero",
+  lamparas: "lamparas-de-pared",
 } as const;
 
 /** Reglas de producción de vídeo que se entregan juntas al desglose, a la imagen y al clip. */

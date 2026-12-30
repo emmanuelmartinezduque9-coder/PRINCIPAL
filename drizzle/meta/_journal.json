@@ -719,8 +719,15 @@
     {
       "idx": 102,
       "version": "7",
-      "when": 1798020100000,
-      "tag": "0104_memoria_producto",
+      "when": 1798600000000,
+      "tag": "0104_version_apagada",
+      "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1798700000000,
+      "tag": "0105_memoria_producto",
       "breakpoints": true
     }
   ]

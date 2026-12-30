@@ -39,7 +39,7 @@ const LANGUAGE_NAME: Record<string, string> = { de: "German", it: "Italian", en:
 
 const assets = schema.productBrandAssets;
 type Row = typeof assets.$inferSelect;
-export type BrandKind = "marca" | "logo_web" | "caja";
+export type BrandKind = "marca" | "logo_web" | "caja" | "apagado";
 
 /** Lo que el alta sabe para escribir los prompts. */
 export interface BrandBrief {
@@ -70,6 +70,9 @@ export function cajaPrompt(product: Pick<Product, "name" | "language">, brief: B
   return `Design an original premium product box proposal for ${product.name}, shown closed in three-quarter perspective on a medium neutral grey seamless studio background (roughly #929396). Use the exact brand emblem from reference 2 prominently on the top. ${color}, with tasteful accent details and a small illustration of the exact product from reference 1 on the side, keeping its real colors and details. Only printed text: ${product.name}${descriptor ? ` and the small ${language} descriptor «${descriptor}»` : ""}, spelled exactly. Natural folded cardboard edges and believable proportions for the product, soft contact shadow. No certification, dimensions, origin or material claims, no extra contents. Integrate the artwork in the whole package rather than placing a photo inside a rectangle. Only the box: no people, no faces, no ghost figures, no other objects in the background.`;
 }
 
+/** La misma pieza de la foto encendida, en reposo: sin luz, sin sombra y sin la habitación. */
+export const OFF_PROMPT = "Photorealistic commercial product photograph of the exact object in image 1, now SWITCHED OFF. Image 1 shows it working: take from it only the physical object itself, never its light, its glow, the enlarged shadow or drawing it projects, the room, the wall or the furniture. Keep the exact same design as the physical object in image 1: same outline, openings, lettering, drawing, proportions, thickness, materials and real colours as they look without its own light. Do not redesign, simplify, add or recolour anything. One single complete unit seen from the front, filling most of the picture, on a neutral medium-gray seamless backdrop (roughly #929396), soft even studio light, everything in sharp focus. No glow, no light, no projected shadow, no cables unless visible in image 1, no hands, no people, no props, no added text.";
+
 // ───────────────────────── Pedir ─────────────────────────
 
 /**
@@ -96,6 +99,30 @@ export async function requestBrandAssets(productId: number, ownerId: number): Pr
   if (variants.length > 0) {
     await getDb().delete(assets).where(and(eq(assets.productId, product.id), eq(assets.kind, "caja"), sql`${assets.variantId} is null`, eq(assets.status, "pendiente")));
   }
+}
+
+/** Pide la versión apagada a partir de la foto encendida que subió la persona. Si ya se está haciendo, no paga otra. */
+export async function requestOffPhoto(productId: number): Promise<void> {
+  await getDb().insert(assets).values({ productId, kind: "apagado" }).onConflictDoNothing();
+  // La que se hizo para un diseño anterior ya no vale: quien llama comprobó que no queda ninguna apagada.
+  await getDb().update(assets).set({ status: "pendiente", jobId: null, photoId: null, attempts: 0, error: null, updatedAt: new Date() })
+    .where(and(eq(assets.productId, productId), eq(assets.kind, "apagado"), inArray(assets.status, ["hecho", "fallido"])));
+}
+
+/** La persona subió su propia foto apagada: la que aún no se envió ya no hace falta. */
+export async function cancelOffPhoto(productId: number): Promise<void> {
+  await getDb().delete(assets).where(and(eq(assets.productId, productId), eq(assets.kind, "apagado"), eq(assets.status, "pendiente")));
+}
+
+/** La caja que hizo la app con un diseño que ya no vale se rehace con el bueno. Una caja suya o corregida no se toca. */
+export async function redoGeneratedBox(productId: number): Promise<void> {
+  const [box] = await getDb().select().from(assets).where(and(eq(assets.productId, productId), eq(assets.kind, "caja"), sql`${assets.variantId} is null`));
+  const photoId = box?.photoId;
+  if (!box || box.packagingReview || box.status !== "hecho" || !photoId) return;
+  await getDb().transaction(async (tx) => {
+    await tx.update(schema.productPhotos).set({ role: "otro" }).where(and(eq(schema.productPhotos.id, photoId), eq(schema.productPhotos.role, "embalaje")));
+    await tx.update(assets).set({ status: "pendiente", jobId: null, photoId: null, attempts: 0, error: null, updatedAt: new Date() }).where(eq(assets.id, box.id));
+  });
 }
 
 export async function brandAssetsOf(productId: number): Promise<Row[]> {
@@ -157,7 +184,9 @@ export async function advanceBrandAssets(productId: number, deps: BrandDeps = {}
   const hasBox = (await listProductPhotos(owner, productId)).some((p) => p.role === "embalaje");
   for (const row of fresh.filter((r) => r.status === "pendiente")) {
     if (row.kind === "caja" && !row.packagingReview && hasBox) continue;
-    if (row.kind !== "marca" && row.kind !== "caja" && marca?.status !== "hecho") continue;
+    // La caja se dibuja con el producto apagado: espera a esa foto si se está haciendo.
+    if (row.kind === "caja" && !row.packagingReview && fresh.some((r) => r.kind === "apagado" && ["pendiente", "enviado"].includes(r.status))) continue;
+    if (row.kind === "logo_web" && marca?.status !== "hecho") continue;
     const actor = row.packagingReview ? await getActiveUser(row.packagingReview.userId) : owner;
     if (actor) await submit(row, actor, product, brief, marca?.photoId ?? null, hf);
   }
@@ -172,6 +201,11 @@ async function submit(row: Row, owner: AuthUser, product: Product, brief: BrandB
     if (!marcaPhotoId) return;
     refs.push(marcaPhotoId);
     prompt = logoWebPrompt(product);
+  } else if (row.kind === "apagado") {
+    const lit = await litSource(product.id);
+    if (!lit) return void (await save(row.id, { status: "fallido", error: "Falta la foto del producto encendido." }));
+    refs.push(lit);
+    prompt = OFF_PROMPT;
   } else {
     const { packagingRequest } = await import("@/server/packaging");
     let packaging;
@@ -223,6 +257,13 @@ async function submit(row: Row, owner: AuthUser, product: Product, brief: BrandB
   }
 }
 
+/** La foto encendida de la que sale la apagada: la última del producto que subió la persona. */
+async function litSource(productId: number, except = 0): Promise<number | null> {
+  const rows = await getDb().select({ id: schema.productPhotos.id }).from(schema.productPhotos)
+    .where(and(eq(schema.productPhotos.productId, productId), inArray(schema.productPhotos.role, ["articulo", "funcionamiento"]))).orderBy(asc(schema.productPhotos.id));
+  return rows.filter((row) => row.id !== except).at(-1)?.id ?? null;
+}
+
 /** Un envío que se quedó sin número de trabajo (el proceso se reinició al enviarlo) se repite pasado esto. */
 /** Envíos que fallan por un corte pasajero antes de darlo por fallido. */
 export const MAX_SUBMIT_TRIES = 4;
@@ -242,7 +283,7 @@ async function poll(row: Row, owner: AuthUser, product: Product, hf: HiggsfieldP
   const bytes = await (deps.download ?? download)(job.urls[0]);
   if (!bytes) return;
   const jpeg = await makeThumbnail(bytes, "image", 2048);
-  const role: PhotoRole = row.kind === "caja" ? (row.packagingReview ? "otro" : "embalaje") : row.kind === "logo_web" ? "logo_web" : "marca";
+  const role: PhotoRole = row.kind === "apagado" ? "articulo" : row.kind === "caja" ? (row.packagingReview ? "otro" : "embalaje") : row.kind === "logo_web" ? "logo_web" : "marca";
   // Dos barridos que consultaron el mismo trabajo no deben guardar dos candidatas.
   const [claimed] = await getDb().update(assets).set({ status: "hecho", updatedAt: new Date() })
     .where(and(eq(assets.id, row.id), eq(assets.status, "enviado"))).returning({ id: assets.id });
@@ -254,6 +295,11 @@ async function poll(row: Row, owner: AuthUser, product: Product, hf: HiggsfieldP
   } catch (error) {
     await save(row.id, { status: "fallido", error: "No se pudo guardar la candidata. Revisa el límite de fotos del producto." });
     throw error;
+  }
+  // Ya hay apagada: la foto de la persona, que seguía de artículo para no dejar el producto sin ninguno, pasa a encendido.
+  if (row.kind === "apagado") {
+    const lit = await litSource(product.id, photo.id);
+    if (lit) await getDb().update(schema.productPhotos).set({ role: "funcionamiento" }).where(eq(schema.productPhotos.id, lit));
   }
   // La caja generada sola queda como embalaje del producto y de su variante (la usan las imágenes de unboxing).
   if (row.kind === "caja" && !row.packagingReview && row.variantId !== null) await updateVariant(owner, product.id, row.variantId, { packagingPhotoId: photo.id });
