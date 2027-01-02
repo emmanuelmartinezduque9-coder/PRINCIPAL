@@ -53,3 +53,14 @@ Orden de Emmanuel: «alimenta la aplicación para que edite como has estado edit
 No se aplica con traducción del diálogo, sin canción o si el encendido no se ve en el clip: ahí se monta como cualquier réplica.
 
 Pruebas: `montador/test_montaje_lampara.py` y `tests/lampara-pared.test.ts`.
+
+## Sombra fuerte y pared entera (02/01/2027)
+
+Orden de Emmanuel: «en paredes donde se pueda ver la sombra completa y que la sombra sea más fuerte y se vea como más brutal el producto encendido, que no parezca como una lamparita normal».
+
+**Qué fallaba.** En los 16 clips de los lotes 217 a 221 la sombra salía gris y transparente, y la lámpara acababa en columnas, junto a marcos de puerta o en esquinas. El texto pedía solo «sharp, dark», el desglose escribía «oak door frame at the left edge» y el aviso quedaba al principio de un prompt de casi 20.000 caracteres. Las fotos encendidas del producto eran buenas.
+
+**Qué se hace ahora** (`lampara-pared.ts`, `reglas/lamparas-de-pared.md`), con lo que se ve en los vídeos aprobados:
+- La sombra se pide maciza, casi negra y de borde limpio, con la habitación en penumbra y ocupando unas tres cuartas partes del ancho.
+- La pared se pide ancha, plana, de frente y libre a los cuatro lados; nunca columna, esquina, marco, ventana ni superficie curva.
+- El desglose ya no escribe esos sitios, y el clip termina con `LAMP_FINAL_CHECK`, que manda sobre el sitio del guion.
