@@ -62,10 +62,33 @@ describe("Lámparas de pared (Emmanuel, 30/12/2026)", () => {
     const out = compactLampPrompt(prompt);
     expect(out).not.toMatch(/Segment s\d|Genérica|door frame at the left edge|the shot cuts to/);
     for (const kept of ["Shot 6, 5.3–8.4 s: he hangs it", "red scarf on a hook", "2. Bolsa del Bayern.", "9. Muse Video 2.0.", "la bolsa del Bayern; todo ambientado en fútbol", tail.trim()]) expect(out).toContain(kept);
-    expect(out.endsWith(LAMP_FINAL_CHECK)).toBe(true);
-    expect(out.split("FINAL CHECK FOR EVERY SHOT").length).toBe(2);
+    expect(out).not.toContain("FINAL CHECK FOR EVERY SHOT");
+    expect(out.split("MOST IMPORTANT, in every shot with the lamp on").length).toBe(2);
+    expect(out.trimEnd().split("\n").at(-1)).toContain("solid near-black with knife-sharp edges");
     // Sin tomas numeradas, los tramos son el único guion.
     expect(compactLampPrompt(segment(1))).toContain("Segment s1");
+  });
+
+  it("la pared entera y la sombra fuerte van dentro de cada toma encendida, y nadie se acerca a cortarla (vídeo 643)", () => {
+    const modes = { tags: ["image [3]", "image [6]"], on: ["image [6]"] };
+    const prompt = [
+      wallLampClip(modes.tags, { on: modes.on }),
+      "Shot 1, 0–1.3 s: top-down, the lamp stays dark, no glow and no shadow. New design: ash table. Shot 6, 5.33–8.47 s: interior hallway wall. A hand hangs the lamp; the shadow appears. New design: off-white wall, red-white scarf on a coat hook beyond, white switch at the lower right, black watch. Shot 8, 10.53–13.16 s: living-room wall, lamp on; the camera slowly pushes in until the shadow fills the frame. New design: white sideboard.",
+      "1. La bolsa del Bayern. Comprobar: se ve la bolsa.",
+      "Replace every original location with the real environment in image [5]. Preserve the SOURCE camera angle, subject scale and action, adapting this environment rather than copying its photographic framing.",
+      "Throughout the WHOLE video, in every shot after every cut and in every moment until the last frame, every instance is x.",
+      "1. La bolsa del Bayern.\nComprobar: se ve la bolsa.",
+      LAMP_FINAL_CHECK,
+    ].join("\n\n");
+    const out = compactLampPrompt(prompt, modes);
+    const shot = (n: number) => out.split(`Shot ${n},`)[1].split(/Shot \d+,|\n\n/)[0];
+    expect(shot(1)).not.toContain("The light wall fills the whole picture");
+    for (const n of [6, 8]) expect(shot(n)).toContain("no wall edge, corner, gap or second room");
+    expect(out).not.toMatch(/coat hook|white switch|pushes in|fills the frame|Comprobar|SOURCE camera|Throughout the WHOLE/);
+    expect(out).toContain("Switched ON it looks exactly like image [6]");
+    expect(out).toContain("black watch");
+    expect(out.split("La bolsa del Bayern").length).toBe(2);
+    expect(out.length).toBeLessThan(5500);
   });
 
   it("quita del guion lo que recuerda al original y conserva lo que se ve", () => {
