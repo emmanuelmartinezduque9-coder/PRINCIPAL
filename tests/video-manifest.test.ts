@@ -154,3 +154,28 @@ describe("un único frame y fotos por entorno (orden expresa de Emmanuel, 25/11/
     expect(manifest.find((m) => m.source.kind === "pinterest")).toMatchObject({ index: 5, ownerSelected: true });
   });
 });
+
+describe("tope de 20 medios en la imagen inicial (lote 118, vídeo 440)", () => {
+  it("con 21 o más, sobran las últimas fotos de Pinterest y no cambia ningún número", async () => {
+    const { capImageMedia, MAX_IMAGE_MEDIA } = await import("@/server/videos/manifest");
+    const people = Array.from({ length: 14 }, (_, i) => ({ index: i + 2, tag: `image ${i + 2}`, source: { kind: "avatar" as const, avatarId: i + 1 }, role: "avatar" as const }));
+    const items = [
+      { index: 1, tag: "image 1", source: { kind: "reference_frame" as const }, role: "composicion" as const },
+      ...people,
+      { index: 16, tag: "image 16", source: { kind: "photo" as const, photoId: 20 }, role: "articulo" as const },
+      { index: 17, tag: "image 17", source: { kind: "photo" as const, photoId: 30 }, role: "embalaje" as const },
+      ...[18, 19, 20, 21, 22].map((n) => ({ index: n, tag: `image ${n}`, source: { kind: "pinterest" as const, sha256: `p${n}` }, role: "pinterest" as const })),
+    ];
+    const capped = capImageMedia(items);
+    expect(MAX_IMAGE_MEDIA).toBe(20);
+    expect(capped).toHaveLength(20);
+    expect(capped.map((m) => m.index)).toEqual(Array.from({ length: 20 }, (_, i) => i + 1));
+    expect(capped.filter((m) => m.role === "articulo" || m.role === "embalaje")).toHaveLength(2);
+  });
+
+  it("con 20 o menos no toca nada", async () => {
+    const { capImageMedia } = await import("@/server/videos/manifest");
+    const manifest = imageManifest(video, photos);
+    expect(capImageMedia(manifest)).toEqual(manifest);
+  });
+});
