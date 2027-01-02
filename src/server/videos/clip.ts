@@ -461,7 +461,7 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   // Solo en réplicas enteras: un plano corregido se empalma con el clip ya hecho y tiene que seguir casando con él.
   const newDesign = model === MUSE_VIDEO && !splice && medias.some((media) => media.role === "video_references")
     ? museNewDesign((video.cutsMs ?? []).map((ms) => ms - (openingPlan && !openingOnly ? range.startMs : 0)), video.segmentDurationMs!) : "";
-  const request = clipRequest(model, splice ? { ...video, segmentDurationMs: correctionSourceMs! } : video, lampWithoutSource ? compactLampPrompt(prompt) : prompt, medias, newDesign, lampWithoutSource);
+  const request = clipRequest(model, splice ? { ...video, segmentDurationMs: correctionSourceMs! } : video, lampWithoutSource ? compactLampPrompt(prompt, modes) : prompt, medias, newDesign, lampWithoutSource);
   return { request: Object.assign(request, splice ? { correctionSplice: splice } : {}), count: 1, snapshot };
 }
 
