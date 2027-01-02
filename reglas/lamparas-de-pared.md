@@ -18,6 +18,8 @@ Muse y Wan NO reciben el vídeo fuente con estos productos: con él, copiaban la
 - Una pieza rígida, separada unos centímetros de la pared, al tamaño real de su ficha frente a la mano.
 - Encender: un dedo pulsa el módulo una vez y en ese instante sale la luz cálida, la pared se pone dorada y aparece de golpe la sombra gigante. Las manos se van y el móvil retrocede hasta que se ve entera.
 - La sombra: completa, quieta y varias veces mayor que la lámpara. Ocupa unas tres cuartas partes del ancho y nunca la corta el encuadre.
+- Encendida se ven SIEMPRE las dos cosas: la lámpara real, pequeña y negra, colgada en la pared, y alrededor su sombra, al menos cuatro veces más ancha, con la lámpara justo en el centro. Nunca la sombra sola, tampoco en el dormitorio ni cuando la cámara sube o gira. En `videoPrompt`, cada toma encendida nombra primero la lámpara y después la sombra («the small black lamp hangs in the middle of its giant shadow»).
+- La sombra no se encoge para que quepa: el móvil se aleja o la pared es más ancha.
 - La sombra es FUERTE: maciza, casi negra sobre la pared dorada, igual de oscura en el centro que en las puntas y con el borde limpio. Nunca gris, pálida, transparente ni borrosa. En `videoPrompt`, cada toma encendida lo dice con esas palabras.
 - La lámpara es la luz más fuerte: la habitación está en penumbra, sin luz de techo ni luz de día sobre esa pared. Tiene que impresionar, no parecer una lamparita normal.
 

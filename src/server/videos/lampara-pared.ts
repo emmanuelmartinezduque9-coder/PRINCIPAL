@@ -40,13 +40,19 @@ const list = (tags: string[]) => (tags.length < 2 ? tags[0] ?? "" : `${tags.slic
 const ON_WALL = "THE WALL: one wide, flat, uninterrupted LIGHT wall (cream, off-white, pale grey, pale wood), seen frontally, empty around the whole shadow with free wall on all four sides of it: no television, picture, shelf or lettering behind the shadow. The lamp never hangs on a pillar, a narrow strip of wall, a chimney breast, a curved or sloping surface, across a corner, or beside a door, door frame, window or curtain; those stay out of the picture or far from the shadow. Never a black or dark wall, because the lamp and its shadow are dark and would disappear.";
 
 /** Cómo se ve encendida en los vídeos aprobados: sombra casi negra y maciza, y la habitación en penumbra. */
-const STRONG = "The shadow is STRONG: solid, opaque, almost black-brown against the bright golden wall, the same darkness from its centre to its outermost tips, with knife-sharp edges; never pale, grey, washed out, transparent or blurred. The lamp is the strongest light: the room is in evening dusk, no ceiling light and no daylight on that wall, so the contrast is spectacular. The complete shadow fills about three quarters of the picture width.";
+const STRONG = "The shadow is STRONG: solid, opaque, almost black-brown against the bright golden wall, the same darkness from its centre to its outermost tips, with knife-sharp edges; never pale, grey, washed out, transparent or blurred, and even darker than in the photo. The lamp is the strongest light: the room is in evening dusk, no ceiling light and no daylight on that wall, so the contrast is spectacular. The complete shadow fills about three quarters of the picture width.";
 
 /** Último párrafo del clip: con prompts de casi 20.000 caracteres, lo del principio se diluía y mandaba el sitio del guion. */
-export const LAMP_FINAL_CHECK = `FINAL CHECK FOR EVERY SHOT WITH THE LAMP ON, above any setting or camera note written before: ${STRONG} ${ON_WALL} If the plan puts the lamp next to a door frame, on a column or in a corner, keep the same kind of room and hang it in the middle of its widest free wall. Nobody stands in front of the shadow, and it is complete in the picture when the shot ends.`;
+/**
+ * Lote 222 (Emmanuel, 02/01/2027): la sombra salió encogida para que cupiera junto a un marco de puerta y, en el
+ * dormitorio, la sombra sola, sin la lámpara. Cuando la sombra tiene el mismo dibujo que la lámpara, el modelo las confunde.
+ */
+const LAMP_AND_SHADOW = "TWO THINGS ARE ALWAYS ON THE WALL TOGETHER in every shot with the light on: the real lamp, a small black metal object mounted on the wall, and around it its shadow, at least four times as wide as the lamp, with the lamp in its exact centre. The warm light comes out from behind the lamp. A shadow without the lamp in its centre is impossible, also when the phone tilts or pans towards it, and so is a shadow with the lamp drawn into it or a lamp as big as its shadow. Never shrink the shadow to make it fit: the phone stands further back or the wall is wider.";
+
+export const LAMP_FINAL_CHECK = `FINAL CHECK FOR EVERY SHOT WITH THE LAMP ON, above any setting or camera note written before: ${LAMP_AND_SHADOW} ${STRONG} ${ON_WALL} If the plan puts the lamp next to a door frame, on a column or in a corner, keep the same kind of room and hang it in the middle of its widest free wall. Nobody stands in front of the shadow, and it is complete in the picture when the shot ends.`;
 
 const SHADOW_FROM = "the product photo that shows the lamp switched on";
-const shadowRule = (on: string[]) => `The shadow is copied from ${on.length ? list(on) : SHADOW_FROM}: the same motif and the same outline, complete and motionless, several times larger than the lamp and centred behind it. ${STRONG} The shadow may be a different drawing from the outline of the lamp; the photo decides. If no photo shows it lit, the shadow is the enlarged outline of the lamp itself. No other figure, animal, emblem or lettering ever appears on the wall.`;
+const shadowRule = (on: string[]) => `The shadow is copied from ${on.length ? list(on) : SHADOW_FROM}: the same motif and the same outline, complete and motionless, several times larger than the lamp and centred behind it. ${LAMP_AND_SHADOW} ${STRONG} The shadow may be a different drawing from the outline of the lamp; the photo decides. If no photo shows it lit, the shadow is the enlarged outline of the lamp itself. No other figure, animal, emblem or lettering ever appears on the wall.`;
 
 /** Qué foto enseña cada estado: la app las distingue por su papel (`articulo` = apagado, `funcionamiento` = encendido). */
 const twoStates = (tags: string[], on: string[], what: string) => {
@@ -98,3 +104,39 @@ export function withoutSourceMentions(prompt: string): string {
 }
 
 export const SHOT_PLAN_ONLY = "There is NO source video: the shot plan written below is the only authority for the shots, their order, times, camera and actions. Follow it second by second, with hard cuts at its times and real, quick phone-video speed.";
+
+
+/** Lo que el guion escribía junto a la lámpara y le quitaba pared; solo se busca en las listas de decorado. */
+const TIGHT_WALL = /\b(?:door ?-?frames?|doorways?|door jambs?|pillars?|columns?|chimney breasts?|narrow walls?)\b/i;
+
+/** Los guiones de antes del 02/01/2027 (y las copias de sus lotes) aún dicen «oak door frame at the left edge». */
+export function withoutTightWalls(plan: string): string {
+  return plan.replace(/New design: ([^.]*)\./g, (whole, list: string) => {
+    const kept = list.split(/,\s*/).filter((item) => !TIGHT_WALL.test(item));
+    return kept.length === list.split(/,\s*/).length ? whole : kept.length ? `New design: ${kept.join(", ")}.` : "";
+  });
+}
+
+/**
+ * El encargo de un clip de lámpara sin vídeo fuente, corto como los de los vídeos aprobados (unos 3.000 caracteres). En
+ * el lote 222 medía 19.984: las tomas iban escritas tres veces y la orden de la sombra, en medio, no se cumplió. Queda el
+ * guion toma a toma, lo que pidió la persona con sus palabras, el reparto y, lo último de todo, cómo se ve encendida.
+ * Solo se acorta si el guion trae sus tomas con segundos; si no, los tramos son el único guion y se quedan.
+ */
+export function compactLampPrompt(prompt: string): string {
+  const numbered = /\bShot 1\b/i.test(prompt);
+  let text = prompt.replace(LAMP_FINAL_CHECK, "");
+  if (numbered) {
+    const literal = [...new Set([...text.matchAll(/Requirements \(literal\): ([^\n]*?)(?= Visible result:|\n|$)/g)].flatMap((m) => m[1].split(/\.\s/)[0].split(/;\s*/)).map((x) => x.trim()).filter(Boolean))];
+    // Cada tramo va en su línea, pero el primero empieza pegado al final de las órdenes de la tarjeta.
+    text = text.replace(/[ \t]*\bSegment s\d+, [\d.]+–[\d.]+s?:[^\n]*?(?= Use (?:image|@Image) ?\[?\d|\n|$)/g, "");
+    text = text.replace(/^(?:Audio|Music|Ambience): [^\n]*$/gm, "").replace(/^From [\d.]+s to [\d.]+s the shot cuts to [^\n]*$/gm, "");
+    if (literal.length) text += `\n\nThe person's own words for this video: ${literal.join("; ")}.`;
+  }
+  text = text.replace(/^(?:Owner preferences learned from previous batches|Preferencias aprendidas del dueño)[^\n]*\n(?:- [^\n]*(?:\n|$))*/gm, "")
+    .replace(/ From [\d.]+s to [\d.]+s, install the target product at: [^.]*\./g, "")
+    .replace(/^\d+\.[ \t]*$/gm, "");
+  const seen = new Set<string>();
+  text = text.split("\n").filter((line) => line.trim().length < 20 || (!seen.has(line.trim()) && seen.add(line.trim()))).join("\n");
+  return `${withoutTightWalls(text).replace(/[ \t]{2,}/g, " ").replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim()}\n\n${LAMP_FINAL_CHECK}`;
+}
