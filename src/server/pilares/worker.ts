@@ -36,7 +36,7 @@ async function sitio(user: AuthUser, f: Pilar, video: typeof v.$inferSelect, spe
     if (!lock) throw new Error("Reserva vencida");
     const lote = await createBatch(user, `Pilar ${f.id} · ${f.cuenta}`.slice(0, 90), { dubDialogue: video.dubDialogue ?? false }, tx);
     const orden = "Mismo vídeo, mismas acciones, mismo texto y misma canción; cambia solo el sitio: " + f.pedido.sitio;
-    const copia = await copyBatchVideo(tx, user, lote.id, { ...video, environmentPhotoId: null }, video.variantId, null);
+    const copia = await copyBatchVideo(tx, user, lote.id, { ...video, environmentPhotoId: null, ownerAnswers: video.ownerAnswers.filter((answer) => !answer.key.startsWith("sys:entorno:")) }, video.variantId, null);
     await tx.update(v).set({ note: orden, adaptation: orden, skipAutoAnalysis: false, imagePrompt: null, videoPrompt: null,
       editMainText: spec.texts.main, editCtaText: spec.texts.cta, songId: spec.song?.id ?? null,
       audioMode: spec.song ? "cancion" : spec.noSong ? "sin_cancion" : "original" }).where(eq(v.id, copia.id));

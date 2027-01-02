@@ -8,6 +8,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { api } from "@/lib/api";
 import { cn } from "@/lib/utils";
 import type { VideoViewJson } from "./labels";
+import { UploadPlacePhoto } from "./upload-place-photo";
 
 /**
  * El flujo automático del vídeo en pantalla (regla fija del dueño, 23/11/2026): sin avisos ni
@@ -48,6 +49,7 @@ export function AutoQuestion({ view }: { view: VideoViewJson }) {
         <CircleHelp className="mt-0.5 size-4 shrink-0 text-info-ink" aria-hidden />
         <span className="text-pretty">{auto.text}</span>
       </p>
+      {mine && auto.placePhotoKey ? <UploadPlacePhoto videoId={video.id} questionKey={auto.placePhotoKey} /> : null}
       {mine && auto.retry ? <ResumeButton videoId={video.id} /> : null}
     </div>
   );

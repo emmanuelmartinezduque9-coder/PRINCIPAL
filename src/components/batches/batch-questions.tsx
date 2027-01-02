@@ -16,6 +16,7 @@ import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { api, ApiError } from "@/lib/api";
 import { cn } from "@/lib/utils";
+import { UploadPlacePhoto } from "@/components/videos/upload-place-photo";
 import { useReferenceUploads } from "@/components/videos/upload-provider";
 import { videoHref, type BatchQuestionJson, type BatchRowJson, type BatchViewJson } from "./labels";
 import { RowThumb } from "./row-thumb";
@@ -217,6 +218,7 @@ function QuestionItem({ batchId, question, row }: { batchId: number; question: B
           </form>
         ) : null}
         {question.kind === "referencia" ? <UploadReference videoId={question.videoId} /> : null}
+        {question.kind === "sitio" ? <UploadPlacePhoto videoId={question.videoId} questionKey={question.key} /> : null}
         {question.href || skip ? (
           <div className="flex flex-wrap items-center gap-2">
             {question.href ? (
