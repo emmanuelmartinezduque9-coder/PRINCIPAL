@@ -15,7 +15,7 @@ import { correctionOpening } from "./correction-opening";
 import type { CorrectionSplice } from "./correction-splice";
 import { referenceWithoutCaptions } from "./referencia-sin-rotulos";
 import { christmasTvLine, lastWasBlocked } from "@/server/videos/tele-navidad";
-import { isWallLamp, LAMP_FINAL_CHECK, modeTags, SHOT_PLAN_ONLY, twoModesParagraph, wallLampClip, withoutSourceMentions } from "@/server/videos/lampara-pared";
+import { compactLampPrompt, isWallLamp, LAMP_FINAL_CHECK, modeTags, SHOT_PLAN_ONLY, twoModesParagraph, wallLampClip, withoutSourceMentions } from "@/server/videos/lampara-pared";
 import { preferencesFor } from "@/server/videos/aprendizaje/preferencias";
 import { and, asc, desc, eq } from "drizzle-orm";
 import {
@@ -461,7 +461,7 @@ async function buildReplicaClipRequest(user: AuthUser, video: Video, deps: GenDe
   // Solo en réplicas enteras: un plano corregido se empalma con el clip ya hecho y tiene que seguir casando con él.
   const newDesign = model === MUSE_VIDEO && !splice && medias.some((media) => media.role === "video_references")
     ? museNewDesign((video.cutsMs ?? []).map((ms) => ms - (openingPlan && !openingOnly ? range.startMs : 0)), video.segmentDurationMs!) : "";
-  const request = clipRequest(model, splice ? { ...video, segmentDurationMs: correctionSourceMs! } : video, prompt, medias, newDesign, lampWithoutSource);
+  const request = clipRequest(model, splice ? { ...video, segmentDurationMs: correctionSourceMs! } : video, lampWithoutSource ? compactLampPrompt(prompt) : prompt, medias, newDesign, lampWithoutSource);
   return { request: Object.assign(request, splice ? { correctionSplice: splice } : {}), count: 1, snapshot };
 }
 

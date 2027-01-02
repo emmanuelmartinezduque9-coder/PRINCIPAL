@@ -64,3 +64,14 @@ Orden de Emmanuel: «en paredes donde se pueda ver la sombra completa y que la s
 - La sombra se pide maciza, casi negra y de borde limpio, con la habitación en penumbra y ocupando unas tres cuartas partes del ancho.
 - La pared se pide ancha, plana, de frente y libre a los cuatro lados; nunca columna, esquina, marco, ventana ni superficie curva.
 - El desglose ya no escribe esos sitios, y el clip termina con `LAMP_FINAL_CHECK`, que manda sobre el sitio del guion.
+
+## La lámpara siempre dentro de su sombra y encargo corto (02/01/2027, lote 222)
+
+Queja de Emmanuel: la sombra salió encogida y desvanecida, y en el segundo plano del cuerpo se veía la sombra sin el producto.
+
+**Qué fallaba.** El encargo ya pedía la sombra fuerte, pero medía 19.984 caracteres: las ocho tomas iban escritas tres veces y el guion seguía poniendo un marco de puerta al lado, así que la sombra se achicó para caber. Además, en este producto la sombra tiene el mismo dibujo que la lámpara y nada decía que tienen que verse las dos.
+
+**Qué se hace ahora** (`lampara-pared.ts`):
+- `LAMP_AND_SHADOW`: en toda toma encendida se ven la lámpara pequeña y su sombra, al menos cuatro veces más ancha y centrada en ella; nunca se encoge para que quepa.
+- `compactLampPrompt`: si el guion ya trae sus tomas con segundos, se quitan los tramos repetidos, las preferencias genéricas y las líneas dobles. Se conservan las órdenes de la tarjeta, las palabras de la persona y el reparto, y lo último que lee el modelo es cómo se ve encendida.
+- `withoutTightWalls`: quita del decorado los marcos de puerta, columnas y chimeneas que traigan los guiones antiguos y las copias de sus lotes.
