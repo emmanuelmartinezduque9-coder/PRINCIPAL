@@ -1,3 +1,5 @@
+import crypto from "node:crypto";
+import fs from "node:fs";
 import { describe, expect, it } from "vitest";
 import { validSwitchOn } from "@/server/videos/encendido";
 import { compactLampPrompt, isWallLamp, LAMP_FINAL_CHECK, wallLampClip, wallLampImage, withoutSourceMentions } from "@/server/videos/lampara-pared";
@@ -79,5 +81,12 @@ describe("Lámparas de pared (Emmanuel, 30/12/2026)", () => {
     expect(validSwitchOn({ apagadoMs: 6000, encendidoMs: 6250 }, 12000)).toEqual({ apagadoMs: 6000, encendidoMs: 6250 });
     expect(validSwitchOn({ apagadoMs: 1000, encendidoMs: 6250 }, 12000)).toEqual({ apagadoMs: 6000, encendidoMs: 6250 });
     expect(validSwitchOn({ apagadoMs: null, encendidoMs: null }, 12000)).toBeNull();
+  });
+
+  it("la regla nueva llega a la aplicación: sin la huella de la anterior, se quedaba la vieja (02/01/2027)", () => {
+    const entry = JSON.parse(fs.readFileSync("reglas/indice.json", "utf8")).find((item: { slug: string }) => item.slug === "lamparas-de-pared");
+    expect(entry.replacesSha256).toContain("2f6b27344a9c91690a68ca7fa80cff3ce6823665a686f9f1e3052bbc2b816717");
+    // Si cambias el texto: añade esta huella a `replacesSha256`, escribe otra `updateNote` y pon aquí la nueva.
+    expect(crypto.createHash("sha256").update(fs.readFileSync("reglas/lamparas-de-pared.md")).digest("hex")).toBe("a95d2a573a18106fa1672e0d3cc9bbb3294fc809f40766d046ac586a897911fc");
   });
 });

@@ -223,6 +223,11 @@
     "description": "Cómo hacer vídeos de cualquier lámpara de pared: su diseño y su sombra salen de sus fotos, nunca de la referencia; encendido, pared clara y tomas.",
     "file": "lamparas-de-pared.md",
     "source": "docs/lamparas-de-pared.md",
-    "sources": ["docs/lamparas-de-pared.md"]
+    "sources": ["docs/lamparas-de-pared.md"],
+    "replacesSha256": [
+      "2f6b27344a9c91690a68ca7fa80cff3ce6823665a686f9f1e3052bbc2b816717",
+      "828603c1af218a903ea968e4a7073b38bc898c08d9eb57a9b75e912299651bba"
+    ],
+    "updateNote": "Sombra fuerte, pared entera y la lámpara siempre dentro de su sombra (02/01/2027)."
   }
 ]

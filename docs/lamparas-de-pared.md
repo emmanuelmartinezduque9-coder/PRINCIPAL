@@ -75,3 +75,4 @@ Queja de Emmanuel: la sombra salió encogida y desvanecida, y en el segundo plan
 - `LAMP_AND_SHADOW`: en toda toma encendida se ven la lámpara pequeña y su sombra, al menos cuatro veces más ancha y centrada en ella; nunca se encoge para que quepa.
 - `compactLampPrompt`: si el guion ya trae sus tomas con segundos, se quitan los tramos repetidos, las preferencias genéricas y las líneas dobles. Se conservan las órdenes de la tarjeta, las palabras de la persona y el reparto, y lo último que lee el modelo es cómo se ve encendida.
 - `withoutTightWalls`: quita del decorado los marcos de puerta, columnas y chimeneas que traigan los guiones antiguos y las copias de sus lotes.
+- La regla del desglose no había llegado a la aplicación: `reglas/indice.json` no llevaba la huella del texto anterior, así que seguía la del 30/12. Ya la lleva, y una prueba avisa si se cambia el texto sin añadirla.
