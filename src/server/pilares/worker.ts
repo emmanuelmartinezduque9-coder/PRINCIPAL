@@ -1,3 +1,4 @@
+import { correctSpelling } from "@/server/videos/ortografia-rotulos";
 import { createHash } from "node:crypto";
 import fs from "node:fs/promises";
 import os from "node:os";
@@ -62,6 +63,13 @@ async function ejecutar(f: Pilar, dir: string, parar: () => boolean) {
   if (q.enlace) {
     texto = await gancho(q.enlace, dir, user.id, video.productId, spec!.product.language);
     await db.update(p).set({ estado: "montando", detalle: texto }).where(actual(f));
+  }
+  // El texto dictado por voz se escribe bien en el idioma del anuncio, como en los montajes.
+  if (spec && q.texto && texto) {
+    const dictado = texto;
+    texto = await correctSpelling([dictado], { product: { ...spec.product, id: video.productId }, userId: user.id, stepKey: `pilar:${f.id}:${f.intento}`, dictado, referencia: [spec.texts.main] })
+      .then(([fixed]) => fixed, (error) => { console.warn(`[pilares] ${f.id}: no se pudo corregir el texto`, error); return dictado; });
+    if (texto !== dictado) await db.update(p).set({ detalle: texto }).where(actual(f));
   }
   if (spec) {
     spec.origenId = video.id;

@@ -68,6 +68,11 @@ let clipAnswer: Record<string, unknown> | null = { regenerar_clip: false, correc
 
 const gateway: LlmGateway = {
   async call<T>(request: LlmCall<T>): Promise<LlmResult<T>> {
+    // La ortografía de cada montaje (`ortografia-rotulos.ts`) no es una lectura de la referencia: aquí todo está bien escrito.
+    if (request.stepKey.includes(":ortografia:")) {
+      const { rotulos } = JSON.parse((request.content[0] as { text: string }).text) as { rotulos: string[] };
+      return { text: "", data: { textos: rotulos } as T, model: "prueba", usage: { inputTokens: 0, outputTokens: 0 } as never, costMicros: 0, spendEntryId: 0, ruleVersions: {}, webSources: [] };
+    }
     calls.push(request as LlmCall<unknown>);
     if (request.stepKey.includes(":clip-o-montaje:")) {
       if (!clipAnswer) throw new Error("Claude no está disponible.");
