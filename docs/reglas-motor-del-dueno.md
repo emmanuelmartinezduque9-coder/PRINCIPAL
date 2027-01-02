@@ -127,3 +127,9 @@ El defecto que más le molestaba en Codex. En las réplicas con Genjutsu o Wan, 
 
 El desglose agrupa las tomas consecutivas del mismo sitio. Cada sitio lleva su apertura, sus referencias, sus objetos de la acción y su tramo de Motion Transfer; después se empalman. Una imagen por sitio distinto (si solo hay uno, una), revisadas juntas.
 
+
+## Textos dictados por voz (orden de Emmanuel, 02/01/2027)
+
+«En la transcripción obviamente no los puso correctamente en alemán, pero eso no significa que lo tenga que poner tal cual lo dije.»
+Las tarjetas se dictan: el rótulo se escribe bien en el idioma del anuncio, con el sentido, los emojis y las comillas
+pedidos. Lo comprueba `src/server/videos/ortografia-rotulos.ts` justo antes de cada montaje y en los pilares de texto.

@@ -637,7 +637,8 @@ describe("enlaces para el montaje", () => {
     const second = await startEdit(dueno, video.id);
     expect(await runEdit((await claimRun(new Date()))!, options)).toBe("done");
     expect(await specOf(second.runId)).toMatchObject({ texts: { main, cta: "Mein CTA" }, textOrigins: { main: "edicion", cta: "manual" } });
-    expect(call).toHaveBeenCalledTimes(2);
+    // La lectura de la referencia no se repite; lo demás son las comprobaciones de ortografía de cada montaje.
+    expect(call.mock.calls.filter(([c]) => !String(c.stepKey).includes(":ortografia:"))).toHaveLength(2);
   });
 
   it("la referencia de edición se trae en la nube si se puede (una sola vez por enlace)", async () => {

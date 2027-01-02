@@ -4,6 +4,7 @@ import { palabraComentario, soloVozNativa } from "./adaptar-control";
 import { porTomas } from "@/lib/video-por-tomas";
 import { MAX_EDIT_TEXT } from "@/db/schema";
 import { approveCaptions, rotulosEdicion } from "./rotulos-edicion";
+import { correctSpelling, mustWaitForClaude, saveSpelling } from "./ortografia-rotulos";
 import { requireDialogueVerification, requiredDialogue } from "@/server/videos/dialogue-contract";
 import { answersText } from "@/server/videos/brief";
 import { bodyRangeFromPlan, phaseOrders, sameCardPlan } from "@/server/videos/card-plan";
@@ -876,6 +877,8 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     if (override?.rotulos && edicion && !fixedCues) {
       edicion = { ...edicion, cues: withoutRepeatedCues(override.rotulos, (r) => r.texto).map((r) => ({ startS: r.desde_s, source: "", text: r.texto, es: "", cta: r.cta, phase: r.fase, reason: r.motivo })) };
     }
+    // Lo que decía la referencia, antes de que un cambio sustituya sus rótulos: ayuda a entender lo dictado.
+    const sourceCaptions = [...new Set([...(edicion?.cues.map((cue) => cue.source) ?? []), ...(Array.isArray(narrativeAnalysis?.shots) ? narrativeAnalysis.shots.map((shot) => shot.onScreenText ?? "") : [])].map((text) => text.trim()).filter(Boolean))].slice(0, 20);
     const doblar = async (args: string[]) => {
       const montadorDir = deps.montadorDir ?? path.join(process.cwd(), "montador");
       const python = process.env.REA_VIDEO_PYTHON || deps.python || process.env.MONTADOR_PYTHON || "python3";
@@ -1074,6 +1077,30 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     // 3. El montador.
     const work = path.join(dir, "trabajo");
     await fs.mkdir(work);
+    // Ningún rótulo sale con las faltas del dictado (lote 226, 02/01/2027): se escriben bien en el idioma del anuncio.
+    const dictated = [owner?.note, owner?.adaptation, ...(override?.cambios.map((c) => c.texto) ?? []), override?.pendiente?.texto].filter(Boolean).join("\n");
+    try {
+      const all = [spec.texts.main, spec.texts.cta, ...(edicion?.cues.map((cue) => cue.text) ?? []), ...(fixedCues?.map((cue) => cue.texto) ?? [])];
+      const fixed = await correctSpelling(all, {
+        product: { ...spec.product, id: owner?.productId ?? 0 }, userId: owner?.userId ?? run.requestedBy, stepKey: `video:${spec.videoId}:montaje:${run.id}`,
+        dictado: dictated, referencia: sourceCaptions, gateway: deps.gateway,
+      });
+      const fix = (text: string) => { const i = all.indexOf(text); return i < 0 ? text : fixed[i]; };
+      const before = spec.texts;
+      spec.texts = { ...spec.texts, main: fix(before.main), cta: fix(before.cta) };
+      if (edicion) edicion = { ...edicion, cues: edicion.cues.map((cue) => ({ ...cue, text: fix(cue.text) })) };
+      if (fixedCues) fixedCues = fixedCues.map((cue) => ({ ...cue, texto: fix(cue.texto) }));
+      await saveSpelling(spec.videoId, before, spec.texts, fix);
+      if (all.some((text, i) => text !== fixed[i])) notes.push(`Rótulos corregidos: ${[...new Set(all.flatMap((text, i) => text === fixed[i] ? [] : [`«${text}» → «${fixed[i]}»`]))].join("; ")}`);
+    } catch (error) {
+      if (mustWaitForClaude(error, dictated) && nowOf(deps).getTime() - run.createdAt.getTime() < CLAUDE_WAIT_MS) {
+        await getDb().update(runs).set({ error: WAITING_CLAUDE }).where(eq(runs.id, run.id));
+        await defer(run, CLAUDE_RETRY_MS, nowOf(deps));
+        return "deferred";
+      }
+      console.warn(`[montaje] Vídeo ${spec.videoId}: no se pudieron corregir los rótulos`, messageOf(error));
+      notes.push("No se pudo comprobar la ortografía de los rótulos.");
+    }
     await requireAdaptedEditTexts(spec.videoId, [spec.texts.main, spec.texts.cta, ...(edicion?.cues.map((cue) => cue.text) ?? []), ...(fixedCues?.map((cue) => cue.texto) ?? [])]);
     if (spec.editReferenceUrl) {
       const cues = fixedCues?.map(c => ({ text: c.texto, startS: c.desde_s, cta: c.cta })) ??
