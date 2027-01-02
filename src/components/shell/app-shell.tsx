@@ -30,6 +30,7 @@ const NAV: NavItem[] = [
   { href: "/conceptos", label: "Conceptos", icon: Lightbulb },
   { href: "/pilares", label: "Pilares", icon: Columns3 },
   { href: "/pedidos", label: "Pedir un vídeo", icon: MessageSquare },
+  { href: "/conceptos-virales", label: "Conceptos virales", icon: BookOpen },
   { href: "/biblioteca", label: "Biblioteca", icon: Film },
   { href: "/moviles", label: "Móviles", icon: Smartphone },
   { href: "/canciones", label: "Canciones", icon: Music },

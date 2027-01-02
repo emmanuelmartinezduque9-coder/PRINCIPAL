@@ -1,6 +1,6 @@
 # Pedir un vídeo al chat
 
-La petición y sus mensajes se guardan en dos tablas propias. Las instrucciones son el primer mensaje. No se crean vídeos, lotes ni generaciones y no se envían trabajos al motor. La migración 0093 tiene el índice 92 en esta rama. Al integrar la 0092 hay que comprobar el orden del diario y el enlace entre los dos archivos de esquema.
+La petición y sus mensajes se guardan en dos tablas propias. Las instrucciones son el primer mensaje. No se crean vídeos, lotes ni generaciones y no se envían trabajos al motor. La migración de conceptos virales va después, como 0094, porque la 0093 se publicó antes.
 
 La creación requiere una cuenta de la aplicación porque el usuario local sin sesión no tiene fila en la tabla de personas. Cada persona puede abrir sus peticiones y el dueño puede abrir todas. Solo la lectura de quien pidió el vídeo quita el aviso de entrega. El chat entra con la ficha vigente de un Mac del dueño. Su consulta de pendientes actualiza el ajuste `chat.pedidos.visto`. Si nunca se conectó o han pasado más de 15 minutos, la pantalla avisa.
 
