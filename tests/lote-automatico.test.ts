@@ -1101,6 +1101,28 @@ it("Pinterest de tienda agotado espera aparte: las otras dos imágenes se genera
 });
 
 
+it("sin foto real del sitio, el lote pregunta por ella, los demás siguen y con la foto entra solo", async () => {
+  const pinterest = await import("@/server/videos/pinterest");
+  const { savePlacePhoto } = await import("@/server/videos/foto-sitio");
+  const { batchId, videos: [waiting, other] } = await batchWith(2, { automatic: true });
+  await sendBatch(ana, batchId);
+  await runQueuedAnalyses();
+  await getPool().query(`update video_pinterest_refs set status = 'failed', attempts = 3, refs = null, updated_at = now(),
+    scene = '{"namedPlace":"Tienda del club","needsOwnerPhoto":true}'::jsonb, error = 'Ninguna foto valía' where video_id = $1`, [waiting.id]);
+  await advanceBatch(batchId, deps);
+  await advanceBatch(batchId, deps);
+  expect(await statusOf(batchId)).toBe("imagenes");
+  expect((await generations()).map((g) => g.videoId)).toEqual([other.id]);
+  const questions = await batchQuestions(ana, batchId);
+  expect(questions).toMatchObject([{ videoId: waiting.id, kind: "sitio", key: "sys:entorno:0", text: expect.stringContaining("Tienda del club") }]);
+  const sha256 = await pinterest.storePinterestImage(jpeg, { url: "subida-a-mano", pinId: "", width: null, height: null });
+  await savePlacePhoto(ana, waiting.id, { key: questions[0].key, sha256 });
+  expect(await batchQuestions(ana, batchId)).toEqual([]);
+  await advanceBatch(batchId, deps);
+  await advanceBatch(batchId, deps);
+  expect((await generations()).some((g) => g.videoId === waiting.id && g.kind === "frame")).toBe(true);
+});
+
 it.each([false, true])("una caja que no se puede hacer (sin logo de la marca) pregunta una vez y deja seguir el lote (variante explícita: %s)", async (explicit) => {
   const article = (await import("@/server/photos")).listProductPhotos;
   const photos = await article(ana, producto.id);

@@ -49,7 +49,7 @@ export function PinterestRefs({ pinterest, compact = false }: { pinterest: Pinte
           {pinterest.status === "pending" && pinterest.error?.startsWith("Sin saldo") ? pinterest.error : waiting}
         </p>
       ) : pinterest.status === "failed" ? (
-        <p className="text-xs text-pretty text-muted-foreground">{pinterest.error ?? "No se eligió ninguna."} Se vuelve a intentar sola.</p>
+        <p className="text-xs text-pretty text-muted-foreground">{pinterest.error ?? "No se eligió ninguna."} {pinterest.scene?.needsOwnerPhoto ? "Sube una foto del sitio." : "Se vuelve a intentar sola."}</p>
       ) : null}
       {!compact && pinterest.scene && pinterest.refs.length > 0 ? (
         <p className="text-xs text-pretty text-muted-foreground">{pinterest.scene.place}</p>
