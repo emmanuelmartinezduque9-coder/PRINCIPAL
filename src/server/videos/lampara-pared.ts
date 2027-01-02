@@ -33,10 +33,20 @@ export function isWallLamp(product: LampProduct): boolean {
 
 const list = (tags: string[]) => (tags.length < 2 ? tags[0] ?? "" : `${tags.slice(0, -1).join(", ")} and ${tags.at(-1)}`);
 
-const ON_WALL = "The wall behind the lamp is LIGHT (cream, off-white, pale grey, pale wood) and empty: no television, picture, shelf or lettering behind the shadow, and never a black or dark wall, because the lamp and its shadow are dark and would disappear.";
+/**
+ * Orden de Emmanuel (02/01/2027): «paredes donde se pueda ver la sombra completa y que la sombra sea más fuerte». En los
+ * lotes 217–221 la lámpara salía en columnas, junto a marcos de puerta y en esquinas, con la sombra gris y transparente.
+ */
+const ON_WALL = "THE WALL: one wide, flat, uninterrupted LIGHT wall (cream, off-white, pale grey, pale wood), seen frontally, empty around the whole shadow with free wall on all four sides of it: no television, picture, shelf or lettering behind the shadow. The lamp never hangs on a pillar, a narrow strip of wall, a chimney breast, a curved or sloping surface, across a corner, or beside a door, door frame, window or curtain; those stay out of the picture or far from the shadow. Never a black or dark wall, because the lamp and its shadow are dark and would disappear.";
+
+/** Cómo se ve encendida en los vídeos aprobados: sombra casi negra y maciza, y la habitación en penumbra. */
+const STRONG = "The shadow is STRONG: solid, opaque, almost black-brown against the bright golden wall, the same darkness from its centre to its outermost tips, with knife-sharp edges; never pale, grey, washed out, transparent or blurred. The lamp is the strongest light: the room is in evening dusk, no ceiling light and no daylight on that wall, so the contrast is spectacular. The complete shadow fills about three quarters of the picture width.";
+
+/** Último párrafo del clip: con prompts de casi 20.000 caracteres, lo del principio se diluía y mandaba el sitio del guion. */
+export const LAMP_FINAL_CHECK = `FINAL CHECK FOR EVERY SHOT WITH THE LAMP ON, above any setting or camera note written before: ${STRONG} ${ON_WALL} If the plan puts the lamp next to a door frame, on a column or in a corner, keep the same kind of room and hang it in the middle of its widest free wall. Nobody stands in front of the shadow, and it is complete in the picture when the shot ends.`;
 
 const SHADOW_FROM = "the product photo that shows the lamp switched on";
-const shadowRule = (on: string[]) => `The shadow is copied from ${on.length ? list(on) : SHADOW_FROM}: the same motif and the same outline, complete, sharp, dark and motionless, several times larger than the lamp and centred behind it. The shadow may be a different drawing from the outline of the lamp; the photo decides. If no photo shows it lit, the shadow is the enlarged outline of the lamp itself. No other figure, animal, emblem or lettering ever appears on the wall.`;
+const shadowRule = (on: string[]) => `The shadow is copied from ${on.length ? list(on) : SHADOW_FROM}: the same motif and the same outline, complete and motionless, several times larger than the lamp and centred behind it. ${STRONG} The shadow may be a different drawing from the outline of the lamp; the photo decides. If no photo shows it lit, the shadow is the enlarged outline of the lamp itself. No other figure, animal, emblem or lettering ever appears on the wall.`;
 
 /** Qué foto enseña cada estado: la app las distingue por su papel (`articulo` = apagado, `funcionamiento` = encendido). */
 const twoStates = (tags: string[], on: string[], what: string) => {

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { validSwitchOn } from "@/server/videos/encendido";
-import { isWallLamp, wallLampClip, withoutSourceMentions } from "@/server/videos/lampara-pared";
+import { isWallLamp, LAMP_FINAL_CHECK, wallLampClip, wallLampImage, withoutSourceMentions } from "@/server/videos/lampara-pared";
 
 const facts = (mountingPoint: string) => ({ lengthCm: null, widthCm: null, heightCm: null, comparisonObject: null, source: null, mountingPoint });
 
@@ -27,6 +27,16 @@ describe("Lámparas de pared (Emmanuel, 30/12/2026)", () => {
     expect(text).toContain("copied from the product photo that shows the lamp switched on");
     expect(text).not.toContain("source video");
     expect(wallLampClip(["image [3]"], { sourceVideo: true })).toContain("belong to another product");
+  });
+
+  it("la sombra va fuerte y la pared entera, también al final del clip (Emmanuel, 02/01/2027)", () => {
+    for (const text of [wallLampClip(["image [3]"]), wallLampImage(["image [3]"]), LAMP_FINAL_CHECK]) {
+      expect(text).toContain("almost black-brown");
+      expect(text).toContain("never pale, grey, washed out");
+      expect(text).toContain("one wide, flat, uninterrupted LIGHT wall");
+      expect(text).toContain("door frame");
+    }
+    expect(LAMP_FINAL_CHECK).toContain("middle of its widest free wall");
   });
 
   it("quita del guion lo que recuerda al original y conserva lo que se ve", () => {
