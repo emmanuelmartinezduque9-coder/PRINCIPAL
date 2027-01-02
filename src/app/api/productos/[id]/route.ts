@@ -14,7 +14,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
 
 /**
  * Cambia nombre, frase, idioma, países, el avatar habitual (`defaultAvatarMode`,
- * `defaultAvatarPhotoId`), el emoji (`emoji`: texto o `null`) o lo archiva (`archived`: solo el dueño), y el nicho, la audiencia y el ángulo actuales. Un producto ajeno: el mismo 404 que al leerlo.
+ * `defaultAvatarPhotoId`), el emoji (`emoji`: texto o `null`) o lo archiva (`archived`: solo el dueño), el nicho, la audiencia y el ángulo actuales, y la memoria del producto (`videoMemory`: texto o `null`). Un producto ajeno: el mismo 404 que al leerlo.
  */
 export async function PATCH(request: Request, { params }: { params: Promise<{ id: string }> }) {
   return handle(async (user) => {
@@ -39,6 +39,7 @@ export async function PATCH(request: Request, { params }: { params: Promise<{ id
       niche: input.niche,
       audience: input.audience,
       angle: input.angle,
+      videoMemory: input.videoMemory,
     });
     return Response.json({ product });
   });

@@ -109,6 +109,12 @@ export const products = pgTable("products", {
   niche: text("niche"),
   audience: text("audience"),
   angle: text("angle"),
+  /**
+   * Memoria del producto (orden de Emmanuel, 12/12/2026): lo que tiene que cumplirse SIEMPRE en los vídeos de este
+   * producto, en todos los lotes (p. ej. que se vea el logo LV de la solapa negra). Entra en el desglose como las
+   * indicaciones del lote. `null` = nada.
+   */
+  videoMemory: text("video_memory"),
 }, (t) => [
   check("products_kind_valid", sql`${t.kind} in ('fisico', 'cancion')`),
   check("products_emoji_length", sql`${t.emoji} is null or char_length(${t.emoji}) between 1 and 16`),
