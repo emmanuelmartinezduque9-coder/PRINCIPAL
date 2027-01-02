@@ -733,8 +733,15 @@
     {
       "idx": 104,
       "version": "7",
-      "when": 1798710000000,
-      "tag": "0107_conceptos_virales",
+      "when": 1798800000000,
+      "tag": "0107_pilares",
+      "breakpoints": true
+    },
+    {
+      "idx": 105,
+      "version": "7",
+      "when": 1798890000000,
+      "tag": "0108_conceptos_virales",
       "breakpoints": true
     }
   ]

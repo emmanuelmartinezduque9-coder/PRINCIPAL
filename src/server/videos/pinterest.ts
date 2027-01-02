@@ -103,6 +103,8 @@ export interface PinterestScene {
    * Aldi» para un discount alemán), o null. La elección exige reconocerla (orden del dueño, 24/11/2026).
    */
   requiredChain?: string | null;
+  /** Ninguna foto valió tras todos los intentos: se le pide al dueño que suba una (`foto-sitio.ts`). */
+  needsOwnerPhoto?: boolean;
   /** Otras consultas para una segunda búsqueda si en la primera ninguna foto vale. */
   retryQueries?: string[];
 }
@@ -237,7 +239,16 @@ async function runOf(videoId: number, analysisId: number, tramo = 0): Promise<Ru
   return row ?? null;
 }
 
-async function enqueue(run: Pick<Run, "id" | "videoId">): Promise<void> {
+/** ¿La búsqueda terminó sin ninguna foto que valga y espera a que el dueño suba la suya? */
+export function awaitsOwnerPhoto(run: Pick<Run, "status" | "scene" | "error">): boolean {
+  if (run.status !== "failed") return false;
+  return (run.scene as PinterestScene | null)?.needsOwnerPhoto === true || run.error?.startsWith(NO_VALID_PHOTO) === true;
+}
+
+/** Dónde se guarda la foto que sube (en `owner_answers`): la de la apertura vale también si el desglose se rehace. */
+export const ownerPhotoKey = (run: Pick<Run, "tramo" | "analysisId">) => (run.tramo === 0 ? "sys:entorno:0" : `sys:entorno:${run.analysisId}:${run.tramo}`);
+
+export async function enqueuePinterest(run: Pick<Run, "id" | "videoId">): Promise<void> {
   const [video] = await getDb()
     .select({ createdBy: schema.videos.createdBy, productId: schema.videos.productId, targetCountry: schema.videos.targetCountry })
     .from(schema.videos)
@@ -256,7 +267,8 @@ export async function ensurePinterestRun(videoId: number, analysisId: number, op
   const tramo = options.tramo ?? 0;
   await getDb().insert(runs).values({ videoId, analysisId, tramo }).onConflictDoNothing();
   let run = (await runOf(videoId, analysisId, tramo))!;
-  if (run.status === "failed" && options.retry && Date.now() - run.updatedAt.getTime() >= PINTEREST_RETRY_BACKOFF_MS) {
+  // Si espera la foto del dueño, no se busca más por detrás.
+  if (run.status === "failed" && options.retry && !awaitsOwnerPhoto(run) && Date.now() - run.updatedAt.getTime() >= PINTEREST_RETRY_BACKOFF_MS) {
     [run] = await getDb()
       .update(runs)
       .set({ status: "pending", error: run.error, attempts: run.attempts, scene: null, queries: null, refs: null, updatedAt: new Date() })
@@ -270,7 +282,7 @@ export async function ensurePinterestRun(videoId: number, analysisId: number, op
   }
   if (run.status === "pending") {
     try {
-      await enqueue(run);
+      await enqueuePinterest(run);
     } catch (error) {
       console.error(`[pinterest] No se pudo encolar la búsqueda ${run.id}:`, error);
     }
@@ -341,6 +353,7 @@ export async function requirePinterestRefs(videoId: number, tramo = 0): Promise<
   const run = await ensurePinterestRun(videoId, analysisId, { tramo });
   if (run.status === "ready" && Array.isArray(run.refs) && run.refs.length > 0) return;
   if (run.status === "pending" && run.error === NO_CREDIT) throw new HttpError(409, NO_CREDIT);
+  if (awaitsOwnerPhoto(run)) throw new HttpError(409, `${PINTEREST_FAILED}: sube una foto del sitio y el vídeo sigue solo.`);
   if (run.status === "failed") {
     await ensurePinterestRun(videoId, analysisId, { retry: true, tramo });
     throw new HttpError(409, `${PINTEREST_FAILED}: ${run.error ?? "Pinterest no respondió"}. Se reintenta automáticamente, como máximo una vez cada 30 minutos.`);
@@ -688,7 +701,7 @@ async function pickFromBank(
     for (const item of part) if (item.thumb) shown.push({ row: item.row, thumb: item.thumb });
   }
   if (shown.length === 0) {
-    await failRun(run, "El banco de referencias aprobadas está vacío");
+    await failRun(run, "El banco de referencias aprobadas está vacío", true);
     return;
   }
   const content: LlmContent = [
@@ -724,7 +737,7 @@ async function pickFromBank(
   });
   const chosen = [...new Map(picked.picks.filter((p) => p.n >= 1 && p.n <= shown.length).map((p) => [p.n, p])).values()].slice(0, MAX_PINTEREST_REFS);
   if (chosen.length === 0) {
-    await failRun(run, `No se eligió ninguna referencia del banco (${picked.rejected})`);
+    await failRun(run, `No se eligió ninguna referencia del banco (${picked.rejected})`, true);
     return;
   }
   const fromBank: PinterestRef[] = chosen.map((pick) => {
@@ -1263,14 +1276,18 @@ async function setRun(runId: number, changes: Partial<typeof runs.$inferInsert>)
     .where(eq(runs.id, runId));
 }
 
-async function failRun(run: Run, message: string): Promise<void> {
+const NO_VALID_PHOTO = "Ninguna foto de Pinterest valía";
+
+/** `noPhoto`: no había ninguna foto que valiera (no es un fallo de la red ni de Claude); agotados los intentos, se le pide. */
+async function failRun(run: Run, message: string, noPhoto = false): Promise<void> {
   const attempts = run.attempts + 1;
   if (attempts < MAX_PINTEREST_ATTEMPTS) {
     // Otra vez desde el principio (otras consultas), sin molestar.
     await setRun(run.id, { status: "pending", attempts, error: message, scene: null, queries: null, refs: null });
     return;
   }
-  await setRun(run.id, { status: "failed", attempts, error: message });
+  const [current] = noPhoto ? await getDb().select({ scene: runs.scene }).from(runs).where(eq(runs.id, run.id)) : [];
+  await setRun(run.id, { status: "failed", attempts, error: message, ...(noPhoto ? { scene: { ...((current?.scene as object | null) ?? {}), needsOwnerPhoto: true } } : {}) });
 }
 
 /**
@@ -1396,11 +1413,18 @@ async function runPinterestOnce(runId: number, deps: PinterestDeps): Promise<voi
     await pickFromBank(run, ctx, gateway, rules, scene, product, frameJpeg);
     return;
   }
+  // La foto que subió porque no se encontraba ninguna manda: con ella no se busca.
+  const uploaded = video.ownerAnswers.find((answer) => answer.key === ownerPhotoKey(run))?.answer;
+  if (uploaded) {
+    const ref: PinterestRef = { sha256: uploaded, query: "a mano", pinId: "a mano", sourceUrl: "subida-a-mano", reason: "Foto del sitio subida por el dueño: manda." };
+    await finishWithRefs(run, ctx, gateway, rules, [ref], frameJpeg, product, scene, true);
+    return;
+  }
   // Si Pinterest no da nada válido: sin tienda concreta, el banco hace de respaldo (y se apunta en
   // el registro); con tienda concreta, se reintenta (el banco no tiene esa tienda).
   const noValid = async (why: string) => {
     if (scene!.namedPlace) {
-      await failRun(run, why);
+      await failRun(run, why, true);
       return;
     }
     console.warn(`[pinterest] Vídeo ${video.id} (${product.name}): Pinterest no dio nada válido (${why}); se usa el banco de respaldo.`);
@@ -1462,7 +1486,7 @@ async function runPinterestOnce(runId: number, deps: PinterestDeps): Promise<voi
       return answer.data!;
     });
     const chosen = [...new Map(picked.picks.filter((p) => p.n >= 1 && p.n <= shown.length).map((p) => [p.n, p])).values()].slice(0, MAX_PINTEREST_REFS);
-    if (chosen.length === 0) return { why: `Ninguna foto de Pinterest valía (${picked.rejected})` };
+    if (chosen.length === 0) return { why: `${NO_VALID_PHOTO} (${picked.rejected})` };
     return { shown, chosen };
   };
   // Todas las candidatas vistas, para el último intento.
@@ -1665,7 +1689,7 @@ export async function sweepPinterest(now: Date = new Date()): Promise<number> {
       await setRun(run.id, { status: "pending", attempts: run.attempts + 1, scene: null, queries: null, refs: null });
     } else await setRun(run.id, {});
     try {
-      await enqueue(run);
+      await enqueuePinterest(run);
       queued += 1;
     } catch (error) {
       console.error(`[pinterest] No se pudo volver a encolar la búsqueda ${run.id}:`, error);

@@ -1,3 +1,4 @@
+import { HttpError } from "@/server/http";
 import { NO_SONG } from "@/lib/sin-cancion";
 import { palabraComentario, soloVozNativa } from "./adaptar-control";
 import { porTomas } from "@/lib/video-por-tomas";
@@ -96,6 +97,7 @@ type Run = typeof runs.$inferSelect;
 const messageOf = (error: unknown) => (error instanceof Error ? error.message : String(error)).slice(0, 500);
 
 export interface MontajeDeps {
+  soloArchivo?: boolean;
   store?: ObjectStore | null;
   fetch?: typeof fetch;
   now?: () => Date;
@@ -242,7 +244,7 @@ async function cachedResource(store: ObjectStore, key: string): Promise<string |
 }
 
 /** La fuente de los rótulos en el disco: la indicada, `MONTADOR_FUENTE` o la del almacén (se baja una vez). */
-async function fontFile(store: ObjectStore | null, deps: MontajeDeps): Promise<string | null> {
+export async function fontFile(store: ObjectStore | null, deps: MontajeDeps): Promise<string | null> {
   for (const candidate of [deps.font, process.env.MONTADOR_FUENTE]) {
     if (candidate && (await fs.stat(candidate).then((s) => s.isFile(), () => false))) return candidate;
   }
@@ -250,7 +252,7 @@ async function fontFile(store: ObjectStore | null, deps: MontajeDeps): Promise<s
 }
 
 /** La fuente de los emojis del iPhone: la indicada, la del almacén o, en el Mac, la del sistema. `null`: no hay. */
-async function appleEmojiFile(store: ObjectStore | null, deps: MontajeDeps): Promise<string | null> {
+export async function appleEmojiFile(store: ObjectStore | null, deps: MontajeDeps): Promise<string | null> {
   for (const candidate of [deps.emojiFont, "/System/Library/Fonts/Apple Color Emoji.ttc"]) {
     if (candidate && (await fs.stat(candidate).then((s) => s.isFile(), () => false))) return candidate;
   }
@@ -276,7 +278,7 @@ export function shiftToCut(trim: { fromS: number; toS: number }, plannedStartS: 
  * Un clip a `target`. En «Desde cero» (`parts`), el de cada toma y su empalme por orden, cortando lo que Seedance
  * generó de más (cada toma dura lo que su plano en la referencia).
  */
-async function fetchClip(clip: EditSpec["clips"][number], target: string, store: ObjectStore | null, deps: MontajeDeps, videoId: number, desdeCero = false): Promise<void> {
+export async function fetchClip(clip: EditSpec["clips"][number], target: string, store: ObjectStore | null, deps: MontajeDeps, videoId: number, desdeCero = false): Promise<void> {
   if (!clip.parts) {
     await fetchOne(clip, target, store, deps);
     await restoreUpscaledAudio(videoId, clip, target, store, deps);
@@ -295,7 +297,12 @@ async function fetchClip(clip: EditSpec["clips"][number], target: string, store:
       if (part.historia) fuentes.set(clave, fuente);
     }
     const { file, cortes, ms } = fuente;
-    if (part.description !== undefined) {
+    if (deps.soloArchivo && part.description && part.jobId && part.startMs == null) {
+      const { readShotWindow } = await import("./shot-window-store");
+      const previa = await readShotWindow(videoId, part.jobId, part.shotIndex ?? i, part.description, part.speech?.text, part.context, part.durationMs);
+      if (previa) Object.assign(part, previa);
+    }
+    if (!deps.soloArchivo && part.description !== undefined) {
       const { storedShotWindow } = await import("./shot-window-store");
       const [owner] = await getDb().select().from(schema.videos).where(eq(schema.videos.id, videoId));
       if (porTomas(owner?.kind)) {
@@ -314,7 +321,7 @@ async function fetchClip(clip: EditSpec["clips"][number], target: string, store:
     }
     rutas.set(part, file);
   }
-  if (fuentes.size || desdeCero) {
+  if (!deps.soloArchivo && (fuentes.size || desdeCero)) {
     const { sinRepetir, velocidadCamara } = await import("./shot-window");
     const partes = clip.parts;
     const quitar = new Set<typeof partes[number]>();
@@ -346,6 +353,7 @@ async function fetchOne(clip: { jobId: string | null; url: string }, target: str
     await store.download(key, target);
     return;
   }
+  if (deps.soloArchivo) throw new HttpError(409, "Falta un clip en el archivo. Reinténtalo cuando se haya guardado.");
   const { body } = await openClipStream(clip.url, { fetch: deps.fetch });
   await pipeline(Readable.fromWeb(body as import("node:stream/web").ReadableStream), createWriteStream(target));
 }
@@ -1103,36 +1111,30 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
       }
     }
     const specPath = path.join(dir, "ficha.json");
-    await fs.writeFile(
-      specPath,
-      JSON.stringify({
-        ...spec,
-        // Regla 6c también en los rótulos del desglose o de la tarjeta: nada de lugares de otro mercado.
-        // Y la localización al país (tiendas, moneda): Target → Action, $ → €.
-        texts: {
-          main: ownerTexts ? spec.texts.main : localizeText(withLocalPlaces(spec.texts.main, [], place), marketOf(spec.product)),
-          cta: ownerTexts ? spec.texts.cta : localizeText(withLocalPlaces(spec.texts.cta, [], place), marketOf(spec.product)),
-        },
-        clips,
-        // Con la canción de respaldo si el vídeo se quedaba mudo.
-        song,
-        referenceAudio,
-        referencia: editRef?.breakdown ? { breakdown: editRef.breakdown } : null,
-        edicionReferencia: edicion
-          ? { duracion_s: edicion.durationS, cortes_s: edicion.cutsS, narrativa: edicion.narrative, rotulos: edicion.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, fase: c.phase, motivo: c.reason })), ...(edicion.textBands?.length ? { franjas: edicion.textBands.map((b) => ({ desde_s: b.startS, hasta_s: b.endS, top: b.top, bottom: b.bottom })) } : {}) }
-          : null,
-        // Los rótulos del dueño con tiempos del vídeo montado (`montar_auto.rotulos_fijos`): mandan sobre los demás.
-        rotulosFijos: fixedCues,
-        avisos: notes,
-      }),
-    );
+    const fichaRender = {
+      ...spec,
+      // Regla 6c también en los rótulos del desglose o de la tarjeta: nada de lugares de otro mercado.
+      // Y la localización al país (tiendas, moneda): Target → Action, $ → €.
+      texts: {
+        main: ownerTexts ? spec.texts.main : localizeText(withLocalPlaces(spec.texts.main, [], place), marketOf(spec.product)),
+        cta: ownerTexts ? spec.texts.cta : localizeText(withLocalPlaces(spec.texts.cta, [], place), marketOf(spec.product)),
+      },
+      clips,
+      // Con la canción de respaldo si el vídeo se quedaba mudo.
+      song,
+      referenceAudio,
+      referencia: editRef?.breakdown ? { breakdown: editRef.breakdown } : null,
+      edicionReferencia: edicion
+        ? { duracion_s: edicion.durationS, cortes_s: edicion.cutsS, narrativa: edicion.narrative, rotulos: edicion.cues.map((c) => ({ desde_s: c.startS, texto: c.text, cta: c.cta, fase: c.phase, motivo: c.reason })), ...(edicion.textBands?.length ? { franjas: edicion.textBands.map((b) => ({ desde_s: b.startS, hasta_s: b.endS, top: b.top, bottom: b.bottom })) } : {}) }
+        : null,
+      // Los rótulos del dueño con tiempos del vídeo montado (`montar_auto.rotulos_fijos`): mandan sobre los demás.
+      rotulosFijos: fixedCues,
+      avisos: notes,
+    };
+    await fs.writeFile(specPath, JSON.stringify(fichaRender));
     const montadorDir = deps.montadorDir ?? path.join(process.cwd(), "montador");
     const python = deps.python ?? process.env.MONTADOR_PYTHON ?? "python3";
-    const ran = await runProgram(...pinned(python, ["-B", path.join(montadorDir, "montar_auto.py"), specPath, work]), {
-      cwd: montadorDir,
-      timeoutMs: MONTADOR_TIMEOUT_MS,
-      env: safeEnv({ ...numbaCacheOf(dir), MONTADOR_FUENTE: font, MONTADOR_CACHE: path.join(os.tmpdir(), "montador-cache"), ...(emojiFont ? { EMOJI_FONT: emojiFont } : {}) }),
-    });
+    const ran = await ejecutarMontador(dir, work, specPath, font, emojiFont, montadorDir, python);
     let result: { ok?: boolean; error?: string; autocomprobacion?: unknown; avisos?: unknown } | null = null;
     try {
       result = JSON.parse(await fs.readFile(path.join(work, "resultado.json"), "utf8"));
@@ -1550,10 +1552,13 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     const bytes = key ? null : await fs.readFile(output);
     const avisos = Array.isArray(result.avisos) ? result.avisos.filter((a): a is string => typeof a === "string") : [];
     // Las escenas reales del render: el mapa del próximo «¿Qué quieres cambiar?» (vídeo 172).
-    const renderedMap = await fs.readFile(path.join(work, "revision", "salida - plan-aplicado.json"), "utf8")
+    const applied = await fs.readFile(path.join(work, "revision", "salida - plan-aplicado.json"), "utf8")
       .then((text) => JSON.parse(text) as AppliedRender)
-      .then((applied) => (applied.escenas_s?.length && applied.duration_s ? mapFromCuts(applied.escenas_s.slice(1), applied.duration_s) : null))
       .catch(() => null);
+    const renderedMap = applied?.escenas_s?.length && applied.duration_s ? mapFromCuts(applied.escenas_s.slice(1), applied.duration_s) : null;
+    const rotulosSalida = applied?.textos?.cues?.map(c => ({
+      desde_s: c.start, texto: c.text, cta: "role" in c ? c.role === "cta" : c.text === fichaRender.texts.cta,
+    }));
     const check = cleanSelfCheck({ ...(result.autocomprobacion as object), referencia: !!editRef?.breakdown, ...(renderedMap ? { mapa: renderedMap } : {}) });
     // Lo de «Desde cero» que pasa después del montador (de dónde salió cada voz) también queda apuntado.
     const voiceNotes = notes.filter((note) => note.startsWith("Desde cero:"));
@@ -1561,7 +1566,10 @@ Este producto es una canción personalizada: copia y adapta únicamente el ganch
     const finished = await getDb().transaction(async (tx) => {
       const [row] = await tx
         .update(runs)
-        .set({ ...(spec.originalReplica ? { spec } : {}), status: "done", finishedAt: nowOf(deps), error: null, notes: [...new Set([...notes, ...avisos])], learnedCorrections: [...new Set(learned)] })
+        .set({ spec: { ...spec, cardPlan: spec.originalReplica ? spec.cardPlan : storedPlan, texts: fichaRender.texts,
+          clips: spec.clips.map((c, i) => ({ ...c, trim: clips[i].trim })),
+          edicionReferencia: fichaRender.edicionReferencia, enlaceEdicionId: editRef?.linkId,
+          rotulosFijos: rotulosSalida?.length ? rotulosSalida : fixedCues }, status: "done", finishedAt: nowOf(deps), error: null, notes: [...new Set([...notes, ...avisos])], learnedCorrections: [...new Set(learned)] })
         .where(and(eq(runs.id, run.id), eq(runs.status, "running")))
         .returning({ id: runs.id });
       if (!row) return false;
@@ -1645,7 +1653,15 @@ export async function editLoopTick(deps: MontajeDeps = {}): Promise<void> {
 export function startEditLoop(): void {
   if (timer) return;
   stopping = false;
-  const tick = () => editLoopTick().catch((error) => console.error(`[montaje] ${messageOf(error)}`));
+  const tick = async () => {
+    try {
+      await editLoopTick();
+      if (stopping || active.has(-1) || active.size >= MONTAJE_CONCURRENCY) return;
+      const job = import("../pilares/worker").then(m => m.procesar(() => stopping)).finally(() => active.delete(-1));
+      active.set(-1, job);
+      await job;
+    } catch (error) { console.error(`[montaje] ${messageOf(error)}`); }
+  };
   timer = setInterval(tick, 10_000);
   void tick();
   console.log(`[montaje] en marcha (${MONTAJE_CONCURRENCY} a la vez)`);
@@ -1681,4 +1697,13 @@ export function completedCta(text: string, cta: string): string {
   const core = ctaCore(text);
   const full = ctaCore(cta);
   return core.length >= 8 && full.length > core.length && full.toLowerCase().startsWith(core.toLowerCase()) ? cta : text;
+}
+
+export async function ejecutarMontador(dir: string, work: string, specPath: string, font: string, emojiFont: string | null,
+  montadorDir = path.join(process.cwd(), "montador"), python = process.env.MONTADOR_PYTHON ?? "python3") {
+  return runProgram(...pinned(python, ["-B", path.join(montadorDir, "montar_auto.py"), specPath, work]), {
+      cwd: montadorDir,
+      timeoutMs: MONTADOR_TIMEOUT_MS,
+      env: safeEnv({ ...numbaCacheOf(dir), MONTADOR_FUENTE: font, MONTADOR_CACHE: path.join(os.tmpdir(), "montador-cache"), ...(emojiFont ? { EMOJI_FONT: emojiFont } : {}) }),
+    });
 }

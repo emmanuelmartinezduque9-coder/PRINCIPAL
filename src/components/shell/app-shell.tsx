@@ -2,7 +2,7 @@
 
 import { useQuery } from "@tanstack/react-query";
 import { usePedidos } from "@/components/pedidos/use-pedidos";
-import { MessageSquare, Brain, Coins, ClipboardCheck, Smartphone, BookOpen, Film, Lightbulb, Layers, LogOut, Menu, Music, Package, Settings, TrendingUp, UserRound, Users, Wallet, X, type LucideIcon } from "lucide-react";
+import { MessageSquare, Brain, Coins, ClipboardCheck, Smartphone, BookOpen, Columns3, Film, Lightbulb, Layers, LogOut, Menu, Music, Package, Settings, TrendingUp, UserRound, Users, Wallet, X, type LucideIcon } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
@@ -28,6 +28,7 @@ const NAV: NavItem[] = [
   { href: "/productos", label: "Productos", icon: Package },
   { href: "/lotes", label: "Lotes", icon: Layers },
   { href: "/conceptos", label: "Conceptos", icon: Lightbulb },
+  { href: "/pilares", label: "Pilares", icon: Columns3 },
   { href: "/pedidos", label: "Pedir un vídeo", icon: MessageSquare },
   { href: "/conceptos-virales", label: "Conceptos virales", icon: BookOpen },
   { href: "/biblioteca", label: "Biblioteca", icon: Film },
@@ -46,7 +47,7 @@ const NAV: NavItem[] = [
 
 const ROLE_LABELS: Record<AuthUser["role"], string> = { dueno: "Dueño", colaborador: "Colaborador" };
 
-/** Opciones del menú que ve una persona según su papel: todos, Productos, Lotes, Biblioteca, Canciones, Avatares, Mejoras (sus reportes), Comprobación (de sus vídeos) y Ajustes; el dueño, además Cerebro (de cuentas), Gasto, Gastos Higgsfield, Reglas y Personas. */
+/** Opciones del menú que ve una persona según su papel: todos, Productos, Lotes, Pilares, Biblioteca, Canciones, Avatares, Mejoras (sus reportes), Comprobación (de sus vídeos) y Ajustes; el dueño, además Cerebro (de cuentas), Gasto, Gastos Higgsfield, Reglas y Personas. */
 export function navFor(role: AuthUser["role"] | undefined): NavItem[] {
   return NAV.filter((item) => !item.ownerOnly || role === "dueno");
 }

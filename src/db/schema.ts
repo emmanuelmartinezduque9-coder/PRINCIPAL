@@ -2389,3 +2389,21 @@ export const panelDescargas = pgTable("panel_descargas", {
 }, (t) => [
   unique().on(t.usuario, t.elemento),
 ]);
+
+export const pilares = pgTable("pilares", {
+  id: bigserial("id", { mode: "number" }).primaryKey(),
+  usuario: bigint("usuario", { mode: "number" }).notNull(),
+  clave: text("clave").unique(),
+  pedido: jsonb("pedido").$type<{ elemento: string; version: number; tipo: "texto" | "audio" | "sitio"; texto?: string; enlace?: string; cancionId?: number; sitio?: string }>().notNull(),
+  cuenta: text("cuenta").notNull(),
+  titulo: text("titulo").notNull(),
+  detalle: text("detalle").notNull(),
+  estado: text("estado").notNull().default("en_cola"),
+  error: text("error"),
+  elemento: text("elemento"),
+  version: integer("version"),
+  loteId: bigint("lote_id", { mode: "number" }),
+  intento: integer("intento").notNull().default(0),
+  actualizado: instant("actualizado").notNull().defaultNow(),
+  fecha: instant("fecha").notNull().defaultNow(),
+});

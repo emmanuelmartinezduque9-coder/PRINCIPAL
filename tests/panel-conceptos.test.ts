@@ -189,7 +189,7 @@ describe("Panel con PostgreSQL", () => {
       await fs.mkdir(path.join(dir, "videos"));
       const mp4 = path.join(dir, "videos/uno.mp4");
       await fs.copyFile(await makeSampleVideo(dir, { seconds: 1 }), mp4);
-      const ficha = { slug: "uno", cuenta: "Tienda", productoId, titulo: "Prueba", fecha: "2026-12-19" };
+      const ficha = { slug: "uno", cuenta: "Tienda", productoId, titulo: "Prueba", fecha: new Date().toISOString().slice(0, 10) };
       await guardar("videos", [{ ...ficha, slug: "../uno" }]);
       await expect(importar(dir, true)).rejects.toThrow();
       await guardar("videos", [ficha]);

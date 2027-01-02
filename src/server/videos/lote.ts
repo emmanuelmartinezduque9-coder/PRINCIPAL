@@ -24,6 +24,7 @@ import { listVariants, type VariantInfo } from "@/server/variants";
 import { missingForAnalysis, requestAnalysis, type Analysis } from "@/server/videos/analysis";
 import { getBatchFor, type Batch } from "@/server/videos/batches";
 import { briefOf, type OwnerAnswer } from "@/server/videos/brief";
+import { placePhotoQuestions } from "@/server/videos/foto-sitio";
 import { PINTEREST_PENDING } from "@/server/videos/pinterest";
 // Registra el constructor de la imagen inicial (`frame`) en las generaciones.
 import { approveFrame } from "@/server/videos/frame";
@@ -458,7 +459,7 @@ export interface QuestionOption {
 export interface BatchQuestion {
   videoId: number;
   key: string;
-  kind: "persona" | "cumplimiento" | "claude" | "riesgo" | "cancion" | "avatar" | "biblioteca" | "variante" | "articulo" | "referencia" | "adaptacion" | "desglose" | "modelo";
+  kind: "persona" | "cumplimiento" | "claude" | "riesgo" | "cancion" | "avatar" | "biblioteca" | "variante" | "articulo" | "referencia" | "adaptacion" | "desglose" | "modelo" | "sitio";
   text: string;
   options: QuestionOption[];
   /** Se puede responder escribiendo. */
@@ -701,7 +702,14 @@ async function askRow(user: AuthUser, row: Row, photos: PhotoInfo[], linkFailed:
     const open = openClaudeQuestions(video, done, context);
     if (open.length > 0) return { state: "questions", questions: open };
   }
-  if (done && doneStale === null) return { state: "ready" };
+  if (done && doneStale === null) {
+    // Ninguna foto real del sitio valía: la sube él (lote 224). Con los clips hechos ya no hace falta.
+    const parts = partsOf(row);
+    const finished = parts.length > 0 && parts.every((part) => part.clips.at(-1)?.status === "done" && !part.clips.at(-1)?.rejectReason);
+    const places = finished ? [] : await placePhotoQuestions(video.id);
+    if (places.length > 0) return ask(places.map((place) => ({ ...place, kind: "sitio" as const, options: [skipOption], freeText: false, href: null })));
+    return { state: "ready" };
+  }
   // Un desglose que falló se repite solo; agotados los intentos, espera y lo vuelve a intentar más tarde.
   if (latest?.status === "failed" && !analysisRetryDue(row)) return { state: "waiting" };
   return { state: "needsAnalysis" };
@@ -740,7 +748,7 @@ async function askRows(user: AuthUser, rows: Row[]): Promise<Map<number, RowAsk>
  * Preguntas que esperan solo a él y no frenan a los demás vídeos del lote: una persona sin foto real, una referencia que no
  * llegó o ya no vale, o una comprobación interna que no se arregló sola. Se ven también con el lote en imágenes o clips.
  */
-const pendsOnOwner = (q: Pick<BatchQuestion, "kind" | "key">) => q.key === "sys:embalaje" || q.kind === "persona" || q.kind === "cancion" || q.kind === "referencia" || q.kind === "cumplimiento";
+const pendsOnOwner = (q: Pick<BatchQuestion, "kind" | "key">) => q.key === "sys:embalaje" || q.kind === "persona" || q.kind === "cancion" || q.kind === "referencia" || q.kind === "sitio" || q.kind === "cumplimiento";
 
 /**
  * Las preguntas que se enseñan en «Preguntas del lote». El botón cuenta exactamente estas: si contara una que la
@@ -764,7 +772,7 @@ export async function batchQuestions(user: AuthUser, batchId: number): Promise<B
  * colaborador pueden resolver (falta la foto del artículo, qué adaptación quiere). Todo lo demás (desglose,
  * avatar, variante, modelo, referencia) lo resuelve el lote solo y nunca se ve.
  */
-const OWNER_QUESTION_KINDS = new Set<BatchQuestion["kind"]>(["articulo", "adaptacion", "cumplimiento", "persona", "referencia", "cancion"]);
+const OWNER_QUESTION_KINDS = new Set<BatchQuestion["kind"]>(["articulo", "adaptacion", "cumplimiento", "persona", "referencia", "cancion", "sitio"]);
 export const isOwnerQuestion = (question: Pick<BatchQuestion, "kind">) => OWNER_QUESTION_KINDS.has(question.kind);
 
 function cleanAnswer(value: unknown): string {
