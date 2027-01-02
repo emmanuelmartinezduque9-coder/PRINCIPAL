@@ -53,3 +53,34 @@ Orden de Emmanuel: «alimenta la aplicación para que edite como has estado edit
 No se aplica con traducción del diálogo, sin canción o si el encendido no se ve en el clip: ahí se monta como cualquier réplica.
 
 Pruebas: `montador/test_montaje_lampara.py` y `tests/lampara-pared.test.ts`.
+
+## Sombra fuerte y pared entera (02/01/2027)
+
+Orden de Emmanuel: «en paredes donde se pueda ver la sombra completa y que la sombra sea más fuerte y se vea como más brutal el producto encendido, que no parezca como una lamparita normal».
+
+**Qué fallaba.** En los 16 clips de los lotes 217 a 221 la sombra salía gris y transparente, y la lámpara acababa en columnas, junto a marcos de puerta o en esquinas. El texto pedía solo «sharp, dark», el desglose escribía «oak door frame at the left edge» y el aviso quedaba al principio de un prompt de casi 20.000 caracteres. Las fotos encendidas del producto eran buenas.
+
+**Qué se hace ahora** (`lampara-pared.ts`, `reglas/lamparas-de-pared.md`), con lo que se ve en los vídeos aprobados:
+- La sombra se pide maciza, casi negra y de borde limpio, con la habitación en penumbra y ocupando unas tres cuartas partes del ancho.
+- La pared se pide ancha, plana, de frente y libre a los cuatro lados; nunca columna, esquina, marco, ventana ni superficie curva.
+- El desglose ya no escribe esos sitios, y el clip termina con `LAMP_FINAL_CHECK`, que manda sobre el sitio del guion.
+
+## La lámpara siempre dentro de su sombra y encargo corto (02/01/2027, lote 222)
+
+Queja de Emmanuel: la sombra salió encogida y desvanecida, y en el segundo plano del cuerpo se veía la sombra sin el producto.
+
+**Qué fallaba.** El encargo ya pedía la sombra fuerte, pero medía 19.984 caracteres: las ocho tomas iban escritas tres veces y el guion seguía poniendo un marco de puerta al lado, así que la sombra se achicó para caber. Además, en este producto la sombra tiene el mismo dibujo que la lámpara y nada decía que tienen que verse las dos.
+
+**Qué se hace ahora** (`lampara-pared.ts`):
+- `LAMP_AND_SHADOW`: en toda toma encendida se ven la lámpara pequeña y su sombra, al menos cuatro veces más ancha y centrada en ella; nunca se encoge para que quepa.
+- `compactLampPrompt`: si el guion ya trae sus tomas con segundos, se quitan los tramos repetidos, las preferencias genéricas y las líneas dobles. Se conservan las órdenes de la tarjeta, las palabras de la persona y el reparto, y lo último que lee el modelo es cómo se ve encendida.
+- `withoutTightWalls`: quita del decorado los marcos de puerta, columnas y chimeneas que traigan los guiones antiguos y las copias de sus lotes.
+- La regla del desglose no había llegado a la aplicación: `reglas/indice.json` no llevaba la huella del texto anterior, así que seguía la del 30/12. Ya la lleva, y una prueba avisa si se cambia el texto sin añadirla.
+
+## Vídeo 643 (02/01/2027): el primer recorte no bastó
+
+La copia del lote reutiliza el desglose viejo, así que la regla nueva no intervenía: el guion aún pedía un gancho «beyond»,
+luz de ventana y acercarse «until the shadow fills the frame». El encargo medía 17.448 caracteres. `compactLampPrompt`
+ahora lo corrige por código al enviar, también en guiones ya guardados: lámpara descrita una vez, sin párrafos sobre el
+vídeo fuente, sin la foto de entorno en la pared, y la pared entera con la sombra fuerte escrita dentro de cada toma
+encendida. El mismo encargo queda en unos 9.000. Falta verlo en un vídeo real.

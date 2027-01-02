@@ -3,6 +3,7 @@ import { porTomas } from "@/lib/video-por-tomas";
 import { DESDE_CERO_ANALYSIS_STOP } from "./desde-cero-analysis-policy";
 import { waitedForCredits } from "@/server/videos/credit-rejection";
 import { releaseStopPatch, stopPatch, readStop, classifyRecovery, repairAnalysis, BLOCK_REWRITE } from "./paradas";
+import { placePhotoQuestions } from "./foto-sitio";
 import { referenceReady } from "./reference-state";
 import { and, asc, desc, eq, gte, isNotNull, isNull, or, sql } from "drizzle-orm";
 import { getDb, schema } from "@/db/client";
@@ -58,7 +59,7 @@ export type AutoStatus =
   /** La imagen espera la aprobación visual. */
   | { state: "review" }
   /** Parado con una sola pregunta obligatoria (`retry`: se resuelve con «Seguir»). */
-  | { state: "question"; text: string; retry: boolean }
+  | { state: "question"; text: string; retry: boolean; placePhotoKey?: string }
   /** Montado. */
   | { state: "done" };
 
@@ -452,6 +453,8 @@ export async function autoStatusOf(user: AuthUser, video: Video): Promise<AutoSt
   const frames = places.map((place) => frameStageOf(place.video, place.frames));
   // Las imágenes de todos los sitios se revisan juntas.
   if (frames.some((f) => f === "done") && frames.every((f) => f === "done" || f === "approved")) return { state: "review" };
+  const [missingPlace] = places.some((place) => clipStageOf(place.clips) !== "done") ? await placePhotoQuestions(video.id) : [];
+  if (missingPlace) return { state: "question", text: missingPlace.text, retry: false, placePhotoKey: missingPlace.key };
   if (frames.some((f) => f !== "approved")) return { state: "working", step: "imagen" };
   for (const place of places) {
     const clip = clipStageOf(place.clips);

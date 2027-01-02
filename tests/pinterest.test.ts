@@ -23,6 +23,7 @@ import { seedRules } from "@/server/rules";
 import { buildFrameRequest, rejectFrame } from "@/server/videos/frame";
 import { finalizeGeneration, requestGeneration, submitGeneration, type GenDeps } from "@/server/videos/generations";
 import { imageManifest } from "@/server/videos/manifest";
+import { placePhotoQuestions, savePlacePhoto } from "@/server/videos/foto-sitio";
 import {
   PINTEREST_PENDING,
   readyPinterestRefs,
@@ -719,6 +720,63 @@ describe("tienda concreta pedida en la tarjeta", () => {
     expect(lastText).toContain("Último intento");
     expect(lastText).not.toContain("El dueño pide este sitio concreto");
     expect((calls[3].messages[0].content as Array<{ type: string }>).filter((b) => b.type === "image")).toHaveLength(7);
+  });
+});
+
+describe("no hay ninguna foto real del sitio pedido (lote 224, 02/01/2027)", () => {
+  const scene = { ...SCENE, place: "tienda oficial de un club", namedPlace: "FC Bayern Store, Múnich", requiredChain: "FC Bayern Store", queries: ["tienda innen", "tienda store"] };
+  const none = { text: JSON.stringify({ picks: [], rejected: "Son fachadas." }) };
+
+  async function exhausted() {
+    await requirePinterestRefs(v.id).catch(() => {});
+    const run = await runOfVideo(v.id);
+    await getPool().query("update video_pinterest_refs set attempts = 2 where id = $1", [run.id]);
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    await runPinterest(run.id, pinterestDeps({ gateway: createGateway({ client: fakeMessages([{ text: JSON.stringify(scene) }, none, none]).client }) }));
+    warn.mockRestore();
+    return run.id;
+  }
+
+  it("pregunta por la foto, no busca más por detrás y con la que sube sigue, también tras rechazar la imagen", async () => {
+    const id = await exhausted();
+    expect(await runOfVideo(v.id)).toMatchObject({ status: "failed", attempts: 3, scene: { needsOwnerPhoto: true, namedPlace: scene.namedPlace } });
+    const [question, ...rest] = await placePhotoQuestions(v.id);
+    expect(rest).toEqual([]);
+    expect(question).toMatchObject({ key: "sys:entorno:0", text: expect.stringContaining("FC Bayern Store, Múnich") });
+    await getPool().query("update video_pinterest_refs set updated_at = now() - interval '2 hours' where id = $1", [id]);
+    await expect(requirePinterestRefs(v.id)).rejects.toMatchObject({ status: 409, message: expect.stringContaining("sube una foto del sitio") });
+    expect((await runOfVideo(v.id)).status).toBe("failed");
+
+    const sha256 = await storePinterestImage(makeImage("tienda.jpg", "red"), { url: "subida-a-mano", pinId: "", width: null, height: null });
+    const otra = await makeUser("dueno");
+    await expect(savePlacePhoto(otra, v.id, { key: question.key, sha256 })).rejects.toMatchObject({ status: 404 });
+    await expect(savePlacePhoto(ana, v.id, { key: "sys:entorno:9", sha256 })).rejects.toMatchObject({ status: 409 });
+    await expect(savePlacePhoto(ana, v.id, { key: question.key, sha256: "x" })).rejects.toMatchObject({ status: 400 });
+    await savePlacePhoto(ana, v.id, { key: question.key, sha256 });
+    expect(await placePhotoQuestions(v.id)).toEqual([]);
+
+    const search = vi.fn(async () => { throw new Error("No se busca: ya hay foto suya"); });
+    const own = fakeMessages([{ text: JSON.stringify(COMPOSED) }]);
+    await runPinterest(id, pinterestDeps({ gateway: createGateway({ client: own.client }), search }));
+    const done = await runOfVideo(v.id);
+    expect(done).toMatchObject({ status: "ready", refs: [{ sha256, sourceUrl: "subida-a-mano" }] });
+    expect(done.framePrompt).toContain("{ROOM}");
+    expect(JSON.stringify(own.calls[0])).toContain("Tu imagen de entorno (manda)");
+    expect(await readyPinterestRefs(v.id)).toEqual([sha256]);
+
+    // Un rechazo borra la búsqueda: la foto suya se conserva y se vuelve a usar.
+    await getPool().query("delete from video_pinterest_refs where video_id = $1", [v.id]);
+    await requirePinterestRefs(v.id).catch(() => {});
+    const again = fakeMessages([{ text: JSON.stringify(scene) }, { text: JSON.stringify(COMPOSED) }]);
+    await runPinterest((await runOfVideo(v.id)).id, pinterestDeps({ gateway: createGateway({ client: again.client }), search }));
+    expect(await readyPinterestRefs(v.id)).toEqual([sha256]);
+    expect(search).not.toHaveBeenCalled();
+  });
+
+  it("un fallo de la red o de Claude no pide foto: se reintenta", async () => {
+    await requirePinterestRefs(v.id).catch(() => {});
+    await getPool().query("update video_pinterest_refs set status = 'failed', attempts = 3, error = 'La búsqueda falló' where video_id = $1", [v.id]);
+    expect(await placePhotoQuestions(v.id)).toEqual([]);
   });
 });
 
