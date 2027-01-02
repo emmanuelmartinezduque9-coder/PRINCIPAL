@@ -22,7 +22,7 @@ export function etiqueta(version: number, bajada?: number, fecha = new Date(), a
 }
 
 // Solo metadatos. Se filtra otra vez al pedir bytes, incluso para los ZIP.
-async function disponibles(user: AuthUser, elementos?: string[]) {
+export async function disponibles(user: AuthUser, elementos?: string[]) {
   const db = getDb();
   const productos = await listProductsFor(user, "todos");
   const nombres = new Map(productos.map(p => [p.id, p.name]));

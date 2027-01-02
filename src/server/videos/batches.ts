@@ -995,7 +995,7 @@ export async function duplicateBatch(user: AuthUser, batchId: number, input: { n
   });
 }
 
-async function copyBatchVideo(
+export async function copyBatchVideo(
   tx: Parameters<typeof insertVideo>[0], user: AuthUser, batchId: number, video: Video, variantId: number | null, productNotes: string | null,
 ): Promise<Video> {
   const sameVariant = variantId === video.variantId;
